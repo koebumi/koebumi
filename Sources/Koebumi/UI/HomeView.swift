@@ -387,13 +387,14 @@ private struct StatsStrip: View {
 private struct ActivityChart: View {
     var daily: [String: Int]
     @State private var period: StatsPeriod = .month
+    @State private var cache = StatsSummaryCache()
 
     var body: some View {
-        let summary = StatsSummary.make(daily: daily, period: period)
+        let summary = cache.summary(daily: daily, period: period)
         CardBox {
             HStack(alignment: .center) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(t("入力した語数", "Words by day")).font(.ui(14, .medium)).foregroundStyle(Palette.text)
+                    Text(t("入力した語数", "Words dictated")).font(.ui(14, .medium)).foregroundStyle(Palette.text)
                     Text(t("合計 \(summary.total.formatted()) 語 · 使った日 \(summary.activeDays) 日", "\(summary.total.formatted()) words · \(summary.activeDays) active days"))
                         .font(.ui(12.5).monospacedDigit())
                         .foregroundStyle(Palette.textSecondary)
@@ -403,7 +404,7 @@ private struct ActivityChart: View {
             }
             ActivityBars(summary: summary)
                 .id(period)
-                .transition(.opacity)
+                .transition(.entrance())
         }
     }
 }
@@ -436,7 +437,7 @@ private struct ActivityBars: View {
                         yEnd: .value("Words", grown ? bar.words : 0), width: .ratio(0.62))
                     .foregroundStyle(Palette.inverse.opacity(isStrong(bar) ? 1 : 0.22))
                     .clipShape(Capsule())
-                    .accessibilityLabel(Self.label(bar))
+                    .accessibilityLabel(label(bar))
                     .accessibilityValue(t("\(bar.words.formatted()) 語", "\(bar.words.formatted()) words"))
             }
             if let hovered {
@@ -492,7 +493,7 @@ private struct ActivityBars: View {
     private func tooltip(_ bar: StatsBar) -> some View {
         // 1 行にして、上の期間の切り替えにかぶらない高さに収める
         HStack(alignment: .firstTextBaseline, spacing: 6) {
-            Text(Self.label(bar))
+            Text(label(bar))
                 .font(.ui(11))
                 .foregroundStyle(Palette.textSecondary)
             Text(t("\(bar.words.formatted()) 語", "\(bar.words.formatted()) words"))
@@ -507,11 +508,8 @@ private struct ActivityBars: View {
         .shadow(color: .black.opacity(0.08), radius: 6, y: 3)
     }
 
-    private static func label(_ bar: StatsBar) -> String {
-        let locale = Locale(identifier: L10n.current == .en ? "en_US" : "ja_JP")
-        let start = bar.start.formatted(.dateTime.month(.abbreviated).day().locale(locale))
-        guard bar.end != bar.start else { return start }
-        return start + t("〜", " – ") + bar.end.formatted(.dateTime.month(.abbreviated).day().locale(locale))
+    private func label(_ bar: StatsBar) -> String {
+        bar.label(showsYear: summary.spansYears, english: L10n.current == .en)
     }
 }
 
