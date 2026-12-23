@@ -22,10 +22,10 @@ struct StreamedAskJSON {
         /// 先頭の空白・<think>・開きの ``` を読んでいて、まだ形が決まらない
         case lead
         case plain, object
-        /// 閉じた JSON の後ろに、何もないかを確かめている
+        /// 閉じた JSON の後ろに、何もないかを確かめている。文が続けば、JSON は例だった
         case tail
-        /// 先頭の JSON を応答に決めた。後ろの文は捨てる
-        case settled
+        /// 先頭の、使える中身がある JSON が閉じた。後ろに文が続くときの扱いは、最後まで届いてから決める
+        case closed
         /// 先頭の JSON の書式が崩れた。action は分かっているので、途中で切れたとみなす
         case broken
     }
@@ -50,10 +50,15 @@ struct StreamedAskJSON {
     /// 開きの ``` の行の終わり
     private var fenceEnd: Int?
     private var isThinking = false
+    /// 文が、カードに出す長さになったか。その後の { は、例として文のまま扱う
+    private var isPlainShown = false
+    /// 文の中の、最後の </think> の次の位置
+    private var thinkEnd: Int?
 
     // 読んでいる JSON（またはその候補）
     private var objectStart = 0
-    /// 文の後に出てきたか。例かもしれないので、最後に応答と決まるまで中身を出さない
+    private var objectEnd = 0
+    /// 短い前置きの後に出てきたか。例かもしれないので、最後に応答と決まるまで中身を出さない
     private var isEmbedded = false
     /// 開いている { と [
     private var containers: [UInt8] = []
@@ -86,47 +91,95 @@ struct StreamedAskJSON {
         switch phase {
         case .lead: return nil
         case .plain: return shownPlain(until: position)
-        case .object, .tail, .settled, .broken:
-            if isEmbedded { return shownPlain(until: objectStart) }
-            guard action == "answer", !currentText.isEmpty else { return nil }
-            return String(decoding: currentText, as: UTF8.self)
+        case .object, .tail, .closed, .broken:
+            guard !isEmbedded, action == "answer" else { return nil }
+            let text = String(decoding: currentText, as: UTF8.self)
+            // 空白だけの text は使わないので、出さない
+            return text.unicodeScalars.contains { !CharacterSet.whitespacesAndNewlines.contains($0) } ? text : nil
         }
     }
 
     /// 応答がここで終わったときの結果。isCut は、途中で切れたと分かっているか
     func finished(isCut: Bool = false) -> Reply {
-        let whole = Self.trimmed(raw[plainStart...])
-        let plain = isCut ? Reply.cut(whole.isEmpty ? nil : whole) : .plain(whole)
-        let json = Reply.json(action: action.flatMap { Self.actions.contains($0) ? $0 : nil } ?? "answer", text: Self.trimmed(text ?? []), url: url)
+        var reader = self
+        while true {
+            if let reply = reader.reply(isCut: isCut) { return reply }
+            reader.treatAsExample()
+            reader.readOn()
+        }
+    }
+
+    /// 今の JSON が例だったと分かったときは nil。{ の次から探し直す
+    private func reply(isCut: Bool) -> Reply? {
+        let json = Reply.json(action: hasAction ? action ?? "" : "answer", text: Self.trimmed(text ?? []), url: url)
         switch phase {
         case .lead:
             // 考えている部分や、``` だけの書きかけは、回答として出さない
-            return isCut || isThinking ? .cut(nil) : plain
+            return isCut || isThinking ? .cut(nil) : plain(isCut: isCut)
         case .plain:
-            return plain
-        case .settled:
-            return json
+            return plain(isCut: isCut)
         case .broken:
             return .cut(partialAnswer)
         case .tail:
-            return (ticks == 0 || ticks == 3) && !(isEmbedded && isCut) ? json : plain
+            guard ticks == 0 || ticks == 3 else { return nil }
+            return isEmbedded && isCut ? plain(isCut: true) : json
+        case .closed:
+            guard let rest = textAfterObject else { return json }
+            // text の中の " がエスケープされず、早く閉じた
+            if rest.endsWithBrace { return .cut(partialAnswer) }
+            if action == "answer" || rest.startsOnNewLine && !hasUnknownKey { return json }
+            return isCut ? .cut(nil) : nil
         case .object:
-            if hasAction {
-                guard text != nil, !isCut else { return .cut(partialAnswer) }
-                return isEmbedded && !isUsable ? plain : json
-            }
-            // 最初のキーまで届いていなければ、まだ例とも応答とも言えない
-            guard !seen.isEmpty else { return plain }
-            if isEmbedded { return isCut ? .cut(Self.trimmed(raw[plainStart..<objectStart])) : plain }
-            // action が届く前に切れていたら、置き換えに使う文かもしれないので出さない
-            return !isCut && !hasUnknownKey && hasText ? json : .cut(nil)
+            return unclosedReply(json: json, isCut: isCut)
         }
+    }
+
+    /// { が閉じないまま終わったときの結果
+    private func unclosedReply(json: Reply, isCut: Bool) -> Reply {
+        if hasAction {
+            guard text != nil, !isCut, action != "open_url" || hasURL else { return .cut(partialAnswer) }
+            return isEmbedded && !isUsable ? plain(isCut: false) : json
+        }
+        if isEmbedded {
+            return isCut && !seen.isEmpty ? .cut(Self.trimmed(raw[plainStart..<objectStart])) : plain(isCut: isCut)
+        }
+        // 決めたキーが 1 つもなければ、応答とは限らないので、届いた分を見せる
+        if seen.isEmpty { return isStartingKey ? .cut(nil) : plain(isCut: true) }
+        // action が届く前に切れていたら、置き換えに使う文かもしれないので出さない
+        return !isCut && !hasUnknownKey && hasText ? json : .cut(nil)
+    }
+
+    private func plain(isCut: Bool) -> Reply {
+        let whole = Self.trimmed(raw[plainStart...])
+        return isCut ? .cut(whole.isEmpty ? nil : whole) : .plain(whole)
+    }
+
+    /// 閉じた JSON の後ろの文の、始まり方と終わり方。空白と閉じの ``` しかなければ nil
+    private var textAfterObject: (startsOnNewLine: Bool, endsWithBrace: Bool)? {
+        var end = objectEnd
+        var start = skipSpaces(from: end)
+        let next = start + Self.fence.count
+        // ```swift のように字が続くものは、次のコードブロックの開き
+        if raw[start...].starts(with: Self.fence), next == raw.count || Self.isSpace(raw[next]) {
+            end = next
+            start = skipSpaces(from: end)
+        }
+        guard start < raw.count else { return nil }
+        var rest = Self.droppingLastSpaces(raw[start...])
+        if rest.suffix(Self.fence.count).elementsEqual(Self.fence) { rest = Self.droppingLastSpaces(rest.dropLast(Self.fence.count)) }
+        return (raw[end..<start].contains(0x0A), rest.last == UInt8(ascii: "}"))
     }
 
     private var hasAction: Bool { action.map(Self.actions.contains) ?? false }
     private var hasText: Bool { !Self.trimmed(text ?? []).isEmpty }
-    /// 実行できる中身があるか。「{"action": "answer"} を返します」のような文の終わりの例で、文を消さない
-    private var isUsable: Bool { hasText || action == "open_url" && Prompts.webURL(url) != nil }
+    private var hasURL: Bool { Prompts.webURL(url) != nil }
+    /// 使える中身があるか。先頭の open_url は、URL が無効でも、text があれば回答にする
+    private var isUsable: Bool { action == "open_url" ? hasURL || !isEmbedded && hasText : hasText }
+    /// 決めたキーの書き始めで止まっているか（まだ 1 字もないときも含む）
+    private var isStartingKey: Bool {
+        guard containers.count == 1 else { return false }
+        return step == .keyOrEnd || step == .key && Self.keys.contains { $0.utf8.starts(with: value) }
+    }
     private var isReadingText: Bool { step == .string && containers.count == 1 && name == "text" && !isRepeated }
     private var currentText: [UInt8] { isReadingText ? value : text ?? [] }
 
@@ -140,6 +193,10 @@ struct StreamedAskJSON {
         return text.reaches(Self.plainThreshold) ? text : nil
     }
 
+    private static func droppingLastSpaces(_ bytes: ArraySlice<UInt8>) -> ArraySlice<UInt8> {
+        bytes.prefix(through: (bytes.lastIndex { !isSpace($0) } ?? bytes.startIndex - 1))
+    }
+
     private static func trimmed(_ bytes: some Collection<UInt8>) -> String {
         String(decoding: bytes, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
     }
@@ -148,13 +205,17 @@ struct StreamedAskJSON {
 
     mutating func append(_ chunk: String) {
         raw.append(contentsOf: chunk.utf8)
+        readOn()
+    }
+
+    private mutating func readOn() {
         while position < raw.count {
             let byte = raw[position]
             switch phase {
             case .lead:
                 guard readLead() else { return }
             case .plain:
-                if byte == UInt8(ascii: "{") { beginObject(at: position, isEmbedded: true) } else { position += 1 }
+                readPlain(byte)
             case .object:
                 position += 1
                 switch read(byte) {
@@ -169,7 +230,7 @@ struct StreamedAskJSON {
                 } else if !Self.isSpace(byte) || ticks == 1 || ticks == 2 {
                     treatAsExample()
                 }
-            case .settled, .broken:
+            case .closed, .broken:
                 return
             }
         }
@@ -222,6 +283,32 @@ struct StreamedAskJSON {
         return true
     }
 
+    private mutating func readPlain(_ byte: UInt8) {
+        if byte == UInt8(ascii: "{") {
+            if let start = thinkEnd {
+                thinkEnd = nil
+                if isLead(from: start) {
+                    // 開きの <think> を送らないサーバーの応答。ここまでは考えている部分だったので、JSON を先頭として読み直す
+                    (phase, position, searched, fenceEnd, isPlainShown) = (.lead, start, start, nil, false)
+                    return
+                }
+            }
+            if !isPlainShown { isPlainShown = shownPlain(until: position) != nil }
+            if !isPlainShown { return beginObject(at: position, isEmbedded: true) }
+        }
+        position += 1
+        if byte == UInt8(ascii: ">"), raw[plainStart..<position].suffix(Self.thinkClose.count).elementsEqual(Self.thinkClose) { thinkEnd = position }
+    }
+
+    /// start から今の { までに、空白と、開きの ``` の行しかないか
+    private func isLead(from start: Int) -> Bool {
+        let start = skipSpaces(from: start)
+        if start == position { return true }
+        guard raw[start..<position].starts(with: Self.fence),
+              let end = raw[(start + Self.fence.count)..<position].firstIndex(where: { $0 == 0x0A || $0 == UInt8(ascii: "`") }) else { return false }
+        return raw[end] == 0x0A && skipSpaces(from: end) == position
+    }
+
     private mutating func beginObject(at index: Int, isEmbedded: Bool) {
         self.isEmbedded = isEmbedded
         objectStart = index
@@ -238,9 +325,10 @@ struct StreamedAskJSON {
     }
 
     private mutating func closeObject() {
-        if !isEmbedded, hasAction {
-            phase = .settled
-        } else if isEmbedded ? hasAction && isUsable : !hasUnknownKey && hasText {
+        objectEnd = position
+        if !isEmbedded, hasAction, isUsable {
+            phase = .closed
+        } else if isEmbedded ? hasAction && isUsable : hasAction || !hasUnknownKey && hasText {
             phase = .tail
         } else {
             treatAsExample()
