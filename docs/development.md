@@ -65,9 +65,9 @@ ANTHROPIC_API_KEY=sk-... .build/debug/Koebumi --transcribe /tmp/t.aiff --llm cla
 # 最前面の端末で Claude Code・Codex が動いているかと、作業フォルダ・ファイル数・スラッシュコマンドを表示する（--screen は保存した画面の文字列で試す）
 .build/debug/Koebumi --detect-agent --delay 3
 .build/debug/Koebumi --detect-agent --screen /tmp/screen.txt
-# Claude Code に話したときの仕上がり（「送信」「スラッシュ 〜」も扱う。--dir の作業フォルダの .claude にある自作のコマンドも探す）
 .build/debug/Koebumi --polish "1+1 は?" --mode ask --stream   # Ask anything。回答を届いた分から標準エラーに出す（--stop-after 2 で 2 秒後に取り消す）
 .build/debug/Koebumi --polish "2 番目は?" --mode ask --previous-question "一番高い山は?" --previous-answer "富士山です"   # 続けて質問する
+# Claude Code に話したときの仕上がり（「送信」「スラッシュ 〜」も扱う。--dir の作業フォルダの .claude にある自作のコマンドも探す）
 .build/debug/Koebumi --polish "README の制限事項を直して。送信" --app "Claude Code" --category ai
 .build/debug/Koebumi --polish "スラッシュ コードレビュー" --app "Claude Code" --category ai --dir .
 .build/debug/Koebumi --polish "スラッシュ グリルミー" --app "Claude Code" --category ai --ssh mercury   # SSH 先のスキルも探す
