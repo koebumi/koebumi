@@ -117,6 +117,12 @@ enum CLI {
             print(usage)
             return 2
         }
+        // 長い書き起こしが終わってから保存に失敗しないように、先に確かめる
+        for output in [value("--srt"), value("--txt")].compactMap({ $0 }) {
+            guard let problem = outputProblem(output) else { continue }
+            print("ERROR: \(problem)")
+            return 1
+        }
         let url = URL(fileURLWithPath: path)
         let settings = speechSettings(args)
         let words = words(args)
@@ -126,21 +132,44 @@ enum CLI {
         final class Result: @unchecked Sendable {
             let lock = NSLock()
             var sections: [TranscribedSection] = []
+            var position: TimeInterval = 0
         }
         let result = Result()
         let started = Date()
-        func write(_ sections: [TranscribedSection]) throws {
-            if let srt = value("--srt") { try Subtitles.srt(sections).write(toFile: srt, atomically: true, encoding: .utf8) }
-            if let txt = value("--txt") { try (Subtitles.text(sections) + "\n").write(toFile: txt, atomically: true, encoding: .utf8) }
+        /// 書けなかったファイルがあれば、標準エラーに理由を出して false を返す
+        func write(_ sections: [TranscribedSection]) -> Bool {
+            var written = true
+            for (path, contents) in [(value("--srt"), Subtitles.srt(sections)), (value("--txt"), Subtitles.text(sections) + "\n")] {
+                guard let path else { continue }
+                do { try contents.write(toFile: path, atomically: true, encoding: .utf8) } catch {
+                    FileHandle.standardError.write(Data("ERROR: \(error.localizedDescription)\n".utf8))
+                    written = false
+                }
+            }
+            return written
         }
+        transcriber.onPause = { if $0 { FileHandle.standardError.write(Data("(サービスの回数制限か混雑で待っています)\n".utf8)) } }
         do {
             let duration = try await AudioFileReader.duration(of: url)
-            try await transcriber.run(url, from: value("--from").flatMap(Double.init) ?? 0) { position, section in
-                if let section { result.lock.withLock { result.sections.append(section) } }
-                FileHandle.standardError.write(Data("[\(playbackTime(position)) / \(playbackTime(duration))] \(section?.text ?? "")\n".utf8))
+            var from = value("--from").flatMap(Double.init) ?? 0, lastFailure: TimeInterval?
+            while true {
+                do {
+                    try await transcriber.run(url, from: from, lastFailure: lastFailure) { position, section in
+                        result.lock.withLock {
+                            result.position = position
+                            if let section { result.sections.append(section) }
+                        }
+                        FileHandle.standardError.write(Data("[\(playbackTime(position)) / \(playbackTime(duration))] \(section?.text ?? "")\n".utf8))
+                    }
+                    break
+                } catch AudioFileError.readFailed(let time) where lastFailure == nil {
+                    // 続きから 1 回だけやり直す。同じところで読めなければ、読めた分まで書き起こして終わる
+                    lastFailure = time
+                    from = max(from, result.lock.withLock { result.position })
+                }
             }
             let sections = result.sections
-            try write(sections)
+            let written = write(sections)
             let seconds = Date().timeIntervalSince(started)
             if args.contains("--json") {
                 let fields: [String: Any] = [
@@ -155,13 +184,28 @@ enum CLI {
                 print(Subtitles.text(sections))
             }
             FileHandle.standardError.write(Data(String(format: "%.1fs for %.1fs of audio\n", seconds, duration).utf8))
-            return 0
+            return written ? 0 : 1
         } catch {
-            // 途中で失敗しても、できた分は書き出す
-            if !result.sections.isEmpty { try? write(result.sections) }
+            // 途中で失敗しても、できた分は書き出す。書けなければ標準出力に出す
+            if !result.sections.isEmpty, !write(result.sections) { print(Subtitles.text(result.sections)) }
             print("ERROR: \(error.localizedDescription)")
             return 1
         }
+    }
+
+    /// path に書けない理由。書けそうなら nil
+    static func outputProblem(_ path: String) -> String? {
+        let url = URL(fileURLWithPath: path), files = FileManager.default
+        let folder = url.deletingLastPathComponent().path
+        var isFolder: ObjCBool = false
+        if files.fileExists(atPath: url.path, isDirectory: &isFolder) {
+            if isFolder.boolValue { return t("\(path) はフォルダです。保存するファイルの名前を付けてください。", "\(path) is a folder. Give the name of a file to save.") }
+            if !files.isWritableFile(atPath: url.path) { return t("\(path) を書き換えられません。", "\(path) can’t be overwritten.") }
+        }
+        guard files.fileExists(atPath: folder, isDirectory: &isFolder), isFolder.boolValue else {
+            return t("保存先のフォルダ \(folder) がありません。", "The folder \(folder) doesn’t exist.")
+        }
+        return files.isWritableFile(atPath: folder) ? nil : t("フォルダ \(folder) に書き込めません。", "The folder \(folder) isn’t writable.")
     }
 
     static func run(_ args: [String]) async -> Int32 {
