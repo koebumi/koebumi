@@ -516,7 +516,7 @@ private func stream(_ text: String, isCut: Bool = false) -> (shown: [String?], r
     /// 決まり 2。どれも、応答でなければ全文が回答になる
     private static let embeddedObjectsTable: [(String, AskReply?)] = [
         (#"JSON です: {"action":"answer","text":"本文"}"#, answer("本文")),
-        (long + "\n```json\n{\"action\":\"insert\",\"text\":\"本文\",\"url\":null}\n```\n", insert("本文")),
+        ("JSON です:\n```json\n{\"action\":\"insert\",\"text\":\"本文\",\"url\":null}\n```\n", insert("本文")),
         (#"JSON は { で始めます。{"action":"answer","text":"本文"}"#, answer("本文")),
         ("JSON は { と \" で始めます。\n{\"action\":\"answer\",\"text\":\"本文\"}", answer("本文")),
         (#"例は {"text": "太郎"} です。{"action":"answer","text":"本文"}"#, answer("本文")),
@@ -528,7 +528,7 @@ private func stream(_ text: String, isCut: Bool = false) -> (shown: [String?], r
         (#"JSON です: {"action":"insert","text":"本文"} です"#, nil), (#"JSON です: {"action":"insert","text":"本文"} ``"#, nil),
         (#"{"a":{"action":"insert","text":"本文"}}"#, nil),
         // 実行できる中身がない例で、文を消さない
-        (long + #"{"action": "answer"}"#, nil), (long + #"{"action": "insert", "text": ""}"#, nil), (long + #"{"action": "open_url", "url": "URL"}"#, nil),
+        (#"例: {"action": "answer"}"#, nil), (#"例: {"action": "insert", "text": ""}"#, nil), (#"例: {"action": "open_url", "url": "URL"}"#, nil),
     ]
 
     @Test(arguments: embeddedObjectsTable) func embeddedObjects(text: String, expected: AskReply?) { check(text, expected ?? .plain(text)) }
@@ -552,8 +552,8 @@ private func stream(_ text: String, isCut: Bool = false) -> (shown: [String?], r
         (#"JSON です: {"action":"insert","text":"本文""#, insert("本文"), .cut(nil)), (#"JSON です: {"action":"answer","text":"書きか"#, .cut("書きか"), .cut("書きか")),
         (#"{"text":"本文""#, answer("本文"), .cut(nil)), (#"{"action":"click","text":"本文","url":"#, answer("本文"), .cut(nil)),
         (#"{"text":"書きか"#, .cut(nil), .cut(nil)), (#"{"url":"https://example.com""#, .cut(nil), .cut(nil)), (#"{"text":"本文","n":1"#, .cut(nil), .cut(nil)),
-        (#"{"name":"太郎""#, .plain(#"{"name":"太郎""#), .cut(#"{"name":"太郎""#)),
-        (#"{"a":{"action":"insert","text":"本文"}"#, .plain(#"{"a":{"action":"insert","text":"本文"}"#), .cut(#"{"a":{"action":"insert","text":"本文"}"#)),
+        (#"{"name":"太郎""#, .cut(#"{"name":"太郎""#), .cut(#"{"name":"太郎""#)),
+        (#"{"a":{"action":"insert","text":"本文"}"#, .cut(#"{"a":{"action":"insert","text":"本文"}"#), .cut(#"{"a":{"action":"insert","text":"本文"}"#)),
         (#"例: {"text":"本文""#, .plain(#"例: {"text":"本文""#), .cut("例:")), (#"例: {"te"#, .plain(#"例: {"te"#), .cut(#"例: {"te"#)),
         (#"例: {"action":"insert","text":"本文","na"#, .plain(#"例: {"action":"insert","text":"本文","na"#), .cut(#"例: {"action":"insert","text":"本文","na"#)),
     ]
@@ -581,6 +581,108 @@ private func stream(_ text: String, isCut: Bool = false) -> (shown: [String?], r
 
     @Test(arguments: thinkingTable) func thinking(text: String, expected: AskReply) { check(text, expected) }
 
+    private static func openURL(_ text: String, _ url: String = "https://example.com") -> AskReply { .json(action: "open_url", text: text, url: url) }
+    private static func replace(_ text: String) -> AskReply { .json(action: "replace", text: text, url: "") }
+
+    /// 先頭の閉じた JSON と、後ろの文。expected は、切れたと分かっていないとき。cut は、分かっているとき（nil は全文）
+    private static let textAfterObjectsTable: [(String, AskReply?, AskReply?)] = [
+        // 1. 後ろの文がない。閉じの ``` は文に数えない
+        (#"{"type":"button","action":"insert","text":"foo"}"#, insert("foo"), insert("foo")),
+        ("```\n{\"action\":\"insert\",\"text\":\"本文\"}\n``` \n", insert("本文"), insert("本文")),
+        (#"{"action":"insert","text":""}"#, insert(""), insert("")),
+        // 2. 使える中身がない
+        ("{\"action\":\"answer\",\"text\":\"\",\"url\":\"\"}\n\n富士山は 3,776 m です。", nil, nil),
+        (#"{"action":"insert","text":" \n"} です {}"#, nil, nil),
+        ("{\"action\":\"open_url\",\"url\":\"開く URL\"}\n以上です。", nil, nil),
+        (#"{"action":"answer","text":""} ``"#, nil, nil),
+        (#"{"action":"answer"} {"action":"insert","text":"本文"}"#, insert("本文"), nil),
+        ("{\"action\":\"open_url\",\"text\":\"説明\",\"url\":\"開く URL\"}\n以上です。", openURL("説明", "開く URL"), openURL("説明", "開く URL")),
+        ("{\"action\":\"open_url\",\"url\":\"https://example.com\"}\n以上です。", openURL(""), openURL("")),
+        // 3. 早く閉じた
+        (#"{"action":"replace","text":"let s = "}" + name","url":""}"#, .cut(nil), .cut(nil)),
+        (#"{"action":"answer","text":"let s = "}" + name","url":""}"#, .cut("let s ="), .cut("let s =")),
+        ("{\"action\":\"insert\",\"text\":\"a = \"}\n b\"}", .cut(nil), .cut(nil)),
+        ("```json\n{\"action\":\"insert\",\"text\":\"a = \"}\n b\"}\n```\n", .cut(nil), .cut(nil)),
+        // 4. 回答は、後ろの文を捨てる
+        (#"{"type":"button","action":"answer","text":"本文"} のように"#, answer("本文"), answer("本文")),
+        // 5. ほかの動作は、改行の後から始まり、知らないキーがないときだけ
+        ("```json\n{\"action\":\"replace\",\"text\":\"本文\"}\n```\n変更点: 語尾を直しました", replace("本文"), replace("本文")),
+        ("{\"action\":\"insert\",\"text\":\"本文\"}\n\n  以上です", insert("本文"), insert("本文")),
+        ("{\"action\":\"insert\",\"text\":\"本文\"}\n```swift\nfoo()\n```", insert("本文"), insert("本文")),
+        (#"{"type":"button","action":"insert","text":"foo"} のように書きます。"#, nil, .cut(nil)),
+        (#"{"action":"insert","text":"foo"} のように書きます。"#, nil, .cut(nil)),
+        ("{\"type\":\"button\",\"action\":\"insert\",\"text\":\"foo\"}\nのように書きます。", nil, .cut(nil)),
+        ("```\n{\"action\":\"insert\",\"text\":\"foo\"}\n``` のように書きます。", nil, .cut(nil)),
+    ]
+
+    @Test(arguments: textAfterObjectsTable) func textAfterObjects(text: String, expected: AskReply?, cut: AskReply?) {
+        check(text, expected ?? .plain(text))
+        check(text, cut ?? .cut(text), isCut: true)
+    }
+
+    /// 60 字以上の説明の後の JSON は、閉じていてもいなくても、説明の一部
+    private static let objectsAfterLongTextTable: [String] = [
+        #"{"action":"open_url","text":"ページの説明","url":"開く URL"}"#, #"{"action":"open_url","text":"","url":"https://example.com"}"#, #"{"action":"insert","text":"こんにちは"}"#,
+        #"{"action":"answer","text":"こんにちは"#, #"{"action":"insert","text":"こんにちは""#, #"{"action":"open_url","url":"https"#, #"{"text":"こんにちは""#,
+        "\n```json\n{\"action\":\"replace\",\"text\":\"こんにちは\"}\n```",
+    ]
+
+    @Test(arguments: objectsAfterLongTextTable) func objectsAfterLongText(json: String) {
+        let text = long + json
+        check(text, .plain(text))
+        check(text, .cut(text), isCut: true)
+        let shown = stream(text).shown
+        #expect(shown.last == text)
+        for (a, b) in zip(shown, shown.dropFirst()) { #expect(b?.hasPrefix(a ?? "") == true) }
+    }
+
+    /// 出していない短い前置きの後は、使える中身があり、値が入れ子でなければ応答。境目は 60 字
+    private static let objectsAfterShortTextTable: [(String, AskReply?)] = [
+        (#"例: {"action":"insert","text":"本文","url":{}}"#, nil), (#"例: {"action":"insert","text":"本文","url":[]}"#, nil),
+        (#"例: {"action":"open_url","text":"ページの説明","url":"開く URL"}"#, nil), (#"例: {"action":"open_url","text":"","url":"https://example.com"}"#, openURL("")),
+        (String(repeating: "あ", count: 59) + #"{"action":"insert","text":"本文"}"#, insert("本文")), (String(repeating: "あ", count: 60) + #"{"action":"insert","text":"本文"}"#, nil),
+    ]
+
+    @Test(arguments: objectsAfterShortTextTable) func objectsAfterShortText(text: String, expected: AskReply?) { check(text, expected ?? .plain(text)) }
+
+    /// 開きの <think> がない応答。</think> の直後の JSON は、先頭の JSON と同じに読む
+    @Test(arguments: ["", "考え", long, long + "{}"]) func objectsAfterThinking(thought: String) {
+        let table: [(String, AskReply, AskReply)] = [
+            ("</think>\n{\"action\":\"replace\",\"text\":\"本文\",\"url\":\"\"}", Self.replace("本文"), Self.replace("本文")),
+            (#" {"action":"insert","text":"例"} か</think>{"action":"answer","text":"本文"} 以上"#, answer("本文"), answer("本文")),
+            ("</think>\n\n```json\n{\"text\":\"本文\"}\n```", answer("本文"), answer("本文")),
+            ("</think>\n{\"action\":\"answer\",\"text\":\"書きか", .cut("書きか"), .cut("書きか")),
+            (#"</think> {"name":"太郎"} {"action":"insert","text":"本文"}"#, insert("本文"), .cut(#"{"name":"太郎"} {"action":"insert","text":"本文"}"#)),
+            ("</think> {\"name\":\"太郎\"} です", .plain(#"{"name":"太郎"} です"#), .cut(#"{"name":"太郎"} です"#)),
+        ]
+        for (rest, expected, cut) in table where !(thought.isEmpty && rest.hasPrefix(" ")) {
+            check(thought + rest, expected)
+            check(thought + rest, cut, isCut: true)
+        }
+        // 直後でなければ、文の中の JSON
+        for rest in ["</think> ```{\"name\":1}```", "</think> " + long + #"{"action":"insert","text":"本文"}"#] {
+            check(thought + rest, .plain(thought + rest))
+            check(thought + rest, .cut(thought + rest), isCut: true)
+        }
+    }
+
+    /// 先頭の JSON が閉じないまま終わった。expected が nil なら、全文を渡して失敗
+    private static let unclosedLeadingObjectsTable: [(String, AskReply?, AskReply?)] = [
+        (#"{"action":"open_url","text":"Apple のサイト","url":"https://www.app"#, .cut(nil), .cut(nil)),
+        (#"{"action":"open_url","text":"説明","url":"開く URL""#, .cut(nil), .cut(nil)), (#"{"action":"open_url","text":"説明""#, .cut(nil), .cut(nil)),
+        (#"{"action":"open_url","text":"説明","url":"https://example.com""#, openURL("説明"), .cut(nil)),
+        (#"{"action":"open_url","url":"https://example.com","text":"書きか"#, .cut(nil), .cut(nil)),
+        (#"例: {"action":"open_url","text":"説明","url":"https://www.app"#, .cut(nil), .cut(nil)), (#"例: {"action":"open_url","text":"説明","url":"開く URL""#, .cut(nil), .cut(nil)),
+        ("{", .cut(nil), .cut(nil)), (#"{""#, .cut(nil), .cut(nil)), (#"{"act"#, .cut(nil), .cut(nil)), (#"{"action""#, .cut(nil), .cut(nil)),
+        (#"{"reason":"理由","ac"#, .cut(nil), .cut(nil)), (#"{"reason":"理由","#, .cut(nil), .cut(nil)),
+        (#"{"reason":"理由""#, nil, nil), (#"{"reason":"書きか"#, nil, nil), (#"{"nam"#, nil, nil), (#"{"a":{"te"#, nil, nil), ("```json\n{\"name\"", nil, nil),
+    ]
+
+    @Test(arguments: unclosedLeadingObjectsTable) func unclosedLeadingObjects(text: String, expected: AskReply?, cut: AskReply?) {
+        check(text, expected ?? .cut(text))
+        check(text, cut ?? .cut(text), isCut: true)
+    }
+
     /// 例を含む説明は、全文が回答になる。出した文は、例を読んでいる間も引っ込めず、中身も実行しない
     private static let examplesArePartOfTheAnswerTable: [String] = [
         long + #"Webhook の本文は {"id": 1, "action": "opened"} のような形です。"#,
@@ -601,18 +703,22 @@ private func stream(_ text: String, isCut: Bool = false) -> (shown: [String?], r
     @Test(arguments: examplesArePartOfTheAnswerTable) func examplesArePartOfTheAnswer(text: String) {
         check(text, .plain(text))
         let shown = stream(text).shown
-        // "太郎 のように… は " が閉じないので、{ の前までを出したまま終わる
-        #expect(shown.last ?? nil == (text.reaches(StreamedAskJSON.plainThreshold) ? text.contains("太郎 のように") ? long : text : nil))
+        #expect(shown.last ?? nil == (text.reaches(StreamedAskJSON.plainThreshold) ? text : nil))
         for (a, b) in zip(shown, shown.dropFirst()) { #expect(b?.hasPrefix(a ?? "") == true, "\(a ?? "nil") → \(b ?? "nil")") }
     }
 
-    /// 出す文。例かもしれない JSON の中身は出さず、{ の前までを出したままにする
+    /// 出す文。長い文の後の JSON は、文の続きとして出す。短い前置きの後の JSON は、決まるまで出さない
     @Test func whatIsShownWhileReading() {
-        #expect(StreamedAskJSON(long + #"{"action":"answer","text":"本文"#).answer == long)
-        #expect(StreamedAskJSON(long + #"{"action":"replace","text":"本文"}"#).answer == long)
-        #expect(StreamedAskJSON(long + #"{"action":"replace","text":"本文"} "#).answer == long)
-        #expect(StreamedAskJSON(long + #"{"action":"replace","text":"本文"} の"#).answer == long + #"{"action":"replace","text":"本文"} の"#)
-        #expect(StreamedAskJSON(long + #"{"n"#).answer == long + #"{"n"#)
+        for json in [#"{"action":"answer","text":"本文"#, #"{"action":"replace","text":"本文"}"#, #"{"n"#] { #expect(StreamedAskJSON(long + json).answer == long + json) }
+        #expect(StreamedAskJSON(#"JSON です: {"action":"answer","text":"\#(long)"}"#).answer == nil)
+        // 先頭の JSON の後ろに文が続くとき。回答は出したまま、ほかの動作は最後まで何も出さない
+        #expect(StreamedAskJSON(#"{"action":"answer","text":"本文"} "# + long).answer == "本文")
+        #expect(StreamedAskJSON(#"{"action":"insert","text":"本文"} "# + long).answer == nil)
+        #expect(StreamedAskJSON(#"{"action":"answer","text":"　"}"#).answer == nil)
+        #expect(StreamedAskJSON(#"{"action":"answer","text":""} "# + long).answer == #"{"action":"answer","text":""} "# + long)
+        // 考えている部分は、応答の JSON が始まったら引っ込める
+        #expect(stream(long + "</think>\n{\"action\":\"answer\",\"text\":\"本文\"}").shown.suffix(3) == [nil, "本", "本文"])
+        #expect(stream(long + "</think>\n{\"action\":\"replace\",\"text\":\"本文\"}").shown.last == .some(nil))
         let example = #"{"text":"\#(long)"}"#
         #expect(StreamedAskJSON(example).answer == nil)
         #expect(StreamedAskJSON(example + " の").answer == example + " の")
@@ -620,15 +726,17 @@ private func stream(_ text: String, isCut: Bool = false) -> (shown: [String?], r
     }
 }
 
-/// 決まりを素直に書いた、別の読み方。全文を一度に見る
+/// 決まりの文面から、本体とは別に書いた読み方。全文を一度に見る
 private struct ReferenceReader {
     enum Value: Equatable { case string(String), other }
     struct Object {
         enum End: Equatable { case closed(Int), open, broken }
         var pairs: [(key: String, value: Value)] = []
         var openText: String?
-        /// 閉じていないキー
-        var openKey = ""
+        /// 書きかけのキー。キーを待っているときは空、値などを読んでいるときは nil
+        var openKey: String?
+        /// 値が { か [ で始まるものがあるか
+        var isNested = false
         /// 値がまだ届いていないものも含む
         var keys: [String] = []
         var end = End.open
@@ -638,7 +746,7 @@ private struct ReferenceReader {
         var action: String? { string("action").map { $0.lowercased() }.flatMap { ["answer", "replace", "insert", "open_url"].contains($0) ? $0 : nil } }
         var hasOnlyKnownKeys: Bool { keys.allSatisfy { ["action", "text", "url"].contains($0) } }
         var hasText: Bool { string("text")?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false }
-        var isUsable: Bool { hasText || action == "open_url" && string("url")?.hasPrefix("http") == true }
+        var hasURL: Bool { string("url").flatMap(Prompts.webURL) != nil }
         var json: AskReply { .json(action: action ?? "answer", text: (string("text") ?? "").trimmingCharacters(in: .whitespacesAndNewlines), url: string("url") ?? "") }
         var partial: AskReply {
             let text = (string("text") ?? openText ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -649,8 +757,11 @@ private struct ReferenceReader {
     private enum Stop: Error { case open, broken }
     private let s: [Unicode.Scalar]
     private var i = 0
+    private var isCut = false
     /// 応答が、文の後の JSON だったか
     private(set) var isEmbedded = false
+    /// 開きのない </think> の直後に JSON があったか。出していた文を引っ込めてよいのは、このときだけ
+    private(set) var dropsThought = false
 
     init(_ text: String) { s = Array(text.unicodeScalars) }
 
@@ -663,14 +774,24 @@ private struct ReferenceReader {
     private mutating func spaces() { while i < s.count, " \n\r\t".unicodeScalars.contains(s[i]) { i += 1 } }
 
     mutating func read(isCut: Bool) -> AskReply {
+        self.isCut = isCut
+        return leading(from: 0)
+    }
+
+    private func all(from start: Int) -> String { text(start..<s.count).trimmingCharacters(in: .whitespacesAndNewlines) }
+    private func plain(from start: Int) -> AskReply { isCut ? cutWhole(from: start) : .plain(all(from: start)) }
+    private func cutWhole(from start: Int) -> AskReply { .cut(all(from: start).isEmpty ? nil : all(from: start)) }
+
+    /// 応答の先頭（または、考えている部分の後）から読む
+    private mutating func leading(from index: Int) -> AskReply {
+        i = index
         spaces()
         while has("<think>", at: i) {
             guard let close = (i..<s.count).first(where: { has("</think>", at: $0) }) else { return .cut(nil) }
             i = close + 8
             spaces()
         }
-        let start = i, whole = text(start..<s.count).trimmingCharacters(in: .whitespacesAndNewlines)
-        let plain = isCut ? AskReply.cut(whole.isEmpty ? nil : whole) : .plain(whole)
+        let start = i
         if has("```", at: i) {
             let line = s[(i + 3)...].firstIndex { $0 == "\n" || $0 == "`" || $0 == "{" }
             if let line, s[line] == "\n" {
@@ -681,47 +802,75 @@ private struct ReferenceReader {
         } else if isCut, ["```", "<think>"].contains(where: { $0.hasPrefix(text(start..<s.count)) }) {
             return .cut(nil)
         }
-        if i < s.count, s[i] == "{" {
-            let at = i, object = object(at: at)
+        guard i < s.count, s[i] == "{" else { return prose(from: start, startingAt: start) }
+        let at = i, object = object(at: at)
+        guard let action = object.action else {
+            // 正しい action がない JSON は、決めたキーだけで text があり、後ろに何もなければ回答
             switch object.end {
-            case .closed(let end):
-                if object.action != nil || object.hasOnlyKnownKeys && object.hasText && isEmpty(after: end) { return object.json }
-            case .broken:
-                if object.action != nil { return object.partial }
+            case .closed(let end): return object.hasOnlyKnownKeys && object.hasText && after(end) == nil ? object.json : prose(from: at + 1, startingAt: start)
+            case .broken: return prose(from: at + 1, startingAt: start)
             case .open:
-                if object.action != nil { return object.string("text") != nil && !isCut ? object.json : object.partial }
-                if !object.keys.contains(where: { ["action", "text", "url"].contains($0) }) { return plain }
-                return object.hasOnlyKnownKeys && object.hasText && !isCut ? object.json : .cut(nil)
+                if object.keys.contains(where: { ["action", "text", "url"].contains($0) }) { return object.hasOnlyKnownKeys && object.hasText && !isCut ? object.json : .cut(nil) }
+                // C-2
+                guard let key = object.openKey else { return cutWhole(from: start) }
+                return ["action", "text", "url"].contains { $0.hasPrefix(key) } ? .cut(nil) : cutWhole(from: start)
             }
-            i = at + 1
-        } else {
-            i = start
         }
-        // 文の途中の JSON。応答になるのは、後ろに何もないものだけ
-        for at in i..<max(i, s.count) where s[at] == "{" {
+        switch object.end {
+        case .broken: return object.partial
+        case .open: return unclosed(object) ?? object.json
+        case .closed(let end):
+            // A-1〜5
+            guard let rest = after(end) else { return object.json }
+            if !object.hasText, action != "open_url" || !object.hasURL { return prose(from: at + 1, startingAt: start) }
+            if rest.text.range(of: #"\}[ \n\r\t]*(```)?[ \n\r\t]*\z"#, options: .regularExpression) != nil { return object.partial }
+            if action == "answer" || rest.isOnNewLine && object.hasOnlyKnownKeys { return object.json }
+            return isCut ? .cut(nil) : prose(from: at + 1, startingAt: start)
+        }
+    }
+
+    /// 正しい action のある JSON が閉じないまま終わり、使えないときの結果
+    private func unclosed(_ object: Object) -> AskReply? {
+        if isCut || object.string("text") == nil { return object.partial }
+        return object.action == "open_url" && !object.hasURL ? .cut(nil) : nil
+    }
+
+    /// 文の中の JSON を、index から順に探す。文は start から始まる
+    private mutating func prose(from index: Int, startingAt start: Int) -> AskReply {
+        for at in index..<max(index, s.count) where s[at] == "{" {
+            let before = text(start..<at)
+            if let think = before.range(of: "</think>", options: .backwards),
+               before[think.upperBound...].range(of: #"\A[ \n\r\t]*(```[^\n`{]*\n[ \n\r\t]*)?\z"#, options: .regularExpression) != nil {
+                dropsThought = true
+                return leading(from: start + before[..<think.upperBound].unicodeScalars.count)
+            }
+            // B-1
+            if before.count >= 60 { continue }
             i = at + 1
             spaces()
             guard ["\"action\"", "\"text\"", "\"url\""].contains(where: { has($0, at: i) }) else { continue }
             let object = object(at: at)
             // 閉じていないキーも、決めたキーになり得なければ知らないキー
-            guard object.end != .broken, object.hasOnlyKnownKeys, ["action", "text", "url"].contains(where: { $0.hasPrefix(object.openKey) }) else { continue }
+            guard object.end != .broken, object.hasOnlyKnownKeys, !object.isNested, ["action", "text", "url"].contains(where: { $0.hasPrefix(object.openKey ?? "") }) else { continue }
+            let isUsable = object.action == "open_url" ? object.hasURL : object.hasText
             if case .closed(let end) = object.end {
-                guard object.action != nil, object.isUsable, isEmpty(after: end), !isCut else { continue }
+                guard object.action != nil, isUsable, after(end) == nil, !isCut else { continue }
                 isEmbedded = true
                 return object.json
             }
-            isEmbedded = object.action != nil
-            if isEmbedded {
-                guard object.string("text") != nil, !isCut else { return object.partial }
-                return object.isUsable ? object.json : plain
-            }
-            return isCut ? .cut(text(start..<at).trimmingCharacters(in: .whitespacesAndNewlines)) : plain
+            guard object.action != nil else { return isCut ? .cut(before.trimmingCharacters(in: .whitespacesAndNewlines)) : plain(from: start) }
+            isEmbedded = true
+            return unclosed(object) ?? (isUsable ? object.json : plain(from: start))
         }
-        return plain
+        return plain(from: start)
     }
 
-    private func isEmpty(after end: Int) -> Bool {
-        ["", "```"].contains(text(end..<s.count).trimmingCharacters(in: .whitespacesAndNewlines))
+    /// 後ろの文と、それが改行の後から始まるか。空白と閉じの ``` だけなら nil
+    private func after(_ end: Int) -> (text: String, isOnNewLine: Bool)? {
+        var rest = text(end..<s.count)
+        if let fence = rest.range(of: #"^[ \n\r\t]*```(?=[ \n\r\t]|\z)"#, options: .regularExpression) { rest = String(rest[fence.upperBound...]) }
+        guard let first = rest.range(of: #"[^ \n\r\t]"#, options: .regularExpression) else { return nil }
+        return (String(rest[first.lowerBound...]), rest[..<first.lowerBound].unicodeScalars.contains("\n"))
     }
 
     private mutating func object(at start: Int) -> Object {
@@ -745,12 +894,13 @@ private struct ReferenceReader {
     /// { の次から、対になる } の次まで
     private mutating func members(into object: inout Object) throws {
         while true {
+            object.openKey = ""
             if try next() == "}" { break }
             guard s[i] == "\"" else { throw Stop.broken }
             let from = i + 1
             object.openKey = text(from..<s.count)
             let key = try string()
-            object.openKey = ""
+            object.openKey = nil
             object.keys.append(key)
             guard try next() == ":" else { throw Stop.broken }
             i += 1
@@ -761,6 +911,7 @@ private struct ReferenceReader {
                     throw error
                 }
             } else {
+                if s[i] == "{" || s[i] == "[" { object.isNested = true }
                 try value()
                 object.pairs.append((key, .other))
             }
@@ -827,6 +978,8 @@ private struct ReferenceReader {
         #"{"action":"answer","text":"例: {"name": "太郎"} です。"}"#, "{\n  \"text\": \"太郎\", // \"名前\"\n}",
         #"{"action":"answer","#, #"{"action":"insert","text":"書きか"#, #"{"text":"書き\n"#, #"{"a":"#, #"{"te"#, #""text":"あ\u3042\ud83d\ude00"#, #""text":"\"本文\"""#, #""url":null"#, #""action":"answer""#, #""b":true"#,
         "{", "}", "[", "]", "\"", ":", ",", "1", "nul",
+        String(repeating: "短い説明。", count: 6), "考え</think>", "</think>\n", "\n変更点: 語尾", #"{"type":"button","action":"insert","text":"foo"}"#, #"{"action":"answer","text":"","url":""}"#,
+        #"{"action":"replace","text":"let s = "}"#, #"" + name","url":""}"#, #"{"action":"open_url","text":"説明","url":"開く URL"}"#, #"{"action":"open_url","text":"説明","url":"https://www.app"#, #"{"reason":"理由","#,
     ]
 
     private struct Random {
@@ -858,8 +1011,9 @@ private struct ReferenceReader {
             let (shown, reply) = stream(text, isCut: isCut)
             #expect(reply == expected && pieces.finished(isCut: isCut) == expected && pieces.answer == StreamedAskJSON(text).answer, "\(text)")
 
-            // 出した文は伸びるだけで、最後の結果の書きかけになっている
-            for (a, b) in zip(shown, shown.dropFirst()) { #expect(b?.utf8.starts(with: (a ?? "").utf8) == true, "\(text)") }
+            // 出した文は伸びるだけで、最後の結果の書きかけになっている。引っ込めてよいのは、開きのない考えている部分だけ
+            for (a, b) in zip(shown, shown.dropFirst()) { #expect(b?.utf8.starts(with: (a ?? "").utf8) == true || b == nil && reference.dropsThought, "\(text)") }
+            if reference.dropsThought { kinds["考えた後の JSON", default: 0] += 1 }
             let final: String?
             switch expected {
             case .json(let action, let text, _):
@@ -872,11 +1026,11 @@ private struct ReferenceReader {
                 final = text
                 kinds["途中で切れた", default: 0] += 1
             }
-            if !reference.isEmbedded, let last = shown.last ?? nil {
+            if let last = shown.last ?? nil {
                 #expect(final?.utf8.starts(with: last.trimmingCharacters(in: .whitespacesAndNewlines).utf8) == true, "\(last) → \(final ?? "nil"): \(text)")
             }
         }
         print("ランダムな応答の内訳: \(kinds)")
-        #expect(kinds.count == 4 && kinds.values.allSatisfy { $0 > 20 })
+        #expect(kinds.count == 5 && kinds.values.allSatisfy { $0 > 10 })
     }
 }
