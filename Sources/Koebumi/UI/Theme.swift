@@ -78,6 +78,75 @@ extension EnvironmentValues {
     @Entry var isSnapshot = false
 }
 
+// MARK: - 動き
+
+/// 画面の動きの種類。時間と緩急はここだけで決め、各画面では名前で選ぶ。
+/// 「視差効果を減らす」がオンのときは、動く種類を短いフェードに変える（位置の移動は motionReduced を見て外す）
+enum Motion {
+    /// ボタンや行にポインタを載せたときの色
+    case hover
+    /// ボタンを押し込んだとき
+    case press
+    /// 開閉、表示の切り替え、コピーの合図
+    case reveal
+    /// 画面の移り変わり、一覧の行の増減
+    case page
+    /// つまみや選択の印が横に滑る動き
+    case slide
+    /// 完了の印が出るとき
+    case confirm
+    /// グラフの棒が伸びるとき
+    case grow
+
+    var animation: Animation {
+        switch self {
+        case .hover: return .easeOut(duration: 0.12)
+        case .press: return .easeOut(duration: 0.08)
+        case .reveal: return .smooth(duration: 0.2)
+        case .page: return .smooth(duration: 0.28)
+        case .slide: return .spring(response: 0.32, dampingFraction: 0.82)
+        case .confirm: return .spring(response: 0.35, dampingFraction: 0.7)
+        case .grow: return .spring(response: 0.55, dampingFraction: 0.85)
+        }
+    }
+
+    /// 「視差効果を減らす」がオンのときの代わり
+    var reduced: Animation? {
+        switch self {
+        case .hover, .press: return animation
+        case .reveal, .page, .confirm: return .easeOut(duration: 0.15)
+        case .slide, .grow: return nil
+        }
+    }
+
+    func resolved(reduceMotion: Bool) -> Animation? { reduceMotion ? reduced : animation }
+
+    /// システムの「視差効果を減らす」
+    @MainActor static var isReduced: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
+}
+
+/// 種類を選んで動かす
+@MainActor
+func withMotion<Result>(_ motion: Motion, _ body: () throws -> Result) rethrows -> Result {
+    try withAnimation(motion.resolved(reduceMotion: Motion.isReduced), body)
+}
+
+private struct MotionModifier<Value: Equatable>: ViewModifier {
+    var motion: Motion
+    var value: Value
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        content.animation(motion.resolved(reduceMotion: reduceMotion), value: value)
+    }
+}
+
+extension View {
+    func motion<Value: Equatable>(_ motion: Motion, value: Value) -> some View {
+        modifier(MotionModifier(motion: motion, value: value))
+    }
+}
+
 // MARK: - 背景
 
 struct VisualEffect: NSViewRepresentable {
