@@ -33,8 +33,8 @@ struct StreamedAskJSON {
     private var searched = 0
     /// action・text・url のどれかがあったか
     private var hasKnownKey = false
-    /// 読んでいる JSON が、文の途中から始まったか
-    private var isEmbedded = false
+    /// 読んでいる JSON が文の途中から始まったときの、その位置。先頭から始まっていれば nil
+    private var embeddedStart: Int?
 
     /// 文の中の、応答ではない { } の入れ子の深さ
     private var nesting = 0
@@ -60,9 +60,9 @@ struct StreamedAskJSON {
         case .undecided:
             return nil
         case .plain:
-            let text = String(decoding: raw[plainStart..<position], as: UTF8.self)
-            return text.reaches(Self.plainThreshold) ? text : nil
+            return plainText(until: position)
         case .object:
+            if let preamble { return preamble }
             guard action?.lowercased() == "answer", !currentText.isEmpty else { return nil }
             return String(decoding: currentText, as: UTF8.self)
         }
@@ -77,6 +77,7 @@ struct StreamedAskJSON {
         case .plain:
             return (String(decoding: raw[plainStart...], as: UTF8.self), false)
         case .object:
+            if let preamble { return (preamble, false) }
             let isAnswer = if let action { action.isEmpty || action.lowercased() == "answer" } else { step == .done }
             guard isAnswer, !currentText.isEmpty else { return nil }
             return (String(decoding: currentText, as: UTF8.self), !isReadingText)
@@ -84,6 +85,17 @@ struct StreamedAskJSON {
     }
 
     var isObject: Bool { shape == .object }
+
+    private func plainText(until end: Int) -> String? {
+        let text = String(decoding: raw[plainStart..<end], as: UTF8.self)
+        return text.reaches(Self.plainThreshold) ? text : nil
+    }
+
+    /// 文の途中の JSON の前の文。応答か、文の中の例かが action で決まるまでは、出していた文を引っ込めない
+    private var preamble: String? {
+        guard let embeddedStart, action == nil else { return nil }
+        return plainText(until: embeddedStart)
+    }
 
     private var isReadingText: Bool { step == .string && name == "text" }
     private var currentText: [UInt8] { isReadingText ? value : text }
@@ -107,7 +119,7 @@ struct StreamedAskJSON {
             read(byte)
             position += 1
             // 動作を表すキーが 1 つもない JSON と、文の途中の、action のない JSON は、文の中の例とみなし、前後の文ごと回答として読む
-            if step == .done, isEmbedded ? action == nil : !hasKnownKey {
+            if step == .done, embeddedStart != nil ? action == nil : !hasKnownKey {
                 shape = .plain
                 hasKnownKey = false
                 text = []
@@ -167,10 +179,10 @@ struct StreamedAskJSON {
                 case nil:
                     return  // 続きが届くまで決められない
                 case true?:
+                    embeddedStart = position
                     position += 1
                     shape = .object
                     step = .beforeKey
-                    isEmbedded = true
                     (nesting, isQuoted, isEscaped) = (0, false, false)
                     return
                 case false?:

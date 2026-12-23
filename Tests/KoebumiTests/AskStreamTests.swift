@@ -151,9 +151,26 @@ private func isRefused(_ error: Error) -> Bool { if case LLMError.refused = erro
         #expect(shown.isEmpty)
         #expect(StreamedAskJSON(text).answer == (text.count >= StreamedAskJSON.plainThreshold ? text : nil))
         var reader = StreamedAskJSON()
-        for character in text { reader.append(String(character)) }
+        // 出した文は、例を読んでいる間も引っ込めない
+        var shownLength = 0
+        for character in text {
+            reader.append(String(character))
+            let length = reader.answer?.count ?? 0
+            #expect(length >= shownLength, "\(length) < \(shownLength)")
+            shownLength = length
+        }
         #expect(reader.answer == StreamedAskJSON(text).answer)
         #expect { try Prompts.outcome(json: text, isCut: true, request: request()) } throws: { isInterrupted($0) }
+    }
+
+    /// 前置きの後が書き換えの応答だと分かったら、出していた文を引っ込める。例の途中で切れたら、例の前までを残す
+    @Test func whatFollowsALongPreambleDecidesTheAnswer() {
+        let preamble = String(repeating: "説明の文です。", count: 12)
+        #expect(StreamedAskJSON(preamble + #"{"text":"置き換える文""#).answer == preamble)
+        #expect(StreamedAskJSON(preamble + #"{"text":"置き換える文","action":"replace""#).answer == nil)
+        let (result, shown) = read(preamble + #"{"text":"書きか"#)
+        #expect { try result.get() } throws: { isInterrupted($0) }
+        #expect(shown == [preamble])
     }
 
     @Test(arguments: [#"JSON です: {"action":"answer","text":"本文"}"#, "```json\n{\"text\": \"本文\"}\n```", #"<think>{"a":1}</think>{"n":1,"action":"answer","text":"本文"}"#,
