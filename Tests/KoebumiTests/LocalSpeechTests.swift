@@ -1,4 +1,5 @@
 import AudioCommon
+import Combine
 import Foundation
 import Testing
 @testable import Koebumi
@@ -484,24 +485,78 @@ import Testing
             fake.finishDownload(throwing: URLError(cancels ? .cancelled : .notConnectedToInternet))
             await store.finishJobs()
             #expect(engine(settings) == .cloud(.openai))
-            #expect(store.waiting == nil)
             if case .failed = store.state(.haas15) { #expect(!cancels) } else { #expect(cancels) }
         }
     }
 
-    @Test func theEngineDoesNotChangeInTheMiddleOfDictation() async {
+    @Test(arguments: [true, false]) func retryingAfterAFailureSwitchesUnlessAnotherEngineWasChosen(choosesAnother: Bool) async {
         let fake = FakeModelFiles(downloaded: [])
         let store = store(fake), settings = openAISettings()
         store.select(.local(.haas15), in: settings)
         await fake.waitForDownload()
-        store.isDictating = true
+        fake.finishDownload(throwing: URLError(.notConnectedToInternet))
+        await store.finishJobs()
+        if choosesAnother { store.select(.apple, in: settings) }
+        store.download(.haas15)
+        await fake.waitForDownload()
+        fake.finishDownload()
+        await store.finishJobs()
+        #expect(engine(settings) == (choosesAnother ? .apple : .local(.haas15)))
+        #expect(store.waiting == nil)
+    }
+
+    @Test func aModelDeletedInFinderIsDownloadedAgainBeforeSwitching() async {
+        let fake = FakeModelFiles(downloaded: [.haas15])
+        let store = store(fake), settings = openAISettings()
+        fake.removeOutsideTheApp(.haas15)
+        #expect(store.state(.haas15) == .ready)
+        store.select(.local(.haas15), in: settings)
+        #expect(engine(settings) == .cloud(.openai))
+        #expect(store.waiting == .haas15)
+        await fake.waitForDownload()
+        fake.finishDownload()
+        await store.finishJobs()
+        #expect(engine(settings) == .local(.haas15))
+    }
+
+    @Test func aModelDeletedInFinderWhileWaitingForDictationIsNotUsed() async {
+        let fake = FakeModelFiles(downloaded: [])
+        let store = store(fake), settings = openAISettings(), dictation = FakeDictation()
+        store.follow(dictation.$phase)
+        store.select(.local(.haas15), in: settings)
+        await fake.waitForDownload()
+        dictation.phase = .recording
+        fake.finishDownload()
+        await store.finishJobs()
+        fake.removeOutsideTheApp(.haas15)
+        dictation.phase = .idle
+        #expect(engine(settings) == .cloud(.openai))
+        #expect(store.state(.haas15) == .notDownloaded)
+        #expect(store.waiting == nil)
+    }
+
+    @Test func theEngineDoesNotChangeInTheMiddleOfDictation() async {
+        let fake = FakeModelFiles(downloaded: [])
+        let store = store(fake), settings = openAISettings(), dictation = FakeDictation()
+        store.follow(dictation.$phase)
+        store.select(.local(.haas15), in: settings)
+        await fake.waitForDownload()
+        // 実行ループを回さなくても、録音が始まったその場で伝わる
+        dictation.phase = .recording
+        #expect(store.isDictating)
         fake.finishDownload()
         await store.finishJobs()
         #expect(store.waiting == .haas15)
         #expect(engine(settings) == .cloud(.openai))
-        store.isDictating = false
+        dictation.phase = .processing
+        #expect(engine(settings) == .cloud(.openai))
+        dictation.phase = .message("", isError: false)
         #expect(engine(settings) == .local(.haas15))
     }
+}
+
+@MainActor private final class FakeDictation {
+    @Published var phase = DictationController.Phase.idle
 }
 
 private enum RuntimeError { case modelDownloading, modelNotDownloaded, other }
@@ -578,6 +633,9 @@ private final class FakeModelFiles: @unchecked Sendable {
             unload: { [self] model in lock.withLock { unloadedModels.append((model as! FakeModel).id) } }
         )
     }
+
+    /// Finder などで消したとき。アプリには知らせが来ない
+    func removeOutsideTheApp(_ id: LocalSpeechModel) { lock.withLock { _ = downloaded.remove(id) } }
 
     /// 読み込み（ダウンロードを除く）の回数
     func loads(_ id: LocalSpeechModel) -> Int {

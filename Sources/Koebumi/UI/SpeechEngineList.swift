@@ -125,7 +125,7 @@ private struct SpeechEngineRow: View {
                     }
                     .font(.ui(11.5))
                 }
-                if isWaiting {
+                if isWaiting, isDownloadingOrReady {
                     Text(state == .ready ? t("録音が終わったら切り替えます", "Switches when you finish dictating")
                                          : t("ダウンロードが終わったら切り替えます", "Switches when the download finishes"))
                         .font(.ui(11.5, .medium))
@@ -177,11 +177,14 @@ private struct SpeechEngineRow: View {
         .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
     }
 
-    private var canDeletePartialFiles: Bool {
-        guard hasPartialFiles else { return false }
-        if case .downloading = state { return false }
-        return true
+    private var isDownloading: Bool {
+        if case .downloading = state { return true }
+        return false
     }
+
+    private var isDownloadingOrReady: Bool { isDownloading || state == .ready }
+
+    private var canDeletePartialFiles: Bool { hasPartialFiles && !isDownloading }
 
     @ViewBuilder
     private var trailing: some View {

@@ -34,8 +34,10 @@ import Testing
         // speech.cpp 0.20.0 の返事。message には渡した語がそのまま入る
         let reply: [String: Any] = ["type": "error", "id": "4", "error": [
             "code": "invalid_argument", "option": "keywords", "message": "the vocabulary entry \"=ひみつ\" has no written form"]]
-        #expect(SpeechCppModel.reason(of: reply) == "invalid_argument (keywords)")
-        #expect(SpeechCppModel.reason(of: ["type": "error", "text": "ひみつ"]) == "error")
+        #expect(SpeechCppModel.reason(of: reply, sentKeywords: true) == "invalid_argument (keywords)")
+        #expect(SpeechCppModel.reason(of: ["type": "error", "text": "ひみつ"], sentKeywords: true) == "error")
+        // 辞書の語を渡していなければ、原因が分かるように文をそのまま使う
+        #expect(SpeechCppModel.reason(of: ["type": "error", "error": ["code": "internal", "message": "out of memory"]], sentKeywords: false) == "out of memory")
     }
 
     @Test func eachModelGetsOnlyTheOptionsItTakes() {

@@ -84,7 +84,7 @@ Koebumi の各機能が、どう動くかの詳しい説明です。使い方の
 - Apple オンデバイス（既定・キー不要・オフライン）。録音しながら逐次認識するので、話し終えてから約 0.5 秒で結果が出る
 - この Mac で動かすモデル（キー不要・オフライン）。多くは [speech-swift](https://github.com/soniqo/speech-swift) で Koebumi の中で直接動かす。Haas と Kanaria は [speech.cpp](https://github.com/nyosegawa/speech.cpp) の `speech worker` を子プロセスとして動かし（`Speech/SpeechCppModel.swift`。アプリの `Contents/Helpers/speech` に同梱）、Granite は Koebumi の中に移植した MLX のコードで動かす（`Speech/Granite/`）。重みは初回に Hugging Face から `~/Library/Application Support/Koebumi/qwen3-speech/models/` にダウンロードする（`Speech/LocalSpeechModels.swift`・`Speech/LocalSpeechRuntime.swift`）。speech-swift の既定の置き場所は `~/Library/Caches` だが、Caches は macOS やお掃除アプリに消されることがあるので、起動したときに環境変数 `QWEN3_CACHE_DIR` で置き場所を変える。v0.4.0 までの版が Caches に置いたモデルは、起動したときに移す。Time Machine のバックアップには入れない（`Speech/LocalModelLocation.swift`）
 - OpenAI（`gpt-transcribe`）。辞書の語を `keywords[]`、話す言語を `languages[]` で送る。2 文字のコード（ISO 639-1）に直せず、OpenAI の説明にも名前がない言語が混ざっていたら、`languages[]` は送らず自動判定に任せる。`gpt-transcribe` 以外のモデルと、接続先を変えたとき、ほかの互換サーバーには `prompt` と `language` で送る
-- ElevenLabs（`scribe_v3`）。辞書の語と、「画面の文脈」が「クラウドの AI にも送る」のときは画面から拾った語を `keyterms`（合わせて 100 語まで。1 語でも送ると料金が 20% 増える）、話す言語を `language_code` と `secondary_language_codes`、フィラーと言い直しを除く設定を `no_verbatim` で送る。`scribe_v3` 以外のモデルで話す言語が複数なら、言語は送らず自動判定に任せる
+- ElevenLabs（`scribe_v3`）。辞書の語と、「画面の文脈」が「クラウドの AI にも送る」のときは画面から拾った語と、ターミナルの AI に話すときの作業中のファイル名を `keyterms`（合わせて 100 語まで。1 語でも送ると料金が 20% 増える）、話す言語を `language_code` と `secondary_language_codes`、フィラーと言い直しを除く設定を `no_verbatim` で送る。`scribe_v3` 以外のモデルで話す言語が複数なら、言語は送らず自動判定に任せる
 - Groq（`whisper-large-v3-turbo`）
 - カスタム（OpenAI 互換の `/audio/transcriptions`。ローカルの Whisper サーバーなど）
 

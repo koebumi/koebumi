@@ -188,12 +188,12 @@ final class SpeechCppModel: SpeechRecognitionModel, ModelMemoryManageable, @unch
                 if type == "progress" { continue }
                 // 依頼の id がない error は、こちらの書いた行が読めなかったということ
                 guard let replyID = message["id"] as? String else {
-                    throw SpeechCppError.workerFailed(Self.reason(of: message))
+                    throw SpeechCppError.workerFailed(Self.reason(of: message, sentKeywords: !keywords.isEmpty))
                 }
                 guard replyID == id else { continue }
                 switch type {
                 case "end": return message["text"] as? String ?? ""
-                case "error": throw SpeechCppError.workerFailed(Self.reason(of: message))
+                case "error": throw SpeechCppError.workerFailed(Self.reason(of: message, sentKeywords: !keywords.isEmpty))
                 default: throw SpeechCppError.workerFailed("unexpected message: \(type ?? "?")")
                 }
             }
@@ -240,15 +240,13 @@ final class SpeechCppModel: SpeechRecognitionModel, ModelMemoryManageable, @unch
         }
     }
 
-    /// モデルを読み込めなかった理由（まだ音声も辞書の語も渡していないので、文をそのまま使う）
-    private static func message(of reply: [String: Any]) -> String {
-        let error = reply["error"] as? [String: Any]
-        return error?["message"] as? String ?? reason(of: reply)
-    }
+    /// モデルを読み込めなかった理由
+    private static func message(of reply: [String: Any]) -> String { reason(of: reply, sentKeywords: false) }
 
-    /// 依頼を断られた理由。message には辞書の語がそのまま入ることがあり、エラーはログにも出るので、種類と項目の名前だけを使う
-    static func reason(of reply: [String: Any]) -> String {
+    /// 失敗した理由。辞書の語を渡したときは、message に語がそのまま入ることがあり、エラーはログにも出るので、種類と項目の名前だけを使う
+    static func reason(of reply: [String: Any], sentKeywords: Bool) -> String {
         let error = reply["error"] as? [String: Any]
+        if !sentKeywords, let message = error?["message"] as? String { return message }
         let option = (error?["option"] as? String).map { " (\($0))" } ?? ""
         return (error?["code"] as? String ?? "error") + option
     }

@@ -690,9 +690,10 @@ final class LocalModelStore: ObservableObject {
     /// ダウンロードが終わったら切り替えるモデル。それまでは今のエンジンのまま録音できる
     @Published private(set) var waiting: LocalSpeechModel?
     /// 録音と、その後の処理の間は切り替えない（話した言語を、切り替えた先のモデルが認識できるとは限らない）
-    var isDictating = false {
+    private(set) var isDictating = false {
         didSet { if !isDictating { switchIfReady() } }
     }
+    private var phaseChange: AnyCancellable?
 
     private let files: LocalModelFiles
     private let runtime: LocalSpeechRuntime
@@ -748,11 +749,19 @@ final class LocalModelStore: ObservableObject {
         return false
     }
 
+    /// 録音の状態に合わせて isDictating を変える。receive(on: RunLoop.main) を挟むと、メニューを開いている間は届かず、
+    /// 録音の途中で切り替わることがあるので、変わったその場で受け取る
+    func follow(_ phase: Published<DictationController.Phase>.Publisher) {
+        phaseChange = phase.map { $0 == .recording || $0 == .processing }.removeDuplicates()
+            .sink { [weak self] in self?.isDictating = $0 }
+    }
+
     // MARK: 選ぶ
 
     /// エンジンを選ぶ。まだ手元にないモデルなら、ダウンロードして、読み込めることを確かめてから切り替える
     func select(_ choice: SpeechEngineChoice, in settings: SettingsStore) {
         stopWaiting()
+        if case .local(let id) = choice { checkFiles(id) }
         guard case .local(let id) = choice, state(id) != .ready else {
             choice.apply(to: &settings.settings)
             return
@@ -773,9 +782,16 @@ final class LocalModelStore: ObservableObject {
         engineChange = nil
     }
 
+    /// 取ってきたファイルが、Finder などで消されていないかを確かめる
+    private func checkFiles(_ id: LocalSpeechModel) {
+        if state(id) == .ready, !files.isDownloaded(id) { settle(id) }
+    }
+
     private func switchIfReady() {
         guard !isDictating, let id = waiting, state(id) == .ready, let settings = switchTarget else { return }
         stopWaiting()
+        checkFiles(id)
+        guard state(id) == .ready else { return }
         SpeechEngineChoice.local(id).apply(to: &settings.settings)
     }
 
@@ -811,7 +827,7 @@ final class LocalModelStore: ObservableObject {
             jobs[id] = nil
             settle(id)
             if let result { states[id] = result }
-            if waiting == id, state(id) != .ready { stopWaiting() }
+            // 失敗しても、切り替える先は覚えておく（「再試行」で取り終えたら切り替える）
             switchIfReady()
         }
         jobs[id] = (token, task)

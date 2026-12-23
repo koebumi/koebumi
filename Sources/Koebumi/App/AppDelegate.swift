@@ -39,11 +39,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         controller.$phase
             .receive(on: RunLoop.main)
-            .sink { [weak self] phase in
-                self?.updateStatusIcon(phase)
-                LocalModelStore.shared.isDictating = phase == .recording || phase == .processing
-            }
+            .sink { [weak self] phase in self?.updateStatusIcon(phase) }
             .store(in: &cancellables)
+        LocalModelStore.shared.follow(controller.$phase)
 
         startHotkeys()
         // エージェントが CLI で辞書に足した語を、すぐ使えるようにする
