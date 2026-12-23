@@ -697,6 +697,8 @@ struct EngineSettingsPage: View {
     @EnvironmentObject var settingsStore: SettingsStore
     var models: LocalModelStore = .shared
     @State private var assetStatus: String?
+    /// まだ取っていない音声モデルがあるときだけ、ダウンロードのボタンを出す
+    @State private var canDownloadAssets = false
     @State private var downloading = false
     @State private var testResult: (ok: Bool, text: String)?
     @State private var testing = false
@@ -715,9 +717,11 @@ struct EngineSettingsPage: View {
                     SettingRow(title: t("音声モデル", "Speech model"), subtitle: assetStatus ?? "…") {
                         HStack(spacing: 8) {
                             if downloading { ProgressView().controlSize(.small) }
-                            Button(t("ダウンロード", "Download")) { downloadAssets() }
-                                .buttonStyle(.aside)
-                                .disabled(downloading)
+                            if canDownloadAssets {
+                                Button(t("ダウンロード", "Download")) { downloadAssets() }
+                                    .buttonStyle(.aside)
+                                    .disabled(downloading)
+                            }
                         }
                     }
                     .padding(.leading, 30)
@@ -853,6 +857,7 @@ struct EngineSettingsPage: View {
         let lang = s.currentDictationLanguage
         let status = await AppleTranscriber.assetStatus(locale: lang)
         let name = Languages.name(lang)
+        canDownloadAssets = status == .supported
         switch status {
         case .installed: assetStatus = t("\(name) の音声モデル: インストール済み", "\(name) speech model: installed")
         case .downloading: assetStatus = t("\(name) の音声モデル: ダウンロード中", "\(name) speech model: downloading")
