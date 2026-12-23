@@ -94,9 +94,10 @@ enum RecordingNotice: Equatable {
     static let remainingWithin: TimeInterval = 60
 
     static func at(elapsed: TimeInterval, limit: TimeInterval, voiceMissing: Bool) -> RecordingNotice {
-        if voiceMissing { return .noVoice }
+        // もうすぐ録音が止まることを、声が聞こえないことより先に知らせる
         let left = limit - elapsed
         if left <= remainingWithin { return .remaining(max(0, Int(left.rounded(.up)))) }
+        if voiceMissing { return .noVoice }
         return elapsed >= elapsedAfter ? .elapsed(Int(elapsed)) : .none
     }
 
@@ -124,7 +125,8 @@ enum RecordingNotice: Equatable {
     }
 }
 
-/// 声の大きさ（AudioRecorder.onLevel の 0〜1。約 -50 dB が 0、1 増えると 45 dB 大きい）から、声が入っているかを決める
+/// 声の大きさ（AudioRecorder.onLevel の 0〜1。約 -50 dB が 0、1 増えると 45 dB 大きい）から、声が入っているかを決める。
+/// 小さな声の人に「声が聞こえません」を出さないよう、話し始めたら境目を下げる。ただし、まわりの雑音より大きい所までにする
 struct VoicePresence {
     /// これだけ声がなければ知らせる
     static let missingAfter: TimeInterval = 3
@@ -134,19 +136,51 @@ struct VoicePresence {
     static let quietDrop: Float = 0.366
     /// マイクが無音に近い音しか拾っていない
     static let floor: Float = 0.02
+    /// 境目を下げるのに必要な、大きい音の長さ。物音や、開始の音の回り込み（0.4 秒弱）より長い
+    static let speechLength: TimeInterval = 0.5
+    /// 語の間の切れ目。これより長く途切れたら、大きい音の長さを数え直す
+    static let speechGap: TimeInterval = 0.3
+    /// まわりの雑音とみなす、いちばん小さい音を探す長さ。話していても、語の間でこの大きさまで下がる
+    static let noiseWindow: TimeInterval = 3
+    /// 雑音の揺れより大きい差（約 1.8 dB）
+    static let noiseMargin: Float = 0.04
 
-    private var loudest: Float = 0
+    /// 大きい音が続いたときの、その間の平均の大きさ。まだ話していなければ nil
+    private var loudness: Float?
     private var lastVoice: TimeInterval = 0
+    private var lastHeard: TimeInterval?
+    /// 続いている大きい音の、長さと、大きさと長さの積の和と、最後の時刻
+    private var loud: (length: TimeInterval, sum: Float, last: TimeInterval) = (0, 0, 0)
+    /// 0.03 秒でならした大きさ。10 ミリ秒ごとの大きさは、同じ雑音でも 1 dB 以上揺れる。長くならすと、語の間の切れ目が埋もれる
+    private var smoothed: Float = 0
+    /// 0.5 秒ごとの、smoothed のいちばん小さい値
+    private var lows: [(slot: Int, level: Float)] = []
 
-    /// 小さな声の人では、それまでの声の大きさに合わせて境目を下げる
     var threshold: Float {
-        loudest < Self.quietLevel ? Self.quietLevel : max(Self.floor, min(Self.quietLevel, loudest - Self.quietDrop))
+        guard let loudness else { return Self.quietLevel }
+        let noise = lows.map(\.level).min() ?? 0
+        return min(Self.quietLevel, max(Self.floor, loudness - Self.quietDrop, noise + Self.noiseMargin))
     }
 
     mutating func hear(_ level: Float, at time: TimeInterval) {
-        guard level >= threshold else { return }
-        loudest = max(loudest, level)
-        lastVoice = max(lastVoice, time)
+        let step = min(0.1, max(0, time - (lastHeard ?? time)))
+        smoothed = lastHeard == nil ? level : smoothed + (level - smoothed) * Float(1 - exp(-step / 0.03))
+        lastHeard = time
+
+        let slot = Int(time / 0.5)
+        lows.removeAll { Double(slot - $0.slot) * 0.5 >= Self.noiseWindow }
+        if lows.last?.slot == slot {
+            lows[lows.count - 1].level = min(lows[lows.count - 1].level, smoothed)
+        } else {
+            lows.append((slot, smoothed))
+        }
+
+        if level >= Self.quietLevel {
+            if time - loud.last > Self.speechGap { loud = (0, 0, time) }
+            loud = (loud.length + step, loud.sum + level * Float(step), time)
+            if loud.length >= Self.speechLength { loudness = max(loudness ?? 0, loud.sum / Float(loud.length)) }
+        }
+        if level >= Self.quietLevel || (loudness != nil && smoothed >= threshold) { lastVoice = max(lastVoice, time) }
     }
 
     /// 書き起こしに字が増えた。大きさでは分からないほど小さな声でも、聞き取れている
