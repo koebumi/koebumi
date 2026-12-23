@@ -63,10 +63,11 @@ enum CommandLineTool {
     }
 
     /// コマンドを動かし、標準入力に input を渡して、終わるまで待つ。タスクを取り消すとコマンドも止める。
-    /// onOutput には、標準出力を届いた分から渡す（別のスレッドから、届いた順に呼ぶ）
+    /// onOutput には、標準出力を届いた分から渡す（別のスレッドから、届いた順に呼ぶ）。
+    /// timeout は全体の上限。silence は、標準出力が届かないまま待つ秒数で、過ぎたら止める（onOutput を渡したときだけ使う）
     static func run(_ executable: URL, arguments: [String], input: String? = nil, directory: URL? = nil,
                     environment: [String: String]? = nil, timeout: TimeInterval = 60,
-                    onOutput: (@Sendable (Data) -> Void)? = nil) async throws -> Output {
+                    silence: (@Sendable () -> TimeInterval)? = nil, onOutput: (@Sendable (Data) -> Void)? = nil) async throws -> Output {
         let process = Process()
         process.executableURL = executable
         process.arguments = arguments
@@ -82,12 +83,14 @@ enum CommandLineTool {
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Output, Error>) in
                 // 出力が多くてもパイプが詰まらないよう、終わるのを待たずに読み続ける
                 let out = Locked(Data()), err = Locked(Data())
+                let lastOutput = Locked(SuspendingClock.now)
                 let reading = DispatchGroup()
                 for (pipe, box) in [(stdout, out), (stderr, err)] {
                     reading.enter()
                     DispatchQueue.global().async {
                         if let onOutput, pipe === stdout {
                             while case let data = pipe.fileHandleForReading.availableData, !data.isEmpty {
+                                lastOutput.value = .now
                                 box.withLock { $0.append(data) }
                                 onOutput(data)
                             }
@@ -123,9 +126,21 @@ enum CommandLineTool {
                     }
                 }
                 DispatchQueue.global().asyncAfter(deadline: .now() + timeout) { handle.stop(timedOut: true) }
+                if let silence, onOutput != nil { stopWhenSilent(handle, since: lastOutput, limit: silence) }
             }
         } onCancel: {
             handle.stop(timedOut: false)
+        }
+    }
+}
+
+extension CommandLineTool {
+    /// 最後の出力から limit 秒たったら止める。その間に届いていたら、残りの時間だけ待ち直す
+    private static func stopWhenSilent(_ handle: ProcessHandle, since last: Locked<SuspendingClock.Instant>, limit: @escaping @Sendable () -> TimeInterval) {
+        let left = Duration.seconds(limit()) - (.now - last.value)
+        guard left > .zero else { return handle.stop(timedOut: true) }
+        DispatchQueue.global().asyncAfter(deadline: .now() + left / .seconds(1)) {
+            if handle.isRunning { stopWhenSilent(handle, since: last, limit: limit) }
         }
     }
 }
@@ -139,6 +154,7 @@ final class ProcessHandle: @unchecked Sendable {
     init(_ process: Process) { self.process = process }
 
     var timedOut: Bool { lock.withLock { didTimeOut } }
+    var isRunning: Bool { lock.withLock { process.isRunning } }
 
     func stop(timedOut: Bool) {
         lock.withLock {
@@ -161,7 +177,7 @@ final class Locked<Value>: @unchecked Sendable {
         set { lock.withLock { stored = newValue } }
     }
 
-    func withLock<T>(_ body: (inout Value) -> T) -> T {
-        lock.withLock { body(&stored) }
+    func withLock<T>(_ body: (inout Value) throws -> T) rethrows -> T {
+        try lock.withLock { try body(&stored) }
     }
 }

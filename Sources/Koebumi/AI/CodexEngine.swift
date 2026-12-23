@@ -8,6 +8,7 @@ struct CodexEngine: LLMEngine {
 
     var name: String { t("ChatGPT（サブスク）", "ChatGPT (subscription)") }
     var supportsWebSearch: Bool { false }
+    var destination: AskDestination { AskDestination(service: "codex") }
 
     func polish(_ request: PolishRequest) async throws -> String {
         let system = request.mode == .translate ? Prompts.translateSystem : Prompts.polishSystem
@@ -18,7 +19,7 @@ struct CodexEngine: LLMEngine {
         var request = request
         request.history = AskHistory.fit(request.history, limit: ClaudeEngine.historyLimit)
         let raw = try await CodexAppServer.shared.complete(system: Prompts.askSystemJSON, user: Prompts.askUser(request), model: model, onAnswer: onAnswer)
-        return Prompts.outcome(json: raw, request: request)
+        return try Prompts.outcome(json: raw, request: request, onAnswer: onAnswer)
     }
 
     func analyzeStyle(samples: [StyleSample], current: StyleProfile) async throws -> StyleAnalysis {
@@ -34,6 +35,11 @@ struct CodexEngine: LLMEngine {
 actor CodexAppServer {
     static let shared = CodexAppServer()
 
+    /// 動かすコマンド。nil なら、この Mac に入っている codex を探す（テストで偽のコマンドに差し替える）
+    private let executable: URL?
+
+    init(executable: URL? = nil) { self.executable = executable }
+
     struct Model: Equatable, Identifiable, Sendable {
         let id: String
         let name: String
@@ -47,9 +53,8 @@ actor CodexAppServer {
         var message: String?
         var onAnswer: AskProgress?
         /// onAnswer があるときの、書いている途中の返答
-        var reader = StreamedAskJSON()
+        let reader = Locked(StreamedAskJSON())
         var itemID: String?
-        var shown: String?
         /// 最後に何かが届いた時刻
         var lastActivity = ContinuousClock.now
         var turnID: String?
@@ -150,7 +155,10 @@ actor CodexAppServer {
                         try? await Task.sleep(for: left)
                         guard !Task.isCancelled else { return }
                     }
-                    self.finish(threadID, .failure(LLMError.unavailable(t("Codex から応答がありませんでした", "Codex did not respond"))))
+                    let hasWritten = self.turns[threadID]?.deltas.isEmpty == false
+                    self.finish(threadID, .failure(LLMError.unavailable(hasWritten
+                        ? t("Codex の応答が途中で止まりました", "Codex stopped partway through its response")
+                        : t("Codex から応答がありませんでした", "Codex did not respond"))))
                 }
                 turns[threadID] = Turn(continuation: continuation, onAnswer: onAnswer, timeout: timeout)
                 Task {
@@ -185,7 +193,7 @@ actor CodexAppServer {
 
     private func launch() async throws {
         stop()
-        guard let codex = CommandLineTool.locate("codex") else { throw LLMError.unavailable(Self.notInstalled) }
+        guard let codex = executable ?? CommandLineTool.locate("codex") else { throw LLMError.unavailable(Self.notInstalled) }
         let environment = CommandLineTool.environment(for: codex)
         // ユーザーが Codex に設定した MCP サーバーは、会話を作るたびに起動しないよう止める
         let servers = await Self.userMCPServers(codex, environment: environment)
@@ -203,9 +211,9 @@ actor CodexAppServer {
         process.standardInput = stdin
         process.standardOutput = stdout
         process.standardError = FileHandle.nullDevice
-        process.terminationHandler = { p in
+        process.terminationHandler = { [weak self] p in
             let id = ObjectIdentifier(p)
-            Task { await CodexAppServer.shared.didExit(id) }
+            Task { await self?.didExit(id) }
         }
         try process.run()
         // Codex が先に終わっても、書き込みで SIGPIPE を受けて Koebumi ごと落ちないようにする
@@ -233,7 +241,7 @@ actor CodexAppServer {
     }
 
     /// プロセスを止め、待っている呼び出しをすべて失敗させる
-    private func stop() {
+    func stop() {
         idleTask?.cancel()
         if let process {
             process.terminationHandler = nil
@@ -431,13 +439,11 @@ actor CodexAppServer {
         // 返答の前に進み具合を書くことがある。使うのは最後のまとまりだけなので、まとまりごとに読み直す
         if turn.itemID != itemID {
             turn.itemID = itemID
-            turn.reader = StreamedAskJSON()
+            turn.reader.value = StreamedAskJSON()
         }
-        turn.reader.append(delta)
-        if turn.reader.answer != turn.shown {
-            turn.shown = turn.reader.answer
-            onAnswer(turn.shown)
-        }
+        let reader = turn.reader
+        reader.withLock { $0.append(delta) }
+        onAnswer { reader.withLock { $0.answer } }
     }
 
     /// 生成を止める（応答は待たない）

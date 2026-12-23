@@ -186,7 +186,10 @@ enum CLI {
             let t1 = Date()
             if mode == .ask {
                 // --stream: 回答を届いた分から標準エラーに出す（[取り下げ] は、出した文を消すとき）
-                let report: AskProgress = { text in
+                let shown = Locked<String?>(nil)
+                let report: AskProgress = { read in
+                    let text = read()
+                    guard shown.withLock({ defer { $0 = text }; return $0 != text }) else { return }
                     let line = String(format: "[%5.2fs] ", Date().timeIntervalSince(t1)) + (text ?? "[取り下げ]") + "\n"
                     FileHandle.standardError.write(Data(line.utf8))
                 }

@@ -35,6 +35,7 @@ struct AppleStyleAnalysis {
 struct AppleLLMEngine: LLMEngine {
     var name: String { t("Apple オンデバイス", "Apple on-device") }
     var supportsWebSearch: Bool { false }
+    var destination: AskDestination { AskDestination(service: "appleOnDevice") }
 
     static var onDeviceStatus: String? {
         switch SystemLanguageModel.default.availability {
@@ -133,7 +134,7 @@ struct AppleLLMEngine: LLMEngine {
             for try await snapshot in session.streamResponse(to: prompt, generating: AppleAskDecision.self) {
                 last = snapshot.content
                 // 項目は宣言した順に書かれるので、text が届くときには action が決まっている
-                if last?.action == "answer", let text = last?.text, !text.isEmpty { onAnswer(text) }
+                if last?.action == "answer", let text = last?.text, !text.isEmpty { onAnswer { text } }
             }
             try Task.checkCancellation()
             guard let last, let action = last.action, let text = last.text else { throw LLMError.interrupted }

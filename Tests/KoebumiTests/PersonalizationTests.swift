@@ -76,6 +76,7 @@ private final class FakeStyleEngine: LLMEngine, @unchecked Sendable {
 
     var name: String { "Fake" }
     var supportsWebSearch: Bool { false }
+    var destination: AskDestination { AskDestination(service: "test") }
     var calls: Int { lock.withLock { count } }
 
     func polish(_ request: PolishRequest) async throws -> String { request.transcript }

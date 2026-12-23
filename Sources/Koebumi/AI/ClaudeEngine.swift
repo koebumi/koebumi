@@ -19,6 +19,7 @@ struct ClaudeEngine: LLMEngine {
 
     var name: String { "Claude" }
     var supportsWebSearch: Bool { webSearch }
+    var destination: AskDestination { AskDestination(service: "claude", url: Self.endpoint.absoluteString) }
 
     /// ANTHROPIC_BASE_URL で接続先を変えられる（公式 SDK と同じ環境変数。テストやプロキシ用）
     private static var endpoint: URL {
@@ -58,8 +59,8 @@ struct ClaudeEngine: LLMEngine {
             "description": "Short description of what is being opened, in the user's language.",
         ]))
 
-        var messages: [[String: Any]] = request.history.flatMap { turn in
-            [["role": "user", "content": Prompts.previousUser(turn)], ["role": "assistant", "content": turn.answer]]
+        var messages: [[String: Any]] = Prompts.previousMessages(request.history).flatMap { turn in
+            [["role": "user", "content": turn.user], ["role": "assistant", "content": turn.assistant]]
         }
         messages.append(["role": "user", "content": Prompts.askUser(request, embedsHistory: false)])
         // サーバー側のツールが止まるまでに書いた文。再開した応答には続きだけが入る
@@ -67,7 +68,7 @@ struct ClaudeEngine: LLMEngine {
         var container: String?
         for _ in 0..<4 {
             let response = try await send(system: Prompts.askSystemTools, messages: messages, outputConfig: ["effort": "medium"], tools: tools,
-                                          container: container, onAnswer: onAnswer.map { show in { @Sendable [written] text in show(text.map { written + $0 }) } })
+                                          container: container, onAnswer: onAnswer.map { show in { @Sendable [written] read in show { read().map { written + $0 } } } })
             let content = response["content"] as? [[String: Any]] ?? []
             if response["stop_reason"] as? String == "pause_turn" {
                 // サーバー側のツール実行が途中で止まった。応答をそのまま返すと続きから再開する。
@@ -98,7 +99,7 @@ struct ClaudeEngine: LLMEngine {
             // 届いた分を見せているときは、長さの上限で切れた回答を、最後まで書けた回答として扱わない
             if let onAnswer, response["stop_reason"] as? String == "max_tokens" {
                 guard !answer.isEmpty else { throw LLMError.badResponse }
-                onAnswer(answer)
+                onAnswer { answer }
                 throw LLMError.interrupted
             }
             return .answer(answer)
@@ -164,7 +165,7 @@ struct ClaudeEngine: LLMEngine {
             let response = try await sendOnce(system: system, messages: messages, outputConfig: outputConfig, tools: tools,
                                               container: container, onAnswer: onAnswer)
             if response["stop_reason"] as? String != "schema_enforcement_failed" { return response }
-            onAnswer?(nil)
+            onAnswer? { nil }
         }
         throw LLMError.badResponse
     }
@@ -208,21 +209,21 @@ struct ClaudeEngine: LLMEngine {
     }
 
     private func receive(_ response: StreamedResponse, onAnswer: AskProgress) async throws -> [String: Any] {
-        // エラーと、ストリーミングに対応しない中継サーバーの応答は、まとめて届く
-        guard response.status == 200, response.isEventStream else { return try Self.decode(response.status, try await response.data()) }
-        var message = ClaudeStream()
-        var shown: String?
-        try await response.events { data in
+        guard response.status == 200 else { return try Self.decode(response.status, try await response.data()) }
+        let message = Locked(ClaudeStream())
+        let whole = try await response.events { data in
             guard let event = try? JSONSerialization.jsonObject(with: Data(data.utf8)) as? [String: Any] else { return true }
-            try message.receive(event)
-            if message.answer != shown {
-                shown = message.answer
-                onAnswer(shown)
+            let isFinished = try message.withLock {
+                try $0.receive(event)
+                return $0.isFinished
             }
-            return !message.isFinished
+            onAnswer { message.withLock { $0.answer } }
+            return !isFinished
         }
-        guard message.isFinished else { throw LLMError.interrupted }
-        return message.response
+        // ストリーミングに対応しない中継サーバーの応答は、まとめて届く
+        if let whole { return try Self.decode(response.status, whole) }
+        guard message.withLock({ $0.isFinished }) else { throw LLMError.interrupted }
+        return message.withLock { $0.response }
     }
 
     private static func text(of response: [String: Any], trimmed: Bool = true) -> String {

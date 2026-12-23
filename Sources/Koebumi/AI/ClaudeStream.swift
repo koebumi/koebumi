@@ -2,13 +2,15 @@ import Foundation
 
 /// Claude の SSE のイベントを組み立てて、ストリーミングしないときと同じ形の応答にする
 struct ClaudeStream {
-    /// 前置きを書いてからツールを呼ぶことがある。回答だと分かる長さになるまでは出さない
-    static let answerThreshold = 60
+    /// 前置きを書いてからツールを呼ぶことがある。回答だと分かる長さ（文字数）になるまでは出さない
+    static let answerThreshold = 80
 
     private var message: [String: Any] = [:]
     private var blocks: [[String: Any]] = []
     /// ツールの引数の、届いた分の JSON（ブロックの番号ごと）
     private var inputs: [Int: String] = [:]
+    /// 本文と思考の、届いた分（ブロックの番号ごと）。届くたびにブロックに書き足すと、そのたびに全文を写すので、最後に入れる
+    private var pieces: [Int: (key: String, text: String)] = [:]
     /// ここまでの本文（text のブロックをつないだもの）
     private(set) var text = ""
     /// 書き換え・挿入・ページを開くツールを呼び始めたか
@@ -17,10 +19,14 @@ struct ClaudeStream {
     private(set) var isFinished = false
 
     /// 回答として出してよい、ここまでの文。別の動作をしようとしているか、まだ分からなければ nil
-    var answer: String? { !callsTool && text.utf8.count >= Self.answerThreshold ? text : nil }
+    var answer: String? { !callsTool && text.reaches(Self.answerThreshold) ? text : nil }
 
     /// ストリーミングしないときの応答と同じ形
-    var response: [String: Any] { message.merging(["content": blocks]) { _, new in new } }
+    var response: [String: Any] {
+        var blocks = blocks
+        for (index, piece) in pieces { blocks[index][piece.key] = (blocks[index][piece.key] as? String ?? "") + piece.text }
+        return message.merging(["content": blocks]) { _, new in new }
+    }
 
     mutating func receive(_ event: [String: Any]) throws {
         let index = event["index"] as? Int ?? 0
@@ -79,7 +85,7 @@ struct ClaudeStream {
     }
 
     private mutating func add(_ piece: String, to key: String, at index: Int) {
-        blocks[index][key] = (blocks[index][key] as? String ?? "") + piece
+        pieces[index, default: (key, "")].text += piece
     }
 
     /// 続きを頼むために送り返せる形にする。途中で別のモデルに替わった応答では、替わる前のブロックのうち、

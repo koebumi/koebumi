@@ -54,6 +54,8 @@ enum SubscriptionStatus: Equatable {
 protocol LLMEngine: Sendable {
     var name: String { get }
     var supportsWebSearch: Bool { get }
+    /// 質問と、前のやり取りの送り先
+    var destination: AskDestination { get }
     func polish(_ request: PolishRequest) async throws -> String
     /// 質問や頼みごとに答える。onAnswer を渡すと、回答を届いた分から渡す。
     /// 渡すのは回答だけ。書き換え・挿入・ページを開く動作は、全部届いてから戻り値で返す
@@ -111,14 +113,14 @@ enum HTTP {
         return request
     }
 
-    /// discard は、送り直す前に、使わない応答を片付ける
-    static func retrying<Body>(_ send: () async throws -> (Body, HTTPURLResponse?),
+    /// serverErrors を false にすると、5xx は送り直さない。discard は、送り直す前に、使わない応答を片付ける
+    static func retrying<Body>(serverErrors: Bool = true, _ send: () async throws -> (Body, HTTPURLResponse?),
                                discard: (Body) -> Void = { _ in }) async throws -> (Body, HTTPURLResponse?) {
         var attempt = 0
         while true {
             let (body, http) = try await send()
             let status = http?.statusCode ?? 0
-            let retryable = status == 429 || status == 529 || (500...599).contains(status)
+            let retryable = status == 429 || serverErrors && (500...599).contains(status)
             if retryable, attempt < 2 {
                 attempt += 1
                 discard(body)

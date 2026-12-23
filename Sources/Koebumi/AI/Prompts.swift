@@ -294,7 +294,7 @@ enum Prompts {
     static let askSystemTools = askSystemCommon + """
 
 
-    Use the replace_selection, insert_text or open_url tool for those actions, and call it without writing any text first. To answer, reply with the answer text directly. Use web search when the question needs current information.
+    Use the replace_selection, insert_text or open_url tool for those actions. Make the tool call the very first thing in your reply: do not write any text before it, such as what you are about to do or why. To answer, reply with the answer text directly. Use web search when the question needs current information.
     """
 
     /// メールを頼まれて書くときの、日本語のメールの型
@@ -319,9 +319,19 @@ enum Prompts {
         (turn.selection.map { "<selection>\n\($0)\n</selection>\n" } ?? "") + "<request>\n\(turn.question)\n</request>"
     }
 
+    /// 直前の回答が途中で終わっているときに、次の質問に添える文。回答のほうに書くと、AI が自分の書き方だと思ってまねることがある
+    static let cutOffNote = "The previous answer was cut off before it finished, so the user has seen only the part above."
+
+    /// 前のやり取りを、会話の往復として渡すときの文
+    static func previousMessages(_ turns: [AskTurn]) -> [(user: String, assistant: String)] {
+        turns.enumerated().map { i, turn in
+            ((i > 0 && turns[i - 1].isPartial ? cutOffNote + "\n" : "") + previousUser(turn), turn.answer)
+        }
+    }
+
     /// 前のやり取りを、1 つの文にして渡すエンジン用（Claude Code・Codex・Apple）
     static func conversation(_ turns: [AskTurn]) -> String {
-        let body = turns.map { "<user>\n\(previousUser($0))\n</user>\n<assistant>\n\($0.answer)\n</assistant>" }
+        let body = previousMessages(turns).map { "<user>\n\($0.user)\n</user>\n<assistant>\n\($0.assistant)\n</assistant>" }
         return "<conversation>\n\(body.joined(separator: "\n"))\n</conversation>"
     }
 
@@ -330,6 +340,7 @@ enum Prompts {
         var lines: [String] = []
         if !r.history.isEmpty {
             if embedsHistory { lines.append(conversation(r.history)) }
+            if r.history.last?.isPartial == true { lines.append(cutOffNote) }
             lines.append(askFollowUp)
         }
         lines.append("App: \(r.appName)")
@@ -358,12 +369,18 @@ enum Prompts {
         return lines.joined(separator: "\n")
     }
 
-    /// JSON で返すエンジン（OpenAI 互換・Claude Code・Codex）の応答を AskOutcome に変換する。JSON でなければ回答として扱う
-    static func outcome(json raw: String, request: AskRequest) -> AskOutcome {
+    /// JSON で返すエンジン（OpenAI 互換・Claude Code・Codex）の応答を AskOutcome に変換する。JSON でなければ回答として扱う。
+    /// isCut は、応答が途中で切れたと分かっているか。回答が途中で切れていたら、届いた分を onAnswer に渡してから失敗にする
+    static func outcome(json raw: String, isCut: Bool = false, request: AskRequest, onAnswer: AskProgress? = nil) throws -> AskOutcome {
         guard let obj = try? JSONSerialization.jsonObject(with: Data(extractJSON(raw).utf8)) as? [String: Any] else {
-            // 途中で切れたり書式が崩れたりした JSON をそのまま見せない。読めた文だけを、置き換えなどには使わずに回答として出す
-            if let text = StreamedAskJSON(raw).textInObject { return .answer(text.trimmingCharacters(in: .whitespacesAndNewlines)) }
-            return .answer(stripThinking(raw))
+            let reader = StreamedAskJSON(raw)
+            guard isCut || reader.isObject else { return .answer(stripThinking(raw)) }
+            // 途中で切れたり書式が崩れたりした JSON をそのまま見せない。置き換えなどに使う文も、回答として出さない
+            guard case .answer(let written, let isWhole) = reader.unfinished else { throw LLMError.interrupted }
+            let text = written.trimmingCharacters(in: .whitespacesAndNewlines)
+            if isWhole { return .answer(text) }
+            onAnswer? { text }
+            throw LLMError.interrupted
         }
         return outcome(
             action: obj["action"] as? String ?? "answer",

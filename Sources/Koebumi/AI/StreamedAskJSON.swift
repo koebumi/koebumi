@@ -1,5 +1,10 @@
 import Foundation
 
+extension String {
+    /// count 字以上あるか（長い文でも、先頭の count 字だけを数える）
+    func reaches(_ count: Int) -> Bool { index(startIndex, offsetBy: count, limitedBy: endIndex) != nil }
+}
+
 /// JSON で返すエンジンの、届いている途中の応答（{"action": …, "text": …, "url": …}）から、回答の文を取り出す。
 /// action が "answer" だと分かるまでは何も出さないので、書きかけの JSON や、置き換え・挿入に使う文は表に出ない。
 /// 届いた分だけを読み進めるので、長い応答でも最初から読み直さない
@@ -42,17 +47,45 @@ struct StreamedAskJSON {
             return nil
         case .plain:
             let text = String(decoding: raw[plainStart..<position], as: UTF8.self)
-            return text.count >= Self.plainThreshold ? text : nil
+            return text.reaches(Self.plainThreshold) ? text : nil
         case .object:
             guard action?.lowercased() == "answer", !currentText.isEmpty else { return nil }
             return String(decoding: currentText, as: UTF8.self)
         }
     }
 
-    /// JSON の text に、ここまでに届いた文（action は問わない）。JSON でなければ nil
-    var textInObject: String? { shape == .object ? String(decoding: currentText, as: UTF8.self) : nil }
+    /// 途中で終わった応答から読めたもの
+    enum Unfinished: Equatable {
+        /// 回答の文。isWhole は、文が最後まで届いているか（閉じる } だけがないなど）
+        case answer(String, isWhole: Bool)
+        /// 置き換え・挿入など、回答ではない動作
+        case otherAction
+        /// 読める文がない
+        case nothing
+    }
 
-    private var currentText: [UInt8] { step == .string && name == "text" ? value : text }
+    /// 応答がここで終わったときに、読めたもの
+    var unfinished: Unfinished {
+        switch shape {
+        case .undecided:
+            return .nothing
+        case .plain:
+            return .answer(String(decoding: raw[plainStart...], as: UTF8.self), isWhole: false)
+        case .object:
+            // action の途中で切れていたら、届いた分で "answer" になり得るかを見る
+            let isAnswer = if let action { action.isEmpty || action.lowercased() == "answer" }
+                else if step == .string, name == "action" { "answer".hasPrefix(String(decoding: value, as: UTF8.self).lowercased()) }
+                else { true }
+            guard isAnswer else { return .otherAction }
+            guard !currentText.isEmpty else { return .nothing }
+            return .answer(String(decoding: currentText, as: UTF8.self), isWhole: !isReadingText)
+        }
+    }
+
+    var isObject: Bool { shape == .object }
+
+    private var isReadingText: Bool { step == .string && name == "text" }
+    private var currentText: [UInt8] { isReadingText ? value : text }
 
     mutating func append(_ chunk: String) {
         raw.append(contentsOf: chunk.utf8)

@@ -6,7 +6,13 @@ private final class Progress: @unchecked Sendable {
     private let lock = NSLock()
     private var values: [String?] = []
     var all: [String?] { lock.withLock { values } }
-    var report: AskProgress { { [self] text in lock.withLock { values.append(text) } } }
+    /// 届くたびに読み出し、変わったときだけ残す
+    var report: AskProgress {
+        { [self] read in
+            let text = read()
+            lock.withLock { if text != values.last ?? nil { values.append(text) } }
+        }
+    }
 }
 
 private func request(_ query: String = "教えて", history: [AskTurn] = []) -> AskRequest {
@@ -76,7 +82,79 @@ private func isRefused(_ error: Error) -> Bool { if case LLMError.refused = erro
     }
 }
 
+/// 全部届いた後（または途中で終わった後）の、JSON の読み方
+@Suite struct AskOutcomeTests {
+    private func read(_ json: String) -> (Result<AskOutcome, Error>, [String?]) {
+        let progress = Progress()
+        return (Result { try Prompts.outcome(json: json, request: AskRequest(query: "q", selection: "x", selectionEditable: true, hasFocusedTextField: false, appName: "", vocabulary: []), onAnswer: progress.report) }, progress.all)
+    }
+
+    @Test(arguments: [#"{"action":"answer","text":"書きかけ"#, #"{"text":"書きかけ"#, #"{"action":"Answer","text":"書きかけ\u30"#])
+    func aCutAnswerIsShownAsCut(json: String) {
+        let (result, shown) = read(json)
+        #expect { try result.get() } throws: { isInterrupted($0) }
+        #expect(shown == ["書きかけ"])
+    }
+
+    @Test(arguments: [
+        #"{"action":"replace","text":"書きかけ"#, #"{"action":"insert","text":"書きかけ"#, #"{"action":"open_url","text":"書きかけ"#,
+        // text が閉じていても、置き換えに使う文を回答として出さない
+        #"{"action":"replace","text":"全部ある""#, #"{"text":"全部ある","action":"replace""#, #"{"text":"全部ある","action":"repl"#,
+        #"{"action":"repl"#, #"{"action":"answer""#,
+    ])
+    func otherActionsFailWithoutShowingTheText(json: String) {
+        let (result, shown) = read(json)
+        #expect(throws: LLMError.self) { try result.get() }
+        #expect(shown.isEmpty)
+    }
+
+    @Test(arguments: [#"{"action":"answer","text":"全部ある""#, #"{"text":"全部ある","url":"htt"#, #"{"text":"全部ある","action":"ans"#])
+    func aFinishedTextIsUsedEvenIfTheObjectIsNotClosed(json: String) throws {
+        #expect(try read(json).0.get() == .answer("全部ある"))
+    }
+}
+
+@Suite struct AskDestinationTests {
+    private func turn(_ destination: AskDestination?) -> AskTurn { AskTurn(question: "q", answer: "a", selection: "s", destination: destination) }
+    private func compatible(_ url: String, service: CompatService = .custom, model: String = "m") -> AskDestination {
+        OpenAICompatibleEngine(service: service, baseURL: url, model: model, apiKey: "").destination
+    }
+
+    @Test func onlyTheSameDestinationKeepsTheConversation() {
+        let apple = AppleLLMEngine().destination
+        #expect(AskHistory.carried([turn(apple), turn(apple)], to: apple).count == 2)
+        #expect(AskHistory.carried([turn(apple)], to: ClaudeCodeEngine(model: "x").destination).isEmpty)
+        // 1 つでも違うか、分からなければ、どれも渡さない
+        #expect(AskHistory.carried([turn(nil), turn(apple)], to: apple).isEmpty)
+        #expect(AskHistory.carried([turn(CodexEngine(model: "").destination), turn(apple)], to: apple).isEmpty)
+    }
+
+    @Test func theModelDoesNotMatterButTheHostDoes() {
+        #expect(ClaudeCodeEngine(model: "a").destination == ClaudeCodeEngine(model: "b").destination)
+        #expect(ClaudeCodeEngine(model: "a").destination != ClaudeEngine(apiKey: "", model: "a", webSearch: false).destination)
+        let local = compatible("http://localhost:1234/v1")
+        #expect(local == compatible("http://LOCALHOST:1234/v2/", model: "other"))
+        #expect(local != compatible("https://api.example.com/v1"))
+        #expect(local != compatible("http://localhost:4000/v1"))
+        #expect(local != compatible("http://localhost:1234/v1", service: .ollama))
+        #expect(compatible("https://api.example.com/v1") == compatible("https://api.example.com:443"))
+    }
+}
+
 @Suite struct AskHistoryTests {
+    /// 途中で終わったことは、回答の文に混ぜず、次の質問の側で伝える
+    @Test func aPartialAnswerIsToldToTheModel() {
+        var cut = AskTurn(question: "一番高い山は", answer: "富士", isPartial: true)
+        let note = Prompts.cutOffNote
+        var request = request("続きは", history: [cut, AskTurn(question: "2 番目は", answer: "北岳です")])
+        #expect(Prompts.previousMessages(request.history).map { $0.user.contains(note) } == [false, true])
+        #expect(!Prompts.askUser(request, embedsHistory: false).contains(note))
+        request.history = [cut]
+        #expect(Prompts.askUser(request, embedsHistory: false).contains(note))
+        cut.answer = String(repeating: "長い回答", count: 500)
+        #expect(AskHistory.fit([cut], limit: 200).first?.isPartial == true)
+    }
+
     private func turn(_ n: Int, length: Int, selection: String? = nil) -> AskTurn {
         AskTurn(question: "質問\(n)", answer: String(repeating: "あ", count: length), selection: selection)
     }
@@ -163,8 +241,8 @@ private func isRefused(_ error: Error) -> Bool { if case LLMError.refused = erro
         [#"{"type":"message_delta","delta":{"stop_reason":"\#(reason)"\#(extra)}}"#, #"{"type":"message_stop"}"#]
     }
     private static let textBlock = #"{"type":"text","text":""}"#
-    private static let a = String(repeating: "前半の文です。", count: 5)
-    private static let b = String(repeating: "後半の文です。", count: 5)
+    private static let a = String(repeating: "前半の文です。", count: 12)
+    private static let b = String(repeating: "後半の文です。", count: 12)
     private static let opening = #"{"type":"tool_use","id":"t","name":"open_url","input":{}}"#
 
     private func ask(_ replies: [[String]]) async -> (Result<AskOutcome, Error>, [String?], Server) {
@@ -184,11 +262,20 @@ private func isRefused(_ error: Error) -> Bool { if case LLMError.refused = erro
         #expect(server.requests[0]["stream"] as? Bool == true)
     }
 
-    @Test func aToolCallRunsOnceAndItsPreambleIsTakenBack() async throws {
-        let (result, shown, _) = await ask([[Self.start, Self.block(0, Self.textBlock), Self.text(0, "開きます。"), Self.text(0, Self.a), Self.stop(0),
+    private func open(after preamble: String) async throws -> [String?] {
+        let (result, shown, _) = await ask([[Self.start, Self.block(0, Self.textBlock), Self.text(0, "開きます。"), Self.text(0, preamble), Self.stop(0),
                                              Self.block(1, Self.opening), Self.input(1, #"{"url":"https://exa"#), Self.input(1, #"mple.com","description":"例"}"#), Self.stop(1)] + Self.end("tool_use")])
         #expect(try result.get() == .openURL(URL(string: "https://example.com")!, "例"))
-        #expect(shown == ["開きます。" + Self.a, nil])
+        return shown
+    }
+
+    @Test(arguments: ["選択された文を丁寧な表現に書き換えます。", "選択された文を、社外の方にも失礼のない丁寧な表現に書き換えます。元の意味と日付はそのまま残します。"])
+    func aShortPreambleIsNeverShown(preamble: String) async throws {
+        #expect(try await open(after: preamble).isEmpty)
+    }
+
+    @Test func aLongPreambleIsTakenBack() async throws {
+        #expect(try await open(after: Self.a) == ["開きます。" + Self.a, nil])
     }
 
     @Test func aRefusalAfterSomeTextIsARefusal() async {
@@ -265,7 +352,7 @@ private func isRefused(_ error: Error) -> Bool { if case LLMError.refused = erro
 }
 
 @Suite struct CompatibleStreamTests {
-    private func finish(_ events: [String]) throws -> String {
+    private func finish(_ events: [String]) throws -> OpenAICompatibleEngine.Reply {
         var stream = OpenAIStream()
         for event in events { _ = try stream.receive(event) }
         return try stream.finished()
@@ -274,15 +361,15 @@ private func isRefused(_ error: Error) -> Bool { if case LLMError.refused = erro
     private static func end(_ reason: String) -> String { #"{"choices":[{"index":0,"delta":{},"finish_reason":"\#(reason)"}]}"# }
 
     @Test func theEndIsRecognizedWithOrWithoutDone() throws {
-        #expect(try finish([Self.text, Self.text, Self.end("stop"), "[DONE]"]) == "はいはい")
-        #expect(try finish([Self.text, Self.end("stop")]) == "はい")
+        #expect(try finish([Self.text, Self.text, Self.end("stop"), "[DONE]"]) == .init(text: "はいはい"))
+        #expect(try finish([Self.text, Self.end("stop")]) == .init(text: "はい"))
         // 使用量だけのイベントは choices が空
-        #expect(try finish([Self.text, #"{"choices":[],"usage":{}}"#, "[DONE]"]) == "はい")
+        #expect(try finish([Self.text, #"{"choices":[],"usage":{}}"#, "[DONE]"]) == .init(text: "はい"))
     }
 
-    @Test func cutsRefusalsAndErrorsAreTold() {
-        #expect { try finish([Self.text]) } throws: { isInterrupted($0) }
-        #expect { try finish([Self.text, Self.end("length"), "[DONE]"]) } throws: { isInterrupted($0) }
+    @Test func cutsRefusalsAndErrorsAreTold() throws {
+        #expect(try finish([Self.text]) == .init(text: "はい", isCut: true))
+        #expect(try finish([Self.text, Self.end("length"), "[DONE]"]) == .init(text: "はい", isCut: true))
         #expect { try finish([Self.text, Self.end("content_filter")]) } throws: { isRefused($0) }
         #expect { try finish([#"{"choices":[{"delta":{"refusal":"できません"}}]}"#, Self.end("stop")]) } throws: { isRefused($0) }
         #expect { try finish([Self.text, #"{"error":{"message":"down","code":503}}"#]) } throws: { if case LLMError.http(503, _) = $0 { true } else { false } }
@@ -301,15 +388,15 @@ private func isRefused(_ error: Error) -> Bool { if case LLMError.refused = erro
         let output = Data((#"{"type":"system","subtype":"init"}"# + "\n" + Self.start + Self.delta(#"{"action":"answer","#) + Self.delta(#""text":"富士"#) + Self.delta(#"山"}"#) + Self.result).utf8)
         var stream = ClaudeCodeStream()
         var shown: [String?] = []
-        for start in stride(from: 0, to: output.count, by: size) { shown += stream.receive(output[start..<min(output.count, start + size)]) }
+        for start in stride(from: 0, to: output.count, by: size) where stream.receive(output[start..<min(output.count, start + size)]) { shown.append(stream.answer) }
         #expect(shown.last == "富士山")
         #expect(try ClaudeCodeEngine.result(stdout: #require(stream.result), stderr: Data()) == #"{"action":"answer","text":"富士山"}"#)
     }
 
     @Test func aRetriedMessageStartsOver() {
         var stream = ClaudeCodeStream()
-        #expect(stream.receive(Data((Self.start + Self.delta(#"{"action":"answer","text":"一回目"#)).utf8)) == ["一回目"])
-        #expect(stream.receive(Data(Self.start.utf8)) == [nil])
+        #expect(stream.receive(Data((Self.start + Self.delta(#"{"action":"answer","text":"一回目"#)).utf8)) && stream.answer == "一回目")
+        #expect(stream.receive(Data(Self.start.utf8)) && stream.answer == nil)
         #expect(stream.result == nil && stream.hasStarted)
     }
 }

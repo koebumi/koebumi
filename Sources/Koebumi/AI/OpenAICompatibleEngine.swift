@@ -6,9 +6,19 @@ struct OpenAICompatibleEngine: LLMEngine {
     let baseURL: String
     let model: String
     let apiKey: String
+    /// 送信。テストでは決まった応答を返すものに差し替える
+    var post: @Sendable (_ url: URL, _ headers: [String: String], _ body: [String: Any]) async throws -> (Int, Data) = {
+        try await HTTP.postJSON(url: $0, headers: $1, body: $2)
+    }
+    /// 届いた分から受け取る送信。テストでは決まった応答を返すものに差し替える
+    var stream: @Sendable (_ url: URL, _ headers: [String: String], _ body: [String: Any]) async throws -> StreamedResponse = {
+        // 5xx は、同じ要求を送り直すより先に、まとめて受け取る方法を試す
+        try await HTTP.streamJSON(url: $0, headers: $1, body: $2, retriesServerErrors: false)
+    }
 
     var name: String { service.title }
     var supportsWebSearch: Bool { false }
+    var destination: AskDestination { AskDestination(service: service.rawValue, url: baseURL) }
 
     /// 例は会話の往復として渡す（Ollama などの小さいモデルでも従いやすい）
     func polish(_ request: PolishRequest) async throws -> String {
@@ -28,15 +38,17 @@ struct OpenAICompatibleEngine: LLMEngine {
         let turns = AskHistory.fit(request.history, limit: historyLimit)
         var request = request
         request.history = turns
-        let history = turns.flatMap { turn in
+        let history = Prompts.previousMessages(turns).flatMap { turn in
             // 回答も、返してほしい JSON の形で見せる
-            [["role": "user", "content": Prompts.previousUser(turn)], ["role": "assistant", "content": Self.answerJSON(turn.answer)]]
+            [["role": "user", "content": turn.user], ["role": "assistant", "content": Self.answerJSON(turn.assistant)]]
         }
         let user = Prompts.askUser(request, embedsHistory: false)
-        if let onAnswer, let raw = try await streamChat(system: Prompts.askSystemJSON, history: history, user: user, onAnswer: onAnswer) {
-            return Prompts.outcome(json: raw, request: request)
+        let reply = if let onAnswer {
+            try await streamReply(system: Prompts.askSystemJSON, history: history, user: user, onAnswer: onAnswer)
+        } else {
+            try await wholeReply(system: Prompts.askSystemJSON, history: history, user: user, json: true)
         }
-        return Prompts.outcome(json: try await chat(system: Prompts.askSystemJSON, history: history, user: user, json: true), request: request)
+        return try Prompts.outcome(json: reply.text, isCut: reply.isCut, request: request, onAnswer: onAnswer)
     }
 
     private static func answerJSON(_ text: String) -> String {
@@ -49,16 +61,26 @@ struct OpenAICompatibleEngine: LLMEngine {
         return try JSONDecoder().decode(StyleAnalysis.self, from: Data(Prompts.extractJSON(raw).utf8))
     }
 
+    struct Reply: Equatable {
+        var text: String
+        /// 途中で切れているか（長さの上限に達した、終わりの印が届かなかった）
+        var isCut = false
+    }
+
     private func chat(system: String, history: [[String: String]] = [], user: String, json: Bool) async throws -> String {
+        try await wholeReply(system: system, history: history, user: user, json: json).text
+    }
+
+    private func wholeReply(system: String, history: [[String: String]], user: String, json: Bool) async throws -> Reply {
         let url = try endpoint()
         var body = body(system: system, history: history, user: user, json: json)
-        var (status, data) = try await HTTP.postJSON(url: url, headers: headers, body: body)
+        var (status, data) = try await post(url, headers, body)
         if status == 400, json {
             // response_format に対応しないモデル向けに、指定なしで再試行する
             body.removeValue(forKey: "response_format")
-            (status, data) = try await HTTP.postJSON(url: url, headers: headers, body: body)
+            (status, data) = try await post(url, headers, body)
         }
-        return try Self.content(status, data)
+        return try Self.reply(status, data)
     }
 
     private func endpoint() throws -> URL {
@@ -86,52 +108,54 @@ struct OpenAICompatibleEngine: LLMEngine {
     }
 
     /// まとめて届いた応答から本文を取り出す
-    private static func content(_ status: Int, _ data: Data) throws -> String {
+    private static func reply(_ status: Int, _ data: Data) throws -> Reply {
         guard status == 200 else { throw LLMError.http(status, HTTP.errorMessage(data)) }
         guard let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any],
               let choices = obj["choices"] as? [[String: Any]],
               let message = choices.first?["message"] as? [String: Any]
         else { throw LLMError.badResponse }
-        if choices.first?["finish_reason"] as? String == "content_filter" { throw LLMError.refused }
-        return message["content"] as? String ?? ""
+        let reason = choices.first?["finish_reason"] as? String
+        if reason == "content_filter" { throw LLMError.refused }
+        return Reply(text: message["content"] as? String ?? "", isCut: reason == "length")
     }
 
     // MARK: - 届いた分から受け取る
 
-    /// 届いた分から受け取り、本文の全体を返す。サーバーが stream を受け付けなければ nil（まとめて受け取る方法でやり直す）
-    private func streamChat(system: String, history: [[String: String]], user: String, onAnswer: AskProgress) async throws -> String? {
+    /// 届いた分から受け取り、本文の全体を返す。サーバーがストリーミングを断ったら、まとめて受け取る方法で 1 回やり直す
+    private func streamReply(system: String, history: [[String: String]], user: String, onAnswer: AskProgress) async throws -> Reply {
         let url = try endpoint()
         var body = body(system: system, history: history, user: user, json: true)
         body["stream"] = true
-        var response = try await HTTP.streamJSON(url: url, headers: headers, body: body)
-        if Self.rejectsRequest(response.status) {
-            // response_format に対応しないモデルなら、指定を外せばストリーミングできる。stream が理由なら、外しても通らない
-            if HTTP.errorMessage(try await response.data()).lowercased().contains("stream") { return nil }
-            body.removeValue(forKey: "response_format")
-            response = try await HTTP.streamJSON(url: url, headers: headers, body: body)
-            if Self.rejectsRequest(response.status) { return nil }
-        }
-        // エラーと、stream を無視したサーバーの応答は、まとめて届く
-        guard response.status == 200, response.isEventStream else { return try Self.content(response.status, try await response.data()) }
-
-        var reply = OpenAIStream()
-        var reader = StreamedAskJSON()
-        var shown: String?
-        try await response.events { data in
-            let piece = try reply.receive(data)
-            if !piece.isEmpty {
-                reader.append(piece)
-                if reader.answer != shown {
-                    shown = reader.answer
-                    onAnswer(shown)
-                }
+        var response = try await stream(url, headers, body)
+        if [400, 415, 422].contains(response.status) {
+            // response_format に対応しないモデルなら、指定を外せばストリーミングできる
+            let message = HTTP.errorMessage(try await response.data()).lowercased()
+            if !message.contains("stream"), message.contains("response_format") || message.contains("json") {
+                body.removeValue(forKey: "response_format")
+                response = try await stream(url, headers, body)
             }
-            return !reply.isDone
         }
-        return try reply.finished()
-    }
+        switch response.status {
+        case 200: break
+        // キーと利用上限の問題は、やり直しても変わらない
+        case 401, 403, 429: return try Self.reply(response.status, try await response.data())
+        default: return try await wholeReply(system: system, history: history, user: user, json: true)
+        }
 
-    private static func rejectsRequest(_ status: Int) -> Bool { [400, 415, 422, 501].contains(status) }
+        var received = OpenAIStream()
+        let reader = Locked(StreamedAskJSON())
+        let whole = try await response.events { data in
+            let piece = try received.receive(data)
+            if !piece.isEmpty {
+                reader.withLock { $0.append(piece) }
+                onAnswer { reader.withLock { $0.answer } }
+            }
+            return !received.isDone
+        }
+        // stream を無視したサーバーの応答は、まとめて届く
+        if let whole { return try Self.reply(response.status, whole) }
+        return try received.finished()
+    }
 }
 
 /// Chat Completions の SSE を組み立てる
@@ -163,11 +187,10 @@ struct OpenAIStream {
         return piece
     }
 
-    /// 応答が終わったときの本文。断られたとき・途中で切れたときは失敗にする
-    func finished() throws -> String {
+    /// 応答が終わったときの本文。断られたときは失敗にする
+    func finished() throws -> OpenAICompatibleEngine.Reply {
         if finishReason == "content_filter" || (text.isEmpty && !refusal.isEmpty) { throw LLMError.refused }
         // [DONE] を送らないサーバーもあるので、finish_reason があれば終わったとみなす
-        guard isDone || finishReason != nil, finishReason != "length" else { throw LLMError.interrupted }
-        return text
+        return .init(text: text, isCut: finishReason == "length" || !isDone && finishReason == nil)
     }
 }

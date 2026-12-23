@@ -61,22 +61,44 @@ struct StreamedResponse: Sendable {
         return all
     }
 
-    /// data を届いた順に渡す。receive が false を返したら読むのをやめる
-    func events(_ receive: (String) throws -> Bool) async throws {
+    /// SSE なら、data を届いた順に receive に渡して nil を返す。receive が false を返したら読むのをやめる。
+    /// SSE でなければ、まとめて受け取った中身を返す。Content-Type を付けないサーバーもあるので、中身でも見分ける
+    func events(_ receive: (String) throws -> Bool) async throws -> Data? {
         var parser = SSEParser()
+        var body = Data()
+        var isEvents = isEventStream ? true : nil
         for try await chunk in chunks {
-            for event in parser.append(chunk) where try !receive(event) { return }
+            var unread = chunk
+            if isEvents != true {
+                body.append(chunk)
+                unread = body
+                if isEvents == nil { isEvents = Self.startsWithEvent(body) }
+            }
+            guard isEvents == true else { continue }
+            for event in parser.append(unread) where try !receive(event) { return nil }
         }
         try Task.checkCancellation()
+        guard isEvents == true else { return body }
         if let last = parser.finish() { _ = try receive(last) }
+        return nil
+    }
+
+    /// 最初の空でない行が SSE の行か。まだ決められなければ nil
+    private static func startsWithEvent(_ body: Data) -> Bool? {
+        let line = body.drop { [0x20, 0x09, 0x0A, 0x0D].contains($0) }
+        guard !line.isEmpty else { return nil }
+        let fields = ["data:", "event:", ":"].map { Array($0.utf8) }
+        if fields.contains(where: { line.starts(with: $0) }) { return true }
+        return fields.contains { $0.starts(with: line) } ? nil : false
     }
 }
 
 extension HTTP {
     /// postJSON と同じ送り方で、応答を届いた分から受け取る。timeout は、次のデータが届くまで待つ時間
-    static func streamJSON(url: URL, headers: [String: String], body: [String: Any], timeout: TimeInterval = 90) async throws -> StreamedResponse {
+    static func streamJSON(url: URL, headers: [String: String], body: [String: Any], timeout: TimeInterval = 90,
+                           retriesServerErrors: Bool = true) async throws -> StreamedResponse {
         let request = try jsonRequest(url: url, headers: headers, body: body, timeout: timeout)
-        let (bytes, http) = try await retrying {
+        let (bytes, http) = try await retrying(serverErrors: retriesServerErrors) {
             let (bytes, response) = try await URLSession.shared.bytes(for: request)
             return (bytes, response as? HTTPURLResponse)
         } discard: { $0.task.cancel() }
