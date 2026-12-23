@@ -238,7 +238,10 @@ struct HistoryRow: View {
             if let target = item.targetLanguage {
                 Text("→ " + Languages.name(target))
             }
-            if item.status == .failed {
+            if let cutoff = item.cutoff {
+                Badge(text: cutoff.title, tone: .neutral, symbol: "scissors")
+                    .help(item.errorMessage ?? cutoff.title)
+            } else if item.status == .failed {
                 Badge(text: t("失敗", "Failed"), tone: .neutral, symbol: "exclamationmark")
             }
             if item.feedback != nil {

@@ -109,7 +109,8 @@ final class DictationController: ObservableObject {
     @Published private(set) var retrying: Set<UUID> = []
 
     let settingsStore = SettingsStore.shared
-    let history = HistoryStore.shared
+    /// テストでは、ファイルに書かないものに差し替える
+    var history = HistoryStore.shared
     let dictionary = DictionaryStore.shared
     let personalization = PersonalizationStore.shared
     let stats = StatsStore.shared
@@ -143,6 +144,9 @@ final class DictationController: ObservableObject {
     var microphoneGranted = { Permissions.microphoneGranted }
     var currentContext = AppContext.current(overrides:)
     lazy var startRecorder: (String?) throws -> Void = { [recorder] in try recorder.start(deviceUID: $0) }
+    lazy var stopRecorder: () -> RecordedAudio = { [recorder] in recorder.stop() }
+    var selectedText = TextInserter.selectedText
+    lazy var makeTranscriber: (String) -> Transcriber = { [settingsStore] in TranscriberFactory.make(settings: settingsStore.settings, language: $0) }
     lazy var startEngines: (Mode) -> Void = { [unowned self] in prepareEngines(for: $0) }
     lazy var makeEngine: () -> LLMEngine? = { [settingsStore] in LLMFactory.make(settings: settingsStore.settings) }
     var modifierFlags: () -> CGEventFlags = { CGEventSource.flagsState(.hidSystemState) }
@@ -243,7 +247,7 @@ final class DictationController: ObservableObject {
         if let pid = context.pid, pid != ProcessInfo.processInfo.processIdentifier {
             TextInserter.enableAccessibility(for: pid)
         }
-        selectionTask = newMode == .ask ? Task { await TextInserter.selectedText() } : nil
+        selectionTask = newMode == .ask ? Task { await selectedText() } : nil
         surroundingTask = readSurrounding(mode: newMode)
         agentTask = detectAgents()
 
@@ -321,7 +325,7 @@ final class DictationController: ObservableObject {
 
     private func startSession(language: String) {
         sessionLanguage = language
-        let transcriber = TranscriberFactory.make(settings: settings, language: language)
+        let transcriber = makeTranscriber(language)
         var request = transcriptionRequest(language: language)
         let generation = generation
         let feeder = feeder
@@ -375,7 +379,7 @@ final class DictationController: ObservableObject {
             AppleLLMEngine.prewarm(mode: newMode, language: sessionLanguage)
         }
         if newMode == .ask, selectionTask == nil {
-            selectionTask = Task { await TextInserter.selectedText() }
+            selectionTask = Task { await selectedText() }
         }
     }
 
@@ -499,7 +503,7 @@ final class DictationController: ObservableObject {
     private func stopRecording() -> RecordedAudio {
         tick?.invalidate()
         tick = nil
-        let audio = recorder.stop()
+        let audio = stopRecorder()
         muteTask?.cancel()
         muteTask = nil
         if let token = muteToken {
@@ -690,7 +694,7 @@ final class DictationController: ObservableObject {
                 NSLog("Koebumi: streaming transcription failed, retrying from audio: \(error)")
             }
         }
-        let transcriber = TranscriberFactory.make(settings: settings, language: language)
+        let transcriber = makeTranscriber(language)
         return try await transcriber.transcribe(audio, Self.addingTerms(terms, to: transcriptionRequest(language: language)))
     }
 
@@ -755,11 +759,15 @@ final class DictationController: ObservableObject {
         return try await Polisher.run(request, engine: LLMFactory.make(settings: s))
     }
 
-    private func ask(_ query: String, selection: SelectionInfo?, appName: String, category: AppCategory = .other,
-                     reply: MailReplyContext? = nil, history: [AskTurn] = [], onAnswer: AskProgress? = nil) async throws -> AskOutcome {
+    private func askEngine() throws -> LLMEngine {
         guard let engine = makeEngine() else {
             throw LLMError.unavailable(t("Ask anything には AI エンジンが必要です（設定 > AI エンジン）", "Ask anything needs an AI engine (Settings > AI engines)"))
         }
+        return engine
+    }
+
+    private func ask(_ query: String, engine: LLMEngine, selection: SelectionInfo?, appName: String, category: AppCategory = .other,
+                     reply: MailReplyContext? = nil, history: [AskTurn], onAnswer: AskProgress? = nil) async throws -> AskOutcome {
         let request = AskRequest(
             query: Polisher.prepare(query, aliases: dictionary.aliases),
             selection: selection?.text,
@@ -786,11 +794,14 @@ final class DictationController: ObservableObject {
     func performAsk(_ question: String, selection: SelectionInfo?, appName: String, category: AppCategory = .other,
                     reply: MailReplyContext? = nil, conversation: AnswerCardContent?, item: inout HistoryItem,
                     isCurrent: @escaping @MainActor () -> Bool) async throws {
-        // 空の回答は、前のやり取りとして渡さない（空の発言を受け付けない API がある）
-        let previous = (conversation?.turns ?? []).filter { !$0.answer.isEmpty && $0.answer != Self.emptyAnswer }
+        let engine = try askEngine()
+        // 設定で AI を変えて送り先が変わっていたら、前のやり取りを送らず、カードにも出さない（新しい会話として始める）
+        let previous = AskHistory.carried(conversation?.turns ?? [], to: engine.destination)
+        if !previous.isEmpty { item.previousID = conversation?.itemID }
+        let itemID = item.id
         let card = { (text: String, isStreaming: Bool, interruption: String?) in
             AnswerCardContent(question: question, answer: text, isStreaming: isStreaming, selection: selection?.text,
-                              interruption: interruption, previous: conversation?.turns ?? [])
+                              interruption: interruption, previous: previous, destination: engine.destination, itemID: itemID)
         }
         let feed = AnswerFeed { [weak self] text in
             // 取り消した質問の回答を、後から始めた質問のカードに混ぜない
@@ -807,8 +818,9 @@ final class DictationController: ObservableObject {
         }
         var outcome: AskOutcome
         do {
-            outcome = try await ask(question, selection: selection, appName: appName, category: category, reply: reply,
-                                    history: previous, onAnswer: { feed.receive($0) })
+            // 空の回答は、前のやり取りとして渡さない（空の発言を受け付けない API がある）
+            outcome = try await ask(question, engine: engine, selection: selection, appName: appName, category: category, reply: reply,
+                                    history: previous.filter { !$0.answer.isEmpty && $0.answer != Self.emptyAnswer }, onAnswer: { feed.receive($0) })
             try Task.checkCancellation()
             feed.close()
         } catch {
@@ -825,6 +837,7 @@ final class DictationController: ObservableObject {
             }
             item.askAction = "answer"
             item.output = written
+            item.cutoff = isCancelled ? .stopped : .cut
             if isCancelled {
                 item.errorMessage = t("途中で止めました", "Stopped before it finished")
                 throw CancellationError()
@@ -838,7 +851,7 @@ final class DictationController: ObservableObject {
         }
         if let reply { outcome = Self.fitting(outcome, to: reply) }
         if case .answer = outcome {} else { withdraw() }
-        try await apply(outcome, question: question, selection: selection, conversation: conversation, item: &item,
+        try await apply(outcome, selection: selection, card: { card($0, false, nil) }, item: &item,
                         isCurrent: { isCurrent() && !Task.isCancelled })
     }
 
@@ -862,11 +875,9 @@ final class DictationController: ObservableObject {
         }
     }
 
-    func apply(_ outcome: AskOutcome, question: String, selection: SelectionInfo?, conversation: AnswerCardContent? = nil, item: inout HistoryItem,
+    /// card は、文を出すカードを作る
+    func apply(_ outcome: AskOutcome, selection: SelectionInfo?, card: (String) -> AnswerCardContent, item: inout HistoryItem,
                        isCurrent: () -> Bool) async throws {
-        let card = { (text: String) in
-            AnswerCardContent(question: question, answer: text, selection: selection?.text, previous: conversation?.turns ?? [])
-        }
         switch outcome {
         case .replace(let text):
             item.askAction = "replace"
@@ -917,6 +928,11 @@ final class DictationController: ObservableObject {
 
     /// 保存した音声をもう一度認識・整形する。結果はクリップボードにコピーする。
     func retry(_ item: HistoryItem) {
+        // 前のやり取りなしで「2 番目は？」だけを聞くと、見当違いの答えで元の回答を上書きしてしまう
+        guard let conversation = history.conversation(before: item) else {
+            notify(t("前のやり取りが履歴に残っていないので、再処理できません", "Can't reprocess this follow-up because the earlier questions are no longer in History"), isError: true)
+            return
+        }
         guard let url = item.audioURL, let data = try? Data(contentsOf: url), let audio = WAV.decode(data) else {
             notify(t("この履歴には音声が保存されていません", "No audio saved for this item"), isError: true)
             return
@@ -926,27 +942,7 @@ final class DictationController: ObservableObject {
             defer { retrying.remove(item.id) }
             var updated = item
             do {
-                let language = item.language ?? settings.currentDictationLanguage
-                let transcriber = TranscriberFactory.make(settings: settings, language: language)
-                let raw = try await transcriber.transcribe(audio, transcriptionRequest(language: language))
-                guard !raw.isEmpty else { throw TranscriptionError.empty }
-                updated.rawTranscript = raw
-                if item.mode == .ask {
-                    let selection = item.selectedText.map { SelectionInfo(text: $0, editable: false) }
-                    switch try await ask(raw, selection: selection, appName: item.appName, category: item.category) {
-                    case .answer(let s), .replace(let s), .insert(let s): updated.output = s
-                    case .openURL(let u, _): updated.output = u.absoluteString
-                    }
-                } else {
-                    let out = try await polish(raw, mode: item.mode, category: item.category, appName: item.appName,
-                                               target: item.targetLanguage, language: language)
-                    updated.output = out.text
-                    updated.plainOutput = out.plain != out.text ? out.plain : nil
-                    updated.wordCount = StatsStore.wordCount(out.text)
-                    if let warning = out.warning { updated.errorMessage = warning }
-                }
-                updated.status = .success
-                if updated.errorMessage != nil, item.mode == .ask { updated.errorMessage = nil }
+                try await reprocess(&updated, audio: audio, history: conversation.filter { !$0.answer.isEmpty })
                 history.update(updated)
                 let output = updated.output
                 TextInserter.copyToClipboard(output)
@@ -962,6 +958,33 @@ final class DictationController: ObservableObject {
                 notify(Self.retryFailedMessage(error), isError: true)
             }
         }
+    }
+
+    /// 音声をもう一度認識・整形して、結果を item に入れる。history は、続けて質問したときの前のやり取り。
+    /// 失敗したときは、認識し直した文だけが変わる
+    func reprocess(_ item: inout HistoryItem, audio: RecordedAudio, history: [AskTurn]) async throws {
+        let language = item.language ?? settings.currentDictationLanguage
+        let raw = try await makeTranscriber(language).transcribe(audio, transcriptionRequest(language: language))
+        guard !raw.isEmpty else { throw TranscriptionError.empty }
+        item.rawTranscript = raw
+        if item.mode == .ask {
+            let selection = item.selectedText.map { SelectionInfo(text: $0, editable: false) }
+            // 前のやり取りは、送り先が変わっていても渡す（今の AI でやり直すと、利用者が決めた操作なので）
+            switch try await ask(raw, engine: askEngine(), selection: selection, appName: item.appName, category: item.category, history: history) {
+            case .answer(let s), .replace(let s), .insert(let s): item.output = s
+            case .openURL(let u, _): item.output = u.absoluteString
+            }
+            item.errorMessage = nil
+            item.cutoff = nil
+        } else {
+            let out = try await polish(raw, mode: item.mode, category: item.category, appName: item.appName,
+                                       target: item.targetLanguage, language: language)
+            item.output = out.text
+            item.plainOutput = out.plain != out.text ? out.plain : nil
+            item.wordCount = StatsStore.wordCount(out.text)
+            if let warning = out.warning { item.errorMessage = warning }
+        }
+        item.status = .success
     }
 
     /// 直前に入力した文を、AI で整える前の文（フィラーの除去と表記の統一だけ）に置き換える。もう一度行うと AI の文に戻す。

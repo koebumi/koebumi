@@ -12,9 +12,15 @@ struct AnswerCardContent: Equatable {
     var interruption: String? = nil
     /// 続けて質問したときの、前のやり取り（古い順）
     var previous: [AskTurn] = []
+    /// 回答した AI の送信先
+    var destination: AskDestination? = nil
+    /// この質問の履歴。続けて質問したときに、履歴から会話をたどれるようにする
+    var itemID: UUID? = nil
 
     /// 次の質問の前のやり取りになるもの
-    var turns: [AskTurn] { previous + [AskTurn(question: question, answer: answer, selection: selection)] }
+    var turns: [AskTurn] {
+        previous + [AskTurn(question: question, answer: answer, selection: selection, destination: destination, isPartial: interruption != nil)]
+    }
 }
 
 /// 回答カードの中身。DictationController に置くと、回答が届くたびに音声バーとメイン画面まで描き直すので分ける

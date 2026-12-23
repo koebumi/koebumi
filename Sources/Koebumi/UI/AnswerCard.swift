@@ -121,17 +121,7 @@ struct AnswerCardView: View {
                 Rectangle().fill(Palette.divider).frame(height: 1).padding(.top, 12)
                 conversation(content)
                 if let interruption = content.interruption {
-                    HStack(alignment: .firstTextBaseline, spacing: 7) {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                            .font(.system(size: 10.5))
-                            .foregroundStyle(Palette.warning)
-                            .accessibilityHidden(true)
-                        Text(interruption).fixedSize(horizontal: false, vertical: true)
-                    }
-                    .font(.ui(12))
-                    .foregroundStyle(Palette.textSecondary)
-                    .padding(.top, 2)
-                    .padding(.bottom, 8)
+                    InterruptionLine(text: interruption).padding(.top, 2).padding(.bottom, 8)
                 }
                 HStack(spacing: 8) {
                     FollowUpControl(controller: controller, isStreaming: content.isStreaming)
@@ -179,7 +169,7 @@ struct AnswerCardView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(Array(content.previous.enumerated()), id: \.offset) { _, turn in
-                        PastTurn(question: turn.question, answer: turn.answer).equatable()
+                        PastTurn(question: turn.question, answer: turn.answer, isPartial: turn.isPartial).equatable()
                     }
                     VStack(alignment: .leading, spacing: 0) {
                         if !content.previous.isEmpty {
@@ -244,17 +234,38 @@ private struct QuestionLine: View {
     }
 }
 
+/// 回答が途中で終わった知らせ
+private struct InterruptionLine: View {
+    var text: String
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 7) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.system(size: 10.5))
+                .foregroundStyle(Palette.warning)
+                .accessibilityHidden(true)
+            Text(text).fixedSize(horizontal: false, vertical: true)
+        }
+        .font(.ui(12))
+        .foregroundStyle(Palette.textSecondary)
+    }
+}
+
 /// 続けて質問する前の、終わったやり取り。次の回答が伸びる間は変わらないので作り直さない
 private struct PastTurn: View, Equatable {
     var question: String
     var answer: String
+    var isPartial: Bool
 
-    nonisolated static func == (a: Self, b: Self) -> Bool { a.question == b.question && a.answer == b.answer }
+    nonisolated static func == (a: Self, b: Self) -> Bool { a.question == b.question && a.answer == b.answer && a.isPartial == b.isPartial }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             QuestionLine(text: question).padding(.top, 14)
             MarkdownView(text: answer).padding(.vertical, 12)
+            if isPartial {
+                InterruptionLine(text: t("この回答は途中で終わっています", "This answer ended early")).padding(.top, -4).padding(.bottom, 12)
+            }
             Rectangle().fill(Palette.divider).frame(height: 1)
         }
     }

@@ -8,11 +8,21 @@ import Testing
 private struct ScriptedEngine: LLMEngine {
     var name: String { "test" }
     var supportsWebSearch: Bool { false }
-    var run: @Sendable (AskRequest, @escaping AskProgress) async throws -> AskOutcome
+    var destination = AskDestination(service: "test")
+    typealias Show = @Sendable (String?) -> Void
+    var run: @Sendable (AskRequest, @escaping Show) async throws -> AskOutcome
 
     func polish(_ request: PolishRequest) async throws -> String { "" }
-    func ask(_ request: AskRequest, onAnswer: AskProgress?) async throws -> AskOutcome { try await run(request, onAnswer ?? { _ in }) }
+    func ask(_ request: AskRequest, onAnswer: AskProgress?) async throws -> AskOutcome {
+        try await run(request) { text in onAnswer? { text } }
+    }
     func analyzeStyle(samples: [StyleSample], current: StyleProfile) async throws -> StyleAnalysis { throw LLMError.badResponse }
+}
+
+private struct FixedTranscriber: Transcriber {
+    var text: String
+    func makeSession(_ request: TranscriptionRequest) async throws -> TranscriptionSession? { nil }
+    func transcribe(_ audio: RecordedAudio, _ request: TranscriptionRequest) async throws -> String { text }
 }
 
 /// 続けて質問する・書いている途中で止める・途中で切れる
@@ -21,7 +31,7 @@ private struct ScriptedEngine: LLMEngine {
 
     init() { Sounds.isMuted = true }
 
-    private func controller(_ phase: Phase = .idle, mode: Mode = .ask, run: (@Sendable (AskRequest, @escaping AskProgress) async throws -> AskOutcome)? = nil) -> DictationController {
+    private func controller(_ phase: Phase = .idle, mode: Mode = .ask, run: (@Sendable (AskRequest, @escaping ScriptedEngine.Show) async throws -> AskOutcome)? = nil) -> DictationController {
         let c = DictationController()
         c.insertText = { _, _ in true }
         c.replaceSelection = { _, _, _ in true }
@@ -29,6 +39,9 @@ private struct ScriptedEngine: LLMEngine {
         c.currentContext = { _ in .unknown }
         c.startRecorder = { _ in }
         c.startEngines = { _ in }
+        c.stopRecorder = { RecordedAudio(samples: Array(repeating: 0.1, count: 16_000)) }
+        c.selectedText = { nil }
+        c.history = HistoryStore(preview: [])
         c.modifierFlags = { [] }
         if let run { c.makeEngine = { ScriptedEngine(run: run) } }
         c.setPreviewState(phase, mode: mode)
@@ -54,7 +67,126 @@ private struct ScriptedEngine: LLMEngine {
         return false
     }
 
-    private let first = AnswerCardContent(question: "一番高い山は", answer: "富士山です")
+    private let first = AnswerCardContent(question: "一番高い山は", answer: "富士山です", destination: AskDestination(service: "test"), itemID: UUID())
+
+    // MARK: - 送信先が変わった会話
+
+    @Test func aConversationIsNotCarriedToAnotherService() async {
+        let c = controller(.processing) { request, _ in
+            #expect(request.history.isEmpty)
+            return .answer("北岳です")
+        }
+        let onDevice = AnswerCardContent(question: "これを要約して", answer: "要約", selection: "社外秘の文", destination: AskDestination(service: "appleOnDevice"), itemID: UUID())
+        let (item, _) = await ask(c, "2 番目は", conversation: onDevice)
+        #expect(c.answer?.answer == "北岳です" && c.answer?.previous.isEmpty == true)
+        #expect(item.previousID == nil)
+        #expect(c.answer?.destination == AskDestination(service: "test") && c.answer?.itemID == item.id)
+    }
+
+    @Test func theCardShowsNoEarlierTurnsWhileAnsweringFromAnotherService() async {
+        let c = controller(.processing) { _, show in
+            show("書きかけ")
+            try await Task.sleep(for: .milliseconds(200))
+            throw LLMError.interrupted
+        }
+        let old = AnswerCardContent(question: "一番高い山は", answer: "富士山です", destination: AskDestination(service: "claude"), itemID: UUID())
+        async let done = ask(c, "2 番目は", conversation: old)
+        #expect(await wait { c.answer?.isStreaming == true })
+        #expect(c.answer?.previous.isEmpty == true)
+        _ = await done
+        #expect(c.answer?.answer == "書きかけ" && c.answer?.previous.isEmpty == true)
+    }
+
+    // MARK: - 履歴からの再処理
+
+    @Test func retryingAFollowUpCarriesTheConversation() async throws {
+        let c = controller { request, _ in
+            #expect(request.history.map(\.question) == ["一番高い山は", "2 番目は"])
+            #expect(request.history.map(\.isPartial) == [false, true])
+            return .answer("間ノ岳です")
+        }
+        c.makeTranscriber = { _ in FixedTranscriber(text: "3 番目は") }
+        let one = HistoryItem(mode: .ask, rawTranscript: "一番高い山は", output: "富士山です", askAction: "answer")
+        let two = HistoryItem(mode: .ask, rawTranscript: "2 番目は", output: "北岳", askAction: "answer", cutoff: .cut, previousID: one.id)
+        var three = HistoryItem(mode: .ask, status: .failed, rawTranscript: "三番目は", output: "書きかけ", errorMessage: "x", askAction: "answer", cutoff: .stopped, previousID: two.id)
+        c.history = HistoryStore(preview: [three, two, one])
+        let turns = try #require(c.history.conversation(before: three))
+        try await c.reprocess(&three, audio: RecordedAudio(samples: []), history: turns)
+        #expect(three.output == "間ノ岳です" && three.status == .success && three.errorMessage == nil && three.cutoff == nil)
+        #expect(c.history.conversation(before: one) == [])
+    }
+
+    @Test func retryingWithoutTheEarlierTurnsKeepsTheAnswer() async {
+        let c = controller { _, _ in .answer("見当違いの答え") }
+        let two = HistoryItem(mode: .ask, rawTranscript: "2 番目は", output: "北岳です", askAction: "answer", previousID: UUID())
+        c.history = HistoryStore(preview: [two])
+        c.retry(two)
+        #expect(await wait { if case .message(let text, true) = c.phase { text.contains("前のやり取りが履歴に残っていない") } else { false } })
+        #expect(c.history.items == [two] && c.retrying.isEmpty)
+    }
+
+    @Test func aFollowUpRemembersTheEarlierItem() async {
+        let c = controller(.processing) { _, _ in .answer("北岳です") }
+        let (item, _) = await ask(c, "2 番目は", conversation: first)
+        #expect(item.previousID == first.itemID && c.answer?.itemID == item.id)
+    }
+
+    /// 前の版の履歴も、後の版で増えた項目がないだけで読める
+    @Test func olderHistoryCanBeRead() throws {
+        let data = Data(#"[{"id":"6F9619FF-8B86-D011-B42D-00C04FC964FF","date":0,"mode":"ask","status":"success","rawTranscript":"q","output":"a","appName":"","category":"other","duration":1,"wordCount":0,"askAction":"answer"}]"#.utf8)
+        let item = try #require(JSONDecoder().decode([HistoryItem].self, from: data).first)
+        #expect(item.previousID == nil && item.cutoff == nil && item.output == "a")
+    }
+
+    // MARK: - 録音から取り消しまで
+
+    /// 話し始めてから、書いている途中で Esc を押すまでを通す。wrote は、もう書き始めているか
+    @Test(arguments: [true, false]) func cancellingAFollowUpFromTheRecording(wrote: Bool) async {
+        let asked = Locked(false)
+        var changed = 0
+        let c = controller { _, show in
+            if wrote { show("書きかけ") }
+            asked.value = true
+            try await Task.sleep(for: .seconds(20))
+            return .replace("置き換える文")
+        }
+        c.makeTranscriber = { _ in FixedTranscriber(text: "2 番目は") }
+        c.replaceSelection = { _, _, _ in changed += 1; return true }
+        c.insertText = { _, _ in changed += 1; return true }
+        c.answer = first
+        c.begin(.ask)
+        #expect(c.phase == .recording)
+        c.finish()
+        #expect(await wait { asked.value && (!wrote || c.answer?.isStreaming == true) })
+        #expect(c.phase == .processing)
+        let processing = c.processingTask
+        c.cancel()
+        // 書いている途中ならカードごと閉じ、まだ書き始めていなければ前の回答を残す
+        #expect(c.phase == .idle && c.answer == (wrote ? nil : first))
+        await processing?.value
+        #expect(c.answer == (wrote ? nil : first) && c.phase == .idle && changed == 0)
+        #expect(c.history.items.map(\.output) == (wrote ? ["書きかけ"] : []))
+        #expect(c.history.items.allSatisfy { $0.cutoff == .stopped && $0.previousID == first.itemID })
+        c.begin(.ask)
+        #expect(c.phase == .recording)
+        c.cancel()
+    }
+
+    @Test func aFinishedQuestionIsSavedOnceFromTheRecording() async {
+        let c = controller { _, show in
+            show("富士")
+            return .answer("富士山です")
+        }
+        c.makeTranscriber = { _ in FixedTranscriber(text: "一番高い山は") }
+        c.begin(.ask)
+        c.finish()
+        #expect(await wait { c.phase == .idle })
+        await c.processingTask?.value
+        #expect(c.answer?.answer == "富士山です" && c.answer?.itemID == c.history.items.first?.id)
+        #expect(c.history.items.map(\.output) == ["富士山です"] && c.history.items.first?.cutoff == nil)
+    }
+
+    // MARK: - 届いた分から出す
 
     @Test func theAnswerIsShownAsItArrivesAndSavedOnce() async {
         let c = controller(.processing) { _, show in
@@ -63,19 +195,20 @@ private struct ScriptedEngine: LLMEngine {
             return .answer("富士山です")
         }
         async let done = ask(c, "一番高い山は")
-        #expect(await wait { c.answer == AnswerCardContent(question: "一番高い山は", answer: "富士", isStreaming: true) })
+        #expect(await wait { c.answer?.answer == "富士" && c.answer?.isStreaming == true })
         #expect(c.phase == .processing)
         let (item, error) = await done
         #expect(error == nil && item.output == "富士山です" && item.askAction == "answer" && item.status == .success)
-        #expect(c.answer == first && c.phase == .idle)
+        let shown = c.answer
+        #expect(shown?.answer == "富士山です" && shown?.isStreaming == false && c.phase == .idle)
         // 遅れて届いた更新で、書いている途中に戻らない
         try? await Task.sleep(for: .milliseconds(150))
-        #expect(c.answer == first)
+        #expect(c.answer == shown)
     }
 
     @Test func aFollowUpCarriesTheConversation() async {
         let c = controller(.processing) { request, _ in
-            #expect(request.history == [AskTurn(question: "一番高い山は", answer: "富士山です")])
+            #expect(request.history == [AskTurn(question: "一番高い山は", answer: "富士山です", destination: AskDestination(service: "test"))])
             return .answer("北岳です")
         }
         _ = await ask(c, "2 番目は", conversation: first)
@@ -91,7 +224,9 @@ private struct ScriptedEngine: LLMEngine {
         let (item, error) = await ask(c, "質問", conversation: first)
         #expect(error == nil && c.phase == .idle)
         #expect(c.answer?.answer == "途中までの回答" && c.answer?.interruption != nil && c.answer?.isStreaming == false)
-        #expect(item.output == "途中までの回答" && item.status == .failed && item.errorMessage != nil)
+        #expect(item.output == "途中までの回答" && item.status == .failed && item.errorMessage != nil && item.cutoff == .cut)
+        // 続けて質問しても、途中で終わった回答だと分かる
+        #expect(c.answer?.turns.map(\.isPartial) == [false, true])
     }
 
     @Test func aRefusalLeavesNoText() async {
@@ -220,16 +355,31 @@ private struct ScriptedEngine: LLMEngine {
         var i = 0
         while ContinuousClock.now - start < .milliseconds(500) {
             i += 1
-            feed.receive("\(i)")
+            feed.receive { [i] in "\(i)" }
             try? await Task.sleep(for: .milliseconds(2))
         }
         let elapsed = ContinuousClock.now - start
         #expect(shown.count >= 2 && Double(shown.count) <= elapsed / .milliseconds(50) + 2)
-        feed.receive("最後")
+        feed.receive { "最後" }
         #expect(feed.close() == "最後")
         let count = shown.count
         try? await Task.sleep(for: .milliseconds(120))
         #expect(shown.count == count)
+    }
+
+    /// 出した直後に高さが変わっても、少し後の置き直しで古い高さに戻さない
+    @Test func placingAgainUsesTheLatestHeight() async {
+        guard NSScreen.main != nil else { return }
+        let panel = FloatingPanel()
+        let hosting = NSHostingView(rootView: Color.clear.frame(width: 8, height: 8))
+        panel.contentView = hosting
+        var offset: CGFloat = 84
+        ScreenPlacement.show(panel, hosting: hosting, bottomOffset: { offset }, while: { true })
+        #expect(await wait { panel.isVisible })
+        let resting = panel.frame.minY
+        offset = 150
+        #expect(await wait { panel.frame.minY == resting + 66 })
+        panel.orderOut(nil)
     }
 
     @Test func theCardMovesAboveTheTranscriptAndLongMessages() {
