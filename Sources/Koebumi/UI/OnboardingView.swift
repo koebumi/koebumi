@@ -6,7 +6,6 @@ struct OnboardingView: View {
     @EnvironmentObject var settingsStore: SettingsStore
     @EnvironmentObject var controller: DictationController
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// `--snapshot` で見せる状態。渡したときは、この Mac の許可を確かめない
     private let preview: SetupStatus?
     @State private var status: SetupStatus
@@ -25,8 +24,9 @@ struct OnboardingView: View {
     }
 
     private static func readStatus(_ settings: AppSettings) -> SetupStatus {
-        SetupStatus(microphone: Permissions.microphoneGranted, accessibility: Permissions.accessibilityGranted,
-                    fnUsage: Permissions.fnKeyUsage, fnConfirmed: settings.fnKeyConfirmed,
+        SetupStatus(microphone: Permissions.microphoneGranted, microphoneDenied: Permissions.microphoneDenied,
+                    accessibility: Permissions.accessibilityGranted,
+                    fnUsage: Permissions.fnKeyUsage, fnConfirmed: settings.fnKeyConfirmed, fnSkipped: settings.fnKeySkipped,
                     usesFn: Mode.allCases.contains { settings.shortcuts(for: $0).contains { $0.mods.contains(.fn) } })
     }
 
@@ -40,7 +40,7 @@ struct OnboardingView: View {
             ZStack(alignment: .topLeading) {
                 content(shown)
                     .id(shown)
-                    .transition(reduceMotion ? .opacity : .asymmetric(insertion: .opacity.combined(with: .offset(x: 14)), removal: .opacity))
+                    .transition(.asymmetric(insertion: .entrance(x: 14), removal: .entrance()))
             }
             .padding(28)
             .frame(maxWidth: .infinity, minHeight: 296, maxHeight: 296, alignment: .topLeading)
@@ -50,6 +50,7 @@ struct OnboardingView: View {
         .frame(width: 600)
         .background(Palette.panel)
         .onReceive(timer) { _ in refresh() }
+        .onAppear { completeIfReady() }
     }
 
     // MARK: - 進み方
@@ -65,6 +66,8 @@ struct OnboardingView: View {
         if new.accessibility && !old.accessibility { controller.hotkeys.start() }
         withMotion(.confirm) { status = new }
         if let next = SetupStatus.next(from: shown, before: old, after: new) {
+            // 飛ばしたときは、見せる「済んだ印」がないので、すぐに進む
+            guard new.isDone(shown) else { return show(next) }
             AccessibilityNotification.Announcement(t("\(title(shown)): 完了", "\(title(shown)): done")).post()
             let from = shown
             advancing?.cancel()
@@ -81,6 +84,13 @@ struct OnboardingView: View {
     private func show(_ step: SetupStep) {
         advancing?.cancel()
         withMotion(.page) { shown = step }
+        completeIfReady()
+    }
+
+    /// 最後の段階まで来たら、残る準備はない。「使い始める」を押さずに閉じても、次の起動で開き直さない
+    private func completeIfReady() {
+        guard preview == nil, shown == .tryOut, status.current == .tryOut else { return }
+        settingsStore.settings.onboardingCompleted = true
     }
 
     private func finish() {
@@ -132,7 +142,7 @@ struct OnboardingView: View {
                 .buttonStyle(.plain)
                 .disabled(!status.canOpen(step))
                 .accessibilityLabel(shortTitle(step))
-                .accessibilityValue(status.isDone(step) ? t("完了", "Done") : t("まだ", "Not done"))
+                .accessibilityValue(status.isDone(step) ? t("完了", "Done") : status.isSkipped(step) ? t("飛ばした", "Skipped") : t("まだ", "Not done"))
                 .accessibilityAddTraits(step == shown ? .isSelected : [])
             }
         }
@@ -145,7 +155,7 @@ struct OnboardingView: View {
             Circle()
                 .fill(current ? Palette.inverse : Palette.hover)
             if done {
-                Image(systemName: "checkmark").font(.system(size: 9.5, weight: .bold)).transition(.scale.combined(with: .opacity))
+                Image(systemName: "checkmark").font(.system(size: 9.5, weight: .bold)).transition(.entrance(scale: 0.4))
             } else {
                 Text("\(step.rawValue + 1)").font(.ui(11, .semibold).monospacedDigit())
             }
@@ -157,9 +167,11 @@ struct OnboardingView: View {
 
     private var footer: some View {
         HStack(spacing: 8) {
-            Text(t("閉じても、続きから始められます", "You can close this and continue later"))
-                .font(.ui(12))
-                .foregroundStyle(Palette.textTertiary)
+            if shown != .tryOut {
+                Text(t("閉じても、続きから始められます", "You can close this and continue later"))
+                    .font(.ui(12))
+                    .foregroundStyle(Palette.textTertiary)
+            }
             Spacer()
             if shown == .tryOut {
                 Button(t("使い始める", "Start using Koebumi")) { finish() }
@@ -168,7 +180,7 @@ struct OnboardingView: View {
                 Button(t("あとで", "Later")) { dismiss() }
                     .keyboardShortcut(.cancelAction)
                     .buttonStyle(.aside)
-                if status.isDone(shown), let next = SetupStep(rawValue: shown.rawValue + 1) {
+                if status.isPassed(shown), let next = SetupStep(rawValue: shown.rawValue + 1) {
                     Button(t("次へ", "Next")) { show(next) }
                         .keyboardShortcut(.defaultAction)
                         .buttonStyle(.aside(.primary))
@@ -208,7 +220,10 @@ struct OnboardingView: View {
                          "Used to record your voice, only while you are dictating with the shortcut.")) {
                 if status.microphone {
                     doneLine(t("マイクを使えます", "The microphone is ready"))
-                } else if preview == nil && Permissions.microphoneDenied {
+                } else if status.microphoneDenied {
+                    Text(t("いまは許可されていません。システム設定でオンにすると使えます。", "Access is off. Turn it on in System Settings."))
+                        .font(.ui(12.5))
+                        .foregroundStyle(Palette.textSecondary)
                     instructions([t("「設定を開く」を押す", "Click “Open Settings”"), t("一覧の Koebumi をオンにする", "Turn on Koebumi in the list")])
                     Button(t("設定を開く", "Open Settings")) { Permissions.openMicrophoneSettings() }
                         .buttonStyle(.aside(.primary))
@@ -216,7 +231,7 @@ struct OnboardingView: View {
                     instructions([t("「許可する」を押す", "Click “Allow”"), t("出てきた確認で、もう一度許可する", "Allow it again in the prompt")])
                     Button(t("許可する", "Allow")) {
                         Task {
-                            if await !Permissions.requestMicrophone() { Permissions.openMicrophoneSettings() }
+                            _ = await Permissions.requestMicrophone()
                             refresh()
                         }
                     }
@@ -259,7 +274,12 @@ struct OnboardingView: View {
         } else {
             instructions([t("「キーボード設定を開く」を押す", "Click “Open Keyboard settings”"),
                           t("「🌐キーを押して」を「何もしない」にする", "Set “Press 🌐 key to” to “Do Nothing”")])
-            if let current = status.fnUsage.title {
+            if status.isSkipped(.fnKey) {
+                Text(t("この設定は飛ばしました。Fn を押すと、ほかの機能も一緒に動くことがあります。", "You skipped this. Pressing Fn may also trigger another feature."))
+                    .font(.ui(12.5))
+                    .foregroundStyle(Palette.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else if let current = status.fnUsage.title {
                 Text(t("いまの設定:「\(current)」", "Current setting: “\(current)”"))
                     .font(.ui(12.5))
                     .foregroundStyle(Palette.textSecondary)
@@ -268,13 +288,24 @@ struct OnboardingView: View {
                 Button(t("キーボード設定を開く", "Open Keyboard settings")) { Permissions.openKeyboardSettings() }
                     .buttonStyle(.aside(.primary))
                 // 値が読めれば自動で進む。読めないときは、できたことを自分で教えてもらう
-                Button(status.fnUsage == .unknown ? t("できた", "Done") : t("このまま進む", "Continue anyway")) {
-                    settingsStore.settings.fnKeyConfirmed = true
-                    var new = status
-                    new.fnConfirmed = true
-                    update(new)
+                if status.fnUsage == .unknown {
+                    Button(t("できた", "Done")) {
+                        settingsStore.settings.fnKeyConfirmed = true
+                        var new = status
+                        new.fnConfirmed = true
+                        update(new)
+                    }
+                    .buttonStyle(.aside)
                 }
-                .buttonStyle(.aside)
+                if !status.isSkipped(.fnKey) {
+                    Button(t("変えずに進む", "Skip for now")) {
+                        settingsStore.settings.fnKeySkipped = true
+                        var new = status
+                        new.fnSkipped = true
+                        update(new)
+                    }
+                    .buttonStyle(.aside(.ghost))
+                }
             }
         }
     }
@@ -356,7 +387,7 @@ struct OnboardingView: View {
             SymbolBadge(symbol: "checkmark", size: 20)
             Text(text).font(.ui(13.5)).foregroundStyle(Palette.text)
         }
-        .transition(.opacity)
+        .transition(.entrance())
     }
 
     private func waiting(_ text: String) -> some View {

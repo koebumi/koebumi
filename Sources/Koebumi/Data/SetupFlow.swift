@@ -37,10 +37,14 @@ enum FnKeyUsage: Equatable {
 /// セットアップで確かめた状態から、次にすることを決める
 struct SetupStatus: Equatable {
     var microphone = false
+    /// 確認で「許可しない」を選んだ。もう確認は出ないので、システム設定でオンにしてもらう
+    var microphoneDenied = false
     var accessibility = false
     var fnUsage: FnKeyUsage = .unknown
-    /// 「できた」を自分で押した
+    /// 設定の値を読めないときに「できた」を押した
     var fnConfirmed = false
+    /// Fn キーの設定を変えずに先へ進んだ
+    var fnSkipped = false
     /// 登録しているショートカットに Fn を使うものがある
     var usesFn = true
 
@@ -48,20 +52,27 @@ struct SetupStatus: Equatable {
         switch step {
         case .microphone: return microphone
         case .accessibility: return accessibility
-        case .fnKey: return !usesFn || fnUsage == .doNothing || fnConfirmed
+        // ほかの用途に使われていると読めているなら、「できた」を押してあっても済んでいない
+        case .fnKey: return !usesFn || fnUsage == .doNothing || (fnUsage == .unknown && fnConfirmed)
         case .tryOut: return false
         }
     }
 
-    /// まだ済んでいない最初の段階。途中で閉じても、次に開いたときはここから始まる
-    var current: SetupStep { SetupStep.allCases.first { !isDone($0) } ?? .tryOut }
+    /// 済んではいないが、飛ばして先へ進んだ
+    func isSkipped(_ step: SetupStep) -> Bool { step == .fnKey && fnSkipped && !isDone(step) }
 
-    /// 上の一覧から開ける段階。済んだ所は見返せて、まだの所は順番に進める
+    /// 済んだか飛ばしたかで、先へ進める
+    func isPassed(_ step: SetupStep) -> Bool { isDone(step) || isSkipped(step) }
+
+    /// まだ済ませても飛ばしてもいない最初の段階。途中で閉じても、次に開いたときはここから始まる
+    var current: SetupStep { SetupStep.allCases.first { !isPassed($0) } ?? .tryOut }
+
+    /// 上の一覧から開ける段階。通った所は見返せて、まだの所は順番に進める
     func canOpen(_ step: SetupStep) -> Bool { step.rawValue <= current.rawValue }
 
-    /// 見ている段階がいま済んだなら、次に開く段階。見返しているだけのときや、まだのときは nil
+    /// 見ている段階をいま済ませたか飛ばしたなら、次に開く段階。見返しているだけのときや、まだのときは nil
     static func next(from step: SetupStep, before: SetupStatus, after: SetupStatus) -> SetupStep? {
-        guard !before.isDone(step), after.isDone(step) else { return nil }
+        guard (!before.isDone(step) && after.isDone(step)) || (!before.isPassed(step) && after.isPassed(step)) else { return nil }
         return after.current
     }
 }
