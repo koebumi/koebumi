@@ -12,9 +12,21 @@ struct DictionaryEntry: Codable, Identifiable, Equatable {
     var replaced: String?
 
     var aliases: [String] {
-        (replaced ?? "").split(whereSeparator: { ",、，".contains($0) })
+        Self.splitHeard(replaced ?? "").filter { $0 != term }
+    }
+
+    /// カンマか読点で区切った聞き取られ方を分ける
+    static func splitHeard(_ text: String) -> [String] {
+        text.split(whereSeparator: { ",、，".contains($0) || $0.isNewline })
             .map { $0.trimmingCharacters(in: .whitespaces) }
-            .filter { !$0.isEmpty && $0 != term }
+            .filter { !$0.isEmpty }
+    }
+
+    /// 入力欄に書いた聞き取られ方を、今ある一覧の後ろに足す。同じものと、単語そのものは足さない
+    static func addingHeard(_ text: String, to list: [String], term: String) -> [String] {
+        var out = list
+        for heard in splitHeard(text) where heard != term && !out.contains(heard) { out.append(heard) }
+        return out
     }
 }
 
@@ -180,6 +192,17 @@ final class DictionaryStore: ObservableObject {
             let r = replaced.trimmingCharacters(in: .whitespacesAndNewlines)
             entries[i].replaced = r.isEmpty ? nil : r
         }
+        save()
+    }
+
+    /// 聞き取られ方を書き換える（辞書の一覧で、その場で足したり消したりするとき）。
+    /// ほかで変わった聞き取られ方を消さないよう、足すものと消すものだけを渡す
+    func editHeard(_ entry: DictionaryEntry, adding text: String = "", removing removed: String? = nil) {
+        reloadIfChanged()
+        guard let i = entries.firstIndex(where: { $0.id == entry.id }) else { return }
+        let list = DictionaryEntry.addingHeard(text, to: entries[i].aliases.filter { $0 != removed }, term: entries[i].term)
+        guard list != entries[i].aliases else { return }
+        entries[i].replaced = list.isEmpty ? nil : list.joined(separator: ", ")
         save()
     }
 
