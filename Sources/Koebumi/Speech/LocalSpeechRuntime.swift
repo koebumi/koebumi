@@ -8,6 +8,7 @@ import MLX
 import MossTranscribe
 @preconcurrency import NemotronStreamingASR
 import Qwen3ASR
+import Synchronization
 import WhisperASR
 
 // MARK: - モデルのファイル
@@ -227,7 +228,7 @@ actor LocalSpeechRuntime {
 
     func transcribe(_ audio: RecordedAudio, with id: LocalSpeechModel, request: TranscriptionRequest, removeFillers: Bool) async throws -> String {
         let languages = request.languages
-        if let lang = languages.first, !id.supports(lang) { throw TranscriptionError.unsupportedModelLanguage(id.title, lang) }
+        if let lang = id.unsupportedLanguage(in: languages) { throw TranscriptionError.unsupportedModelLanguage(id.title, lang) }
         let model = try await model(id)
         let samples = audio.samples
         let sampleRate = Int(audio.sampleRate)
@@ -252,55 +253,62 @@ actor LocalSpeechRuntime {
             let plain = try run(nil)
             return plain.isEmpty || names.allSatisfy({ Self.heard($0, in: plain) }) ? text : plain
         }
-        return try await withCheckedThrowingContinuation { continuation in
-            Self.inferenceQueue.async {
-                do {
-                    // 順番を待っている間に手放されたモデルでは認識しない（Qwen3-ASR は、エラーではなく空の文を返す）
-                    guard Self.isUsable(model) else { throw TranscriptionError.modelUnloaded(id.title) }
-                    let text: String
-                    if let qwen = model as? Qwen3ASRModel {
-                        // ライブラリは録音全体を一度に書き起こし、448 トークンで切る。15 秒を超えると同じ 3 トークンの並びも禁じるので、
-                        // 言い回しが繰り返されると 2 回目から崩れる。この制限は外し、30 秒以内に区切って順に書き起こす。
-                        // 15 秒で区切ると、文の途中の区切りに「。」が入ることが増えた。
-                        let parts = audio.split(maxDuration: 30).filter { !$0.isSilent }.map { part in
-                            withContext {
-                                qwen.transcribe(audio: part.samples, sampleRate: sampleRate, options: Qwen3DecodingOptions(
-                                    maxTokens: Self.maxTokens(for: part.duration), language: language, context: $0,
-                                    longInputThresholdSeconds: .infinity))
+        let cancelled = Mutex(false)
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                Self.inferenceQueue.async {
+                    do {
+                        // 順番を待っている間に取り消された仕事は、認識せずに抜ける
+                        if cancelled.withLock({ $0 }) { throw CancellationError() }
+                        // 順番を待っている間に手放されたモデルでは認識しない（Qwen3-ASR は、エラーではなく空の文を返す）
+                        guard Self.isUsable(model) else { throw TranscriptionError.modelUnloaded(id.title) }
+                        let text: String
+                        if let qwen = model as? Qwen3ASRModel {
+                            // ライブラリは録音全体を一度に書き起こし、448 トークンで切る。15 秒を超えると同じ 3 トークンの並びも禁じるので、
+                            // 言い回しが繰り返されると 2 回目から崩れる。この制限は外し、30 秒以内に区切って順に書き起こす。
+                            // 15 秒で区切ると、文の途中の区切りに「。」が入ることが増えた。
+                            let parts = audio.split(maxDuration: 30).filter { !$0.isSilent }.map { part in
+                                withContext {
+                                    qwen.transcribe(audio: part.samples, sampleRate: sampleRate, options: Qwen3DecodingOptions(
+                                        maxTokens: Self.maxTokens(for: part.duration), language: language, context: $0,
+                                        longInputThresholdSeconds: .infinity))
+                                }
                             }
+                            text = Self.joinTranscripts(parts)
+                        } else if let moss = model as? MossMLXModel {
+                            // MOSS の transcribe は失敗を空の文字列にして返すので、エラーを投げる transcribeDetailed を使う
+                            text = try withContext { context in
+                                let instruction = MossMLXModel.defaultInstruction + (context.map { "热词提示：" + $0 } ?? "")
+                                return try moss.transcribeDetailed(audio: samples, sampleRate: sampleRate, instruction: instruction).text
+                            }
+                        } else if let whisper = model as? WhisperASRModel {
+                            // Whisper の transcribe も失敗を空の文字列にして返すので、エラーを投げる transcribeAudio を待つ
+                            text = try Self.wait { try await whisper.transcribeAudio(samples, sampleRate: sampleRate, language: language) }
+                        } else if let nemotron = model as? NemotronStreamingASRModel {
+                            text = Self.tidySpaces(try nemotron.transcribeAudio(samples, sampleRate: sampleRate, language: language,
+                                                                                wordBoosting: Self.wordBoosting(terms)))
+                        } else if let cpp = model as? SpeechCppModel {
+                            // Haas などの FastConformer は、いくつもの文を含む長い区間をまとめて渡すと、文が丸ごと抜けることがある（speech.cpp の docs/models/fastconformer.md）。
+                            // Qwen3-ASR と同じく、30 秒以内に区切って順に書き起こす
+                            let parts = try audio.split(maxDuration: 30).filter { !$0.isSilent }.map { part in
+                                try cpp.transcribeAudio(part.samples, sampleRate: sampleRate, keywords: keywords, options: options)
+                            }
+                            text = Self.joinTranscripts(parts)
+                        } else if let granite = model as? GraniteSpeechCTCModel {
+                            text = try granite.transcribeAudio(samples, sampleRate: sampleRate)
+                        } else {
+                            text = model.transcribe(audio: samples, sampleRate: sampleRate, language: language)
                         }
-                        text = Self.joinTranscripts(parts)
-                    } else if let moss = model as? MossMLXModel {
-                        // MOSS の transcribe は失敗を空の文字列にして返すので、エラーを投げる transcribeDetailed を使う
-                        text = try withContext { context in
-                            let instruction = MossMLXModel.defaultInstruction + (context.map { "热词提示：" + $0 } ?? "")
-                            return try moss.transcribeDetailed(audio: samples, sampleRate: sampleRate, instruction: instruction).text
-                        }
-                    } else if let whisper = model as? WhisperASRModel {
-                        // Whisper の transcribe も失敗を空の文字列にして返すので、エラーを投げる transcribeAudio を待つ
-                        text = try Self.wait { try await whisper.transcribeAudio(samples, sampleRate: sampleRate, language: language) }
-                    } else if let nemotron = model as? NemotronStreamingASRModel {
-                        text = Self.tidySpaces(try nemotron.transcribeAudio(samples, sampleRate: sampleRate, language: language,
-                                                                            wordBoosting: Self.wordBoosting(terms)))
-                    } else if let cpp = model as? SpeechCppModel {
-                        // Haas などの FastConformer は、いくつもの文を含む長い区間をまとめて渡すと、文が丸ごと抜けることがある（speech.cpp の docs/models/fastconformer.md）。
-                        // Qwen3-ASR と同じく、30 秒以内に区切って順に書き起こす
-                        let parts = try audio.split(maxDuration: 30).filter { !$0.isSilent }.map { part in
-                            try cpp.transcribeAudio(part.samples, sampleRate: sampleRate, keywords: keywords, options: options)
-                        }
-                        text = Self.joinTranscripts(parts)
-                    } else if let granite = model as? GraniteSpeechCTCModel {
-                        text = try granite.transcribeAudio(samples, sampleRate: sampleRate)
-                    } else {
-                        text = model.transcribe(audio: samples, sampleRate: sampleRate, language: language)
+                        continuation.resume(returning: text.trimmingCharacters(in: .whitespacesAndNewlines))
+                    } catch let error where error is TranscriptionError || error is CancellationError {
+                        continuation.resume(throwing: error)
+                    } catch {
+                        continuation.resume(throwing: TranscriptionError.modelFailed(id.title, error.localizedDescription))
                     }
-                    continuation.resume(returning: text.trimmingCharacters(in: .whitespacesAndNewlines))
-                } catch let error as TranscriptionError {
-                    continuation.resume(throwing: error)
-                } catch {
-                    continuation.resume(throwing: TranscriptionError.modelFailed(id.title, error.localizedDescription))
                 }
             }
+        } onCancel: {
+            cancelled.withLock { $0 = true }
         }
     }
 }

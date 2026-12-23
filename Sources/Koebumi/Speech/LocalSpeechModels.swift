@@ -222,6 +222,11 @@ enum LocalSpeechModel: String, Codable, CaseIterable, Identifiable {
         }
     }
 
+    /// 認識に渡す言語（先頭が主言語）に対応していなければ、その言語。認識する直前と、始める前の確かめで同じ判定を使う
+    func unsupportedLanguage(in languages: [String]) -> String? {
+        languages.first.flatMap { supports($0) ? nil : $0 }
+    }
+
     /// ダウンロードを始める前に空けておいてほしい大きさ。取ってきたファイルのほかに、macOS が使う分の余裕を足す
     var requiredFreeBytes: Int64 { downloadBytes + 500_000_000 }
 
