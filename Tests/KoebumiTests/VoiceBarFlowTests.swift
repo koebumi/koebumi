@@ -40,7 +40,7 @@ import Testing
 
     func apply(_ outcome: AskOutcome, to controller: DictationController, selection: SelectionInfo? = nil) async throws {
         var item = HistoryItem(id: UUID(), mode: .ask)
-        try await controller.apply(outcome, question: "", selection: selection, item: &item, isCurrent: { true })
+        try await controller.apply(outcome, selection: selection, card: { AnswerCardContent(question: "", answer: $0) }, item: &item, isCurrent: { true })
     }
 
     @Test func confirmingStopsAndReportsSilence() async {

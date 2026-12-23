@@ -91,6 +91,17 @@ struct HistoryView: View {
         } message: {
             Text(t("保存した音声も削除されます。元に戻せません。", "Saved audio is deleted too. This cannot be undone."))
         }
+        .confirmationDialog(
+            t("前のやり取りを \(controller.retryConsent?.engine ?? "") に送りますか？", "Send the earlier conversation to \(controller.retryConsent?.engine ?? "")?"),
+            isPresented: Binding(get: { controller.retryConsent != nil }, set: { if !$0 { controller.retryConsent = nil } }),
+            presenting: controller.retryConsent
+        ) { consent in
+            Button(t("送って再処理", "Send and reprocess")) { controller.retry(consent.item, allowing: consent.destination) }
+            Button(t("キャンセル", "Cancel"), role: .cancel) {}
+        } message: { consent in
+            Text(t("これは続けて質問したものなので、再処理すると、前の質問と回答、そのとき選択していた文も、今の AI（\(consent.engine)）に送ります。",
+                   "This is a follow-up question. Reprocessing also sends the earlier questions and answers, and the text you had selected then, to the current AI (\(consent.engine))."))
+        }
         .sheet(item: $feedbackItem) { item in
             FeedbackSheet(item: item)
         }
@@ -238,7 +249,10 @@ struct HistoryRow: View {
             if let target = item.targetLanguage {
                 Text("→ " + Languages.name(target))
             }
-            if item.status == .failed {
+            if let cutoff = item.cutoff {
+                Badge(text: cutoff.title, tone: .neutral, symbol: "scissors")
+                    .help(item.errorMessage ?? cutoff.title)
+            } else if item.status == .failed {
                 Badge(text: t("失敗", "Failed"), tone: .neutral, symbol: "exclamationmark")
             }
             if item.feedback != nil {

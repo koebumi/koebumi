@@ -1,0 +1,137 @@
+import Foundation
+
+/// SSE（text/event-stream）を、届いたバイト列から data ごとに取り出す。
+/// 行は改行だけで区切る。`AsyncBytes.lines` は U+2028 などでも区切るので、JSON の途中で切れることがある
+struct SSEParser {
+    private var line: [UInt8] = []
+    private var data: [String] = []
+    private var skipsLineFeed = false
+    private var isFirstLine = true
+
+    /// 先頭に付くことがある印（BOM）。中身ではないので読み飛ばす
+    static let mark: [UInt8] = [0xEF, 0xBB, 0xBF]
+
+    /// 終わったイベントの data を返す（コメントや event だけのものは返さない）
+    mutating func append(_ bytes: some Sequence<UInt8>) -> [String] {
+        var events: [String] = []
+        for byte in bytes {
+            if skipsLineFeed {
+                skipsLineFeed = false
+                if byte == 0x0A { continue }
+            }
+            guard byte == 0x0A || byte == 0x0D else {
+                line.append(byte)
+                continue
+            }
+            skipsLineFeed = byte == 0x0D
+            if let event = endLine() { events.append(event) }
+        }
+        return events
+    }
+
+    /// 応答が終わったときに呼ぶ。最後の空行を送らないサーバーのために、残りを返す
+    mutating func finish() -> String? {
+        if !line.isEmpty { _ = endLine() }
+        return endLine()
+    }
+
+    private mutating func endLine() -> String? {
+        defer { line = [] }
+        if isFirstLine, line.starts(with: Self.mark) { line.removeFirst(Self.mark.count) }
+        isFirstLine = false
+        if line.isEmpty {
+            defer { data = [] }
+            return data.isEmpty ? nil : data.joined(separator: "\n")
+        }
+        let prefix = Array("data:".utf8)
+        guard line.starts(with: prefix) else { return nil }
+        var value = line.dropFirst(prefix.count)
+        if value.first == 0x20 { value = value.dropFirst() }
+        data.append(String(decoding: value, as: UTF8.self))
+        return nil
+    }
+}
+
+/// 届いた分から読む HTTP の応答。読むタスクを取り消すと、通信も止まる
+struct StreamedResponse: Sendable {
+    var status: Int
+    var isEventStream: Bool
+    var chunks: AsyncThrowingStream<Data, Error>
+
+    /// 最後まで待って、まとめて受け取る
+    func data() async throws -> Data {
+        var all = Data()
+        for try await chunk in chunks { all.append(chunk) }
+        // 取り消すと、チャンクの列は失敗ではなく「終わり」になる
+        try Task.checkCancellation()
+        return all
+    }
+
+    /// SSE なら、data を届いた順に receive に渡して nil を返す。receive が false を返したら読むのをやめる。
+    /// SSE でなければ、まとめて受け取った中身を返す。Content-Type を付けないサーバーもあるので、中身でも見分ける
+    func events(_ receive: (String) throws -> Bool) async throws -> Data? {
+        var parser = SSEParser()
+        var body = Data()
+        var isEvents = isEventStream ? true : nil
+        for try await chunk in chunks {
+            var unread = chunk
+            if isEvents != true {
+                body.append(chunk)
+                unread = body
+                if isEvents == nil { isEvents = Self.startsWithEvent(body) }
+            }
+            guard isEvents == true else { continue }
+            for event in parser.append(unread) where try !receive(event) { return nil }
+        }
+        try Task.checkCancellation()
+        guard isEvents == true else { return body }
+        if let last = parser.finish() { _ = try receive(last) }
+        return nil
+    }
+
+    /// 最初の空でない行が SSE の行か。まだ決められなければ nil
+    private static func startsWithEvent(_ body: Data) -> Bool? {
+        if body.count < SSEParser.mark.count, SSEParser.mark.starts(with: body) { return nil }
+        let line = body.dropFirst(body.starts(with: SSEParser.mark) ? SSEParser.mark.count : 0).drop { [0x20, 0x09, 0x0A, 0x0D].contains($0) }
+        guard !line.isEmpty else { return nil }
+        let fields = ["data:", "event:", "id:", "retry:", ":"].map { Array($0.utf8) }
+        if fields.contains(where: { line.starts(with: $0) }) { return true }
+        return fields.contains { $0.starts(with: line) } ? nil : false
+    }
+}
+
+extension HTTP {
+    /// postJSON と同じ送り方で、応答を届いた分から受け取る。timeout は、次のデータが届くまで待つ時間
+    static func streamJSON(url: URL, headers: [String: String], body: [String: Any], timeout: TimeInterval = 90,
+                           retriesServerErrors: Bool = true) async throws -> StreamedResponse {
+        let request = try jsonRequest(url: url, headers: headers, body: body, timeout: timeout)
+        let (bytes, http) = try await retrying(serverErrors: retriesServerErrors) {
+            let (bytes, response) = try await URLSession.shared.bytes(for: request)
+            return (bytes, response as? HTTPURLResponse)
+        } discard: { $0.task.cancel() }
+        let chunks = AsyncThrowingStream<Data, Error> { continuation in
+            let reading = Task {
+                var line = Data()
+                do {
+                    for try await byte in bytes {
+                        line.append(byte)
+                        if byte == 0x0A {
+                            continuation.yield(line)
+                            line = Data()
+                        }
+                    }
+                    if !line.isEmpty { continuation.yield(line) }
+                    continuation.finish()
+                } catch {
+                    continuation.finish(throwing: error)
+                }
+            }
+            continuation.onTermination = { _ in
+                reading.cancel()
+                bytes.task.cancel()
+            }
+        }
+        let type = http?.value(forHTTPHeaderField: "Content-Type")?.lowercased() ?? ""
+        return StreamedResponse(status: http?.statusCode ?? 0, isEventStream: type.contains("event-stream"), chunks: chunks)
+    }
+}

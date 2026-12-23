@@ -95,13 +95,13 @@ import Testing
 @Suite struct JSONAskOutcomeTests {
     private let request = AskRequest(query: "q", selection: "x", selectionEditable: true, hasFocusedTextField: true, appName: "A", vocabulary: [])
 
-    @Test func readsTheActionFromJSON() {
-        #expect(Prompts.outcome(json: #"{"action": "replace", "text": "丁寧な文", "url": ""}"#, request: request) == .replace("丁寧な文"))
-        #expect(Prompts.outcome(json: "```json\n{\"action\": \"answer\", \"text\": \"333m\", \"url\": \"\"}\n```", request: request) == .answer("333m"))
+    @Test func readsTheActionFromJSON() throws {
+        #expect(try Prompts.outcome(json: #"{"action": "replace", "text": "丁寧な文", "url": ""}"#, request: request) == .replace("丁寧な文"))
+        #expect(try Prompts.outcome(json: "```json\n{\"action\": \"answer\", \"text\": \"333m\", \"url\": \"\"}\n```", request: request) == .answer("333m"))
     }
 
-    @Test func answersWithTheTextWhenItIsNotJSON() {
-        #expect(Prompts.outcome(json: "東京タワーは333mです", request: request) == .answer("東京タワーは333mです"))
+    @Test func answersWithTheTextWhenItIsNotJSON() throws {
+        #expect(try Prompts.outcome(json: "東京タワーは333mです", request: request) == .answer("東京タワーは333mです"))
     }
 }
 
@@ -125,5 +125,20 @@ import Testing
         let out = try await CommandLineTool.run(URL(fileURLWithPath: "/bin/sleep"), arguments: ["5"], timeout: 0.3)
         #expect(out.timedOut)
         #expect(Date().timeIntervalSince(start) < 3)
+    }
+
+    @Test func handsOverOutputAsItArrivesAndStopsWhenCancelled() async throws {
+        let received = Locked(Data())
+        let start = Date()
+        let task = Task {
+            try await CommandLineTool.run(URL(fileURLWithPath: "/bin/sh"), arguments: ["-c", "echo first; exec sleep 20"], onOutput: { data in
+                received.withLock { $0.append(data) }
+            })
+        }
+        while received.value.isEmpty, Date().timeIntervalSince(start) < 5 { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(received.value == Data("first\n".utf8))
+        task.cancel()
+        _ = try await task.value
+        #expect(Date().timeIntervalSince(start) < 8)
     }
 }

@@ -10,8 +10,16 @@ struct ClaudeEngine: LLMEngine {
         try await HTTP.postJSON(url: Self.endpoint, headers: $0, body: $1, timeout: 120)
     }
 
+    /// 届いた分から受け取る送信。テストでは決まった応答を返すものに差し替える
+    var stream: @Sendable (_ headers: [String: String], _ body: [String: Any]) async throws -> StreamedResponse = {
+        try await HTTP.streamJSON(url: Self.endpoint, headers: $0, body: $1, timeout: 120)
+    }
+    /// 前のやり取りに使うトークン数の上限。もっと入るが、続けるたびに料金と待ち時間が増えるので抑える
+    static let historyLimit = 40_000
+
     var name: String { "Claude" }
     var supportsWebSearch: Bool { webSearch }
+    var destination: AskDestination { AskDestination(service: "claude", url: Self.endpoint.absoluteString) }
 
     /// ANTHROPIC_BASE_URL で接続先を変えられる（公式 SDK と同じ環境変数。テストやプロキシ用）
     private static var endpoint: URL {
@@ -29,10 +37,14 @@ struct ClaudeEngine: LLMEngine {
             messages: [["role": "user", "content": Prompts.polishUser(request)]],
             outputConfig: ["effort": "low"]
         )
+        // 長さの上限で切れた文を、整え終えた文として入力しない
+        guard !Self.isCut(response) else { throw LLMError.interrupted }
         return Prompts.cleanOutput(Self.text(of: response))
     }
 
-    func ask(_ request: AskRequest) async throws -> AskOutcome {
+    func ask(_ request: AskRequest, onAnswer: AskProgress?) async throws -> AskOutcome {
+        var request = request
+        request.history = AskHistory.fit(request.history, limit: Self.historyLimit)
         var tools: [[String: Any]] = []
         if webSearch {
             tools.append(["type": "web_search_20260318", "name": "web_search", "max_uses": 3])
@@ -49,16 +61,25 @@ struct ClaudeEngine: LLMEngine {
             "description": "Short description of what is being opened, in the user's language.",
         ]))
 
-        var messages: [[String: Any]] = [["role": "user", "content": Prompts.askUser(request)]]
+        var messages: [[String: Any]] = Prompts.previousMessages(request.history).flatMap { turn in
+            [["role": "user", "content": turn.user], ["role": "assistant", "content": turn.assistant]]
+        }
+        messages.append(["role": "user", "content": Prompts.askUser(request, embedsHistory: false)])
+        // サーバー側のツールが止まるまでに書いた文。再開した応答には続きだけが入る
+        var written = ""
+        var container: String?
         for _ in 0..<4 {
-            let response = try await send(system: Prompts.askSystemTools, messages: messages, outputConfig: ["effort": "medium"], tools: tools)
+            let response = try await send(system: Prompts.askSystemTools, messages: messages, outputConfig: ["effort": "medium"], tools: tools,
+                                          container: container, written: written, onAnswer: onAnswer)
             let content = response["content"] as? [[String: Any]] ?? []
             if response["stop_reason"] as? String == "pause_turn" {
                 // サーバー側のツール実行が途中で止まった。応答をそのまま返すと続きから再開する。
-                messages.append(["role": "assistant", "content": content])
+                messages.append(["role": "assistant", "content": ClaudeStream.echoable(content)])
+                written += Self.text(of: response, trimmed: false)
+                container = (response["container"] as? [String: Any])?["id"] as? String ?? container
                 continue
             }
-            let calls = content.filter { $0["type"] as? String == "tool_use" }
+            let calls = ClaudeStream.toolCalls(content)
             // 長さの上限などで止まった応答では、ツールの引数が途中で切れていることがあるので実行しない
             guard calls.isEmpty || response["stop_reason"] as? String == "tool_use" else { throw LLMError.badResponse }
             for block in calls {
@@ -76,9 +97,21 @@ struct ClaudeEngine: LLMEngine {
                     break
                 }
             }
-            return .answer(Self.text(of: response))
+            let answer = (written + Self.text(of: response, trimmed: false)).trimmingCharacters(in: .whitespacesAndNewlines)
+            // 長さの上限で切れた回答を、最後まで書けた回答として扱わない
+            if Self.isCut(response) {
+                guard !answer.isEmpty else { throw LLMError.badResponse }
+                onAnswer? { answer }
+                throw LLMError.interrupted
+            }
+            return .answer(answer)
         }
         throw LLMError.badResponse
+    }
+
+    /// 長さの上限で切れた応答か
+    private static func isCut(_ response: [String: Any]) -> Bool {
+        ["max_tokens", "model_context_window_exceeded"].contains(response["stop_reason"] as? String)
     }
 
     func analyzeStyle(samples: [StyleSample], current: StyleProfile) async throws -> StyleAnalysis {
@@ -115,6 +148,8 @@ struct ClaudeEngine: LLMEngine {
 
     // MARK: - HTTP
 
+    /// eager_input_streaming は付けない。ツールの引数は届いた分から見せないので早く受け取る意味がなく、
+    /// 付けると strict の検証をこちらで行うことになる
     private static func clientTool(_ name: String, _ description: String, _ props: [String: String]) -> [String: Any] {
         [
             "name": name,
@@ -130,16 +165,21 @@ struct ClaudeEngine: LLMEngine {
     }
 
     /// 決めた形（strict のツール・JSON スキーマ）に合わない応答は、stop_reason が schema_enforcement_failed になる（HTTP は 200）。
-    /// 中身は使えないので捨てて、1 回だけ送り直す
-    private func send(system: String, messages: [[String: Any]], outputConfig: [String: Any], tools: [[String: Any]] = []) async throws -> [String: Any] {
+    /// 中身は使えないので捨てて、1 回だけ送り直す。
+    /// written は、続きを頼むときの、止まる前に書いてあった文（onAnswer には、これとつないで渡す）
+    private func send(system: String, messages: [[String: Any]], outputConfig: [String: Any], tools: [[String: Any]] = [],
+                      container: String? = nil, written: String = "", onAnswer: AskProgress? = nil) async throws -> [String: Any] {
         for _ in 0..<2 {
-            let response = try await sendOnce(system: system, messages: messages, outputConfig: outputConfig, tools: tools)
+            let response = try await sendOnce(system: system, messages: messages, outputConfig: outputConfig, tools: tools,
+                                              container: container, written: written, onAnswer: onAnswer)
             if response["stop_reason"] as? String != "schema_enforcement_failed" { return response }
+            onAnswer? { ClaudeStream.shown(written) }
         }
         throw LLMError.badResponse
     }
 
-    private func sendOnce(system: String, messages: [[String: Any]], outputConfig: [String: Any], tools: [[String: Any]]) async throws -> [String: Any] {
+    private func sendOnce(system: String, messages: [[String: Any]], outputConfig: [String: Any], tools: [[String: Any]],
+                          container: String?, written: String, onAnswer: AskProgress?) async throws -> [String: Any] {
         guard !apiKey.isEmpty else { throw LLMError.missingKey("Anthropic") }
         var body: [String: Any] = [
             "model": model,
@@ -149,6 +189,8 @@ struct ClaudeEngine: LLMEngine {
             "output_config": outputConfig,
         ]
         if !tools.isEmpty { body["tools"] = tools }
+        // Web 検索が裏で使う実行環境。止まった応答の続きは、同じ環境で動かす
+        if let container { body["container"] = container }
         var headers = ["x-api-key": apiKey, "anthropic-version": "2023-06-01"]
         // 安全性フィルタで断られたとき、サーバー側で推奨モデルに自動で切り替える（Haiku には代替モデルがない）
         if !isHaiku {
@@ -156,17 +198,45 @@ struct ClaudeEngine: LLMEngine {
             headers["anthropic-beta"] = Self.fallbackBeta
         }
 
-        let (status, data) = try await post(headers, body)
-        guard status == 200 else { throw LLMError.http(status, HTTP.errorMessage(data)) }
-        guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw LLMError.badResponse }
+        let json: [String: Any]
+        if let onAnswer {
+            body["stream"] = true
+            json = try await receive(try await stream(headers, body), written: written, onAnswer: onAnswer)
+        } else {
+            let (status, data) = try await post(headers, body)
+            json = try Self.decode(status, data)
+        }
         if json["stop_reason"] as? String == "refusal" { throw LLMError.refused }
         return json
     }
 
-    private static func text(of response: [String: Any]) -> String {
+    private static func decode(_ status: Int, _ data: Data) throws -> [String: Any] {
+        guard status == 200 else { throw LLMError.http(status, HTTP.errorMessage(data)) }
+        guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw LLMError.badResponse }
+        return json
+    }
+
+    private func receive(_ response: StreamedResponse, written: String, onAnswer: AskProgress) async throws -> [String: Any] {
+        guard response.status == 200 else { return try Self.decode(response.status, try await response.data()) }
+        let message = Locked(ClaudeStream())
+        let whole = try await response.events { data in
+            guard let event = try? JSONSerialization.jsonObject(with: Data(data.utf8)) as? [String: Any] else { return true }
+            let isFinished = try message.withLock {
+                try $0.receive(event)
+                return $0.isFinished
+            }
+            onAnswer { message.withLock { $0.answer(after: written) } }
+            return !isFinished
+        }
+        // ストリーミングに対応しない中継サーバーの応答は、まとめて届く
+        if let whole { return try Self.decode(response.status, whole) }
+        guard message.withLock({ $0.isFinished }) else { throw LLMError.interrupted }
+        return message.withLock { $0.response }
+    }
+
+    private static func text(of response: [String: Any], trimmed: Bool = true) -> String {
         let content = response["content"] as? [[String: Any]] ?? []
-        return content.compactMap { $0["type"] as? String == "text" ? $0["text"] as? String : nil }
-            .joined()
-            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let text = content.compactMap { $0["type"] as? String == "text" ? $0["text"] as? String : nil }.joined()
+        return trimmed ? text.trimmingCharacters(in: .whitespacesAndNewlines) : text
     }
 }

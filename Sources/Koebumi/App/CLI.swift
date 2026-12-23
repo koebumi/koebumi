@@ -10,6 +10,7 @@ enum CLI {
     usage: Koebumi (--transcribe <file> | --polish <text>) [--mode dictate|translate|ask] [--lang ja-JP] [--target en-US]
                  [--category chat] [--app Name] [--dir PATH] [--ssh HOST] [--selection TEXT] [--vocab "Term=heard|heard2,Term2~heard3"] [--json] [--prewarm] [--verbose] [--stream]
                  [--llm appleOnDevice|claude|claudeCode|codex|openAICompatible|none] [--stt apple|local|openai|groq|elevenLabs|custom] [--stt-model NAME] [--stt-base-url URL] [--verbatim | --no-fillers]
+                 [--previous-question TEXT --previous-answer TEXT] [--stop-after SECONDS]
                  [--service openai|groq|openrouter|gemini|ollama|custom] [--base-url URL] [--model NAME]
     """
 
@@ -166,14 +167,16 @@ enum CLI {
             }
             fields["raw"] = raw
 
-            // 環境変数のキーがあればキーチェーンより優先する（試験用）
+            // 環境変数のキーがあれば、キーチェーンを読まずにそれを使う（試験用）
             let env = ProcessInfo.processInfo.environment
-            var engine = LLMFactory.make(settings: settings)
+            let engine: LLMEngine?
             if settings.llmProvider == .claude, let key = env["ANTHROPIC_API_KEY"] {
                 engine = ClaudeEngine(apiKey: key, model: settings.claudeModel, webSearch: settings.webSearch)
             } else if settings.llmProvider == .openAICompatible, let key = env["OPENAI_API_KEY"] {
                 let svc = settings.compatService
                 engine = OpenAICompatibleEngine(service: svc, baseURL: settings.compatBaseURL(svc), model: settings.compatModel(svc), apiKey: key)
+            } else {
+                engine = LLMFactory.make(settings: settings)
             }
             if args.contains("--prewarm"), settings.llmProvider == .appleOnDevice {
                 // アプリでは録音中に済ませる準備を、録音時間ぶん待って再現する
@@ -182,11 +185,31 @@ enum CLI {
             }
             let t1 = Date()
             if mode == .ask {
+                // --stream: 回答を届いた分から標準エラーに出す（[取り下げ] は、出した文を消すとき）
+                let shown = Locked<String?>(nil)
+                let report: AskProgress = { read in
+                    let text = read()
+                    guard shown.withLock({ defer { $0 = text }; return $0 != text }) else { return }
+                    let line = String(format: "[%5.2fs] ", Date().timeIntervalSince(t1)) + (text ?? "[取り下げ]") + "\n"
+                    FileHandle.standardError.write(Data(line.utf8))
+                }
+                let onAnswer = args.contains("--stream") ? report : nil
                 guard let engine else { throw LLMError.unavailable("Ask anything needs an AI engine") }
                 let ask = AskRequest(query: Polisher.prepare(raw, aliases: aliases), selection: value("--selection"),
                                      selectionEditable: value("--selection") != nil,
-                                     hasFocusedTextField: false, appName: appName, vocabulary: vocabulary)
-                let outcome = try await engine.ask(ask)
+                                     hasFocusedTextField: false, appName: appName, vocabulary: vocabulary,
+                                     history: value("--previous-question").map { [AskTurn(question: $0, answer: value("--previous-answer") ?? "")] } ?? [])
+                let asking = Task { try await engine.ask(ask, onAnswer: onAnswer) }
+                // --stop-after 秒: 途中で取り消す。通信や子プロセスが止まったかを相手側で確かめられるよう、少し待ってから終わる
+                if let delay = value("--stop-after").flatMap(Double.init) {
+                    try await Task.sleep(for: .seconds(delay))
+                    asking.cancel()
+                    let result = await asking.result
+                    try await Task.sleep(for: .seconds(2))
+                    print("STOPPED: \(result)")
+                    return 0
+                }
+                let outcome = try await asking.value
                 fields["ask"] = "\(outcome)"
                 fields["ask_sec"] = Date().timeIntervalSince(t1)
                 fields["ask_engine"] = engine.name

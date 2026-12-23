@@ -101,16 +101,27 @@ enum Motion {
     /// 不透明度だけを変えるとき。位置や大きさを変えるものには使わない
     case fade
 
+    /// 動きの長さ（ばねの動きでは response）。AppKit でパネルを動かすときにも使う
+    var duration: TimeInterval {
+        switch self {
+        case .hover: return 0.12
+        case .press: return 0.08
+        case .reveal: return 0.2
+        case .page: return 0.28
+        case .slide: return 0.32
+        case .confirm: return 0.35
+        case .grow: return 0.55
+        case .fade: return 0.15
+        }
+    }
+
     var animation: Animation {
         switch self {
-        case .hover: return .easeOut(duration: 0.12)
-        case .press: return .easeOut(duration: 0.08)
-        case .reveal: return .smooth(duration: 0.2)
-        case .page: return .smooth(duration: 0.28)
-        case .slide: return .spring(response: 0.32, dampingFraction: 0.82)
-        case .confirm: return .spring(response: 0.35, dampingFraction: 0.7)
-        case .grow: return .spring(response: 0.55, dampingFraction: 0.85)
-        case .fade: return .easeOut(duration: 0.15)
+        case .hover, .press, .fade: return .easeOut(duration: duration)
+        case .reveal, .page: return .smooth(duration: duration)
+        case .slide: return .spring(response: duration, dampingFraction: 0.82)
+        case .confirm: return .spring(response: duration, dampingFraction: 0.7)
+        case .grow: return .spring(response: duration, dampingFraction: 0.85)
         }
     }
 
