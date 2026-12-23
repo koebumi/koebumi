@@ -115,16 +115,10 @@ private struct SpeechEngineRow: View {
                             .lineLimit(2)
                     }
                 } else {
-                    HStack(spacing: 10) {
-                        Text((info.details + (info.languageNote.map { [$0] } ?? [])).joined(separator: "  ·  "))
-                            .foregroundStyle(Palette.textTertiary)
-                        // 選んでいる行は「使用中」と出るので、ダウンロード済みとは書かない
-                        if state == .ready, !isSelected {
-                            HStack(spacing: 4) {
-                                Image(systemName: "checkmark").font(.system(size: 9.5, weight: .bold)).foregroundStyle(Palette.textSecondary)
-                                Text(t("ダウンロード済み", "Downloaded")).foregroundStyle(Palette.textTertiary)
-                            }
-                        }
+                    // 幅が足りないときは、途中で折り返さずに 2 段に分ける
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 10) { detailLine }
+                        VStack(alignment: .leading, spacing: 4) { detailLine }
                     }
                     .font(.ui(11.5))
                 }
@@ -183,6 +177,18 @@ private struct SpeechEngineRow: View {
     private var isDownloading: Bool {
         if case .downloading = state { return true }
         return false
+    }
+
+    @ViewBuilder private var detailLine: some View {
+        Text((info.details + (info.languageNote.map { [$0] } ?? [])).joined(separator: "  ·  "))
+            .foregroundStyle(Palette.textTertiary)
+        // 選んでいる行は「使用中」と出るので、ダウンロード済みとは書かない
+        if state == .ready, !isSelected {
+            HStack(spacing: 4) {
+                Image(systemName: "checkmark").font(.system(size: 9.5, weight: .bold)).foregroundStyle(Palette.textSecondary)
+                Text(t("ダウンロード済み", "Downloaded")).foregroundStyle(Palette.textTertiary)
+            }
+        }
     }
 
     private var isDownloadingOrReady: Bool { isDownloading || state == .ready }

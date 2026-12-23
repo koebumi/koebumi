@@ -367,10 +367,10 @@ private struct StatsStrip: View {
                     }
                     .font(.ui(12))
                     .foregroundStyle(Palette.textSecondary)
-                    Text(items[i].value)
-                        .font(.ui(26))
-                        .tracking(-0.6)
+                    Text(Self.sized(items[i].value))
                         .monospacedDigit()
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
                         .foregroundStyle(Palette.text)
                         .contentTransition(.numericText())
                 }
@@ -380,6 +380,16 @@ private struct StatsStrip: View {
             }
         }
         .background(shape.fill(Palette.card))
+    }
+
+    /// 数字を大きく、「時間」「分」などの単位を小さくする。狭い幅でも「123時間45分」が 1 行に収まる
+    private static func sized(_ value: String) -> AttributedString {
+        value.reduce(into: AttributedString()) { result, character in
+            var piece = AttributedString(String(character))
+            piece.font = .ui(character.isLetter ? 14 : 26)
+            piece.tracking = character.isLetter ? 0 : -0.6
+            result += piece
+        }
     }
 }
 
