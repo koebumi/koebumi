@@ -6,28 +6,19 @@ struct HistoryView: View {
     @EnvironmentObject var history: HistoryStore
     @EnvironmentObject var controller: DictationController
     @EnvironmentObject var settingsStore: SettingsStore
+    @Environment(\.pageTarget) private var target
     @State private var filter: HistoryFilter = .all
     @State private var search = ""
     @State private var confirmDeleteAll = false
     @State private var feedbackItem: HistoryItem?
-    @State private var limit = 60
+    /// 並べ終わるまでは nil
+    @State private var entries: [HistoryListEntry]?
     @FocusState private var searchFocused: Bool
 
-    private var items: [HistoryItem] {
-        history.items.filter { item in
-            filter.includes(item) && (search.isEmpty
-                || item.output.localizedCaseInsensitiveContains(search)
-                || item.rawTranscript.localizedCaseInsensitiveContains(search)
-                || item.appName.localizedCaseInsensitiveContains(search))
-        }
-    }
-
-    /// 日ごとにまとめる（新しい日が先）
-    private var days: [(day: Date, items: [HistoryItem])] {
-        let calendar = Calendar.current
-        return Dictionary(grouping: items.prefix(limit)) { calendar.startOfDay(for: $0.date) }
-            .sorted { $0.key > $1.key }
-            .map { ($0.key, $0.value.sorted { $0.date > $1.date }) }
+    private struct ListKey: Equatable {
+        var filter: HistoryFilter
+        var search: String
+        var revision: Int
     }
 
     var body: some View {
@@ -50,45 +41,54 @@ struct HistoryView: View {
                     .frame(width: 240)
             }
 
-            if items.isEmpty {
-                if history.items.isEmpty {
+            if history.items.isEmpty {
+                if settingsStore.settings.historyRetention == .never {
+                    EmptyStateView(symbol: "clock", title: t("履歴を保存しない設定です", "History is turned off"),
+                                   message: t("プライバシーの「履歴の保存期間」を変えると、これから話した内容がここに残ります。", "Change “Keep history” in Privacy to keep what you say from now on."))
+                } else {
                     EmptyStateView(
                         symbol: "clock",
                         title: t("まだ履歴がありません", "No history yet"),
                         message: t("Fn キーを押して話してみましょう。結果がここに残ります。", "Press Fn and start speaking. Your dictations will appear here.")
                     )
-                } else {
+                }
+            } else if let entries {
+                if entries.isEmpty {
                     EmptyStateView(symbol: "magnifyingglass", title: t("見つかりませんでした", "No results"),
                                    message: t("検索語や絞り込みを変えてみてください。", "Try a different search or filter."))
-                }
-            } else {
-                ForEach(days, id: \.day) { day in
-                    VStack(alignment: .leading, spacing: 10) {
-                        HStack(alignment: .firstTextBaseline) {
-                            Text(dayTitle(day.day)).font(.ui(14, .medium)).foregroundStyle(Palette.textSecondary)
-                            Spacer()
-                            Text(t("\(day.items.count) 件", "\(day.items.count) items"))
-                                .font(.ui(12).monospacedDigit())
-                                .foregroundStyle(Palette.textTertiary)
-                        }
-                        .padding(.horizontal, 16)
-                        SettingsGroup {
-                            ForEach(day.items) { item in
+                } else {
+                    LazyVStack(alignment: .leading, spacing: 0) {
+                        ForEach(entries) { entry in
+                            switch entry {
+                            case .day(let day, let count):
+                                dayHeader(day, count: count, first: entry.id == entries.first?.id)
+                            case .row(let item, let first, let last):
                                 HistoryRow(item: item, retrying: controller.retrying.contains(item.id),
                                            onFeedback: { feedbackItem = item })
+                                    .pageAnchor(item.id)
+                                    .cardRow(first: first, last: last)
                             }
                         }
                     }
                 }
-                if items.count > limit {
-                    Button(t("さらに表示", "Show more")) { limit += 60 }
-                        .buttonStyle(.aside)
-                        .frame(maxWidth: .infinity)
-                }
             }
         }
-        .onChange(of: filter) { limit = 60 }
-        .onChange(of: search) { limit = 60 }
+        .task(id: ListKey(filter: filter, search: search, revision: history.revision)) { await arrange() }
+        .onChange(of: target, initial: true) {
+            // ⌘K の窓から来たときは、絞り込みに隠れていないようにする
+            guard case .history = target?.place else { return }
+            filter = .all
+            search = ""
+        }
+        // 録音に、再生している音が入らないようにする
+        .onReceive(controller.$phase) { if $0 == .recording { AudioPlayback.shared.close() } }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.willCloseNotification)) { note in
+            if (note.object as? NSWindow)?.toolbar?.identifier == AppDelegate.mainToolbar { AudioPlayback.shared.close() }
+        }
+        .onChange(of: history.revision) {
+            if let id = AudioPlayback.shared.itemID, !history.items.contains(where: { $0.id == id }) { AudioPlayback.shared.close() }
+        }
+        .onDisappear { AudioPlayback.shared.close() }
         .confirmationDialog(t("すべての履歴を削除しますか？", "Delete all history?"), isPresented: $confirmDeleteAll) {
             Button(t("すべて削除", "Delete all"), role: .destructive) { history.deleteAll() }
         } message: {
@@ -97,6 +97,32 @@ struct HistoryView: View {
         .sheet(item: $feedbackItem) { item in
             FeedbackSheet(item: item)
         }
+    }
+
+    /// 数千件でも画面を止めないよう、メインスレッドの外で並べる
+    private func arrange() async {
+        let items = history.items, filter = filter, search = search
+        let arranged = await Task.detached(priority: .userInitiated) { HistoryList.entries(items, filter: filter, query: search) }.value
+        guard !Task.isCancelled else { return }
+        if entries == nil {
+            entries = arranged
+        } else {
+            withMotion(.page) { entries = arranged }
+        }
+    }
+
+    private func dayHeader(_ day: Date, count: Int, first: Bool) -> some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text(dayTitle(day)).font(.ui(14, .medium)).foregroundStyle(Palette.textSecondary)
+                .accessibilityAddTraits(.isHeader)
+            Spacer()
+            Text(t("\(count) 件", count == 1 ? "1 item" : "\(count) items"))
+                .font(.ui(12).monospacedDigit())
+                .foregroundStyle(Palette.textTertiary)
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, first ? 0 : 24)
+        .padding(.bottom, 10)
     }
 
     private func dayTitle(_ day: Date) -> String {
@@ -117,6 +143,7 @@ struct HistoryRow: View {
     var onFeedback: () -> Void
     @EnvironmentObject var history: HistoryStore
     @EnvironmentObject var controller: DictationController
+    @ObservedObject private var playback = AudioPlayback.shared
     @State private var hovering = false
     @State private var showRaw = false
     @State private var showChanges = false
@@ -183,6 +210,9 @@ struct HistoryRow: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Palette.hover))
                 }
+                if playback.itemID == item.id {
+                    AudioStrip(playback: playback).transition(.opacity)
+                }
                 meta
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -194,8 +224,18 @@ struct HistoryRow: View {
         .background(hovering ? Palette.hover.opacity(0.6) : .clear)
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
-        .animation(.easeOut(duration: 0.12), value: hovering)
+        .motion(.hover, value: hovering)
+        // ポインタを載せないと出ないボタンの代わり
+        .accessibilityElement(children: .contain)
+        .accessibilityActions {
+            Button(t("コピー", "Copy")) { TextInserter.copyToClipboard(copyText) }
+            Button(t("フィードバック", "Feedback"), action: onFeedback)
+            Button(t("削除", "Delete")) { history.delete(item) }
+        }
+        .onDisappear { playback.close(item.id) }
     }
+
+    private var copyText: String { item.output.isEmpty ? item.rawTranscript : item.output }
 
     private var meta: some View {
         HStack(spacing: 6) {
@@ -220,6 +260,13 @@ struct HistoryRow: View {
                 Image(systemName: "bubble.left.fill").font(.system(size: 9))
                     .help(t("フィードバック済み", "Feedback sent"))
             }
+            if item.audioFile != nil, playback.itemID != item.id {
+                Text("·")
+                PlayButton(duration: item.duration) {
+                    if let url = item.audioURL { withMotion(.reveal) { playback.open(item.id, url: url) } }
+                }
+                .disabled(controller.phase == .recording)
+            }
         }
         .font(.ui(11.5))
         .foregroundStyle(Palette.textTertiary)
@@ -230,11 +277,7 @@ struct HistoryRow: View {
             if retrying {
                 ProgressView().controlSize(.small).padding(.horizontal, 5)
             }
-            IconButton(symbol: copied ? "checkmark" : "doc.on.doc", help: t("コピー", "Copy")) {
-                TextInserter.copyToClipboard(item.output.isEmpty ? item.rawTranscript : item.output)
-                withAnimation { copied = true }
-                DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { withAnimation { copied = false } }
-            }
+            CopyButton(text: copyText, copied: $copied)
             IconButton(symbol: "bubble.left", help: t("フィードバック", "Feedback"), action: onFeedback)
             if item.audioFile != nil {
                 IconButton(symbol: "arrow.clockwise", help: t("再処理", "Retry")) { controller.retry(item) }
@@ -243,13 +286,13 @@ struct HistoryRow: View {
             MenuButton(trailing: true, entries: {
                 var entries: [MenuEntry] = [
                     .item(showRaw ? t("認識結果を隠す", "Hide raw transcript") : t("認識結果を表示", "Show raw transcript"), symbol: "text.quote") {
-                        withAnimation(.smooth(duration: 0.2)) { showRaw.toggle() }
+                        withMotion(.reveal) { showRaw.toggle() }
                     },
                 ]
                 if item.plainOutput != nil {
                     entries.append(.item(showChanges ? t("AI の変更を隠す", "Hide AI changes") : t("AI の変更を表示", "Show AI changes"),
                                          symbol: "plus.forwardslash.minus") {
-                        withAnimation(.smooth(duration: 0.2)) { showChanges.toggle() }
+                        withMotion(.reveal) { showChanges.toggle() }
                     })
                 }
                 if item.audioFile != nil {
@@ -267,6 +310,7 @@ struct HistoryRow: View {
             }
             .buttonStyle(.plain)
             .help(t("その他", "More"))
+            .accessibilityLabel(t("その他", "More"))
         }
         .opacity(hovering || retrying || copied ? 1 : 0)
     }
@@ -302,6 +346,33 @@ struct HistoryRow: View {
             try? FileManager.default.removeItem(at: dest)
             try? FileManager.default.copyItem(at: url, to: dest)
         }
+    }
+}
+
+/// 行の下に置く、音声を聞くボタン。長さを添えて、どれくらいの音声かが分かるようにする
+private struct PlayButton: View {
+    var duration: TimeInterval
+    var action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 4) {
+                Image(systemName: "play.fill").font(.system(size: 8.5))
+                Text(duration > 0 ? AudioStrip.clock(max(1, duration)) : t("再生", "Play")).monospacedDigit()
+            }
+            .foregroundStyle(hovering ? Palette.text : Palette.textSecondary)
+            .padding(.horizontal, 6)
+            .frame(height: 20)
+            .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(hovering ? Palette.hover : .clear))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .padding(.leading, -6)
+        .onHover { hovering = $0 }
+        .motion(.hover, value: hovering)
+        .help(t("音声を聞く", "Play audio"))
+        .accessibilityLabel(t("音声を聞く", "Play audio"))
     }
 }
 

@@ -124,6 +124,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         NSApp.activate()
     }
 
+    static let mainToolbar = NSToolbar.Identifier("KoebumiMain")
+
     /// メインウィンドウ。`--snapshot` でも同じ設定のものを使う。
     static func makeMainWindow(controller: DictationController, snapshot: Bool = false) -> NSWindow {
         let root = MainView()
@@ -145,10 +147,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         w.titlebarAppearsTransparent = true
         w.titlebarSeparatorStyle = .none
         // 空のツールバーでタイトルバーを 40pt にし、信号ボタンをサイドバー上端の中央に置く
-        w.toolbar = NSToolbar(identifier: "KoebumiMain")
+        w.toolbar = NSToolbar(identifier: mainToolbar)
         w.toolbarStyle = .unifiedCompact
         w.contentViewController = NSHostingController(rootView: root)
-        // 開いたときにサイドバーの検索欄へフォーカスが入らないようにする（⌘K で入る）
+        // 開いたときに入力欄へフォーカスが入らないようにする（検索は ⌘K の窓で行う）
         w.initialFirstResponder = w.contentView
         w.setContentSize(NSSize(width: 1100, height: 740))
         w.minSize = NSSize(width: 900, height: 600)
