@@ -37,6 +37,8 @@ enum Snapshot {
                 ("voicebar-ask", .recording, .ask),
                 ("voicebar-processing", .processing, .ask),
                 ("voicebar-error", .message(t("API キーが無効です (401)", "The API key was rejected (401)"), isError: true), .dictate),
+                ("voicebar-retry-failed", .message(DictationController.retryFailedMessage(TranscriptionError.empty), isError: true), .dictate),
+                ("voicebar-not-replaced", .message(DictationController.notReplacedMessage, isError: false), .ask),
                 ("voicebar-error-long", .message(TranscriptionError.unsupportedLocale("th-TH").errorDescription ?? "", isError: true), .dictate),
             ]
             for (name, phase, mode) in states {

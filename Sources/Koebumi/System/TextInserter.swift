@@ -1,11 +1,15 @@
 import AppKit
 import ApplicationServices
 
-struct SelectionInfo {
+/// @unchecked は AXUIElement のため（中身の変わらない、アプリの中の要素への参照）
+struct SelectionInfo: @unchecked Sendable {
     var text: String
     var editable: Bool
     /// アクセシビリティ API で読んだか（⌘C で読んだなら false）。読み直して比べられるのは、これが true のときだけ
     var isReadable = false
+    /// 選択を読んだときに前面にあったアプリと、選択していた入力欄
+    var pid: pid_t?
+    var element: AXUIElement?
 }
 
 /// カーソル位置への入力と、選択中テキストの取得。
@@ -60,10 +64,13 @@ enum TextInserter {
         return true
     }
 
-    /// 選択していた old を new に置き換える。入力先がないか、選択が外れたか変わっていたら、貼り付けずにクリップボードに残し、false を返す
+    /// 選択していた old を new に置き換える。入力先がないか、別のアプリに移ったか、選択が外れたか変わっていたら、貼り付けずにクリップボードに残し、false を返す
     /// （カーソルの位置に貼り付けると、元の文を残したまま、書き直した文が足されてしまうため）
     static func replaceSelection(_ old: SelectionInfo, with new: String, keepInClipboard: Bool) async -> Bool {
-        guard hasPasteTarget(), isSelected(old, now: focusedElement().flatMap(selectedText(of:))) else {
+        let isSelected = await isSelected(old)
+        // 確かめている間に取り消されたら、貼り付けもコピーもしない
+        guard !Task.isCancelled else { return false }
+        guard hasPasteTarget(), isSelected else {
             copyToClipboard(new)
             return false
         }
@@ -71,10 +78,27 @@ enum TextInserter {
         return true
     }
 
-    /// old が選択されたままか。now は今の選択（読めなければ nil）。確かめられないアプリでは、選択されたままとみなす
-    static func isSelected(_ old: SelectionInfo, now: String?) -> Bool {
-        guard old.isReadable, let now else { return true }
-        return sameText(old.text, now)
+    /// old が選択されたままか。応答の遅いアプリでは一時的に読めないことがあるので、読めなければ少し待って読み直す
+    private static func isSelected(_ old: SelectionInfo) async -> Bool {
+        for attempt in 0..<4 {
+            if attempt > 0 { try? await Task.sleep(for: .milliseconds(50)) }
+            let element = focusedElement()
+            let text = element.flatMap(selectedText(of:))
+            let now = SelectionInfo(text: text ?? "", editable: true, isReadable: text != nil,
+                                    pid: NSWorkspace.shared.frontmostApplication?.processIdentifier, element: element)
+            if attempt == 3 || now.isReadable || !old.isReadable || now.pid != old.pid { return isSelected(old, now: now) }
+        }
+        return false
+    }
+
+    /// old が、今の選択 now と同じか。選択を ⌘C で読んだアプリでは、アプリが同じことしか確かめられない。
+    /// 元は読めたのに今は読めないときは、同じ入力欄にいるときだけ、選択されたままとみなす
+    static func isSelected(_ old: SelectionInfo, now: SelectionInfo) -> Bool {
+        guard let pid = old.pid, pid == now.pid else { return false }
+        guard old.isReadable else { return true }
+        if now.isReadable { return sameText(old.text, now.text) }
+        guard let a = old.element, let b = now.element else { return false }
+        return CFEqual(a, b)
     }
 
     /// 入力欄でカーソルの直前（選択しているならその範囲）にある old を、new に置き換える。
@@ -176,10 +200,13 @@ enum TextInserter {
 
     /// 選択中のテキストを取得する。アクセシビリティ API で取れないアプリでは ⌘C で取得する。
     static func selectedText() async -> SelectionInfo? {
-        if let element = focusedElement() {
+        // ⌘C の結果を待つ間に別のアプリへ移っても、選択していたアプリを覚えておく
+        let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        let element = focusedElement()
+        if let element {
             if let text = selectedText(of: element) {
                 // 取得できて空なら「選択なし」。⌘C は使わない（VS Code などは選択なしで行全体をコピーするため）
-                return text.isEmpty ? nil : SelectionInfo(text: text, editable: isEditable(element), isReadable: true)
+                return text.isEmpty ? nil : SelectionInfo(text: text, editable: isEditable(element), isReadable: true, pid: pid, element: element)
             }
         }
 
@@ -198,7 +225,7 @@ enum TextInserter {
         if pb.changeCount != before { restore(pb, saved) }
         guard let copied, !copied.isEmpty else { return nil }
         let editable = focusedElement().map(isEditable) ?? false
-        return SelectionInfo(text: copied, editable: editable)
+        return SelectionInfo(text: copied, editable: editable, pid: pid, element: element)
     }
 
     /// 入力欄で選択中の文字列。選択がなければ空、読めなければ nil

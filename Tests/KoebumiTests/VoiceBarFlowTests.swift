@@ -1,4 +1,4 @@
-import CoreGraphics
+import ApplicationServices
 import Foundation
 import Testing
 @testable import Koebumi
@@ -14,6 +14,12 @@ import Testing
         // 本物のアプリに貼り付けない
         controller.insertText = { _, _ in inserts }
         controller.replaceSelection = { _, _, _ in inserts }
+        // begin() で、本物のマイク・前面のアプリ・認識エンジンを使わない
+        controller.microphoneGranted = { true }
+        controller.currentContext = { _ in .unknown }
+        controller.startRecorder = { _ in }
+        controller.startEngines = { _ in }
+        controller.modifierFlags = { [] }
         controller.setPreviewState(phase, mode: .ask)
         return controller
     }
@@ -66,12 +72,34 @@ import Testing
         #expect(await wait(c) { $0 == .idle })
     }
 
-    @Test func theCheckDoesNotEndTheNextRecording() async {
-        let c = controller(.processing)
-        c.showDone()
-        c.setPreviewState(.recording, mode: .dictate)
-        try? await Task.sleep(for: .seconds(DictationController.doneDuration + 0.2))
+    /// チェックや知らせの表示中に録音を始めても、前の表示を消す予約が、始めた録音を終わらせない
+    @Test(arguments: [true, false])
+    func thePreviousResultDoesNotEndTheNextRecording(afterCheck: Bool) async {
+        let c = controller(.idle)
+        if afterCheck { c.showDone() } else { c.notify("知らせ", isError: false) }
+        #expect(c.phase != .idle)
+        c.begin(.dictate)
+        #expect(c.phase == .recording && c.engineState == .recording(.dictate))
+        try? await Task.sleep(for: .seconds(afterCheck ? DictationController.doneDuration + 0.2 : 2.2))
         #expect(c.phase == .recording)
+        c.cancel()
+        #expect(c.phase == .idle)
+    }
+
+    @Test(arguments: [AskOutcome.insert("文"), .replace("文")])
+    func cancellingWhileModifiersAreHeldInsertsNothing(_ outcome: AskOutcome) async {
+        let c = controller(.processing)
+        var inserted = 0
+        c.insertText = { _, _ in inserted += 1; return true }
+        c.replaceSelection = { _, _, _ in inserted += 1; return true }
+        c.modifierFlags = { .maskShift }
+        let task = Task { try? await apply(outcome, to: c, selection: SelectionInfo(text: "元", editable: true)) }
+        c.processingTask = Task { await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() } }
+        try? await Task.sleep(for: .milliseconds(100))
+        #expect(c.phase == .processing && inserted == 0)
+        c.cancel()
+        await task.value
+        #expect(c.phase == .idle && inserted == 0)
     }
 
     @Test func noCheckWhenNothingWasInserted() async throws {
@@ -83,12 +111,22 @@ import Testing
         #expect(message(replacing.phase)?.isEmpty == false)
     }
 
-    @Test func selectionIsCheckedOnlyWhereItCanBeRead() {
-        let read = SelectionInfo(text: "a\r\nb", editable: true, isReadable: true)
-        #expect(TextInserter.isSelected(read, now: "a\nb") && TextInserter.isSelected(read, now: nil))
-        #expect(!TextInserter.isSelected(read, now: "") && !TextInserter.isSelected(read, now: "別の文"))
-        // ⌘C で読んだアプリでは、読み直した結果と比べない
-        #expect(TextInserter.isSelected(SelectionInfo(text: "a", editable: true), now: ""))
+    @Test func selectionIsReplacedOnlyWhereItWasMade() {
+        let field = AXUIElementCreateApplication(1), other = AXUIElementCreateApplication(2)
+        func info(_ text: String?, pid: pid_t? = 1, _ element: AXUIElement? = nil) -> SelectionInfo {
+            SelectionInfo(text: text ?? "", editable: true, isReadable: text != nil, pid: pid, element: element ?? field)
+        }
+        let read = info("a\r\nb"), copied = SelectionInfo(text: "a", editable: true, pid: 1, element: field)
+        #expect(TextInserter.isSelected(read, now: info("a\nb")))
+        #expect(!TextInserter.isSelected(read, now: info("")) && !TextInserter.isSelected(read, now: info("別の文")))
+        // 別のアプリに移ったら、選択を読めても読めなくても置き換えない
+        #expect(!TextInserter.isSelected(read, now: info("a\nb", pid: 2)) && !TextInserter.isSelected(read, now: info(nil, pid: 2)))
+        #expect(!TextInserter.isSelected(copied, now: info(nil, pid: 2)) && !TextInserter.isSelected(copied, now: info(nil, pid: nil)))
+        // 元は読めたのに読めなくなったら、同じ入力欄のときだけ認める
+        #expect(TextInserter.isSelected(read, now: info(nil)))
+        #expect(!TextInserter.isSelected(read, now: info(nil, other)))
+        // ⌘C で読んだ選択は、同じアプリなら認める
+        #expect(TextInserter.isSelected(copied, now: info(nil, other)))
     }
 
     // MARK: - 録音と関係のない知らせ
@@ -110,6 +148,30 @@ import Testing
         let c = controller(.idle)
         c.notify("再処理しました", isError: false) { nil }
         #expect(c.phase == .message("再処理しました", isError: false))
+    }
+
+    /// 今の録音のエラーを出している間に届いた知らせは、エラーが消えてから出す
+    @Test func unrelatedNoticeDoesNotReplaceTheResult() async throws {
+        let c = controller(.processing, inserts: false)
+        try await apply(.insert("文"), to: c)
+        let result = c.phase
+        c.notify("再処理しました", isError: false)
+        #expect(message(result) != nil && c.phase == result)
+        #expect(await wait(c) { $0 == .message("再処理しました", isError: false) })
+        // キー操作への返事は、すぐ出す
+        c.notify("元に戻せる入力がありません", isError: false, isResponse: true)
+        #expect(c.phase == .message("元に戻せる入力がありません", isError: false))
+    }
+
+    @Test func oldNoticesAreDropped() async {
+        let c = controller(.recording)
+        c.noticeLifetime = .milliseconds(100)
+        c.notify("古い", isError: true)
+        try? await Task.sleep(for: .milliseconds(150))
+        c.notify("新しい", isError: false)
+        c.cancel()
+        #expect(await wait(c) { message($0) != nil })
+        #expect(c.phase == .message("新しい", isError: false))
     }
 
     @Test func waitingNoticeDoesNotInterruptTheNextRecording() async {

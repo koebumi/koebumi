@@ -114,7 +114,8 @@ final class DictationController: ObservableObject {
 
     private let feeder = StreamFeeder()
     private var sessionTask: Task<TranscriptionSession?, Error>?
-    private var processingTask: Task<Void, Never>?
+    /// 認識・整形・入力をしている処理。cancel() で取り消す
+    var processingTask: Task<Void, Never>?
     private var selectionTask: Task<SelectionInfo?, Never>?
     private var surroundingTask: Task<SurroundingText?, Never>?
     private var agentTask: Task<AgentTarget, Never>?
@@ -126,11 +127,19 @@ final class DictationController: ObservableObject {
     private var voice = VoicePresence()
     private var tick: Timer?
     private var messageTask: Task<Void, Never>?
-    /// 録音中・処理中に届いた、今の録音と関係のない知らせ。待機中に戻ったら順に出す。出すときに意味がなくなっていれば nil を返す
-    private var waitingNotices: [(text: () -> String?, isError: Bool)] = []
+    /// 録音中・処理中・結果の表示中に届いた、今の録音と関係のない知らせ。待機中に戻ったら順に出す。出すときに意味がなくなっていれば nil を返す
+    private var waitingNotices: [(text: () -> String?, isError: Bool, arrivedAt: ContinuousClock.Instant)] = []
+    /// 知らせを待たせる上限。過ぎたら、何のことか分からなくなるので出さない（再処理の結果と失敗は、履歴で確かめられる）
+    var noticeLifetime: Duration = .seconds(60)
     /// 入力先のアプリに書き込む処理（テストで差し替える）
     var insertText = TextInserter.insert
     var replaceSelection = TextInserter.replaceSelection
+    /// 録音の開始に使う、この Mac の機能（テストで差し替える）
+    var microphoneGranted = { Permissions.microphoneGranted }
+    var currentContext = AppContext.current(overrides:)
+    lazy var startRecorder: (String?) throws -> Void = { [recorder] in try recorder.start(deviceUID: $0) }
+    lazy var startEngines: (Mode) -> Void = { [unowned self] in prepareEngines(for: $0) }
+    var modifierFlags: () -> CGEventFlags = { CGEventSource.flagsState(.hidSystemState) }
     private var sessionLanguage = "ja-JP"
     /// 録音ごとに増える番号。キャンセル済みの古い処理が新しい録音の状態を書き換えないようにする。
     private var generation = 0
@@ -207,7 +216,7 @@ final class DictationController: ObservableObject {
         if phase == .processing { return }
         messageTask?.cancel()
 
-        guard Permissions.microphoneGranted else {
+        guard microphoneGranted() else {
             if Permissions.microphoneDenied {
                 showMessage(t("マイクへのアクセスを許可してください", "Allow microphone access in System Settings"), isError: true)
                 Permissions.openMicrophoneSettings()
@@ -223,7 +232,7 @@ final class DictationController: ObservableObject {
         personalization.cancelAnalysis()
         generation += 1
         mode = newMode
-        context = AppContext.current(overrides: settings.appCategoryOverrides)
+        context = currentContext(settings.appCategoryOverrides)
         if let pid = context.pid, pid != ProcessInfo.processInfo.processIdentifier {
             TextInserter.enableAccessibility(for: pid)
         }
@@ -236,19 +245,10 @@ final class DictationController: ObservableObject {
         // 録音の後に鳴らすと 1.7 秒ほど遅れたり、鳴らなかったりした
         Sounds.start()
         do {
-            try recorder.start(deviceUID: settings.microphoneUID)
+            try startRecorder(settings.microphoneUID)
         } catch {
             showMessage(error.localizedDescription, isError: true)
             return
-        }
-        if settings.muteWhileDictating {
-            muteTask = Task {
-                // 開始の音が鳴り終わってからミュートする（途中で消すと、上がる 2 音目が聞こえない）
-                try? await Task.sleep(for: .seconds(Sounds.startLength + 0.05))
-                // 待っている間にこの録音が終わっていたら消さない。Fn を素早く押すと、次の録音の開始の音を途中で消していた
-                guard !Task.isCancelled, phase == .recording, muteToken == nil else { return }
-                muteToken = AudioDevices.muteOutput()
-            }
         }
 
         live = LiveTranscript()
@@ -261,6 +261,20 @@ final class DictationController: ObservableObject {
         }
         RunLoop.main.add(timer, forMode: .common)
         tick = timer
+        startEngines(newMode)
+    }
+
+    /// 録音を始めた直後に、ほかの音を止め、認識と整形の準備をする
+    private func prepareEngines(for newMode: Mode) {
+        if settings.muteWhileDictating {
+            muteTask = Task {
+                // 開始の音が鳴り終わってからミュートする（途中で消すと、上がる 2 音目が聞こえない）
+                try? await Task.sleep(for: .seconds(Sounds.startLength + 0.05))
+                // 待っている間にこの録音が終わっていたら消さない。Fn を素早く押すと、次の録音の開始の音を途中で消していた
+                guard !Task.isCancelled, phase == .recording, muteToken == nil else { return }
+                muteToken = AudioDevices.muteOutput()
+            }
+        }
         startSession(language: settings.currentDictationLanguage)
         if settings.sttProvider == .local {
             LocalSpeechRuntime.shared.prewarm(settings.localSpeechModel)
@@ -597,7 +611,7 @@ final class DictationController: ObservableObject {
 
     /// ⌘ 以外の修飾キーが離れるのを待つ。待っている間に取り消されたら、入力せずに終える
     private func readyToInsert() async throws {
-        await TextInserter.waitForModifierRelease()
+        await TextInserter.waitForModifierRelease(flags: modifierFlags)
         try Task.checkCancellation()
     }
 
@@ -722,7 +736,7 @@ final class DictationController: ObservableObject {
                 if replaced {
                     showDone()
                 } else {
-                    showMessage(t("選択が外れていたので、クリップボードにコピーしました", "The selection changed, so the result was copied to the clipboard"), isError: false)
+                    showMessage(Self.notReplacedMessage, isError: false)
                 }
                 return
             } else if isCurrent() {
@@ -801,7 +815,8 @@ final class DictationController: ObservableObject {
                 updated.status = .failed
                 updated.errorMessage = error.localizedDescription
                 history.update(updated)
-                notify(error.localizedDescription, isError: true)
+                // 録音の後に出すこともあるので、今の入力の失敗と間違えない文にする
+                notify(Self.retryFailedMessage(error), isError: true)
             }
         }
     }
@@ -812,11 +827,11 @@ final class DictationController: ObservableObject {
         if case .recording = phase { return }
         if phase == .processing { return }
         guard var last = lastInsertion else {
-            notify(t("元に戻せる入力がありません", "Nothing to revert"), isError: false)
+            notify(t("元に戻せる入力がありません", "Nothing to revert"), isError: false, isResponse: true)
             return
         }
         guard last.plain != last.polished else {
-            notify(t("AI の整形で変わったところはありません", "AI cleanup changed nothing"), isError: false)
+            notify(t("AI の整形で変わったところはありません", "AI cleanup changed nothing"), isError: false, isResponse: true)
             return
         }
         let toPlain = !last.showingPlain
@@ -830,7 +845,7 @@ final class DictationController: ObservableObject {
                 let copied = toPlain
                     ? t("入力した文を入力欄で確かめられなかったため、AI で整える前の文をクリップボードにコピーしました", "Couldn't find the text in the field, so the text before AI cleanup was copied")
                     : t("入力した文を入力欄で確かめられなかったため、AI で整えた文をクリップボードにコピーしました", "Couldn't find the text in the field, so the AI-polished text was copied")
-                notify(copied, isError: false) { TextInserter.clipboardText == other ? copied : nil }
+                notify(copied, isError: false, isResponse: true) { TextInserter.clipboardText == other ? copied : nil }
                 return
             }
             last.showingPlain = toPlain
@@ -840,7 +855,7 @@ final class DictationController: ObservableObject {
             notify(toPlain
                 ? t("AI で整える前の文に戻しました。もう一度押すと、AI で整えた文に戻ります", "Reverted AI cleanup. Press again to restore it")
                 : t("AI で整えた文に戻しました", "Restored the AI-polished text"),
-                isError: false) { nil }
+                isError: false, isResponse: true) { nil }
         }
     }
 
@@ -853,8 +868,16 @@ final class DictationController: ObservableObject {
     func insert(_ text: String) async {
         await TextInserter.waitForModifierRelease()
         if !(await insertText(text, settings.keepResultInClipboard)) {
-            notify(Self.copiedMessage, isError: false) { TextInserter.clipboardText == text ? Self.copiedMessage : nil }
+            notify(Self.copiedMessage, isError: false, isResponse: true) { TextInserter.clipboardText == text ? Self.copiedMessage : nil }
         }
+    }
+
+    static var notReplacedMessage: String {
+        t("置き換えられなかったので、クリップボードにコピーしました", "Couldn't replace the selection, so the result was copied to the clipboard")
+    }
+
+    static func retryFailedMessage(_ error: Error) -> String {
+        t("履歴の再処理に失敗しました: \(error.localizedDescription)", "Couldn't reprocess the History item: \(error.localizedDescription)")
     }
 
     private static var copiedMessage: String {
@@ -892,19 +915,27 @@ final class DictationController: ObservableObject {
     }
 
     /// 今の録音と関係のないこと（履歴の再処理の終わりなど）を知らせる。録音中・処理中に出すと、録音が続いているのに
-    /// バーが消え、キーを離しても止まらなくなるので、待機中に戻ってから出す。later は、そのときに出す文（出す意味がなければ nil）
-    func notify(_ text: String, isError: Bool, later: (() -> String?)? = nil) {
-        guard phase == .recording || phase == .processing else {
+    /// バーが消え、キーを離しても止まらなくなる。結果の表示中に出すと、入力のエラーなどを読む前に上書きする。
+    /// どちらも、待機中に戻ってから出す。later は、そのときに出す文（出す意味がなければ nil）。
+    /// isResponse は、たった今のキー操作への返事。前の表示が消えるのを待つと、押しても何も起きないように見えるので、すぐ置き換える
+    func notify(_ text: String, isError: Bool, isResponse: Bool = false, later: (() -> String?)? = nil) {
+        let waits = switch phase {
+        case .recording, .processing: true
+        case .done, .message: !isResponse
+        case .idle: false
+        }
+        guard waits else {
             showMessage(text, isError: isError)
             return
         }
-        waitingNotices.append((later ?? { text }, isError))
+        waitingNotices.append((later ?? { text }, isError, .now))
     }
 
     private func showWaitingNotice() {
         while phase == .idle, !waitingNotices.isEmpty {
             let notice = waitingNotices.removeFirst()
-            if let text = notice.text() { showMessage(text, isError: notice.isError) }
+            guard .now - notice.arrivedAt < noticeLifetime, let text = notice.text() else { continue }
+            showMessage(text, isError: notice.isError)
         }
     }
 
