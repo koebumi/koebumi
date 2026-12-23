@@ -52,8 +52,12 @@ struct StreamedAskJSON {
     private var isThinking = false
     /// 文が、カードに出す長さになったか。その後の { は、例として文のまま扱う
     private var isPlainShown = false
-    /// 文の中の、最後の </think> の次の位置
+    /// 考えている部分が終わったか。この後の </think> は、文の一部
+    private var isThoughtOver = false
+    /// 開きの <think> がないまま出てきた、最初の </think> の次の位置
     private var thinkEnd: Int?
+    /// その直後の JSON を読んでいるときの、前の文の始まり。説明の中の </think> だったら、ここからが文
+    private var thoughtStart: Int?
 
     // 読んでいる JSON（またはその候補）
     private var objectStart = 0
@@ -124,7 +128,10 @@ struct StreamedAskJSON {
             guard ticks == 0 || ticks == 3 else { return nil }
             return isEmbedded && isCut ? plain(isCut: true) : json
         case .closed:
-            guard let rest = textAfterObject else { return json }
+            let rest = textAfterObject
+            // 開きの <think> がないので、引用した </think> と例の JSON かもしれない。JSON だけで終わらなければ、実行しない
+            if thoughtStart != nil, action != "answer", rest != nil || hasUnknownKey || isCut { return nil }
+            guard let rest else { return json }
             // text の中の " がエスケープされず、早く閉じた
             if rest.endsWithBrace { return .cut(partialAnswer) }
             if action == "answer" || rest.startsOnNewLine && !hasUnknownKey { return json }
@@ -151,7 +158,7 @@ struct StreamedAskJSON {
     }
 
     private func plain(isCut: Bool) -> Reply {
-        let whole = Self.trimmed(raw[plainStart...])
+        let whole = Self.trimmed(raw[(thoughtStart ?? plainStart)...])
         return isCut ? .cut(whole.isEmpty ? nil : whole) : .plain(whole)
     }
 
@@ -261,6 +268,7 @@ struct StreamedAskJSON {
             position = end + Self.thinkClose.count
             plainStart = position
             isThinking = false
+            isThoughtOver = true
             return true
         }
         if Self.thinkOpen.starts(with: rest) || rest.count < Self.fence.count && Self.fence.starts(with: rest) { return false }
@@ -289,7 +297,8 @@ struct StreamedAskJSON {
             if let start = thinkEnd {
                 thinkEnd = nil
                 if isLead(from: start) {
-                    // 開きの <think> を送らないサーバーの応答。ここまでは考えている部分だったので、JSON を先頭として読み直す
+                    // 開きの <think> を送らないサーバーの応答。ここまでは考えている部分だったとみなし、JSON を先頭として読み直す
+                    thoughtStart = plainStart
                     (phase, position, searched, fenceEnd, isPlainShown) = (.lead, start, start, nil, false)
                     return
                 }
@@ -298,7 +307,10 @@ struct StreamedAskJSON {
             if !isPlainShown { return beginObject(at: position, isEmbedded: true) }
         }
         position += 1
-        if byte == UInt8(ascii: ">"), raw[plainStart..<position].suffix(Self.thinkClose.count).elementsEqual(Self.thinkClose) { thinkEnd = position }
+        if !isThoughtOver, byte == UInt8(ascii: ">"), raw[plainStart..<position].suffix(Self.thinkClose.count).elementsEqual(Self.thinkClose) {
+            thinkEnd = position
+            isThoughtOver = true
+        }
     }
 
     /// start から今の { までに、空白と、開きの ``` の行しかないか
@@ -338,6 +350,7 @@ struct StreamedAskJSON {
 
     /// 文の中の例だった。中に応答の JSON があるかもしれないので、{ の次から探し直す
     private mutating func treatAsExample() {
+        if let start = thoughtStart { (plainStart, thoughtStart) = (start, nil) }
         phase = .plain
         position = objectStart + 1
     }

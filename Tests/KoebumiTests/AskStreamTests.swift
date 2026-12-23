@@ -646,22 +646,25 @@ private func stream(_ text: String, isCut: Bool = false) -> (shown: [String?], r
     /// 開きの <think> がない応答。</think> の直後の JSON は、先頭の JSON と同じに読む
     @Test(arguments: ["", "考え", long, long + "{}"]) func objectsAfterThinking(thought: String) {
         let table: [(String, AskReply, AskReply)] = [
-            ("</think>\n{\"action\":\"replace\",\"text\":\"本文\",\"url\":\"\"}", Self.replace("本文"), Self.replace("本文")),
+            ("</think>\n{\"action\":\"replace\",\"text\":\"本文\",\"url\":\"\"}", Self.replace("本文"), .cut(thought + "</think>\n{\"action\":\"replace\",\"text\":\"本文\",\"url\":\"\"}")),
             (#" {"action":"insert","text":"例"} か</think>{"action":"answer","text":"本文"} 以上"#, answer("本文"), answer("本文")),
             ("</think>\n\n```json\n{\"text\":\"本文\"}\n```", answer("本文"), answer("本文")),
             ("</think>\n{\"action\":\"answer\",\"text\":\"書きか", .cut("書きか"), .cut("書きか")),
-            (#"</think> {"name":"太郎"} {"action":"insert","text":"本文"}"#, insert("本文"), .cut(#"{"name":"太郎"} {"action":"insert","text":"本文"}"#)),
-            ("</think> {\"name\":\"太郎\"} です", .plain(#"{"name":"太郎"} です"#), .cut(#"{"name":"太郎"} です"#)),
         ]
         for (rest, expected, cut) in table where !(thought.isEmpty && rest.hasPrefix(" ")) {
             check(thought + rest, expected)
             check(thought + rest, cut, isCut: true)
         }
-        // 直後でなければ、文の中の JSON
-        for rest in ["</think> ```{\"name\":1}```", "</think> " + long + #"{"action":"insert","text":"本文"}"#] {
+        // 直後でないか、JSON だけで終わらなければ、引用かもしれないので、前の文も残して実行しない
+        let url = #"{"action":"open_url","url":"https://example.com"}"#
+        for rest in ["</think> ```{\"name\":1}```", "</think> " + long + #"{"action":"insert","text":"本文"}"#, #"</think> {"name":"太郎"} です"#,
+                     "</think>" + url + " と書かれています。", "</think>\n" + url + "\nと書かれています。", #"</think>{"note":1,"action":"insert","text":"本文"}"#,
+                     "</think> です。</think>" + long + "</think>" + url] {
             check(thought + rest, .plain(thought + rest))
             check(thought + rest, .cut(thought + rest), isCut: true)
         }
+        // 考えている部分がもう終わっていれば、その後の </think> は引用
+        check("<think>考え</think>" + long + thought + "</think>" + url, .plain(long + thought + "</think>" + url))
     }
 
     /// 先頭の JSON が閉じないまま終わった。expected が nil なら、全文を渡して失敗
@@ -760,6 +763,7 @@ private struct ReferenceReader {
     private(set) var isEmbedded = false
     /// 開きのない </think> の直後に JSON があったか。出していた文を引っ込めてよいのは、このときだけ
     private(set) var dropsThought = false
+    private var isThoughtOver = false
 
     init(_ text: String) { s = Array(text.unicodeScalars) }
 
@@ -781,15 +785,16 @@ private struct ReferenceReader {
     private func cutWhole(from start: Int) -> AskReply { .cut(all(from: start).isEmpty ? nil : all(from: start)) }
 
     /// 応答の先頭（または、考えている部分の後）から読む
-    private mutating func leading(from index: Int) -> AskReply {
+    private mutating func leading(from index: Int, thought: Int? = nil) -> AskReply {
         i = index
         spaces()
         while has("<think>", at: i) {
             guard let close = (i..<s.count).first(where: { has("</think>", at: $0) }) else { return .cut(nil) }
             i = close + 8
             spaces()
+            isThoughtOver = true
         }
-        let start = i
+        var start = i
         if has("```", at: i) {
             let line = s[(i + 3)...].firstIndex { $0 == "\n" || $0 == "`" || $0 == "{" }
             if let line, s[line] == "\n" {
@@ -802,6 +807,8 @@ private struct ReferenceReader {
         }
         guard i < s.count, s[i] == "{" else { return prose(from: start, startingAt: start) }
         let at = i, object = object(at: at)
+        // JSON が例だったら、考えている部分とみなした文も、文の一部
+        start = thought ?? start
         guard let action = object.action else {
             // 正しい action がない JSON は、決めたキーだけで text があり、後ろに何もなければ回答
             switch object.end {
@@ -819,6 +826,7 @@ private struct ReferenceReader {
         case .open: return unclosed(object) ?? object.json
         case .closed(let end):
             // A-1〜5
+            if thought != nil, action != "answer", isCut || !object.hasOnlyKnownKeys || after(end) != nil { return prose(from: at + 1, startingAt: start) }
             guard let rest = after(end) else { return object.json }
             if !object.hasText, action != "open_url" || !object.hasURL { return prose(from: at + 1, startingAt: start) }
             if rest.text.range(of: #"\}[ \n\r\t]*(```)?[ \n\r\t]*\z"#, options: .regularExpression) != nil { return object.partial }
@@ -836,10 +844,11 @@ private struct ReferenceReader {
     private mutating func prose(from index: Int, startingAt start: Int) -> AskReply {
         for at in index..<max(index, s.count) where s[at] == "{" {
             let before = text(start..<at)
-            if let think = before.range(of: "</think>", options: .backwards),
+            if !isThoughtOver, let think = before.range(of: "</think>"),
                before[think.upperBound...].range(of: #"\A[ \n\r\t]*(```[^\n`{]*\n[ \n\r\t]*)?\z"#, options: .regularExpression) != nil {
                 dropsThought = true
-                return leading(from: start + before[..<think.upperBound].unicodeScalars.count)
+                isThoughtOver = true
+                return leading(from: start + before[..<think.upperBound].unicodeScalars.count, thought: start)
             }
             // B-1
             if before.count >= 60 { continue }
