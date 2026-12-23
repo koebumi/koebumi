@@ -19,22 +19,25 @@ struct SpeechEngineList<Detail: View>: View {
         VStack(alignment: .leading, spacing: 16) {
             SectionLabel(t("音声認識のおすすめ", "Recommended speech recognition"),
                          subtitle: t("話す言語（\(languageNames)）に合わせて選んでいます。", "Chosen for the language you speak (\(languageNames))."))
-            SettingsGroup { rowWithDetail(sections.recommended, prominent: true) }
+            SettingsGroup { rowWithDetail(sections.recommended, prominent: true) }.environment(\.settingScope, .speech)
             SectionLabel(t("日本語専用", "Japanese only"),
                          subtitle: t("この Mac で動きます。ほかの言語は認識しません。", "Runs on this Mac. Does not recognize other languages."))
             SettingsGroup {
                 ForEach(sections.japaneseOnly) { rowWithDetail($0) }
             }
+            .environment(\.settingScope, .speech)
             SectionLabel(t("多言語", "Multilingual"),
                          subtitle: t("この Mac で動きます。キーは要らず、音声は Mac の外に出ません。", "Runs on this Mac. No key needed, and audio never leaves your Mac."))
             SettingsGroup {
                 ForEach(sections.multilingual) { rowWithDetail($0) }
             }
+            .environment(\.settingScope, .speech)
             SectionLabel(t("クラウド", "Cloud"),
                          subtitle: t("API キーが必要です。音声を選んだサービスに送ります。", "Needs an API key. Audio is sent to the service you choose."))
             SettingsGroup {
                 ForEach(sections.cloud) { rowWithDetail($0) }
             }
+            .environment(\.settingScope, .speech)
         }
         .onAppear { models.refresh() }
     }
@@ -48,7 +51,7 @@ struct SpeechEngineList<Detail: View>: View {
 
     @ViewBuilder
     private func rowWithDetail(_ choice: SpeechEngineChoice, prominent: Bool = false) -> some View {
-        row(choice, prominent: prominent)
+        row(choice, prominent: prominent).settingAnchor(SpeechEngineInfo.title(choice))
         if choice == selected { detail(choice) }
     }
 
@@ -170,7 +173,7 @@ private struct SpeechEngineRow: View {
         .contentShape(Rectangle())
         .onTapGesture(perform: select)
         .onHover { hovering = $0 }
-        .animation(.easeOut(duration: 0.12), value: hovering)
+        .motion(.hover, value: hovering)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(info.title)
         .accessibilityAction(named: t("使う", "Use"), select)
@@ -252,7 +255,7 @@ private struct RadioMark: View {
             Circle().strokeBorder(isOn ? Palette.inverse : Palette.controlBorder, lineWidth: isOn ? 5 : 1.5)
         }
         .frame(width: 16, height: 16)
-        .animation(.spring(response: 0.25, dampingFraction: 0.7), value: isOn)
+        .motion(.confirm, value: isOn)
     }
 }
 
@@ -278,7 +281,7 @@ private extension Text {
 }
 
 /// 一覧の 1 行に出す内容
-private struct SpeechEngineInfo {
+struct SpeechEngineInfo {
     var title: String
     var summary: String
     var details: [String]
@@ -293,17 +296,24 @@ private struct SpeechEngineInfo {
         return detectsLanguage ? t("言語を自動判定", "Detects language") : t("言語は音声バーで選ぶ", "Language set on the voice bar")
     }
 
+    static func title(_ choice: SpeechEngineChoice) -> String {
+        switch choice {
+        case .apple: return t("Apple の音声認識", "Apple speech recognition")
+        case .local(let m): return m.title
+        case .cloud(let p): return p == .custom ? t("カスタム（OpenAI 互換）", "Custom (OpenAI-compatible)") : p.title
+        }
+    }
+
     init(_ choice: SpeechEngineChoice, removesFillers: Bool) {
+        title = Self.title(choice)
         switch choice {
         case .apple:
-            title = t("Apple の音声認識", "Apple speech recognition")
             summary = t("録音しながら文字にするので、話し終えてから約 0.5 秒で結果が出ます。言語は音声バーで選びます。",
                         "Transcribes while you record, so results appear about 0.5 s after you stop. Pick the language on the voice bar.")
             details = ["Apple", t("macOS に内蔵", "Built into macOS")]
             speed = 5
             accuracy = 3
         case .local(let m):
-            title = m.title
             summary = m.summary(removesFillers: removesFillers)
             details = [m.maker, m.sizeText,
                        m.languageCount == 1 ? t("日本語のみ", "Japanese only") : t("\(m.languageCount) 言語", "\(m.languageCount) languages")]
@@ -312,7 +322,6 @@ private struct SpeechEngineInfo {
             detectsLanguage = m.detectsLanguage
             japaneseOnly = m.isJapaneseOnly
         case .cloud(let p):
-            title = p == .custom ? t("カスタム（OpenAI 互換）", "Custom (OpenAI-compatible)") : p.title
             detectsLanguage = true
             switch p {
             case .openai:

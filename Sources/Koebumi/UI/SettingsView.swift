@@ -110,6 +110,7 @@ private struct TileRow<Tiles: View>: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 14)
+        .settingAnchor(title)
     }
 }
 
@@ -140,7 +141,7 @@ private struct ChoiceTile<Preview: View>: View {
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
-        .animation(.easeOut(duration: 0.15), value: selected)
+        .motion(.hover, value: selected)
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
@@ -375,6 +376,7 @@ struct ShortcutSettingsPage: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 14)
+        .settingAnchor(title)
     }
 
     private func shortcutList(_ target: ShortcutTarget) -> some View {
@@ -489,11 +491,11 @@ private struct ShortcutChip<Keys: View>: View {
                 .buttonStyle(.plain)
                 .offset(x: 4, y: -4)
                 .help(t("削除", "Remove"))
-                .transition(.scale.combined(with: .opacity))
+                .transition(.entrance(scale: 0.4))
             }
         }
         .onHover { hovering = $0 }
-        .animation(.easeOut(duration: 0.12), value: hovering)
+        .motion(.hover, value: hovering)
     }
 }
 
@@ -687,7 +689,7 @@ struct LanguageSettingsPage: View {
         let j = index + delta
         guard list.indices.contains(j) else { return }
         list.swapAt(index, j)
-        withAnimation(.smooth(duration: 0.25)) { settingsStore.settings[keyPath: keyPath] = list }
+        withMotion(.page) { settingsStore.settings[keyPath: keyPath] = list }
     }
 }
 
@@ -726,17 +728,17 @@ struct EngineSettingsPage: View {
                     }
                     .padding(.leading, 30)
                     .task(id: s.currentDictationLanguage) { await refreshAssetStatus() }
-                case .local(let model):
-                    if model.canRemoveFillers { fillerToggle.padding(.leading, 30) }
+                case .local:
+                    if choice.canRemoveFillers { fillerToggle.padding(.leading, 30) }
                 case .cloud(let p):
                     Group {
                         if let account = p.keyAccount {
-                            SettingRow(title: t("API キー", "API key") + (p == .custom ? t("（任意）", " (optional)") : ""),
+                            SettingRow(title: p == .custom ? t("API キー（任意）", "API key (optional)") : t("API キー", "API key"),
                                        subtitle: p == .elevenLabs ? keytermsNote : nil) {
                                 APIKeyField(account: account, placeholder: p == .elevenLabs ? "sk_…" : "sk-…")
                             }
                         }
-                        if p == .elevenLabs { fillerToggle }
+                        if choice.canRemoveFillers { fillerToggle }
                         SettingRow(title: t("モデル", "Model")) {
                             AsideTextField(placeholder: p.defaultModel, text: dictBinding(\.sttModels, p.rawValue)).frame(width: 260)
                         }
@@ -787,7 +789,7 @@ struct EngineSettingsPage: View {
                     SettingRow(title: t("サービス", "Service")) {
                         PopupPicker(selection: $settingsStore.settings.compatService, options: CompatService.allCases, title: { $0.title }, minWidth: 180)
                     }
-                    SettingRow(title: t("API キー", "API key") + (svc.requiresKey ? "" : t("（任意）", " (optional)"))) {
+                    SettingRow(title: svc.requiresKey ? t("API キー", "API key") : t("API キー（任意）", "API key (optional)")) {
                         APIKeyField(account: svc.keyAccount)
                     }
                     SettingRow(title: t("モデル", "Model"), subtitle: t("サービスで使えるモデル名に書き換えてください", "Use a model name your service offers")) {
@@ -824,6 +826,7 @@ struct EngineSettingsPage: View {
                     .background(Palette.hover.opacity(0.5))
                 }
             }
+            .environment(\.settingScope, .cleanup)
             Footnote(text: t("API キーは macOS のキーチェーンに保存されます。音声とテキストは選んだサービスにだけ送られます。",
                              "API keys are stored in the macOS Keychain. Audio and text are sent only to the services you choose."),
                      symbol: "key")
@@ -890,9 +893,9 @@ struct EngineSettingsPage: View {
             let start = Date()
             do {
                 let out = try await engine.polish(request)
-                withAnimation(.smooth) { testResult = (true, String(format: "%.1fs — ", Date().timeIntervalSince(start)) + out) }
+                withMotion(.reveal) { testResult = (true, String(format: "%.1fs — ", Date().timeIntervalSince(start)) + out) }
             } catch {
-                withAnimation(.smooth) { testResult = (false, error.localizedDescription) }
+                withMotion(.reveal) { testResult = (false, error.localizedDescription) }
             }
             testing = false
         }
@@ -930,10 +933,11 @@ private struct ClaudeCodeSettingsRows: View {
     @Binding var model: String
     @State private var status: SubscriptionStatus?
     @State private var checking = false
+    @Environment(\.isSnapshot) private var isSnapshot
 
     var body: some View {
         SubscriptionStatusRow(status: status, checking: checking) { Task { await reload() } }
-            .task { await reload() }
+            .task { if !isSnapshot { await reload() } }
         SettingRow(title: t("モデル", "Model"),
                    subtitle: t("Haiku が最速です（1 回 2〜3 秒）。Sonnet・Opus は遅くなり、利用枠も多く使います", "Haiku is fastest (2–3 s per request). Sonnet and Opus are slower and use more of your limits")) {
             PopupPicker(selection: $model, options: ClaudeModel.allCases.map(\.rawValue),
@@ -954,10 +958,11 @@ private struct CodexSettingsRows: View {
     @State private var status: SubscriptionStatus?
     @State private var models: [CodexAppServer.Model] = []
     @State private var checking = false
+    @Environment(\.isSnapshot) private var isSnapshot
 
     var body: some View {
         SubscriptionStatusRow(status: status, checking: checking) { Task { await reload() } }
-            .task { await reload() }
+            .task { if !isSnapshot { await reload() } }
         SettingRow(title: t("モデル", "Model"),
                    subtitle: t("小さいモデルほど速く返ります（1 回 3〜6 秒）", "Smaller models respond faster (3–6 s per request)")) {
             PopupPicker(selection: $model, options: options, title: title, minWidth: 180)
@@ -989,6 +994,7 @@ struct APIKeyField: View {
     @EnvironmentObject var settingsStore: SettingsStore
     @State private var value = ""
     @State private var saved = false
+    @Environment(\.isSnapshot) private var isSnapshot
 
     var body: some View {
         HStack(spacing: 8) {
@@ -996,15 +1002,17 @@ struct APIKeyField: View {
                 .frame(width: 200)
             if saved {
                 Badge(text: t("保存済み", "Saved"), tone: .neutral, symbol: "checkmark")
-                    .transition(.opacity.combined(with: .scale(scale: 0.9)))
+                    .transition(.entrance(scale: 0.9))
             } else {
                 Button(t("保存", "Save"), action: save)
                     .buttonStyle(.aside)
                     .disabled(value.isEmpty)
             }
         }
-        .animation(.smooth(duration: 0.2), value: saved)
+        .motion(.reveal, value: saved)
         .onAppear {
+            // 見本やテストでは、本物のキーチェーンを読まない
+            guard !isSnapshot else { return }
             value = settingsStore.apiKey(account)
             saved = !value.isEmpty
         }
@@ -1041,7 +1049,7 @@ struct PrivacySettingsPage: View {
                     PopupPicker(selection: $settingsStore.settings.historyRetention, options: Retention.allCases, title: { $0.title }, minWidth: 120)
                 }
                 ToggleRow(title: t("音声を保存する", "Save audio"),
-                          subtitle: t("履歴からの再処理と音声のダウンロードに使います", "Used to retry and download recordings from History"),
+                          subtitle: t("履歴から聞き直す・再処理する・ダウンロードするときに使います", "Used to play, retry and download recordings from History"),
                           isOn: $settingsStore.settings.keepAudio)
             }
             .onChange(of: settingsStore.settings.historyRetention) { _, new in
