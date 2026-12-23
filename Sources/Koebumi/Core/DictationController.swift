@@ -65,6 +65,8 @@ final class StreamFeeder: @unchecked Sendable {
 struct AnswerCardContent: Equatable {
     var question: String
     var answer: String
+    /// 回答が届いている途中か（answer が少しずつ伸びる間 true にする）
+    var isStreaming = false
 }
 
 @MainActor
