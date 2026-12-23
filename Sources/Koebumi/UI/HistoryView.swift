@@ -65,8 +65,7 @@ struct HistoryView: View {
                             case .row(let item, let first, let last):
                                 HistoryRow(item: item, retrying: controller.retrying.contains(item.id),
                                            onFeedback: { feedbackItem = item })
-                                    .pageAnchor(item.id)
-                                    .cardRow(first: first, last: last)
+                                    .cardRow(item.id, first: first, last: last)
                             }
                         }
                     }
@@ -80,8 +79,6 @@ struct HistoryView: View {
             filter = .all
             search = ""
         }
-        // 録音に、再生している音が入らないようにする
-        .onReceive(controller.$phase) { if $0 == .recording { AudioPlayback.shared.close() } }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.willCloseNotification)) { note in
             if (note.object as? NSWindow)?.toolbar?.identifier == AppDelegate.mainToolbar { AudioPlayback.shared.close() }
         }
@@ -113,7 +110,7 @@ struct HistoryView: View {
 
     private func dayHeader(_ day: Date, count: Int, first: Bool) -> some View {
         HStack(alignment: .firstTextBaseline) {
-            Text(dayTitle(day)).font(.ui(14, .medium)).foregroundStyle(Palette.textSecondary)
+            Text(dayText(day)).font(.ui(14, .medium)).foregroundStyle(Palette.textSecondary)
                 .accessibilityAddTraits(.isHeader)
             Spacer()
             Text(t("\(count) 件", count == 1 ? "1 item" : "\(count) items"))
@@ -125,16 +122,6 @@ struct HistoryView: View {
         .padding(.bottom, 10)
     }
 
-    private func dayTitle(_ day: Date) -> String {
-        let calendar = Calendar.current
-        if calendar.isDateInToday(day) { return t("今日", "Today") }
-        if calendar.isDateInYesterday(day) { return t("昨日", "Yesterday") }
-        let f = DateFormatter()
-        f.locale = Locale(identifier: L10n.current == .en ? "en_US" : "ja_JP")
-        let sameYear = calendar.component(.year, from: day) == calendar.component(.year, from: Date())
-        f.setLocalizedDateFormatFromTemplate(sameYear ? "MMMdEEE" : "yMMMdEEE")
-        return f.string(from: day)
-    }
 }
 
 struct HistoryRow: View {
@@ -151,7 +138,7 @@ struct HistoryRow: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 14) {
-            Text(item.date, format: .dateTime.hour(.twoDigits(amPM: .omitted)).minute(.twoDigits))
+            Text(clockTime(item.date))
                 .font(.ui(12).monospacedDigit())
                 .foregroundStyle(Palette.textTertiary)
                 .frame(width: 38, alignment: .leading)
@@ -211,7 +198,7 @@ struct HistoryRow: View {
                     .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Palette.hover))
                 }
                 if playback.itemID == item.id {
-                    AudioStrip(playback: playback).transition(.opacity)
+                    AudioStrip(playback: playback).transition(.entrance())
                 }
                 meta
             }
@@ -221,7 +208,6 @@ struct HistoryRow: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 14)
-        .background(hovering ? Palette.hover.opacity(0.6) : .clear)
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
         .motion(.hover, value: hovering)
@@ -232,7 +218,6 @@ struct HistoryRow: View {
             Button(t("フィードバック", "Feedback"), action: onFeedback)
             Button(t("削除", "Delete")) { history.delete(item) }
         }
-        .onDisappear { playback.close(item.id) }
     }
 
     private var copyText: String { item.output.isEmpty ? item.rawTranscript : item.output }

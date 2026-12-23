@@ -22,7 +22,7 @@ struct AudioStrip: View {
                 TimelineView(.animation(minimumInterval: 1 / 30, paused: !playback.isPlaying)) { _ in
                     let time = playback.currentTime
                     HStack(spacing: 12) {
-                        WaveformView(waveform: waveform, time: time) { playback.seek(to: $0) }
+                        WaveformView(waveform: waveform, time: time, onSeek: { playback.seek(to: $0) }, onToggle: { playback.toggle() })
                         Text("\(Self.clock(time)) / \(Self.clock(waveform.duration))")
                             .font(.ui(11.5).monospacedDigit())
                             .foregroundStyle(Palette.textSecondary)
@@ -53,12 +53,17 @@ struct AudioStrip: View {
         let s = max(0, Int(seconds.rounded(.down)))
         return String(format: "%d:%02d", s / 60, s % 60)
     }
+
+    /// ←→ を 1 回押したときに動く秒数。短い音声は細かく動かす
+    static func step(_ duration: TimeInterval) -> TimeInterval { duration < 60 ? 1 : 5 }
 }
 
 private struct WaveformView: View {
     var waveform: Waveform
     var time: TimeInterval
     var onSeek: (TimeInterval) -> Void
+    var onToggle: () -> Void
+    @FocusState private var focused: Bool
 
     var body: some View {
         GeometryReader { geo in
@@ -88,11 +93,29 @@ private struct WaveformView: View {
             })
         }
         .frame(height: 28)
+        // Tab で移れるようにし、←→ で位置を動かす。スペースで再生と一時停止
+        .focusable(interactions: .edit)
+        .focused($focused)
+        .focusEffectDisabled()
+        .overlay {
+            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                .strokeBorder(Palette.inverse.opacity(focused ? 0.6 : 0), lineWidth: 1.5)
+                .padding(-4)
+        }
+        .onKeyPress(keys: [.leftArrow, .rightArrow], phases: [.down, .repeat]) { press in
+            onSeek(time + AudioStrip.step(waveform.duration) * (press.key == .leftArrow ? -1 : 1))
+            return .handled
+        }
+        .onKeyPress(.space) {
+            onToggle()
+            return .handled
+        }
+        .help(t("←→ で位置を動かせます", "Use ← → to move"))
         .accessibilityElement()
         .accessibilityLabel(t("再生位置", "Playback position"))
         .accessibilityValue("\(AudioStrip.clock(time)) / \(AudioStrip.clock(waveform.duration))")
         .accessibilityAdjustableAction { direction in
-            onSeek(time + (direction == .increment ? 5 : -5))
+            onSeek(time + AudioStrip.step(waveform.duration) * (direction == .increment ? 1 : -1))
         }
     }
 }
