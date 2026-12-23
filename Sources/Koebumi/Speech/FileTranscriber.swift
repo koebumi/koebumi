@@ -42,6 +42,10 @@ struct FileTranscriber: Sendable {
     var waitForTurn: @Sendable () async throws -> Void = {}
     /// ファイルを、指定した位置（秒）から読む
     var open: @Sendable (URL, TimeInterval) async throws -> any AudioSource = { try await AudioFileReader($0, from: $1) }
+    /// サービスの回数制限や混雑で待つ。渡すのは秒数
+    var pause: @Sendable (TimeInterval) async throws -> Void = { try await Task.sleep(for: .seconds($0)) }
+    /// pause で待ち始めたとき（true）と、待ち終えたとき（false）に呼ばれる
+    var onPause: @Sendable (Bool) async -> Void = { _ in }
 
     /// これより小さい音しかない区間は、認識に渡す前に大きくする（ピーク）
     private static let quietPeak: Float = 0.05
@@ -99,15 +103,32 @@ struct FileTranscriber: Sendable {
     }
 
     private func transcribe(_ section: AudioSection, _ onAdvance: (TimeInterval, TranscribedSection?) async -> Void) async throws {
-        try await waitForTurn()
-        try Task.checkCancellation()
         var audio = RecordedAudio(samples: section.samples)
         // 声だけ小さい録音は、認識する前に無音とみなされないように持ち上げる
         if audio.peak < Self.quietPeak { audio = audio.normalized() }
-        let recognized = try await recognize(audio)
-        // 取り消した後に届いた結果は使わない
-        try Task.checkCancellation()
+        let recognized = try await recognizeWaitingForService(audio)
         await onAdvance(Self.seconds(section.resume), Self.section(section, recognized, aliases: aliases))
+    }
+
+    /// 順番を待って認識する。サービスの回数制限や混雑を受けたら、待ってから同じ音声でやり直す
+    private func recognizeWaitingForService(_ audio: RecordedAudio) async throws -> RecognizedSpeech {
+        var retries = 0
+        while true {
+            try await waitForTurn()
+            try Task.checkCancellation()
+            do {
+                let recognized = try await recognize(audio)
+                // 取り消した後に届いた結果は使わない
+                try Task.checkCancellation()
+                return recognized
+            } catch {
+                guard let seconds = ServiceLimit.wait(error, retries: retries) else { throw error }
+                retries += 1
+                await onPause(true)
+                try await pause(seconds)
+                await onPause(false)
+            }
+        }
     }
 
     private static func seconds(_ samples: Int) -> TimeInterval { Double(samples) / Double(AudioFileReader.sampleRate) }

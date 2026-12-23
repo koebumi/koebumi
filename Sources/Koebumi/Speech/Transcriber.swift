@@ -34,7 +34,8 @@ enum TranscriptionError: LocalizedError {
     case modelFailed(String, String)
     case modelUnloaded(String)
     case missingKey(String)
-    case http(Int, String)
+    /// retryAfter は、サービスが返した「この秒数だけ待つように」という指示
+    case http(Int, String, retryAfter: TimeInterval? = nil)
     case empty
 
     var errorDescription: String? {
@@ -55,7 +56,7 @@ enum TranscriptionError: LocalizedError {
             return t("\(model) が削除されたか、ほかのエンジンに切り替わったので、認識を止めました", "Stopped because \(model) was deleted or another engine was selected")
         case .missingKey(let name):
             return t("\(name) の API キーが未設定です（設定 > AI エンジン）", "\(name) API key is not set (Settings > AI engines)")
-        case .http(let code, let body):
+        case .http(let code, let body, _):
             return t("音声認識エラー (\(code)): ", "Transcription error (\(code)): ") + body.prefix(200)
         case .empty:
             return t("音声を認識できませんでした", "No speech was recognized")
@@ -576,8 +577,8 @@ struct OpenAICompatibleTranscriber: Transcriber {
         let wav = WAV.encode(audio.normalized())
         var headers: [String: String] = [:]
         if let apiKey, !apiKey.isEmpty { headers["Authorization"] = "Bearer \(apiKey)" }
-        let (status, data) = try await Self.form(model: model, request: request, isOpenAI: isOpenAI).post(to: url, headers: headers, wav: wav)
-        return try MultipartForm.transcript(status: status, data: data)
+        let (status, data, retryAfter) = try await Self.form(model: model, request: request, isOpenAI: isOpenAI).post(to: url, headers: headers, wav: wav)
+        return try MultipartForm.transcript(status: status, data: data, retryAfter: retryAfter)
     }
 
     /// 送る項目を組み立てる
@@ -651,8 +652,8 @@ struct ElevenLabsTranscriber: Transcriber {
             throw TranscriptionError.http(0, "invalid URL")
         }
         let form = Self.form(model: model, request: request, removeFillers: removeFillers)
-        let (status, data) = try await form.post(to: url, headers: ["xi-api-key": apiKey], wav: WAV.encode(audio.normalized()))
-        return try MultipartForm.transcript(status: status, data: data)
+        let (status, data, retryAfter) = try await form.post(to: url, headers: ["xi-api-key": apiKey], wav: WAV.encode(audio.normalized()))
+        return try MultipartForm.transcript(status: status, data: data, retryAfter: retryAfter)
     }
 
     static func form(model: String, request: TranscriptionRequest, removeFillers: Bool) -> MultipartForm {
