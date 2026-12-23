@@ -180,18 +180,18 @@ struct VoiceBarView: View {
         VStack(spacing: 8) {
             if showsCard {
                 card(shown.live)
-                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: 6)))
+                    .transition(.entrance(y: 6))
             }
             bar(shown)
         }
         .padding(Self.margin)
         // 録音から処理中、完了へは、同じ形のまま中身と幅をなめらかに変える。録音の始まりは待たせず、すぐ切り替える
-        .animation(reduceMotion || shown.phase == .recording ? nil : .smooth(duration: 0.25), value: shown.phase)
-        .animation(reduceMotion ? nil : .smooth(duration: 0.2), value: shown.showsControls)
-        .animation(reduceMotion ? nil : .smooth(duration: 0.25), value: shown.notice.text?.count)
-        // 札は 0.22 秒でふわっと出入りし、字が増えたら幅と高さを 0.25 秒でなめらかに広げる。動きを減らす設定では広げる動きをなくす
-        .animation(.easeOut(duration: 0.22), value: showsCard)
-        .animation(reduceMotion ? nil : .smooth(duration: 0.25), value: shown.live.text)
+        .animation(shown.phase == .recording ? nil : Motion.reveal.resolved(reduceMotion: reduceMotion), value: shown.phase)
+        .motion(.reveal, value: shown.showsControls)
+        .motion(.reveal, value: shown.notice.text?.count)
+        // 札はふわっと出入りし、字が増えたら幅と高さをなめらかに広げる。動きを減らす設定では、フェードだけにする
+        .motion(.reveal, value: showsCard)
+        .motion(.reveal, value: shown.live.text)
         .onGeometryChange(for: CGSize.self, of: \.size) { size in
             held = CGSize(width: max(held.width, size.width), height: max(held.height, size.height))
             contentSize = size
@@ -311,13 +311,13 @@ struct VoiceBarView: View {
     /// バーが広がってから出し、狭まる前に消す。広がる途中では場所が足りず、線やバーの縁に重なって見える。
     /// 動きを減らす設定では幅がすぐ変わるので、待たずにフェードだけする
     private var afterWidening: AnyTransition {
-        reduceMotion ? fade : .asymmetric(insertion: .opacity.animation(.easeOut(duration: 0.14).delay(0.1)),
-                                          removal: .opacity.animation(.easeOut(duration: 0.06)))
+        reduceMotion ? fade : .asymmetric(insertion: .opacity.animation(Motion.fade.animation.delay(0.1)),
+                                          removal: .opacity.animation(Motion.press.animation))
     }
 
     /// 同じ場所での入れ替え。動きを減らす設定では、まわりの動きがなくてもフェードする
     private var fade: AnyTransition {
-        reduceMotion ? .opacity.animation(.easeOut(duration: 0.12)) : .opacity
+        reduceMotion ? .opacity.animation(Motion.fade.animation) : .opacity
     }
 
     private static let badgeSize: CGFloat = 28
@@ -693,7 +693,7 @@ private struct DrawnCheck: View {
             .stroke(Palette.text, style: StrokeStyle(lineWidth: 2.4, lineCap: .round, lineJoin: .round))
             .frame(width: 16, height: 12)
             .onAppear {
-                withAnimation(.easeOut(duration: 0.2)) { drawn = true }
+                withMotion(.reveal) { drawn = true }
             }
     }
 }

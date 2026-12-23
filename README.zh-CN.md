@@ -57,7 +57,9 @@ https://github.com/user-attachments/assets/a5920796-f5ec-4649-aba0-fd8be5227bf1
 | 词典 | 可以登记单词以及它容易被听成的样子。输入后 1 分钟内修改的单词会自动加入词典（主要针对日语和英语的修改）。也可以让 Claude Code 把仓库里的术语一次性加入词典 |
 | 文体学习 | 每说 6 次，学习一次礼貌程度和用词习惯。不会保存说话的内容本身 |
 | 翻译・Ask | 把说的话翻译后输入。也可以改写选中的文字，或者回答问题 |
-| 历史・统计 | 可以搜索和重新处理历史记录，下载录音。还会记录说话的字数和节省的时间 |
+| 历史・统计 | 可以搜索和重新处理历史记录，播放和下载录音。还会记录说话的字数和节省的时间 |
+| 语音栏 | 录音时显示正在说的内容和已录时间。把指针移到上面，会出现取消和确认按钮 |
+| ⌘K 搜索 | 在一个窗口里查找界面、设置、操作、历史记录和词典 |
 
 详细说明见 [docs/features.md](docs/features.md)（日语）。
 
@@ -67,7 +69,7 @@ https://github.com/user-attachments/assets/a5920796-f5ec-4649-aba0-fd8be5227bf1
 
 | 用途 | 可选项 |
 |---|---|
-| 语音识别 | Apple（默认）、在这台 Mac 上运行的模型（Qwen3-ASR、Whisper、日语专用的 Haas 等 8 种）、OpenAI、Groq、OpenAI 兼容的服务器 |
+| 语音识别 | Apple（默认）、在这台 Mac 上运行的模型（日语专用的 Haas、Kanaria，以及多语言的 Qwen3-ASR、Whisper 等 9 种）、OpenAI、ElevenLabs、Groq、OpenAI 兼容的服务器 |
 | 整理、翻译、Ask | Apple（默认）、Claude、Claude 订阅（通过 Claude Code）、ChatGPT 订阅（通过 Codex）、OpenAI 兼容服务（OpenAI、Groq、OpenRouter、Gemini、Ollama 等） |
 
 ## 隐私

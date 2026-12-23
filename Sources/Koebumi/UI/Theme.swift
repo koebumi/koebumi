@@ -78,6 +78,107 @@ extension EnvironmentValues {
     @Entry var isSnapshot = false
 }
 
+// MARK: - 動き
+
+/// 画面の動きの種類。時間と緩急はここだけで決め、各画面では名前で選ぶ。
+/// 「視差効果を減らす」がオンのときは、位置と大きさはすぐに変え、色と不透明度だけをなめらかに変える。
+/// 出てくるもの・消えるものは `.transition(.entrance(…))` を使う（動きを減らしても、フェードだけは残る）
+enum Motion {
+    /// ボタンや行にポインタを載せたときの色
+    case hover
+    /// ボタンを押し込んだときと、すぐ引っ込めたいものを消すとき
+    case press
+    /// 開閉、表示の切り替え、コピーの合図
+    case reveal
+    /// 画面の移り変わり、一覧の行の増減
+    case page
+    /// つまみや選択の印が横に滑る動き
+    case slide
+    /// 完了の印が出るとき
+    case confirm
+    /// グラフの棒が伸びるとき
+    case grow
+    /// 不透明度だけを変えるとき。位置や大きさを変えるものには使わない
+    case fade
+
+    var animation: Animation {
+        switch self {
+        case .hover: return .easeOut(duration: 0.12)
+        case .press: return .easeOut(duration: 0.08)
+        case .reveal: return .smooth(duration: 0.2)
+        case .page: return .smooth(duration: 0.28)
+        case .slide: return .spring(response: 0.32, dampingFraction: 0.82)
+        case .confirm: return .spring(response: 0.35, dampingFraction: 0.7)
+        case .grow: return .spring(response: 0.55, dampingFraction: 0.85)
+        case .fade: return .easeOut(duration: 0.15)
+        }
+    }
+
+    /// 色と不透明度だけを変える種類か。ほかの種類は、行の高さや位置も一緒に変わる
+    var changesOnlyColor: Bool {
+        switch self {
+        case .hover, .fade: return true
+        case .press, .reveal, .page, .slide, .confirm, .grow: return false
+        }
+    }
+
+    /// 「視差効果を減らす」がオンのときは、位置や大きさが変わる種類を動かさない（すぐに変わる）
+    func resolved(reduceMotion: Bool) -> Animation? { reduceMotion && !changesOnlyColor ? nil : animation }
+
+    /// システムの「視差効果を減らす」
+    @MainActor static var isReduced: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
+}
+
+/// 種類を選んで動かす
+@MainActor
+func withMotion<Result>(_ motion: Motion, _ body: () throws -> Result) rethrows -> Result {
+    try withAnimation(motion.resolved(reduceMotion: Motion.isReduced), body)
+}
+
+private struct MotionModifier<Value: Equatable>: ViewModifier {
+    var motion: Motion
+    var value: Value
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        content.animation(motion.resolved(reduceMotion: reduceMotion), value: value)
+    }
+}
+
+/// 出てくるときと消えるときの変わり方
+struct Entrance: Equatable {
+    var x: CGFloat = 0
+    var y: CGFloat = 0
+    var scale: CGFloat = 1
+    /// 自分でフェードするか。オンでなければ、変えた側の withMotion に合わせて動く
+    var fadesAlone = false
+
+    /// 「視差効果を減らす」がオンなら、動かさずにフェードだけにする。
+    /// 変えた側は動きを付けないので（Motion.resolved）、フェードはここで付ける
+    func resolved(reduceMotion: Bool) -> Entrance { reduceMotion ? Entrance(fadesAlone: true) : self }
+
+    @MainActor var transition: AnyTransition {
+        if fadesAlone { return .opacity.animation(Motion.fade.animation) }
+        var result = AnyTransition.opacity
+        if x != 0 || y != 0 { result = result.combined(with: .offset(x: x, y: y)) }
+        if scale != 1 { result = result.combined(with: .scale(scale: scale)) }
+        return result
+    }
+}
+
+extension AnyTransition {
+    /// フェードしながら出す。x・y・scale を渡すと、その位置や大きさから動いて出る（動きを減らす設定ではフェードだけ）
+    @MainActor static func entrance(x: CGFloat = 0, y: CGFloat = 0, scale: CGFloat = 1) -> AnyTransition {
+        Entrance(x: x, y: y, scale: scale).resolved(reduceMotion: Motion.isReduced).transition
+    }
+}
+
+extension View {
+    func motion<Value: Equatable>(_ motion: Motion, value: Value) -> some View {
+        modifier(MotionModifier(motion: motion, value: value))
+    }
+}
+
 // MARK: - 背景
 
 struct VisualEffect: NSViewRepresentable {
@@ -265,8 +366,8 @@ private struct AsideButtonBody: View {
             .contentShape(shape)
             .opacity(isEnabled ? 1 : 0.45)
             .scaleEffect(configuration.isPressed ? 0.98 : 1)
-            .animation(.easeOut(duration: 0.12), value: hovering)
-            .animation(.easeOut(duration: 0.08), value: configuration.isPressed)
+            .motion(.hover, value: hovering)
+            .motion(.press, value: configuration.isPressed)
             .onHover { hovering = $0 && isEnabled }
     }
 
@@ -329,8 +430,42 @@ struct IconButton: View {
         .buttonStyle(.plain)
         .opacity(isEnabled ? 1 : 0.4)
         .help(help)
+        .accessibilityLabel(help)
         .onHover { hovering = $0 && isEnabled }
-        .animation(.easeOut(duration: 0.12), value: hovering)
+        .motion(.hover, value: hovering)
+    }
+}
+
+/// コピーのボタン。押すとその場でチェックに変わる
+struct CopyButton: View {
+    var text: String
+    /// 記号の横に「コピーしました」と出す
+    var showsLabel = false
+    @Binding var copied: Bool
+    @State private var reset: Task<Void, Never>?
+
+    var body: some View {
+        HStack(spacing: 2) {
+            if showsLabel && copied {
+                Text(t("コピーしました", "Copied"))
+                    .font(.ui(11.5, .medium))
+                    .foregroundStyle(Palette.textSecondary)
+                    .fixedSize()
+                    .transition(.entrance())
+            }
+            IconButton(symbol: copied ? "checkmark" : "doc.on.doc", help: copied ? t("コピーしました", "Copied") : t("コピー", "Copy"), action: copy)
+        }
+    }
+
+    private func copy() {
+        TextInserter.copyToClipboard(text)
+        AccessibilityNotification.Announcement(t("コピーしました", "Copied")).post()
+        withMotion(.reveal) { copied = true }
+        reset?.cancel()
+        reset = Task {
+            try? await Task.sleep(for: .seconds(1.4))
+            if !Task.isCancelled { withMotion(.reveal) { copied = false } }
+        }
     }
 }
 
@@ -468,7 +603,7 @@ struct AsideSwitch: View {
             .contentShape(Capsule())
             .onTapGesture {
                 guard isEnabled else { return }
-                withAnimation(.spring(response: 0.28, dampingFraction: 0.78)) { isOn.toggle() }
+                withMotion(.slide) { isOn.toggle() }
             }
             .opacity(isEnabled ? 1 : 0.45)
             .accessibilityElement()
@@ -498,7 +633,7 @@ struct FieldChrome: ViewModifier {
                     .stroke(Palette.inverse.opacity(focused ? 0.1 : 0), lineWidth: 3)
                     .padding(-1.5)
             )
-            .animation(.easeOut(duration: 0.15), value: focused)
+            .motion(.hover, value: focused)
     }
 }
 
@@ -527,6 +662,8 @@ struct AsideTextField: View {
 struct AsideTextEditor: View {
     @Binding var text: String
     var minHeight: CGFloat = 90
+    /// 出てきたときにカーソルを入れる
+    var autofocus = false
     @FocusState private var focused: Bool
 
     var body: some View {
@@ -537,6 +674,7 @@ struct AsideTextEditor: View {
             .scrollContentBackground(.hidden)
             .focused($focused)
             .focusEffectDisabled()
+            .onAppear { if autofocus { focused = true } }
             .padding(.horizontal, 6)
             .padding(.vertical, 8)
             .frame(minHeight: minHeight)
@@ -547,7 +685,7 @@ struct AsideTextEditor: View {
                     .stroke(Palette.inverse.opacity(focused ? 0.1 : 0), lineWidth: 3)
                     .padding(-1.5)
             )
-            .animation(.easeOut(duration: 0.15), value: focused)
+            .motion(.hover, value: focused)
     }
 }
 
@@ -569,6 +707,7 @@ struct SearchField: View {
                     Image(systemName: "xmark.circle.fill").font(.system(size: 12)).foregroundStyle(Palette.textTertiary)
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel(t("検索語を消す", "Clear search"))
             } else if !shortcut.isEmpty && !focus.wrappedValue {
                 HStack(spacing: 3) { ForEach(shortcut, id: \.self) { KeyCap(text: $0, compact: true) } }
             }
@@ -591,7 +730,7 @@ struct SegmentedControl<Value: Hashable>: View {
             ForEach(options, id: \.self) { option in
                 let selected = option == selection
                 Button {
-                    withAnimation(.spring(response: 0.32, dampingFraction: 0.82)) { selection = option }
+                    withMotion(.slide) { selection = option }
                 } label: {
                     HStack(spacing: 5) {
                         if let symbol { Image(systemName: symbol(option)).font(.system(size: 11.5, weight: .medium)) }
@@ -727,29 +866,190 @@ struct ProgressBar: View {
             }
         }
         .frame(height: 6)
-        .animation(.smooth(duration: 0.5), value: value)
+        .motion(.grow, value: value)
     }
 }
 
 // MARK: - レイアウト
 
 /// 1 ページ分のスクロール領域。上下の端はフェードさせる。
+/// ⌘K の窓から設定の項目を選んで来たときは、その行まで進めて一瞬だけ色を付ける
 struct Page<Content: View>: View {
     @ViewBuilder var content: Content
+    @Environment(\.pageTarget) private var target
+    @State private var highlighted: AnyHashable?
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 22) { content }
-                .frame(maxWidth: Metrics.contentWidth, alignment: .leading)
-                .padding(.horizontal, 44)
-                .padding(.top, 46)
-                .padding(.bottom, 72)
-                .frame(maxWidth: .infinity)
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 22) { content }
+                    .frame(maxWidth: Metrics.contentWidth, alignment: .leading)
+                    .padding(.horizontal, 44)
+                    .padding(.top, 46)
+                    .padding(.bottom, 72)
+                    .frame(maxWidth: .infinity)
+            }
+            .environment(\.highlightedAnchor, highlighted)
+            .task(id: target) {
+                guard let target, let anchor = target.anchor else { return }
+                await reveal(anchor, inLongList: target.isInLongList, with: proxy)
+                // 見せ終わる前に取り消されたら、行き先は残す（同じ画面が作り直されたときに見せ直せるように）
+                if !Task.isCancelled { Navigation.shared.finish(target) }
+            }
         }
         .mask(EdgeFade())
         // タイトルバーの安全領域に接していると、macOS 26 はスクロールビューをツールバーの下まで伸ばし、
         // トップバーのボタンへのクリックを奪う。1pt 離して伸ばさないようにする。
         .padding(.top, 1)
+    }
+
+    private func reveal(_ anchor: AnyHashable, inLongList: Bool, with proxy: ScrollViewProxy) async {
+        // 画面を切り替えた直後は、まだ行が並んでいない
+        try? await Task.sleep(for: .milliseconds(80))
+        guard !Task.isCancelled else { return }
+        highlighted = anchor
+        if inLongList {
+            // 離れた行は位置を見積もって進むので、1 回では行き過ぎたり届かなかったりする。
+            // 動かさずに飛び、周りの行が並ぶたびに合わせ直す
+            for _ in 0..<5 {
+                proxy.scrollTo(anchor, anchor: .center)
+                try? await Task.sleep(for: .milliseconds(70))
+                guard !Task.isCancelled else { break }
+            }
+        } else {
+            withMotion(.page) { proxy.scrollTo(anchor, anchor: .center) }
+        }
+        try? await Task.sleep(for: .milliseconds(1500))
+        if highlighted == anchor { highlighted = nil }
+    }
+}
+
+extension EnvironmentValues {
+    /// ⌘K の窓などから指定された、この画面で見せる場所
+    @Entry var pageTarget: PageTarget? = nil
+    /// いま色を付けている行
+    @Entry var highlightedAnchor: AnyHashable? = nil
+}
+
+private struct PageAnchorModifier: ViewModifier {
+    var anchor: AnyHashable
+    /// 行の外に広げる幅（カードの外に置く見出し用）
+    var outset: CGFloat
+    var corners = RectangleCornerRadii()
+    @Environment(\.highlightedAnchor) private var highlighted
+
+    func body(content: Content) -> some View {
+        // id を外に出すと、SettingsGroup が行を並べるときの id と混ざる。入れ物で包んで中に留める
+        ZStack { content.id(anchor) }
+            .background {
+                UnevenRoundedRectangle(cornerRadii: outset > 0 ? .init(topLeading: 8, bottomLeading: 8, bottomTrailing: 8, topTrailing: 8) : corners, style: .continuous)
+                    .fill(Palette.selection)
+                    .padding(-outset)
+                    .opacity(highlighted == anchor ? 1 : 0)
+                    .motion(.fade, value: highlighted == anchor)
+            }
+    }
+}
+
+/// 画面に出ている設定の行（true）と小見出し（false）。候補と食い違っていないかをテストで確かめる
+struct SettingAnchorsKey: PreferenceKey {
+    static let defaultValue: [String: Bool] = [:]
+    static func reduce(value: inout [String: Bool], nextValue: () -> [String: Bool]) {
+        value.merge(nextValue()) { $0 || $1 }
+    }
+}
+
+private struct SettingAnchorModifier: ViewModifier {
+    var title: String
+    var isRow: Bool
+    var outset: CGFloat
+    @Environment(\.settingScope) private var scope
+
+    func body(content: Content) -> some View {
+        let anchor = SettingScope.anchor(title, in: scope)
+        content
+            .pageAnchor(anchor, outset: outset)
+            .transformPreference(SettingAnchorsKey.self) { $0[anchor] = isRow }
+    }
+}
+
+extension EnvironmentValues {
+    /// 同じ見出しの行を見分けるための、まとまりの名前
+    @Entry var settingScope: SettingScope? = nil
+}
+
+extension View {
+    /// ⌘K の窓から移ってこられる設定の行（isRow が false なら小見出し）にする
+    func settingAnchor(_ title: String, isRow: Bool = true, outset: CGFloat = 0) -> some View {
+        modifier(SettingAnchorModifier(title: title, isRow: isRow, outset: outset))
+    }
+
+    /// ⌘K の窓から移ってこられる場所にする
+    func pageAnchor(_ anchor: some Hashable, outset: CGFloat = 0) -> some View {
+        modifier(PageAnchorModifier(anchor: AnyHashable(anchor), outset: outset))
+    }
+}
+
+/// 数の多い一覧で、行を 1 つずつ描きながら角丸のカードに見せる背景（SettingsGroup は全部の行を一度に作る）
+private struct CardRowModifier: ViewModifier {
+    var anchor: AnyHashable
+    var first: Bool
+    var last: Bool
+    @State private var hovering = false
+
+    func body(content: Content) -> some View {
+        let top = first ? Metrics.cardRadius : 0, bottom = last ? Metrics.cardRadius : 0
+        let corners = RectangleCornerRadii(topLeading: top, bottomLeading: bottom, bottomTrailing: bottom, topTrailing: top)
+        let shape = UnevenRoundedRectangle(cornerRadii: corners, style: .continuous)
+        content
+            .modifier(PageAnchorModifier(anchor: anchor, outset: 0, corners: corners))
+            .overlay(alignment: .top) { if !first { Rectangle().fill(Palette.divider).frame(height: 1) } }
+            // clipShape で切り抜かない。上下で丸みが違う形だと、中の層のある記号（sparkles など）が白く描かれることがある
+            .background(shape.fill(Palette.hover.opacity(hovering ? 0.6 : 0)))
+            .background(shape.fill(Palette.card))
+            .onHover { hovering = $0 }
+            .motion(.hover, value: hovering)
+    }
+}
+
+extension View {
+    /// anchor は ⌘K の窓から移ってくるときの目印
+    func cardRow(_ anchor: some Hashable, first: Bool, last: Bool) -> some View {
+        modifier(CardRowModifier(anchor: AnyHashable(anchor), first: first, last: last))
+    }
+}
+
+/// 左から並べ、入りきらなければ次の行に送る
+struct FlowLayout: Layout {
+    var spacing: CGFloat = 6
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        arrange(subviews, width: proposal.width ?? .infinity).size
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        for (subview, frame) in zip(subviews, arrange(subviews, width: bounds.width).frames) {
+            subview.place(at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY), proposal: ProposedViewSize(frame.size))
+        }
+    }
+
+    private func arrange(_ subviews: Subviews, width: CGFloat) -> (size: CGSize, frames: [CGRect]) {
+        var frames: [CGRect] = []
+        var x: CGFloat = 0, y: CGFloat = 0, rowHeight: CGFloat = 0, used: CGFloat = 0
+        for subview in subviews {
+            var size = subview.sizeThatFits(.unspecified)
+            if size.width > width { size = subview.sizeThatFits(ProposedViewSize(width: width, height: nil)) }
+            if x > 0, x + size.width > width {
+                x = 0
+                y += rowHeight + spacing
+                rowHeight = 0
+            }
+            frames.append(CGRect(origin: CGPoint(x: x, y: y), size: size))
+            x += size.width + spacing
+            used = max(used, x - spacing)
+            rowHeight = max(rowHeight, size.height)
+        }
+        return (CGSize(width: used, height: y + rowHeight), frames)
     }
 }
 
@@ -808,6 +1108,14 @@ extension PageHeader where Trailing == EmptyView {
     }
 }
 
+extension Text {
+    /// 地球儀キーの 🌐 を、絵文字ではなくキーの刻印と同じ線の記号で描く
+    init(keyTitle: String) {
+        let parts = keyTitle.components(separatedBy: "🌐")
+        self = parts.dropFirst().reduce(Text(verbatim: parts[0])) { Text("\($0)\(Image(systemName: "globe"))\(Text(verbatim: $1))") }
+    }
+}
+
 /// カードの外に置く小見出し（設定画面の「Tabs」など）
 struct SectionLabel<Trailing: View>: View {
     var title: String
@@ -815,9 +1123,9 @@ struct SectionLabel<Trailing: View>: View {
     @ViewBuilder var trailing: Trailing
 
     var body: some View {
-        HStack(alignment: .bottom, spacing: 12) {
+        HStack(alignment: .lastTextBaseline, spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
-                Text(title).font(.ui(14, .medium)).foregroundStyle(Palette.textSecondary)
+                Text(keyTitle: title).font(.ui(14, .medium)).foregroundStyle(Palette.textSecondary)
                 if let subtitle {
                     Text(subtitle)
                         .font(.ui(12.5))
@@ -828,6 +1136,7 @@ struct SectionLabel<Trailing: View>: View {
             Spacer(minLength: 0)
             trailing
         }
+        .settingAnchor(title, isRow: false, outset: 6)
         .padding(.leading, 16)
         .padding(.trailing, 4)
         .padding(.top, 10)
@@ -877,7 +1186,7 @@ struct SettingRow<Trailing: View>: View {
                     .frame(width: 20)
             }
             VStack(alignment: .leading, spacing: 3) {
-                Text(title)
+                Text(keyTitle: title)
                     .font(.ui(13.5, .medium))
                     .foregroundStyle(Palette.text)
                 if let subtitle {
@@ -894,6 +1203,7 @@ struct SettingRow<Trailing: View>: View {
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
         .frame(minHeight: 56)
+        .settingAnchor(title)
     }
 }
 
@@ -909,7 +1219,7 @@ struct ToggleRow: View {
     @Binding var isOn: Bool
 
     var body: some View {
-        SettingRow(title: title, subtitle: subtitle) { AsideSwitch(isOn: $isOn) }
+        SettingRow(title: title, subtitle: subtitle) { AsideSwitch(isOn: $isOn).accessibilityLabel(title) }
     }
 }
 
@@ -1044,11 +1354,15 @@ struct FieldLabel: View {
 /// アプリのアイコン。履歴の行ごとに引くと重いので覚えておく。
 @MainActor
 enum AppIconCache {
-    private static var icons: [String: NSImage] = [:]
+    /// 見つからなかったことも覚える（消したアプリの行を描くたびに探さない）
+    private static var icons: [String: NSImage?] = [:]
 
     static func icon(_ bundleID: String) -> NSImage? {
         if let icon = icons[bundleID] { return icon }
-        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else { return nil }
+        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else {
+            icons[bundleID] = .some(nil)
+            return nil
+        }
         let icon = NSWorkspace.shared.icon(forFile: url.path)
         icons[bundleID] = icon
         return icon
@@ -1071,12 +1385,28 @@ struct AppIcon: View {
     }
 }
 
-/// 時間の表記（ホーム・履歴で使う）
-func relativeDate(_ date: Date) -> String {
+/// 日付の書き方（ホーム・履歴・⌘K の窓で共通）。今日・昨日か、「12月22日(火)」「Tue, Dec 22」。今年でなければ年を付ける
+func dayText(_ date: Date, english: Bool = L10n.current == .en, now: Date = Date(), calendar: Calendar = .current) -> String {
+    if calendar.isDate(date, inSameDayAs: now) { return english ? "Today" : "今日" }
+    if let yesterday = calendar.date(byAdding: .day, value: -1, to: now), calendar.isDate(date, inSameDayAs: yesterday) {
+        return english ? "Yesterday" : "昨日"
+    }
     let f = DateFormatter()
-    f.locale = Locale(identifier: L10n.current == .en ? "en_US" : "ja_JP")
-    f.doesRelativeDateFormatting = true
-    f.dateStyle = .short
-    f.timeStyle = .short
+    f.locale = Locale(identifier: english ? "en_US" : "ja_JP")
+    f.calendar = calendar
+    f.timeZone = calendar.timeZone
+    let sameYear = calendar.component(.year, from: date) == calendar.component(.year, from: now)
+    f.setLocalizedDateFormatFromTemplate(sameYear ? "MMMdEEE" : "yMMMdEEE")
     return f.string(from: date)
+}
+
+/// 時刻の書き方。どの画面でも 24 時間で「23:30」と書く
+func clockTime(_ date: Date, calendar: Calendar = .current) -> String {
+    let c = calendar.dateComponents([.hour, .minute], from: date)
+    return String(format: "%02d:%02d", c.hour ?? 0, c.minute ?? 0)
+}
+
+/// 日付と時刻（ホーム・⌘K の窓・レポート）
+func relativeDate(_ date: Date, english: Bool = L10n.current == .en, now: Date = Date(), calendar: Calendar = .current) -> String {
+    dayText(date, english: english, now: now, calendar: calendar) + (english ? ", " : " ") + clockTime(date, calendar: calendar)
 }

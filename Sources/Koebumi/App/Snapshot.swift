@@ -28,6 +28,9 @@ enum Snapshot {
             hosting.cacheDisplay(in: hosting.bounds, to: rep)
             try? rep.representation(using: .png, properties: [:])?.write(to: dir.appendingPathComponent("\(name).png"))
             window.orderOut(nil)
+            // 画面をここで片付ける。残しておくと、次の見本の再生や行き先を、前の画面が消してしまう
+            window.contentView = nil
+            try? await Task.sleep(for: .milliseconds(50))
         }
 
         func renderVoiceBar() async {
@@ -188,6 +191,35 @@ enum Snapshot {
             await render(changes, "history-changes", size: NSSize(width: 520, height: 90))
         }
 
+        /// セットアップの各段階。この Mac の許可は確かめず、決まった状態を見せる
+        func renderOnboarding() async {
+            var status = SetupStatus()
+            func step(_ name: String, showing: SetupStep? = nil, tryText: String = "") async {
+                let view = OnboardingView(preview: status, showing: showing, tryText: tryText)
+                    .environmentObject(SettingsStore.shared)
+                    .environmentObject(controller)
+                await render(view, name, size: NSSize(width: 600, height: 519))
+            }
+            await step("onboarding-1-mic")
+            status.microphoneDenied = true
+            await step("onboarding-1-mic-denied")
+            status.microphoneDenied = false
+            status.microphone = true
+            await step("onboarding-1-mic-done", showing: .microphone)
+            await step("onboarding-2-accessibility")
+            status.accessibility = true
+            status.fnUsage = .emoji
+            await step("onboarding-3-fn")
+            status.fnSkipped = true
+            await step("onboarding-3-fn-skipped", showing: .fnKey)
+            status.fnSkipped = false
+            status.fnUsage = .unknown
+            await step("onboarding-3-fn-unknown")
+            status.fnUsage = .doNothing
+            await step("onboarding-4-try")
+            await step("onboarding-4-try-done", tryText: t("明日の会議は4時にしてください。", "Let's meet at 4 PM tomorrow."))
+        }
+
         /// AI エンジンの画面を、話す言語・選んだエンジン・ダウンロードの状態を変えて描く
         func renderEngines() async {
             typealias Models = [LocalSpeechModel: LocalModelStore.State]
@@ -232,20 +264,83 @@ enum Snapshot {
             await renderMail()
             return 0
         }
-        for item in SidebarItem.allCases where only == nil || only == item.rawValue {
-            Navigation.shared.selection = item
+        let sample = SnapshotSamples.history
+        let samples = HistoryStore(preview: sample)
+        let words = SnapshotSamples.dictionary()
+        let stats = StatsStore(preview: SnapshotSamples.stats)
+        let mainSize = NSSize(width: width, height: args.contains("--tall") ? 1500 : 760)
+
+        /// メインの画面を、見本の履歴・辞書・統計で描く（本物の履歴は使わない）
+        func renderMain(_ name: String, history: HistoryStore? = nil, stats other: StatsStore? = nil, palette: CommandPaletteModel? = nil, hoversChart: Bool = false) async {
             Navigation.shared.showOnboarding = false
+            Navigation.shared.showPalette = palette != nil
             let view = MainView()
                 .environmentObject(SettingsStore.shared)
-                .environmentObject(HistoryStore.shared)
-                .environmentObject(DictionaryStore.shared)
+                .environmentObject(history ?? samples)
+                .environmentObject(words)
                 .environmentObject(PersonalizationStore.shared)
-                .environmentObject(StatsStore.shared)
+                .environmentObject(other ?? stats)
                 .environmentObject(Navigation.shared)
                 .environmentObject(controller)
-            await render(view, item.rawValue, size: NSSize(width: width, height: args.contains("--tall") ? 1500 : 760), titled: true)
+                .environment(\.palettePreview, palette)
+                .environment(\.snapshotHoversChart, hoversChart)
+            await render(view, name, size: mainSize, titled: true)
+            Navigation.shared.showPalette = false
         }
-        if only == nil || only == SidebarItem.engines.rawValue { await renderEngines() }
+
+        for item in SidebarItem.allCases where only == nil || only == item.rawValue {
+            Navigation.shared.go(item)
+            await renderMain(item.rawValue)
+            switch item {
+            case .home:
+                await renderMain("home-new", history: HistoryStore(preview: []), stats: StatsStore(preview: UsageStats()))
+                await renderMain("home-chart-hover", history: HistoryStore(preview: Array(sample.prefix(1))), hoversChart: true)
+                // 履歴が空のときと、履歴を保存しない設定のとき
+                let empty = VStack(alignment: .leading, spacing: 22) {
+                    RecentSection(items: [], keepsHistory: true)
+                    RecentSection(items: [], keepsHistory: false)
+                }
+                .environmentObject(Navigation.shared).padding(24).background(Palette.panel)
+                await render(empty, "home-recent-empty", size: NSSize(width: 620, height: 260))
+            case .history:
+                let id = sample[1].id
+                AudioPlayback.shared.setPreview(id, state: .ready(SnapshotSamples.waveform), time: 9.4, playing: true)
+                await renderMain("history-playing")
+                AudioPlayback.shared.setPreview(id, state: .failed(.missing), time: 0, playing: false)
+                await renderMain("history-audio-missing")
+                AudioPlayback.shared.close()
+                await renderMain("history-empty", history: HistoryStore(preview: []))
+                // 3,000 件の中ほどの履歴を、⌘K の窓から開いたところ
+                let many = SnapshotSamples.manyItems(3000)
+                Navigation.shared.go(.history, to: .history(many[1500].id))
+                await renderMain("history-target", history: HistoryStore(preview: many))
+            case .engines:
+                await renderEngines()
+            case .privacy:
+                Navigation.shared.go(.privacy, to: .setting(t("すべてのデータを削除", "Delete all data")))
+                await renderMain("privacy-target")
+            case .style:
+                Navigation.shared.go(.style, to: .setting(t("定型文", "Snippets")))
+                await renderMain("style-target")
+            default: break
+            }
+        }
+        if only == nil || only == "palette" {
+            Navigation.shared.go(.home)
+            let fixed = CommandCatalog.fixedItems(SettingsScreenState(settings: SettingsStore.shared.settings, updaterAvailable: true), lastOutput: samples.lastOutput)
+            let states = [("palette-empty", ""), ("palette-results", t("かいぎ", "meeting")), ("palette-settings", t("テーマ", "theme")), ("palette-none", "zzxxqq")]
+            for (name, query) in states {
+                let model = CommandPaletteModel()
+                await model.setPreview(fixed: fixed, dictionary: words.entries, recent: [CommandAction.newWord.id, "setting:general:Theme"], history: sample, query: query)
+                await renderMain(name, palette: model)
+            }
+        }
+        if only == nil || only == "dictionary" {
+            let edit = EditWordSheet(entry: words.entries[0]).environmentObject(words)
+            await render(edit, "sheet-word", size: NSSize(width: 460, height: 330))
+        }
+        if only == nil || only == "onboarding" { await renderOnboarding() }
+        if only != nil, only != SidebarItem.general.rawValue { return 0 }
         // 本物と同じウィンドウを枠ごと描く（信号ボタンとタイトルバーの位置を確かめる）
         Navigation.shared.selection = .general
         let window = AppDelegate.makeMainWindow(controller: controller, snapshot: true)
@@ -259,12 +354,7 @@ enum Snapshot {
         }
         window.orderOut(nil)
         if only != nil { return 0 }
-        let onboarding = OnboardingView()
-            .environmentObject(SettingsStore.shared)
-            .environmentObject(controller)
-        await render(onboarding, "onboarding", size: NSSize(width: 600, height: 760))
-        let sample = HistoryItem(mode: .dictate, rawTranscript: "えーと明日の会議は3時にいや4時に", output: "明日の会議は4時にしてください。", appName: "Slack")
-        let feedback = FeedbackSheet(item: sample)
+        let feedback = FeedbackSheet(item: sample[0])
             .environmentObject(HistoryStore.shared)
             .environmentObject(DictionaryStore.shared)
             .environmentObject(PersonalizationStore.shared)
@@ -326,4 +416,79 @@ private struct HoverPreview<Content: View>: View {
     var content: Content
 
     var body: some View { content.environment(\.previewsBarControls, hover.isOn) }
+}
+
+/// 画面に入れる見本。名前や中身はすべて架空
+@MainActor
+private enum SnapshotSamples {
+    private struct Row {
+        var minutes: Double
+        var mode: Mode
+        var raw: String
+        var output: String
+        var app: String
+        var bundle: String
+        var seconds: Double
+    }
+
+    static let history: [HistoryItem] = {
+        let rows = [
+            Row(minutes: 6, mode: .dictate, raw: t("えーと明日の会議は3時にいや4時に", "um let's meet at three no four"),
+                output: t("明日の会議は4時にしてください。", "Let's move tomorrow's meeting to four."), app: "Slack", bundle: "com.tinyspeck.slackmacgap", seconds: 5),
+            Row(minutes: 41, mode: .dictate, raw: t("資料ありがとうございます", "thanks for the slides"),
+                output: t("資料をお送りいただきありがとうございます。内容を確認し、修正が必要な所には木曜までにコメントを入れておきます。会議では、費用の見積もりと進め方の 2 点を中心に相談させてください。",
+                          "Thank you for sending the slides. I'll go through them and leave comments by Thursday. In the meeting, I'd like to focus on the cost estimate and how we proceed."),
+                app: "Mail", bundle: "com.apple.mail", seconds: 24),
+            Row(minutes: 95, mode: .translate, raw: t("来週の打ち合わせの候補を3つ送ります", "I will send three options"),
+                output: "I'll send you three possible times for next week's meeting.", app: "Notes", bundle: "com.apple.Notes", seconds: 7),
+            Row(minutes: 180, mode: .ask, raw: t("富士山の高さは", "How tall is Mount Fuji"),
+                output: t("富士山の標高は 3,776 m です。", "Mount Fuji is 3,776 m tall."), app: "Safari", bundle: "com.apple.Safari", seconds: 3),
+            Row(minutes: 1500, mode: .dictate, raw: t("テストが通ったのでマージします", "tests pass so merging"),
+                output: t("テストが通ったので、マージします。", "Tests pass, so I'm merging this."), app: "Terminal", bundle: "com.apple.Terminal", seconds: 4),
+            Row(minutes: 1620, mode: .dictate, raw: t("りんごとみかんを買う", "buy apples"),
+                output: t("帰りに、りんごとみかんを買う。", "Buy apples and oranges on the way home."), app: "Notes", bundle: "com.apple.Notes", seconds: 4),
+        ]
+        return rows.enumerated().map { i, row in
+            HistoryItem(date: Date().addingTimeInterval(-row.minutes * 60), mode: row.mode, rawTranscript: row.raw, output: row.output,
+                        appName: row.app, appBundleID: row.bundle, duration: row.seconds, audioFile: i == 3 ? nil : "snapshot-sample-\(i).wav")
+        }
+    }()
+
+    static func manyItems(_ count: Int) -> [HistoryItem] {
+        (0..<count).map { i in
+            HistoryItem(date: Date().addingTimeInterval(-Double(i) * 5400), mode: .dictate, rawTranscript: "sample \(i)",
+                        output: t("見本の文 \(i)。", "Sample text \(i). ") + String(repeating: t("長さをそろえない文です。", "Lengths vary. "), count: i % 9), appName: "Notes")
+        }
+    }
+
+    static func dictionary() -> DictionaryStore {
+        let store = DictionaryStore(file: nil)
+        store.register("佐藤 蒼", heard: [])
+        store.register("議事録ボット", heard: ["議事録ぼっと"], source: .auto)
+        store.register("PostgreSQL", heard: ["ポストグレス", "ポスグレ", "ポストグレスキューエル"])
+        store.register("会議室 Aoba", heard: ["会議室あおば"])
+        store.register("Claude Code", heard: ["クロードコード", "クラウドコード"])
+        return store
+    }
+
+    static var stats: UsageStats {
+        var stats = UsageStats(sessions: 214)
+        for offset in 0..<74 {
+            let day = Calendar.current.date(byAdding: .day, value: -offset, to: Date())!
+            let words = offset % 7 == 5 ? 0 : 120 + (offset * 97) % 410
+            stats.dailyWords[StatsStore.dayKey(day)] = words
+            stats.totalWords += words
+        }
+        stats.totalSeconds = Double(stats.totalWords) / 142 * 60
+        return stats
+    }
+
+    static var waveform: Waveform {
+        let peaks = (0..<96).map { i -> Float in
+            let x = Double(i)
+            let level = abs(sin(x * 0.55)) * (0.55 + 0.45 * sin(x * 0.17))
+            return Float(max(0.04, i % 23 > 19 ? level * 0.1 : level))
+        }
+        return Waveform(peaks: peaks, duration: 24)
+    }
 }

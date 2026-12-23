@@ -80,6 +80,8 @@ ANTHROPIC_API_KEY=sk-... .build/debug/Koebumi --transcribe /tmp/t.aiff --llm cla
 .build/debug/Koebumi --snapshot /tmp/koebumi-snapshots --dark --en --only home   # ダーク・英語・1 画面だけ（--width 900 で最小幅）
 .build/debug/Koebumi --snapshot /tmp/koebumi-snapshots --only voicebar          # 音声バーの各状態だけ
 .build/debug/Koebumi --snapshot /tmp/koebumi-snapshots --only mail              # 定型文のシートと、履歴の AI の変更の表示だけ
+.build/debug/Koebumi --snapshot /tmp/koebumi-snapshots --only palette           # ⌘K の窓の各状態だけ
+.build/debug/Koebumi --snapshot /tmp/koebumi-snapshots --only onboarding        # セットアップの各段階だけ
 
 # Claude Code のスキルが使う辞書のコマンド。ふだんのデータを書き換えずに試すときは、CFFIXED_USER_HOME で置き場所を別のフォルダにする
 CFFIXED_USER_HOME=/tmp/koebumi-home .build/debug/Koebumi --dictionary add "DictationController=ディクテーションコントローラー|ディクテーションコントローラ" "Koebumi=コエブミ"

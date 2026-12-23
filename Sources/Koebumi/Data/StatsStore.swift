@@ -23,6 +23,9 @@ final class StatsStore: ObservableObject {
         stats = Storage.load(UsageStats.self, from: Self.fileName) ?? UsageStats()
     }
 
+    /// `--snapshot` で見本を表示するとき用。ファイルには書かない
+    init(preview: UsageStats) { stats = preview }
+
     func record(words: Int, seconds: Double, date: Date = Date()) {
         stats.totalWords += words
         stats.totalSeconds += seconds
@@ -43,20 +46,11 @@ final class StatsStore: ObservableObject {
 
     var streak: Int { Self.streak(days: Set(stats.dailyWords.filter { $0.value > 0 }.keys), today: Date()) }
 
-    func lastDays(_ n: Int, now: Date = Date()) -> [(date: Date, words: Int)] {
-        let cal = Calendar.current
-        return (0..<n).reversed().compactMap { offset in
-            guard let d = cal.date(byAdding: .day, value: -offset, to: cal.startOfDay(for: now)) else { return nil }
-            return (d, stats.dailyWords[Self.dayKey(d)] ?? 0)
-        }
-    }
-
-    nonisolated static func dayKey(_ date: Date) -> String {
-        let f = DateFormatter()
-        f.calendar = Calendar(identifier: .gregorian)
-        f.locale = Locale(identifier: "en_US_POSIX")
-        f.dateFormat = "yyyy-MM-dd"
-        return f.string(from: date)
+    nonisolated static func dayKey(_ date: Date, calendar: Calendar = .current) -> String {
+        var gregorian = Calendar(identifier: .gregorian)
+        gregorian.timeZone = calendar.timeZone
+        let c = gregorian.dateComponents([.year, .month, .day], from: date)
+        return String(format: "%04d-%02d-%02d", c.year ?? 0, c.month ?? 0, c.day ?? 0)
     }
 
     nonisolated static func streak(days: Set<String>, today: Date) -> Int {

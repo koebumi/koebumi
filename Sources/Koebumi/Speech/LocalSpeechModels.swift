@@ -241,6 +241,15 @@ enum SpeechEngineChoice: Hashable, Identifiable {
         }
     }
 
+    /// フィラーと言い直しを除くかどうかを選べるか
+    var canRemoveFillers: Bool {
+        switch self {
+        case .apple: return false
+        case .local(let m): return m.canRemoveFillers
+        case .cloud(let p): return p == .elevenLabs
+        }
+    }
+
     static let cloud: [SpeechEngineChoice] = [.cloud(.openai), .cloud(.elevenLabs), .cloud(.groq), .cloud(.custom)]
 
     init(_ settings: AppSettings) {

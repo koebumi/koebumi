@@ -248,6 +248,8 @@ final class DictationController: ObservableObject {
         agentTask = detectAgents()
 
         feeder.reset()
+        // 履歴の音声を聞いていたら、録音に入らないように先に止める（何も聞いていなければ何もしない）
+        AudioPlayback.shared.close()
         // 開始の音は録音より先に鳴らす。Bluetooth のマイクで録ると、イヤホンが通話用の接続に切り替わる間は音を出せず、
         // 録音の後に鳴らすと 1.7 秒ほど遅れたり、鳴らなかったりした
         Sounds.start()

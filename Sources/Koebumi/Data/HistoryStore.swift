@@ -54,10 +54,21 @@ final class HistoryStore: ObservableObject {
     static let shared = HistoryStore()
     private static let fileName = "history.json"
 
-    @Published private(set) var items: [HistoryItem] = []
+    @Published private(set) var items: [HistoryItem] = [] { didSet { revision += 1 } }
+    /// 履歴が変わるたびに増える。数千件の配列を比べずに、変わったことを見分ける
+    private(set) var revision = 0
+    /// false ならファイルに書かない（`--snapshot` の見本）
+    private let persists: Bool
 
     private init() {
+        persists = true
         items = Storage.load([HistoryItem].self, from: Self.fileName) ?? []
+    }
+
+    /// `--snapshot` で見本を表示するとき用
+    init(preview: [HistoryItem]) {
+        persists = false
+        items = preview
     }
 
     func add(_ item: HistoryItem, retention: Retention) {
@@ -106,7 +117,13 @@ final class HistoryStore: ObservableObject {
         items.first { $0.status == .success && !$0.output.isEmpty && !($0.askAction == "answer" && $0.errorMessage != nil) }?.output
     }
 
+    /// 文を入力できた履歴を、新しい順に返す
+    func recentOutputs(_ count: Int) -> [HistoryItem] {
+        Array(items.lazy.filter { $0.status == .success && !$0.output.isEmpty }.prefix(count))
+    }
+
     private func save() {
+        guard persists else { return }
         Storage.save(items, to: Self.fileName)
     }
 
