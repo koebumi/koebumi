@@ -101,6 +101,8 @@ private func isRefused(_ error: Error) -> Bool { if case LLMError.refused = erro
     @Test(arguments: [
         #"{"action":"replace","text":"書きかけ"#, #"{"action":"insert","text":"書きかけ"#, #"{"action":"open_url","text":"書きかけ"#,
         #"{"action":"repl"#, #"{"action":"answer""#,
+        // text は閉じていても、文書や画面を変える動作は、{ が閉じるまで実行しない
+        #"{"action":"replace","text":"全部ある""#, #"{"text":"全部ある","action":"replace""#, #"{"action":"open_url","text":"全部ある","url":"https://example.com""#,
         // action が届く前に切れた。置き換えに使う文かもしれない
         #"{"text":"書きかけ"#,
     ])
@@ -110,16 +112,11 @@ private func isRefused(_ error: Error) -> Bool { if case LLMError.refused = erro
         #expect(shown.isEmpty)
     }
 
-    /// 切れたとは分からず、text が最後まで届いていれば、{ が閉じていなくても使う
+    /// 切れたとは分からず、回答の text が最後まで届いていれば、{ が閉じていなくても使う
     @Test(arguments: [#"{"action":"answer","text":"全部ある""#, #"{"text":"全部ある","action":"answer""#, #"{"text":"全部ある"}"#,
                       #"{"text":"全部ある""#, #"{"text":"全部ある","url":"htt"#, #"{"text":"全部ある","action":"ans"#])
     func aFinishedTextIsUsedEvenIfTheObjectIsNotClosed(json: String) throws {
         #expect(try read(json).0.get() == .answer("全部ある"))
-    }
-
-    @Test(arguments: [#"{"action":"replace","text":"全部ある""#, #"{"text":"全部ある","action":"replace""#])
-    func aFinishedReplacementIsUsedEvenIfTheObjectIsNotClosed(json: String) throws {
-        #expect(try read(json).0.get() == .replace("全部ある"))
     }
 }
 
@@ -547,9 +544,10 @@ private func stream(_ text: String, isCut: Bool = false) -> (shown: [String?], r
 
     /// 決まり 4。expected は、切れたと分かっていないとき。cut は、分かっているとき
     private static let unfinishedObjectsTable: [(String, AskReply, AskReply)] = [
-        (#"{"action":"answer","text":"本文""#, answer("本文"), .cut("本文")), (#"{"n":1,"text":"本文","action":"replace","url":"ht"#, .json(action: "replace", text: "本文", url: ""), .cut(nil)),
+        (#"{"action":"answer","text":"本文""#, answer("本文"), .cut("本文")), (#"{"n":1,"text":"本文","action":"replace","url":"ht"#, .cut(nil), .cut(nil)),
         (#"{"action":"answer","text":"書きか"#, .cut("書きか"), .cut("書きか")), (#"{"action":"insert","text":"書きか"#, .cut(nil), .cut(nil)), (#"{"action":"answer""#, .cut(nil), .cut(nil)),
-        (#"JSON です: {"action":"insert","text":"本文""#, insert("本文"), .cut(nil)), (#"JSON です: {"action":"answer","text":"書きか"#, .cut("書きか"), .cut("書きか")),
+        (#"{"action":"insert","text":"本文""#, .cut(nil), .cut(nil)), (#"JSON です: {"action":"insert","text":"本文""#, .cut(nil), .cut(nil)),
+        (#"JSON です: {"action":"answer","text":"本文""#, answer("本文"), .cut("本文")), (#"JSON です: {"action":"answer","text":"書きか"#, .cut("書きか"), .cut("書きか")),
         (#"{"text":"本文""#, answer("本文"), .cut(nil)), (#"{"action":"click","text":"本文","url":"#, answer("本文"), .cut(nil)),
         (#"{"text":"書きか"#, .cut(nil), .cut(nil)), (#"{"url":"https://example.com""#, .cut(nil), .cut(nil)), (#"{"text":"本文","n":1"#, .cut(nil), .cut(nil)),
         (#"{"name":"太郎""#, .cut(#"{"name":"太郎""#), .cut(#"{"name":"太郎""#)),
@@ -670,7 +668,7 @@ private func stream(_ text: String, isCut: Bool = false) -> (shown: [String?], r
     private static let unclosedLeadingObjectsTable: [(String, AskReply?, AskReply?)] = [
         (#"{"action":"open_url","text":"Apple のサイト","url":"https://www.app"#, .cut(nil), .cut(nil)),
         (#"{"action":"open_url","text":"説明","url":"開く URL""#, .cut(nil), .cut(nil)), (#"{"action":"open_url","text":"説明""#, .cut(nil), .cut(nil)),
-        (#"{"action":"open_url","text":"説明","url":"https://example.com""#, openURL("説明"), .cut(nil)),
+        (#"{"action":"open_url","text":"説明","url":"https://example.com""#, .cut(nil), .cut(nil)),
         (#"{"action":"open_url","url":"https://example.com","text":"書きか"#, .cut(nil), .cut(nil)),
         (#"例: {"action":"open_url","text":"説明","url":"https://www.app"#, .cut(nil), .cut(nil)), (#"例: {"action":"open_url","text":"説明","url":"開く URL""#, .cut(nil), .cut(nil)),
         ("{", .cut(nil), .cut(nil)), (#"{""#, .cut(nil), .cut(nil)), (#"{"act"#, .cut(nil), .cut(nil)), (#"{"action""#, .cut(nil), .cut(nil)),
@@ -829,10 +827,9 @@ private struct ReferenceReader {
         }
     }
 
-    /// 正しい action のある JSON が閉じないまま終わり、使えないときの結果
+    /// 正しい action のある JSON が閉じないまま終わり、使えないときの結果。使えるのは、text が全部届いた回答だけ
     private func unclosed(_ object: Object) -> AskReply? {
-        if isCut || object.string("text") == nil { return object.partial }
-        return object.action == "open_url" && !object.hasURL ? .cut(nil) : nil
+        !isCut && object.action == "answer" && object.string("text") != nil ? nil : object.partial
     }
 
     /// 文の中の JSON を、index から順に探す。文は start から始まる

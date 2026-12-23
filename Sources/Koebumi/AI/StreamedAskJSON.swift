@@ -137,7 +137,8 @@ struct StreamedAskJSON {
     /// { が閉じないまま終わったときの結果
     private func unclosedReply(json: Reply, isCut: Bool) -> Reply {
         if hasAction {
-            guard text != nil, !isCut, action != "open_url" || hasURL else { return .cut(partialAnswer) }
+            // 文書や画面を変える動作は、全部届いたとは言えないので実行しない
+            guard text != nil, !isCut, action == "answer" else { return .cut(partialAnswer) }
             return isEmbedded && !isUsable ? plain(isCut: false) : json
         }
         if isEmbedded {
