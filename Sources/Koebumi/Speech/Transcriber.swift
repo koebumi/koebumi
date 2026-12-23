@@ -149,9 +149,8 @@ final class AppleSpeechSession: TranscriptionSession, @unchecked Sendable {
     private let onLive: (@Sendable (LiveTranscriptEvent) -> Void)?
     private let lock = NSLock()
     private var finished = false
-    /// 録音中の表示。準備ができるまでの音声は pendingPreview に溜めておく。lock で守る
-    private var preview: AppleLivePreview?
-    private var pendingPreview: [AVAudioPCMBuffer]?
+    /// 録音中の表示。このセッションが手放されると一緒に手放され、表示用の認識を止める
+    private let preview = LivePreviewFeed()
 
     private init(analyzer: SpeechAnalyzer, continuation: AsyncStream<AnalyzerInput>.Continuation, analyzerFormat: AVAudioFormat,
                  resultTask: Task<[[TimedText]], Error>, lineBreakTask: Task<[TimedText], Never>?, unspaced: Bool,
@@ -164,6 +163,11 @@ final class AppleSpeechSession: TranscriptionSession, @unchecked Sendable {
         self.unspaced = unspaced
         self.onLive = onLive
         converter = AVAudioConverter(from: AudioRecorder.format, to: analyzerFormat)
+    }
+
+    /// finish も cancel もされずに手放されたら、認識を止める（止めないと裏で動き続ける）
+    deinit {
+        if !finished { cancel() }
     }
 
     /// onLive を渡すと、話している内容を録音中に知らせる（AppleLivePreview）。finish が返す文の認識は、渡しても渡さなくても変わらない
@@ -231,41 +235,18 @@ final class AppleSpeechSession: TranscriptionSession, @unchecked Sendable {
 
     /// 録音中の表示のための認識を始める。入力する文を待たせないよう、準備を待たずに戻る。使えなければ、録音中の表示を出さないだけにする
     private func startPreview(locale: Locale, vocabulary: [String], onLive: @escaping @Sendable (LiveTranscriptEvent) -> Void) {
-        lock.withLock { pendingPreview = [] }
-        Task { [weak self] in
+        preview.open()
+        let format = analyzerFormat
+        Task { [weak preview] in
             let made: AppleLivePreview?
             do {
-                guard let format = self?.analyzerFormat else { return }
                 made = try await AppleLivePreview.make(locale: locale, vocabulary: vocabulary, format: format, onLive: onLive)
             } catch {
                 NSLog("Koebumi: live preview unavailable: \(error)")
                 made = nil
             }
-            guard let self else {
-                made?.stop()
-                return
-            }
-            let stopped = self.lock.withLock {
-                guard !self.finished else { return true }
-                self.pendingPreview?.forEach { made?.append($0) }
-                self.pendingPreview = nil
-                self.preview = made
-                return false
-            }
-            if stopped { made?.stop() }
+            if let preview { preview.attach(made) } else { made?.stop() }
         }
-    }
-
-    /// 録音中の表示をやめる（話し終えた後の認識と取り合わないように）。finished を立ててから呼ぶ
-    private func stopPreview() {
-        let stopping = lock.withLock {
-            defer {
-                preview = nil
-                pendingPreview = nil
-            }
-            return preview
-        }
-        stopping?.stop()
     }
 
     /// SpeechTranscriber は日本語の「改行」と話した語を黙って捨てるので、改行の位置だけを DictationTranscriber で拾う。
@@ -373,8 +354,7 @@ final class AppleSpeechSession: TranscriptionSession, @unchecked Sendable {
 
     private func send(_ buffer: AVAudioPCMBuffer) {
         continuation.yield(AnalyzerInput(buffer: buffer))
-        preview?.append(buffer)
-        pendingPreview?.append(buffer)
+        preview.append(buffer)
     }
 
     /// 話し終わりに足す無音。キーを離した直後で音声が途切れても、最後の語と句点まで確定させる。
@@ -388,7 +368,8 @@ final class AppleSpeechSession: TranscriptionSession, @unchecked Sendable {
                 feed(silence)
             }
         }
-        stopPreview()
+        // 話し終えた後の認識と取り合わないよう、録音中の表示をやめる
+        preview.stop()
         continuation.finish()
         try await analyzer.finalizeAndFinishThroughEndOfInput()
         let segments = try await resultTask.value
@@ -401,7 +382,7 @@ final class AppleSpeechSession: TranscriptionSession, @unchecked Sendable {
 
     func cancel() {
         lock.withLock { finished = true }
-        stopPreview()
+        preview.stop()
         continuation.finish()
         resultTask.cancel()
         lineBreakTask?.cancel()
@@ -410,12 +391,75 @@ final class AppleSpeechSession: TranscriptionSession, @unchecked Sendable {
     }
 }
 
+/// 録音中の表示のためだけの認識
+protocol LivePreview: Sendable {
+    func append(_ buffer: AVAudioPCMBuffer)
+    func stop()
+}
+
+/// 録音中の表示のための認識に音声を渡す。認識の準備ができるまでは溜めておく。
+/// 止めるか、これ自体が手放されると、認識も止める。止めた後に準備ができた認識は、使わずに止める
+final class LivePreviewFeed: @unchecked Sendable {
+    private enum State {
+        case off
+        case waiting([AVAudioPCMBuffer])
+        case running(LivePreview)
+    }
+
+    private let lock = NSLock()
+    private var state = State.off
+
+    deinit { stop() }
+
+    /// 認識の準備を始めた。attach までの音声を溜める
+    func open() {
+        lock.withLock { state = .waiting([]) }
+    }
+
+    /// 準備ができた認識を取り付ける。nil なら（使えなかったら）、溜めるのをやめる
+    func attach(_ preview: LivePreview?) {
+        let attached = lock.withLock {
+            guard case .waiting(let buffers) = state else { return false }
+            if let preview {
+                buffers.forEach(preview.append)
+                state = .running(preview)
+            } else {
+                state = .off
+            }
+            return true
+        }
+        if !attached { preview?.stop() }
+    }
+
+    func append(_ buffer: AVAudioPCMBuffer) {
+        lock.withLock {
+            switch state {
+            case .off: break
+            case .waiting(var buffers):
+                state = .off
+                buffers.append(buffer)
+                state = .waiting(buffers)
+            case .running(let preview): preview.append(buffer)
+            }
+        }
+    }
+
+    func stop() {
+        let running: LivePreview? = lock.withLock {
+            defer { state = .off }
+            if case .running(let preview) = state { return preview }
+            return nil
+        }
+        running?.stop()
+    }
+}
+
 /// Apple の音声認識で、話している内容を録音中に出すためだけの認識。
 ///
 /// 入力する文の認識（AppleSpeechSession）とは別の SpeechAnalyzer で動かす。確定前の結果を早く受け取る fastResults は精度と引き換えで、
 /// 入力する文にも使うと、日本語の 52 発話で字の誤りが 14.9% から 17.6% に増えた。fastResults を付けないと、続けて話したときに
 /// 最初の字が出るまで 10 秒以上かかる。同じ SpeechAnalyzer に 2 つ目として足すと、入力する文まで変わった。
-private final class AppleLivePreview: @unchecked Sendable {
+private final class AppleLivePreview: LivePreview, @unchecked Sendable {
     private let analyzer: SpeechAnalyzer
     private let continuation: AsyncStream<AnalyzerInput>.Continuation
     private let resultTask: Task<Void, Never>

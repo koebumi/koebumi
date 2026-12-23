@@ -1,4 +1,6 @@
+import AVFoundation
 import Foundation
+import Speech
 import Testing
 @testable import Koebumi
 
@@ -52,5 +54,66 @@ import Testing
         // 録音中の表示の認識から遅れて届いたもので、最後の文を書き換えない
         live.receive(.progress(confirmed: "明日の", tentative: "会議"), at: t0 + 3)
         #expect(live.text == "明日の会議は3時から。")
+    }
+}
+
+/// 録音中の表示のための認識を、使い終わったら必ず止める
+@Suite struct LivePreviewFeedTests {
+    final class Fake: LivePreview, @unchecked Sendable {
+        var received = 0, stops = 0
+        func append(_ buffer: AVAudioPCMBuffer) { received += Int(buffer.frameLength) }
+        func stop() { stops += 1 }
+    }
+
+    let buffer = AppleSpeechSession.buffer(from: [0, 0, 0])!
+
+    @Test func audioBeforeReadyIsHandedOver() {
+        let feed = LivePreviewFeed(), preview = Fake()
+        feed.append(buffer)
+        feed.open()
+        feed.append(buffer)
+        feed.append(buffer)
+        feed.attach(preview)
+        feed.append(buffer)
+        #expect(preview.received == 9 && preview.stops == 0)
+        feed.stop()
+        feed.stop()
+        feed.append(buffer)
+        #expect(preview.received == 9 && preview.stops == 1)
+    }
+
+    @Test func previewReadyAfterStoppingIsStopped() {
+        let feed = LivePreviewFeed(), preview = Fake()
+        feed.open()
+        feed.stop()
+        feed.attach(preview)
+        #expect(preview.stops == 1)
+    }
+
+    @Test func previewIsStoppedWhenTheFeedIsDropped() {
+        let preview = Fake()
+        var feed: LivePreviewFeed? = LivePreviewFeed()
+        feed?.open()
+        feed?.attach(preview)
+        #expect(preview.stops == 0)
+        feed = nil
+        #expect(preview.stops == 1)
+    }
+
+    /// 本物のセッションも、finish も cancel もせずに手放せば消える（表示用の認識が抱え込まない）
+    @Test(.enabled("日本語の音声認識のモデルが入っている Mac でだけ確かめる") {
+        await SpeechTranscriber.installedLocales.contains { $0.identifier(.bcp47) == "ja-JP" }
+    }, .timeLimit(.minutes(1)))
+    func droppedSessionIsReleased() async throws {
+        weak var dropped: AppleSpeechSession?
+        do {
+            let session = try await AppleSpeechSession.make(locale: "ja-JP", vocabulary: [], onLive: { _ in })
+            session.append(AppleSpeechSession.buffer(from: [Float](repeating: 0, count: 16000))!)
+            dropped = session
+            // 表示用の認識が取り付くまで待つ
+            try await Task.sleep(for: .seconds(1))
+        }
+        for _ in 0..<100 where dropped != nil { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(dropped == nil)
     }
 }
