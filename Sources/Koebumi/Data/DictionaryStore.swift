@@ -12,6 +12,8 @@ struct DictionaryEntry: Codable, Identifiable, Equatable {
     var replaced: String?
     /// 自動で追加した語に、手で足した聞き取られ方。replaced にも同じものを入れておく（前の版は replaced だけを読む）
     var heardByHand: [String]?
+    /// 手で登録した語に、自動で学んで足した聞き取られ方。印のないものは、手で登録したものとみなす
+    var heardByLearning: [String]?
 
     var aliases: [String] {
         Self.splitHeard(replaced ?? "").filter { $0 != term }
@@ -19,7 +21,10 @@ struct DictionaryEntry: Codable, Identifiable, Equatable {
 
     /// 手で登録した聞き取られ方か。同音語がありうるものでも、認識結果を必ず置き換える
     func isByHand(_ heard: String) -> Bool {
-        source == .manual || heardByHand?.contains(heard) == true
+        switch source {
+        case .manual: return heardByLearning?.contains(heard) != true
+        case .auto: return heardByHand?.contains(heard) == true
+        }
     }
 
     /// カンマか読点で区切った聞き取られ方を分ける。同じものは 1 つにまとめる
@@ -29,12 +34,15 @@ struct DictionaryEntry: Codable, Identifiable, Equatable {
             .reduce(into: []) { if !$1.isEmpty, !$0.contains($1) { $0.append($1) } }
     }
 
-    /// 聞き取られ方の一覧を入れ替える。byHand は、いま手で足したもの
-    mutating func setHeard(_ list: [String], byHand added: [String] = []) {
+    /// 聞き取られ方の一覧を入れ替える。byHand は、いま手で足したもの。byLearning は、いま自動で学んだもの
+    mutating func setHeard(_ list: [String], byHand added: [String] = [], byLearning learned: [String] = []) {
         replaced = list.isEmpty ? nil : list.joined(separator: ", ")
-        guard source == .auto else { return }
-        let hand = list.filter { heardByHand?.contains($0) == true || added.contains($0) }
-        heardByHand = hand.isEmpty ? nil : hand
+        let hand = list.filter { added.contains($0) || (isByHand($0) && !learned.contains($0)) }
+        let rest = list.filter { !hand.contains($0) }
+        switch source {
+        case .manual: heardByLearning = rest.isEmpty ? nil : rest
+        case .auto: heardByHand = hand.isEmpty ? nil : hand
+        }
     }
 
     /// 入力欄に書いた聞き取られ方を、今ある一覧の後ろに足す。同じものと、単語そのものは足さない
@@ -163,7 +171,8 @@ final class DictionaryStore: ObservableObject {
             newHeard.removeAll { entries[i].aliases.contains($0) && (source == .auto || entries[i].isByHand($0)) }
             guard !newHeard.isEmpty else { return .unchanged }
             let list = entries[i].aliases
-            entries[i].setHeard(list + newHeard.filter { !list.contains($0) }, byHand: source == .manual ? newHeard : [])
+            entries[i].setHeard(list + newHeard.filter { !list.contains($0) },
+                                byHand: source == .manual ? newHeard : [], byLearning: source == .auto ? newHeard : [])
             save()
             return .addedHeard(newHeard)
         }
@@ -190,12 +199,11 @@ final class DictionaryStore: ObservableObject {
         if removeAlias(replaced, from: term) { save() }
     }
 
-    /// 自動で学んだ聞き取られ方を外す。ほかに聞き取られ方がなければ語ごと消す
+    /// 自動で学んだ聞き取られ方を外す。自動で追加した語で、ほかに聞き取られ方がなければ語ごと消す
     private func removeAlias(_ alias: String, from term: String) -> Bool {
-        guard let i = entries.firstIndex(where: { $0.term == term && $0.source == .auto }),
-              entries[i].aliases.contains(alias), !entries[i].isByHand(alias) else { return false }
+        guard let i = entries.firstIndex(where: { $0.term == term && $0.aliases.contains(alias) && !$0.isByHand(alias) }) else { return false }
         let rest = entries[i].aliases.filter { $0 != alias }
-        if rest.isEmpty {
+        if rest.isEmpty, entries[i].source == .auto {
             entries.remove(at: i)
         } else {
             entries[i].setHeard(rest)
@@ -204,8 +212,9 @@ final class DictionaryStore: ObservableObject {
     }
 
     /// 編集シートで直した内容を反映する。original はシートを開いた時点の語。
-    /// 開いている間に CLI や自動追加で足されたものを消さないよう、開いた時点から変えた所だけを、最新の内容に当てる
-    func update(_ original: DictionaryEntry, term: String, heard: [String]) {
+    /// 開いている間に CLI や自動追加で足されたものを消さないよう、開いた時点から変えた所だけを、最新の内容に当てる。
+    /// typed は、シートの欄に入力した聞き取られ方。自動で学んだものと同じでも、手で足したものとして扱う
+    func update(_ original: DictionaryEntry, term: String, heard: [String], typed: [String] = []) {
         reloadIfChanged()
         guard let i = entries.firstIndex(where: { $0.id == original.id }) else { return }
         let trimmed = term.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -213,7 +222,7 @@ final class DictionaryStore: ObservableObject {
         var entry = entries[i]
         if trimmed != original.term { entry.term = trimmed }
         let before = original.aliases, latest = entries[i].aliases
-        let added = heard.filter { !before.contains($0) && $0 != entry.term }
+        let added = heard.filter { (!before.contains($0) || typed.contains($0)) && $0 != entry.term }
         let kept = latest.filter { (heard.contains($0) || !before.contains($0)) && $0 != entry.term }
         entry.setHeard(kept + added.filter { !kept.contains($0) }, byHand: added)
         guard entry != entries[i] else { return }

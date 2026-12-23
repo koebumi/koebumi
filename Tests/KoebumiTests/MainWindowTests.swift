@@ -222,6 +222,20 @@ import Testing
         #expect(!playback.isPlaying)
     }
 
+    /// 録音に再生中の音が入らないよう、録音を始めるより前に再生を止める
+    @Test func recordingStopsPlaybackFirst() {
+        let id = UUID(), controller = DictationController()
+        controller.microphoneGranted = { true }
+        controller.currentContext = { _ in .unknown }
+        controller.startEngines = { _ in }
+        var openAtStart: UUID? = id
+        controller.startRecorder = { _ in openAtStart = AudioPlayback.shared.itemID }
+        AudioPlayback.shared.setPreview(id, state: .loading, time: 0, playing: true)
+        controller.begin(.dictate)
+        #expect(openAtStart == nil)
+        controller.cancel()
+    }
+
     @Test func clock() {
         #expect(AudioStrip.clock(0) == "0:00")
         #expect(AudioStrip.clock(75.9) == "1:15")
@@ -364,6 +378,38 @@ import Testing
         // 外したら、手で足した印も消える
         store.editHeard(store.entries[0], removing: "こうえん")
         #expect(store.entries[0].heardByHand == ["公園"])
+    }
+
+    /// 編集シートで、自動で学んだ読みと同じものを入力したら、手で足したものとして扱う
+    @Test func typingALearnedReadingInTheSheetMakesItByHand() {
+        let store = DictionaryStore(file: nil)
+        store.learn("講演", replaced: "公園")
+        // 何も入力せずに保存しても、扱いは変わらない
+        store.update(store.entries[0], term: "講演", heard: ["公園"])
+        #expect(store.aliases.isEmpty)
+        store.update(store.entries[0], term: "講演", heard: ["公園"], typed: ["公園"])
+        #expect(store.aliases == ["公園": "講演"])
+        // 入力した後に消したものは足さない
+        store.update(store.entries[0], term: "講演", heard: [], typed: ["公園"])
+        #expect(store.entries[0].aliases.isEmpty)
+    }
+
+    /// 手で登録した語でも、自動で学んだ同音語の読みは、必ず置き換えるものにしない
+    @Test func learnedReadingsOfManualWordsDependOnContext() {
+        let store = DictionaryStore(file: nil)
+        store.register("講演", heard: ["こうえん"])
+        #expect(store.learn("講演", replaced: "公園"))
+        #expect(store.aliases == ["こうえん": "講演"])
+        #expect(store.aliasHints == ["公園": "講演"])
+        // 逆向きに直したら、学んだ読みだけを外す。手で登録した語と読みは残す
+        #expect(store.learn("公園", replaced: "講演"))
+        #expect(store.entries.first { $0.term == "講演" }?.aliases == ["こうえん"])
+        #expect(store.aliasHints == ["講演": "公園"])
+        // 手で登録した読みは、逆向きに直しても外さない
+        #expect(!store.learn("こうえん", replaced: "講演"))
+        // 手で足し直したら、必ず置き換える
+        store.register("講演", heard: ["公園"])
+        #expect(store.aliases["公園"] == "講演")
     }
 
     /// 前の版と CLI は replaced だけを読む。前の版が書いたファイルも、そのまま読める

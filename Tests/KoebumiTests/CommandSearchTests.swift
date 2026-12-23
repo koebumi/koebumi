@@ -205,6 +205,38 @@ import Testing
         #expect(model.selected?.title == "単語2999番")
     }
 
+    /// 用意が終わるまでは「ない」と決めつけず、押された Enter も、見つかるまで取っておく
+    @Test func enterWaitsWhileTheDictionaryIsPrepared() async {
+        let words = (0..<3000).map { DictionaryEntry(term: "単語\($0)番", source: .manual) }
+        let (model, performed) = model(dictionary: words)
+        #expect(model.isPreparing)
+        model.query = "単語2999"
+        model.submit()
+        await wait { !performed().isEmpty }
+        #expect(performed().count == 1 && performed()[0].contains(words[2999].id.uuidString))
+    }
+
+    @Test func enterIsForgottenWhenNothingIsFound() async {
+        let (model, performed) = model()
+        model.query = "zzxxqq"
+        model.submit()
+        await wait { !model.isPreparing && !model.submitWhenReady }
+        #expect(!model.isPreparing && !model.submitWhenReady && model.items.isEmpty && performed().isEmpty)
+    }
+
+    /// 後からもっとよく合う候補が足されても、選んで見せている候補は変えない
+    @Test func laterResultsDoNotReplaceTheShownSelection() async {
+        let index = CommandIndex(), model = CommandPaletteModel(index: index)
+        let words = [DictionaryEntry(term: "履歴", source: .manual)] + (0..<3000).map { DictionaryEntry(term: "単語\($0)番", source: .manual) }
+        model.load(fixed: [CommandItem(id: "page.a", kind: .page, title: "変更履歴の画面", symbol: "clock")], dictionary: words, history: [])
+        model.query = "履歴"
+        await wait { model.selected != nil }
+        let shown = model.selected?.id
+        await wait { !model.isPreparing && model.items.count == 2 }
+        #expect(model.items.count == 2)
+        #expect(model.selected?.id == shown)
+    }
+
     @Test func closingCancelsTheDelayedCloseAfterCopying() async {
         let (model, performed) = model()
         var closed = 0

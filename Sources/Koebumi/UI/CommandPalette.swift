@@ -20,6 +20,8 @@ final class CommandPaletteModel: ObservableObject {
     @Published private(set) var copiedID: String?
     /// groups がどの検索語の結果か
     @Published private(set) var searched = ""
+    /// 履歴・辞書・読みを用意している。合うものがなくても、まだ見つかることがある
+    @Published private(set) var isPreparing = false
 
     var onClose: () -> Void = {}
     /// 候補が並んだとき、偶然そこにあるポインタで選択が移らないようにする
@@ -51,6 +53,7 @@ final class CommandPaletteModel: ObservableObject {
         self.fixed = fixed
         restingPointer = NSEvent.mouseLocation
         groups = CommandSearch.suggestions(fixed, recent: recent)
+        isPreparing = true
         let index = index
         Task.detached(priority: .userInitiated) { [weak self] in
             await index.load(fixed, as: .fixed)
@@ -61,13 +64,14 @@ final class CommandPaletteModel: ObservableObject {
             await self?.refresh()
             for part in CommandIndex.Part.allCases {
                 await index.addReadings(to: part)
-                await self?.refresh()
+                await self?.refresh(isLast: part == CommandIndex.Part.allCases.last)
             }
         }
     }
 
     /// 候補が増えたので、いまの検索語で探し直す
-    private func refresh() {
+    private func refresh(isLast: Bool = false) {
+        if isLast { isPreparing = false }
         if !isClosed, !searched.isEmpty || !query.isEmpty { search(keepingSelection: true) }
     }
 
@@ -96,13 +100,13 @@ final class CommandPaletteModel: ObservableObject {
     }
 
     private func show(_ result: [CommandGroup], for query: String, keepingSelection: Bool) {
-        let old = keepingSelection && selection > 0 ? selected?.id : nil
+        let old = keepingSelection ? selected?.id : nil
         groups = result
         searched = query
-        // 自分で動かしていなければ、後から足された候補の方がよく合うことがあるので、いつも先頭を選んでおく
+        // 後からもっとよく合う候補が足されても、選んである候補は変えない。見て Enter を押した候補と、違うものを開かないように
         selection = old.flatMap { id in items.firstIndex { $0.id == id } } ?? 0
         restingPointer = NSEvent.mouseLocation
-        if submitWhenReady {
+        if submitWhenReady, !(items.isEmpty && isPreparing) {
             submitWhenReady = false
             submit()
         }
@@ -132,8 +136,8 @@ final class CommandPaletteModel: ObservableObject {
     }
 
     func submit() {
-        // 打ってすぐ Enter を押したときは、前の結果ではなく、いまの検索語の結果を選ぶ
-        guard searched == query else {
+        // 打ってすぐ Enter を押したときは、前の結果ではなく、いまの検索語の結果を選ぶ。まだ見つかっていなければ、見つかるのを待つ
+        guard searched == query, !(items.isEmpty && isPreparing) else {
             submitWhenReady = true
             return
         }
@@ -205,7 +209,12 @@ struct CommandPalette: View {
             .padding(.horizontal, 18)
             .frame(height: 52)
             Rectangle().fill(Palette.divider).frame(height: 1)
-            if model.groups.isEmpty {
+            if model.groups.isEmpty, model.isPreparing {
+                Text(t("探しています…", "Searching…"))
+                    .font(.ui(13.5))
+                    .foregroundStyle(Palette.textSecondary)
+                    .frame(maxWidth: .infinity, minHeight: 132)
+            } else if model.groups.isEmpty {
                 empty
             } else {
                 results

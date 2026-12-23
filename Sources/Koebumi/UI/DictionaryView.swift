@@ -415,11 +415,13 @@ struct EditWordSheet: View {
     @State private var term = ""
     @State private var heard: [String] = []
     @State private var draft = ""
+    /// この欄に入力した読み。自動で学んだ読みと同じものを足し直したことも、保存するときに伝える
+    @State private var typed: [String] = []
 
     var body: some View {
         SheetLayout(title: t("単語を編集", "Edit word"), width: 460) {
             AsideTextField(placeholder: t("単語またはフレーズ", "Word or phrase"), text: $term, onSubmit: save)
-            HeardAsField(items: $heard, draft: $draft, term: term, onSubmit: save)
+            HeardAsField(items: $heard, draft: $draft, term: term, onAdd: { typed += DictionaryEntry.splitHeard($0) }, onSubmit: save)
         } buttons: {
             Spacer()
             Button(t("キャンセル", "Cancel")) { dismiss() }
@@ -436,7 +438,8 @@ struct EditWordSheet: View {
     }
 
     private func save() {
-        dictionary.update(entry, term: term, heard: DictionaryEntry.addingHeard(draft, to: heard, term: term))
+        dictionary.update(entry, term: term, heard: DictionaryEntry.addingHeard(draft, to: heard, term: term),
+                          typed: typed + DictionaryEntry.splitHeard(draft))
         dismiss()
     }
 }
@@ -447,6 +450,8 @@ struct HeardAsField: View {
     /// まだ足していない、書きかけの読み。保存するときは、これも含める
     @Binding var draft: String
     var term: String
+    /// 欄に入力した読みを足したとき
+    var onAdd: (String) -> Void = { _ in }
     var onSubmit: () -> Void
 
     var body: some View {
@@ -477,6 +482,7 @@ struct HeardAsField: View {
 
     private func add() {
         withMotion(.reveal) { items = DictionaryEntry.addingHeard(draft, to: items, term: term.trimmingCharacters(in: .whitespaces)) }
+        onAdd(draft)
         draft = ""
     }
 }
