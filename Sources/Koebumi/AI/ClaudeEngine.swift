@@ -37,6 +37,8 @@ struct ClaudeEngine: LLMEngine {
             messages: [["role": "user", "content": Prompts.polishUser(request)]],
             outputConfig: ["effort": "low"]
         )
+        // 長さの上限で切れた文を、整え終えた文として入力しない
+        guard !Self.isCut(response) else { throw LLMError.interrupted }
         return Prompts.cleanOutput(Self.text(of: response))
     }
 
@@ -97,7 +99,7 @@ struct ClaudeEngine: LLMEngine {
             }
             let answer = (written + Self.text(of: response, trimmed: false)).trimmingCharacters(in: .whitespacesAndNewlines)
             // 長さの上限で切れた回答を、最後まで書けた回答として扱わない
-            if ["max_tokens", "model_context_window_exceeded"].contains(response["stop_reason"] as? String) {
+            if Self.isCut(response) {
                 guard !answer.isEmpty else { throw LLMError.badResponse }
                 onAnswer? { answer }
                 throw LLMError.interrupted
@@ -105,6 +107,11 @@ struct ClaudeEngine: LLMEngine {
             return .answer(answer)
         }
         throw LLMError.badResponse
+    }
+
+    /// 長さの上限で切れた応答か
+    private static func isCut(_ response: [String: Any]) -> Bool {
+        ["max_tokens", "model_context_window_exceeded"].contains(response["stop_reason"] as? String)
     }
 
     func analyzeStyle(samples: [StyleSample], current: StyleProfile) async throws -> StyleAnalysis {

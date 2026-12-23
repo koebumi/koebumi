@@ -156,10 +156,14 @@ private struct FixedTranscriber: Transcriber {
         try await Task.sleep(for: .milliseconds(100))
         #expect(sent.value.isEmpty && c.history.items == before)
 
-        // 答えた後で設定が変わっていたら、もう一度確かめる
+        // 答えた後で設定が変わっていたら、何も送らずに知らせる
         c.retry(item, allowing: AskDestination(service: "claude"))
-        #expect(c.retryConsent == consent && c.retrying.isEmpty)
-        c.retryConsent = nil
+        #expect(c.retryConsent == nil && c.retrying.isEmpty && sent.value.isEmpty)
+        guard case .message(let text, _) = c.phase else {
+            Issue.record("\(c.phase)")
+            return
+        }
+        #expect(text.contains(t("もう一度「再処理」を選んでください", "Choose Retry again")))
 
         c.retry(item, allowing: consent.destination)
         #expect(await wait { c.retrying.isEmpty })

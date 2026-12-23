@@ -372,10 +372,10 @@ enum Prompts {
     /// JSON で返すエンジン（OpenAI 互換・Claude Code・Codex）の応答を AskOutcome に変換する。JSON でなければ回答として扱う。
     /// isCut は、応答が途中で切れたと分かっているか。回答が途中で切れていたら、届いた分を onAnswer に渡してから失敗にする
     static func outcome(json raw: String, isCut: Bool = false, request: AskRequest, onAnswer: AskProgress? = nil) throws -> AskOutcome {
-        // 動作を表すキーのない JSON は、回答の文の中の例とみなす（StreamedAskJSON と同じ）
+        let reader = StreamedAskJSON(raw)
+        // 動作を表すキーのない JSON と、文の途中の、action のない JSON は、回答の文の中の例とみなす（StreamedAskJSON と同じ）
         guard let obj = try? JSONSerialization.jsonObject(with: Data(extractJSON(raw).utf8)) as? [String: Any],
-              StreamedAskJSON.keys.contains(where: { obj[$0] != nil }) else {
-            let reader = StreamedAskJSON(raw)
+              obj["action"] != nil || reader.isObject && StreamedAskJSON.keys.contains(where: { obj[$0] != nil }) else {
             guard isCut || reader.isObject else { return .answer(stripThinking(raw)) }
             // 途中で切れたり書式が崩れたりした JSON をそのまま見せない。置き換えなどに使う文も、回答として出さない
             guard let (written, isWhole) = reader.unfinished else { throw LLMError.interrupted }

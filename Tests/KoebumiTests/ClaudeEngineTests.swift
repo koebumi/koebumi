@@ -62,6 +62,18 @@ import Testing
         await #expect { _ = try await server.engine().ask(question) } throws: { if case LLMError.interrupted = $0 { true } else { false } }
     }
 
+    /// 途中で切れた訳や整形を、終わったものとして入力しない
+    @Test func aCutPolishIsNotASuccess() async {
+        let request = PolishRequest(transcript: "書きかけの文です", mode: .dictate, sourceLanguages: ["ja-JP"], targetLanguage: nil, appName: "", category: .other, styleDescription: "", vocabulary: [], corrections: [])
+        let server = Server([#"{"stop_reason": "max_tokens", "content": [{"type": "text", "text": "書きかけ"}]}"#])
+        func isInterrupted(_ error: Error) -> Bool { if case LLMError.interrupted = error { true } else { false } }
+        await #expect { _ = try await server.engine().polish(request) } throws: { isInterrupted($0) }
+        var local = OpenAICompatibleEngine(service: .custom, baseURL: "http://localhost:1/v1", model: "m", apiKey: "")
+        local.post = { _, _, _ in (200, Data(#"{"choices": [{"finish_reason": "length", "message": {"content": "書きかけ"}}]}"#.utf8)) }
+        let engine = local
+        await #expect { _ = try await engine.polish(request) } throws: { isInterrupted($0) }
+    }
+
     @Test(arguments: ClaudeModel.allCases) func everyModelUsesTheSameWebSearch(model: ClaudeModel) async throws {
         let server = Server([#"{"stop_reason": "end_turn", "content": [{"type": "text", "text": "はい"}]}"#])
         guard case .answer("はい") = try await server.engine(model: model.rawValue).ask(question) else {

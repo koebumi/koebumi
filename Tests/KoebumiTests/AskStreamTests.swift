@@ -51,6 +51,24 @@ private func isRefused(_ error: Error) -> Bool { if case LLMError.refused = erro
         #expect(StreamedAskJSON(json).answer == expected)
     }
 
+    /// JSON・例・閉じていない括弧などを並べた文を、1 字ずつ渡しても、まとめて渡しても同じに読む
+    @Test func theSplitNeverChangesTheResult() {
+        let pieces = [#"{"action":"answer","text":"本文"}"#, #"{"action":"#, #"{"text":"太郎"}"#, #"{"a":"#, #"{"りんご", "#, "{", "}", "[", "]", "\"", "\\", ":", ",", " ", "\n",
+                      "```", "<think>", "</think>", #""text":"あ\u30"#, #""url":"#, "説明の文です。", String(repeating: "長い説明です。", count: 9)]
+        var seed: UInt64 = 1
+        func next(_ count: Int) -> Int {
+            seed = seed &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+            return Int(seed >> 33) % count
+        }
+        for _ in 0..<4_000 {
+            let text = (0...next(10)).map { _ in pieces[next(pieces.count)] }.joined()
+            let whole = StreamedAskJSON(text)
+            var reader = StreamedAskJSON()
+            for scalar in text.unicodeScalars { reader.append(String(scalar)) }
+            #expect(reader.answer == whole.answer && reader.isObject == whole.isObject && reader.unfinished?.text == whole.unfinished?.text, "\(text)")
+        }
+    }
+
     @Test func half_escapes_areHeldBack() {
         #expect(StreamedAskJSON(#"{"action":"answer","text":"あ\"#).answer == "あ")
         #expect(StreamedAskJSON(#"{"action":"answer","text":"あ\u30"#).answer == "あ")
@@ -120,19 +138,33 @@ private func isRefused(_ error: Error) -> Bool { if case LLMError.refused = erro
         #"例えば {"name": "太郎"} のように書きます。"#, #"{"name": "太郎"}"#, #"{"name": "太郎"} のように、"# + String(repeating: "文字列を囲みます。", count: 12),
         #"{"name": {"text": "太郎"}} と {"age": 3} のように、"# + String(repeating: "文字列を囲みます。", count: 12),
         "```json\n{\"name\": \"太郎\"}\n```\n" + String(repeating: "このように書きます。", count: 12),
+        // 文の途中の例。入れ子の中や、action のない所に、応答と同じ名前のキーがある
+        #"例: {"user": {"text": "太郎"}} のように書きます。"#, #"例: {"text": "太郎"} のように書きます。"#,
+        #"画像は {"type": "image_url", "image_url": {"url": "https://example.com/a}b.png"}} のように書きます。"# + String(repeating: "文字列を囲みます。", count: 12),
+        String(repeating: "説明です。", count: 15) + #"{"a": "\"}{", "b": [{"action": "answer", "text": "太郎"}]} と {"url": "https://example.com"} のように書きます。"#,
+        // 先頭のコードが JSON ではない
+        "```python\n{\"りんご\", \"みかん\"}\n```\n" + String(repeating: "集合はこのように書きます。", count: 12),
     ])
     func anExampleIsPartOfTheAnswer(text: String) throws {
         let (result, shown) = read(text)
         #expect(try result.get() == .answer(text))
         #expect(shown.isEmpty)
         #expect(StreamedAskJSON(text).answer == (text.count >= StreamedAskJSON.plainThreshold ? text : nil))
+        var reader = StreamedAskJSON()
+        for character in text { reader.append(String(character)) }
+        #expect(reader.answer == StreamedAskJSON(text).answer)
         #expect { try Prompts.outcome(json: text, isCut: true, request: request()) } throws: { isInterrupted($0) }
     }
 
     @Test(arguments: [#"JSON です: {"action":"answer","text":"本文"}"#, "```json\n{\"text\": \"本文\"}\n```", #"<think>{"a":1}</think>{"n":1,"action":"answer","text":"本文"}"#,
-                      #"{"name":"例"} {"action":"answer","text":"本文"}"#])
+                      #"{"name":"例"} {"action":"answer","text":"本文"}"#, #"{"a":{"text":"例"}} です。{"action":"answer","text":"本文"}"#,
+                      // 前置きの { や " が閉じていなくても、行の先頭から始まる応答は読む
+                      "JSON は { と \" で始めます。\n{\"action\":\"answer\",\"text\":\"本文\"}", "例は {\"text\": \"太郎\"} です。\n{\"action\":\"answer\",\"text\":\"本文\"}"])
     func theAnswerAfterAPreambleIsStillRead(json: String) throws {
         #expect(try read(json).0.get() == .answer("本文"))
+        var reader = StreamedAskJSON()
+        for character in json { reader.append(String(character)) }
+        #expect(reader.answer == (json.contains("action") ? "本文" : nil))
     }
 }
 

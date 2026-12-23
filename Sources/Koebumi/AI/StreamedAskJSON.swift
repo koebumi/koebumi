@@ -33,6 +33,13 @@ struct StreamedAskJSON {
     private var searched = 0
     /// action・text・url のどれかがあったか
     private var hasKnownKey = false
+    /// 読んでいる JSON が、文の途中から始まったか
+    private var isEmbedded = false
+
+    /// 文の中の、応答ではない { } の入れ子の深さ
+    private var nesting = 0
+    /// その { } の中の文字列を読んでいるか
+    private var isQuoted = false, isEscaped = false
 
     private var step = Step.beforeKey
     private var name = ""
@@ -90,10 +97,21 @@ struct StreamedAskJSON {
                 if shape == .plain { return }
             }
             guard shape == .object, step != .done else { return }
-            read(raw[position])
+            let byte = raw[position]
+            // {"りんご", "みかん"} のように、キーの次が : でなければ JSON ではない
+            if step == .colon, !hasKnownKey, byte != UInt8(ascii: ":"), !Self.isSpace(byte) {
+                shape = .plain
+                position = plainStart
+                continue
+            }
+            read(byte)
             position += 1
-            // 動作を表すキーが 1 つもない JSON は、文の中の例とみなし、前後の文ごと回答として読む
-            if step == .done, !hasKnownKey { shape = .plain }
+            // 動作を表すキーが 1 つもない JSON と、文の途中の、action のない JSON は、文の中の例とみなし、前後の文ごと回答として読む
+            if step == .done, isEmbedded ? action == nil : !hasKnownKey {
+                shape = .plain
+                hasKnownKey = false
+                text = []
+            }
         }
     }
 
@@ -139,10 +157,12 @@ struct StreamedAskJSON {
         }
     }
 
-    /// 文の途中から JSON が始まったら、前置きを捨てて JSON として読む
+    /// 文の途中から JSON が始まったら、前置きを捨てて JSON として読む。
+    /// ほかの { } の中にあるものは例の一部なので、応答とみなさない。ただし、前置きの { が閉じていないこともあるので、行の先頭の { は確かめる
     private mutating func readPlain() {
         while position < raw.count {
-            if raw[position] == UInt8(ascii: "{") {
+            let byte = raw[position]
+            if byte == UInt8(ascii: "{"), nesting == 0 || raw[position - 1] == 0x0A {
                 switch startsObject(at: position) {
                 case nil:
                     return  // 続きが届くまで決められない
@@ -150,12 +170,34 @@ struct StreamedAskJSON {
                     position += 1
                     shape = .object
                     step = .beforeKey
+                    isEmbedded = true
+                    (nesting, isQuoted, isEscaped) = (0, false, false)
                     return
                 case false?:
                     break
                 }
             }
+            if nesting > 0 || byte == UInt8(ascii: "{") { readNested(byte) }
             position += 1
+        }
+    }
+
+    private mutating func readNested(_ byte: UInt8) {
+        if byte == 0x0A {
+            // JSON の文字列は行をまたがない。閉じていない " があっても、次の行からは読み直す
+            (isQuoted, isEscaped) = (false, false)
+        } else if isEscaped {
+            isEscaped = false
+        } else if isQuoted {
+            isEscaped = byte == UInt8(ascii: "\\")
+            isQuoted = byte != UInt8(ascii: "\"")
+        } else {
+            switch byte {
+            case UInt8(ascii: "\""): isQuoted = true
+            case UInt8(ascii: "{"): nesting += 1
+            case UInt8(ascii: "}"): nesting -= 1
+            default: break
+            }
         }
     }
 
@@ -172,9 +214,11 @@ struct StreamedAskJSON {
 
     private func skipSpaces(from index: Int) -> Int {
         var i = index
-        while i < raw.count, [0x20, 0x0A, 0x0D, 0x09].contains(raw[i]) { i += 1 }
+        while i < raw.count, Self.isSpace(raw[i]) { i += 1 }
         return i
     }
+
+    private static func isSpace(_ byte: UInt8) -> Bool { byte == 0x20 || byte == 0x0A || byte == 0x0D || byte == 0x09 }
 
     private func find(_ pattern: [UInt8], from index: Int) -> Int? {
         guard raw.count - index >= pattern.count else { return nil }
@@ -184,7 +228,6 @@ struct StreamedAskJSON {
     // MARK: - JSON
 
     private mutating func read(_ byte: UInt8) {
-        let isSpace = byte == 0x20 || byte == 0x0A || byte == 0x0D || byte == 0x09
         switch step {
         case .beforeKey:
             if byte == UInt8(ascii: "\"") { begin(.key) }
@@ -198,7 +241,7 @@ struct StreamedAskJSON {
         case .colon:
             if byte == UInt8(ascii: ":") { step = .beforeValue }
         case .beforeValue:
-            if isSpace { return }
+            if Self.isSpace(byte) { return }
             if byte == UInt8(ascii: "\"") {
                 begin(.string)
             } else {

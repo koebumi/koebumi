@@ -73,7 +73,10 @@ struct OpenAICompatibleEngine: LLMEngine {
     }
 
     private func chat(system: String, history: [[String: String]] = [], user: String, json: Bool) async throws -> String {
-        try await wholeReply(system: system, history: history, user: user, json: json).text
+        let reply = try await wholeReply(system: system, history: history, user: user, json: json)
+        // 長さの上限で切れた文を、整え終えた文として入力しない
+        guard !reply.isCut else { throw LLMError.interrupted }
+        return reply.text
     }
 
     private func wholeReply(system: String, history: [[String: String]], user: String, json: Bool) async throws -> Reply {

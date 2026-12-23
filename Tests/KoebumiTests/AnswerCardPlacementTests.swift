@@ -70,4 +70,20 @@ struct AnswerCardPlacementTests {
         #expect(panel.frame.size == size && panel.frame.height > before)
         #expect(lowest >= 84)
     }
+
+    /// 外したディスプレイに出していたカードは、残っている画面に置き直す
+    @Test func theCardComesBackWhenItsScreenIsGone() async throws {
+        let c = DictationController()
+        c.history = HistoryStore(preview: [])
+        let card = AnswerCardController(controller: c), panel = card.panel
+        defer { panel.orderOut(nil) }
+        c.answer = Self.short
+        try await Task.sleep(for: .milliseconds(500))
+        panel.place(NSRect(origin: NSPoint(x: 90_000, y: 90_000), size: panel.frame.size))
+        #expect(panel.screen == nil)
+        NotificationCenter.default.post(name: NSApplication.didChangeScreenParametersNotification, object: nil)
+        let limit = Date() + 5
+        while Date() < limit, panel.screen == nil { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(panel.frame.minY - (try #require(panel.screen)).visibleFrame.minY == 84)
+    }
 }

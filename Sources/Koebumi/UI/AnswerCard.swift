@@ -49,6 +49,11 @@ final class AnswerCardController {
                                            showsLiveText: !controller.live.text.isEmpty && SettingsStore.shared.settings.showLiveTranscript))
             }
             .store(in: &cancellables)
+        // 外したディスプレイに出していたら、残っている画面に置き直す
+        NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in self?.place() }
+            .store(in: &cancellables)
     }
 
     /// AppKit の動きに任せると、始めたときの大きさのまま動かし続け、途中で伸びたカードが下へずれる。
