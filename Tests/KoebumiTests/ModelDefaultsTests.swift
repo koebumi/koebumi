@@ -47,6 +47,22 @@ import Testing
         #expect(s.sttModel(.openai) == "gpt-4o-transcribe")
     }
 
+    @Test func anEmptyNameOnAnotherServerKeepsTheOldDefault() throws {
+        // 名前を空のまま接続先だけを変えていた人は、前の既定値で動いていた
+        let s = try decode(#"""
+        {"sttModels": {"openai": ""}, "sttBaseURLs": {"openai": "https://proxy.example/v1", "custom": "http://localhost:8080/v1"},
+         "compatBaseURLs": {"openai": "https://proxy.example/v1", "openrouter": "https://openrouter.ai/api/v1/", "gemini": "https://proxy.example/gemini"}}
+        """#)
+        #expect(s.sttModels == ["openai": "gpt-4o-transcribe"])
+        // 末尾に「/」があるだけなら既定の接続先とみなす
+        #expect(s.compatModels == ["openai": "gpt-5-mini", "gemini": "gemini-2.5-flash"])
+        // 移した後に接続先を変えて名前を空にした人は、今の既定値に従う
+        var later = try decode("{}")
+        later.sttBaseURLs["openai"] = "https://proxy.example/v1"
+        let again = try JSONDecoder().decode(AppSettings.self, from: JSONEncoder().encode(later))
+        #expect(again.sttModel(.openai) == "gpt-transcribe")
+    }
+
     @Test func anOldModelChosenAfterTheMoveIsKept() throws {
         var s = try decode("{}")
         s.sttModels["openai"] = "gpt-4o-transcribe"

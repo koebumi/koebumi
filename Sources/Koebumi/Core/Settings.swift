@@ -35,7 +35,7 @@ struct AppSettings: Codable, Equatable {
     var sttProvider: STTProvider = .apple
     var sttModels: [String: String] = [:]  // provider → model
     var sttBaseURLs: [String: String] = [:]  // provider → base URL
-    /// 「えーと」「あのー」を除いて書き起こす（Haas ja v1.5 と ElevenLabs）
+    /// 「えーと」などのフィラーと言い直しを除いて書き起こす（Haas ja v1.5 と ElevenLabs）
     var removeFillersInTranscript = true
 
     // テキスト整形（BYOK）
@@ -158,6 +158,16 @@ struct AppSettings: Codable, Equatable {
     func compatBaseURL(_ s: CompatService) -> String {
         let v = compatBaseURLs[s.rawValue] ?? ""
         return v.isEmpty ? s.defaultBaseURL : v
+    }
+
+    /// 接続先が既定のままか（末尾の「/」の有無は区別しない）
+    func usesDefaultBaseURL(_ p: STTProvider) -> Bool { Self.isSameURL(sttBaseURL(p), p.defaultBaseURL) }
+
+    func usesDefaultBaseURL(_ s: CompatService) -> Bool { Self.isSameURL(compatBaseURL(s), s.defaultBaseURL) }
+
+    private static func isSameURL(_ a: String, _ b: String) -> Bool {
+        let slash = CharacterSet(charactersIn: "/")
+        return a.trimmingCharacters(in: slash) == b.trimmingCharacters(in: slash)
     }
 
     func style(for category: AppCategory) -> StylePreset {
