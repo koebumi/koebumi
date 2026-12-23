@@ -245,6 +245,24 @@ extension LongAnswerTests {
         #expect(reader.answer == "x")
         #expect(time < 3)
     }
+
+    /// 長い回答と、例をたくさん含む文。例と決まるたびに読み直しても、全体を読み直すことはない
+    @Test func longRepliesAreReadInLinearTime() async {
+        let example = #"例えば {"action": "insert", "text": "こんにちは"} のように書きます。"#
+        for (name, text) in [("回答 8 万字", #"{"action":"answer","text":""# + String(repeating: "長い回答。", count: 16_000) + #""}"#), ("例を 1,000 個含む文", String(repeating: example, count: 1_000)),
+                             ("閉じない例を 1 万個含む文", String(repeating: #"{"text": "#, count: 10_000)), ("空白が 8 万字続く", "```json\n" + String(repeating: " ", count: 80_000))] {
+            var pieces: [String] = [], rest = Substring(text)
+            while !rest.isEmpty {
+                pieces.append(String(rest.prefix(5)))
+                rest = rest.dropFirst(5)
+            }
+            var reader = StreamedAskJSON()
+            let time = await seconds { for piece in pieces { reader.append(piece) } }
+            print("\(name)を \(pieces.count) 回に分けて読む: \(Int(time * 1000)) ms")
+            #expect(reader.finished() == StreamedAskJSON(text).finished())
+            #expect(time < 3)
+        }
+    }
 }
 
 /// 偽の codex を動かして、差分の組み立てと取り消しを確かめる
