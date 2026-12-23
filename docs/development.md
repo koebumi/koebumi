@@ -37,7 +37,7 @@ Haas ja と Kanaria は speech.cpp の `speech` コマンドで動かします�
 
 ```sh
 swift build
-swift test                       # ショートカット判定、辞書の自動学習、表記の統一、出力の検証、プロンプト、画面の文脈、音声認識モデルの選択と読み込み、文体の学習、Claude Code・Codex の判定、送信・スラッシュコマンド・許可の確認・ファイル名の扱い、SSH 先のコマンドの読み込み、サブスクのエンジンの呼び出し、メールの返信先と定型文、AI の整形の取り消し、辞書のコマンドと Claude Code のスキル、録音しながらの書き起こし、speech.cpp のワーカーとのやりとり、Granite の特徴量と CTC の復号、モデルの置き場所の移動、既定のモデル名の移行、クラウドの音声認識に送る項目、Claude の応答の扱い、ダウンロードの取り消しと、終わってからのエンジンの切り替えなど 334 件のテスト
+swift test                       # ショートカット判定、辞書の自動学習、表記の統一、出力の検証、プロンプト、画面の文脈、音声認識モデルの選択と読み込み、文体の学習、Claude Code・Codex の判定、送信・スラッシュコマンド・許可の確認・ファイル名の扱い、SSH 先のコマンドの読み込み、サブスクのエンジンの呼び出し、メールの返信先と定型文、AI の整形の取り消し、辞書のコマンドと Claude Code のスキル、録音しながらの書き起こし、speech.cpp のワーカーとのやりとり、Granite の特徴量と CTC の復号、モデルの置き場所の移動、既定のモデル名の移行、クラウドの音声認識に送る項目、Claude の応答の扱い、ダウンロードの取り消しと、終わってからのエンジンの切り替え、ファイルの書き起こし（読み込み、区切り、字幕、音声入力への譲り、続きから）、セットアップの段階など 491 件のテスト
 KOEBUMI_E2E_GRANITE=1 swift test --filter GraniteSpeech   # Granite の重み（約 0.95 GB）をダウンロードして、実際に書き起こす
 
 # メニューバーアプリを起動せずに、音声ファイルで認識と整形を試す
@@ -51,6 +51,10 @@ QWEN3_CACHE_DIR=/tmp/models .build/debug/Koebumi --transcribe /tmp/t.aiff --stt 
 ANTHROPIC_API_KEY=sk-... .build/debug/Koebumi --transcribe /tmp/t.aiff --llm claude --model claude-haiku-5-5
 .build/debug/Koebumi --transcribe /tmp/t.aiff --llm claudeCode --model claude-haiku-5-5   # Claude のサブスク（Claude Code にログイン済みのとき）
 .build/debug/Koebumi --transcribe /tmp/t.aiff --llm codex --model gpt-6-luna              # ChatGPT のサブスク（codex login 済みのとき）
+
+# 音声・動画ファイルを書き起こす（ファイルの書き起こしの画面と同じ処理。整形はしない）。進み具合は標準エラーに出る
+.build/debug/Koebumi --transcribe-file meeting.mp4 --srt /tmp/meeting.srt --txt /tmp/meeting.txt
+.build/debug/Koebumi --transcribe-file meeting.mp4 --from 600 --stt local --stt-model haas-ja-v1.5 --lang ja-JP --json   # 600 秒の位置から。--json は区間と語の時刻を出す。--section で区間の長さの上限（秒）を変える
 
 # 音声なしで整形だけを試す（--vocab の "=" は聞き取られ方の置き換え、"~" は AI へのヒント。--verbose は使わなかった AI の出力を表示）
 .build/debug/Koebumi --polish "で、明日は 9時集合ですけど、違う 9時半に集合してください。" --json --prewarm
@@ -80,6 +84,7 @@ ANTHROPIC_API_KEY=sk-... .build/debug/Koebumi --transcribe /tmp/t.aiff --llm cla
 .build/debug/Koebumi --snapshot /tmp/koebumi-snapshots --only mail              # 定型文のシートと、履歴の AI の変更の表示だけ
 .build/debug/Koebumi --snapshot /tmp/koebumi-snapshots --only palette           # ⌘K の窓の各状態だけ
 .build/debug/Koebumi --snapshot /tmp/koebumi-snapshots --only onboarding        # セットアップの各段階だけ
+.build/debug/Koebumi --snapshot /tmp/koebumi-snapshots --only files             # ファイルの書き起こしの各状態だけ
 
 # Claude Code のスキルが使う辞書のコマンド。ふだんのデータを書き換えずに試すときは、CFFIXED_USER_HOME で置き場所を別のフォルダにする
 CFFIXED_USER_HOME=/tmp/koebumi-home .build/debug/Koebumi --dictionary add "DictationController=ディクテーションコントローラー|ディクテーションコントローラ" "Koebumi=コエブミ"
@@ -92,8 +97,8 @@ CFFIXED_USER_HOME=/tmp/koebumi-home .build/debug/Koebumi --dictionary remove Koe
 |---|---|
 | `Core/` | 設定、モデル定義、`DictationController`（録音 → 認識 → 整形 → 入力の流れ） |
 | `Input/` | ショートカットの判定（`HotkeyEngine` は純粋なステートマシン）と CGEventTap |
-| `Audio/` | 録音（16 kHz モノラル）、マイク一覧、出力ミュート、WAV |
-| `Speech/` | Apple SpeechAnalyzer、この Mac で動かすモデル（speech-swift、speech.cpp のワーカー、Granite の MLX の移植）、OpenAI 互換と ElevenLabs の音声認識 |
+| `Audio/` | 録音（16 kHz モノラル）、マイク一覧、出力ミュート、WAV、音声・動画ファイルの読み込みと区切り |
+| `Speech/` | Apple SpeechAnalyzer、この Mac で動かすモデル（speech-swift、speech.cpp のワーカー、Granite の MLX の移植）、OpenAI 互換と ElevenLabs の音声認識、ファイルの書き起こしと字幕（SRT） |
 | `AI/` | プロンプト、Claude、Claude Code・Codex（サブスク）、OpenAI 互換、Apple Foundation Models |
 | `System/` | 貼り付け・選択テキストの取得、アプリ判定、辞書の自動学習、辞書に語を足す Claude Code のスキル、権限、claude・codex コマンドの検索と実行、自動アップデート |
 | `Data/` | 履歴、辞書、パーソナライズ、統計の保存 |

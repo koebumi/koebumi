@@ -14,7 +14,7 @@ enum SidebarSection: String, CaseIterable, Identifiable {
 }
 
 enum SidebarItem: String, CaseIterable, Identifiable {
-    case home, history, dictionary, style
+    case home, history, files, dictionary, style
     case general, shortcuts, audio, language, engines, privacy
     var id: String { rawValue }
 
@@ -23,7 +23,7 @@ enum SidebarItem: String, CaseIterable, Identifiable {
 
     var section: SidebarSection {
         switch self {
-        case .home, .history, .dictionary, .style: return .workspace
+        case .home, .history, .files, .dictionary, .style: return .workspace
         default: return .settings
         }
     }
@@ -32,6 +32,7 @@ enum SidebarItem: String, CaseIterable, Identifiable {
         switch self {
         case .home: return t("ホーム", "Home")
         case .history: return t("履歴", "History")
+        case .files: return t("ファイルの書き起こし", "Transcribe a file")
         case .dictionary: return t("辞書", "Dictionary")
         case .style: return t("スタイル", "Style")
         case .general: return t("一般", "General")
@@ -47,6 +48,7 @@ enum SidebarItem: String, CaseIterable, Identifiable {
         switch self {
         case .home: return "house"
         case .history: return "clock.arrow.circlepath"
+        case .files: return "waveform"
         case .dictionary: return "character.book.closed"
         case .style: return "wand.and.stars"
         case .general: return "gearshape"
@@ -63,6 +65,7 @@ enum SidebarItem: String, CaseIterable, Identifiable {
         switch self {
         case .home: return ["統計", "使い方", "stats", "usage"]
         case .history: return ["過去", "コピー", "再処理", "recent", "copy", "retry"]
+        case .files: return ["音声", "動画", "字幕", "録音", "会議", "文字起こし", "SRT", "mp3", "mp4", "audio", "video", "subtitles", "captions", "transcript"]
         case .dictionary: return ["単語", "用語", "CSV", "スキル", "Claude Code", "word", "vocabulary", "skill"]
         case .style: return ["トーン", "パーソナライズ", "文体", "アプリ", "tone", "personalization", "app"]
         case .general: return ["外観", "テーマ", "ダーク", "ライト", "透明", "表示言語", "ログイン", "Dock", "クリップボード", "音声バー", "appearance", "theme", "dark", "light", "login", "clipboard", "voice bar"]
@@ -560,6 +563,7 @@ private struct ContentPanel: View {
         switch navigation.selection {
         case .home: HomeView()
         case .history: HistoryView()
+        case .files: FilesView()
         case .dictionary: DictionaryView()
         case .style: StyleView()
         case .general: GeneralSettingsPage()

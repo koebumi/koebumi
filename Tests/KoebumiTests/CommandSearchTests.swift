@@ -295,7 +295,7 @@ enum TestHome {
         case .privacy: content = AnyView(PrivacySettingsPage())
         case .style: content = AnyView(StyleView())
         case .dictionary: content = AnyView(DictionaryView())
-        case .home, .history: return [:]
+        case .home, .history, .files: return [:]
         }
         let view = content
             .onPreferenceChange(SettingAnchorsKey.self) { value in MainActor.assumeIsolated { box.found = value } }

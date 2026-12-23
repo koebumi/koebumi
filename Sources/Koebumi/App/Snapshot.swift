@@ -182,8 +182,8 @@ enum Snapshot {
         /// セットアップの各段階。この Mac の許可は確かめず、決まった状態を見せる
         func renderOnboarding() async {
             var status = SetupStatus()
-            func step(_ name: String, showing: SetupStep? = nil, tryText: String = "") async {
-                let view = OnboardingView(preview: status, showing: showing, tryText: tryText)
+            func step(_ name: String, showing: SetupStep? = nil, tryText: String = "", models: LocalModelStore? = nil) async {
+                let view = OnboardingView(preview: status, showing: showing, tryText: tryText, models: models ?? LocalModelStore(preview: [:]))
                     .environmentObject(SettingsStore.shared)
                     .environmentObject(controller)
                 await render(view, name, size: NSSize(width: 600, height: 519))
@@ -204,6 +204,20 @@ enum Snapshot {
             status.fnUsage = .unknown
             await step("onboarding-3-fn-unknown")
             status.fnUsage = .doNothing
+            // 音声認識を選ぶ段階。もう選んである人には出ない
+            status.offersEngine = true
+            await step("onboarding-4-engine")
+            await step("onboarding-4-engine-partial", models: LocalModelStore(preview: [:], partial: [.haas15, .qwen3Small]))
+            let model = LocalSpeechModel.recommended(for: SettingsStore.shared.settings.dictationLanguages)
+            await step("onboarding-4-engine-failed", models: LocalModelStore(preview: [model: .failed(t("通信できませんでした", "Could not connect"))]))
+            let downloading = LocalModelStore(preview: [model: .downloading(0.42)], waiting: model)
+            status.engineDownloading = true
+            await step("onboarding-4-engine-downloading", showing: .engine, models: downloading)
+            await step("onboarding-5-try-downloading", models: downloading)
+            status.engineDownloading = false
+            status.engineChosen = true
+            await step("onboarding-4-engine-done", showing: .engine)
+            status.offersEngine = false
             await step("onboarding-4-try")
             await step("onboarding-4-try-done", tryText: t("明日の会議は4時にしてください。", "Let's meet at 4 PM tomorrow."))
         }
@@ -259,11 +273,12 @@ enum Snapshot {
         let mainSize = NSSize(width: width, height: args.contains("--tall") ? 1500 : 760)
 
         /// メインの画面を、見本の履歴・辞書・統計で描く（本物の履歴は使わない）
-        func renderMain(_ name: String, history: HistoryStore? = nil, stats other: StatsStore? = nil, palette: CommandPaletteModel? = nil, hoversChart: Bool = false) async {
+        func renderMain(_ name: String, history: HistoryStore? = nil, stats other: StatsStore? = nil, palette: CommandPaletteModel? = nil, hoversChart: Bool = false,
+                        settings: AppSettings? = nil, files: FilesPreview? = nil) async {
             Navigation.shared.showOnboarding = false
             Navigation.shared.showPalette = palette != nil
             let view = MainView()
-                .environmentObject(SettingsStore.shared)
+                .environmentObject(settings.map(SettingsStore.init(preview:)) ?? SettingsStore.shared)
                 .environmentObject(history ?? samples)
                 .environmentObject(words)
                 .environmentObject(PersonalizationStore.shared)
@@ -271,9 +286,41 @@ enum Snapshot {
                 .environmentObject(Navigation.shared)
                 .environmentObject(controller)
                 .environment(\.palettePreview, palette)
+                .environment(\.filesPreview, files ?? FilesPreview(store: FileTranscriptionStore(preview: .empty), models: LocalModelStore(preview: [:])))
                 .environment(\.snapshotHoversChart, hoversChart)
             await render(view, name, size: mainSize, titled: true)
             Navigation.shared.showPalette = false
+        }
+
+        /// ファイルの書き起こしの各状態
+        func renderFiles() async {
+            let source = FileTranscriptionStore.Source(url: URL(fileURLWithPath: t("/tmp/定例会議 12月10日.mp4", "/tmp/Weekly meeting Dec 10.mp4")), duration: 2530)
+            let timed = SnapshotSamples.transcript(timed: true), estimated = SnapshotSamples.transcript(timed: false)
+            var haas = AppSettings(), cloud = AppSettings(), bilingual = AppSettings()
+            haas.dictationLanguages = ["ja-JP"]
+            SpeechEngineChoice.local(.haas15).apply(to: &haas)
+            SpeechEngineChoice.cloud(.openai).apply(to: &cloud)
+            bilingual.dictationLanguages = ["ja-JP", "en-US"]
+            let ready = LocalModelStore(preview: [.haas15: .ready]), none = LocalModelStore(preview: [:])
+            typealias Store = FileTranscriptionStore
+            let states: [(String, AppSettings, Store, LocalModelStore)] = [
+                ("files-unreadable", haas, Store(preview: .empty, problem: "memo.txt: " + (AudioFileError.unsupported("txt").errorDescription ?? "")), ready),
+                ("files-ready", bilingual, Store(preview: .ready, source: source), ready),
+                ("files-ready-cloud", cloud, Store(preview: .ready, source: source), none),
+                ("files-ready-no-key", cloud, Store(preview: .ready, source: source, hasKey: false), none),
+                ("files-ready-no-model", haas, Store(preview: .ready, source: source), none),
+                ("files-running", haas, Store(preview: .running, source: source, sections: estimated, position: 62, engineName: haas.sttName), ready),
+                ("files-yielding", haas, Store(preview: .running, source: source, sections: estimated, position: 62, isYielding: true, engineName: haas.sttName), ready),
+                ("files-canceled", haas, Store(preview: .stopped, source: source, sections: estimated, position: 62, engineName: haas.sttName), ready),
+                ("files-failed-cloud", cloud, Store(preview: .stopped, source: source, sections: estimated, position: 62,
+                                                    problem: t("通信できませんでした。インターネットの接続を確かめてください。", "Could not connect. Check your internet connection."), engineName: cloud.sttName), none),
+                ("files-finished", bilingual, Store(preview: .finished, source: source, sections: timed, position: 2530, engineName: bilingual.sttName), ready),
+                ("files-finished-estimated", haas, Store(preview: .finished, source: source, sections: estimated, position: 2530, engineName: haas.sttName), ready),
+                ("files-no-speech", haas, Store(preview: .finished, source: source, position: 2530, engineName: haas.sttName), ready),
+            ]
+            for (name, settings, store, models) in states {
+                await renderMain(name, settings: settings, files: FilesPreview(store: store, models: models))
+            }
         }
 
         for item in SidebarItem.allCases where only == nil || only == item.rawValue {
@@ -302,6 +349,8 @@ enum Snapshot {
                 let many = SnapshotSamples.manyItems(3000)
                 Navigation.shared.go(.history, to: .history(many[1500].id))
                 await renderMain("history-target", history: HistoryStore(preview: many))
+            case .files:
+                await renderFiles()
             case .engines:
                 await renderEngines()
             case .privacy:
@@ -441,6 +490,19 @@ private enum SnapshotSamples {
                         appName: row.app, appBundleID: row.bundle, duration: row.seconds, audioFile: i == 3 ? nil : "snapshot-sample-\(i).wav")
         }
     }()
+
+    /// ファイルの書き起こしの見本。timed なら、語の時刻が付くエンジンの結果
+    static func transcript(timed: Bool) -> [TranscribedSection] {
+        let rows: [(TimeInterval, TimeInterval, String)] = [
+            (2.1, 20.4, t("それでは、定例会議を始めます。今日は、来月の展示会の準備と、サポートの体制の 2 つを話します。資料は先ほど共有しました。",
+                          "Let's start the weekly meeting. Today we'll cover two things: preparing for next month's exhibition, and how we staff support. I've just shared the slides.")),
+            (23.2, 41.0, t("まず展示会ですが、ブースの場所が決まりました。入り口から近いので、去年より多くの人に来てもらえると思います。",
+                           "First, the exhibition. Our booth location is confirmed. It's close to the entrance, so I expect more visitors than last year.")),
+            (43.5, 61.0, t("パンフレットは、佐藤さんが今週中に原稿をまとめます。印刷には 5 日かかるので、金曜までに確認をお願いします。",
+                           "Sato will finish the brochure draft this week. Printing takes five days, so please review it by Friday.")),
+        ]
+        return rows.map { TranscribedSection(start: $0, end: $1, text: $2, words: timed ? [TimedText(text: $2, start: $0, end: $1)] : []) }
+    }
 
     static func manyItems(_ count: Int) -> [HistoryItem] {
         (0..<count).map { i in

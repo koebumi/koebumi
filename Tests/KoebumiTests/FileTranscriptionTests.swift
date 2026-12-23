@@ -1,0 +1,397 @@
+import AVFoundation
+import Foundation
+import Testing
+@testable import Koebumi
+
+private let rate = AudioFileReader.sampleRate
+
+private func tone(_ seconds: Double, _ level: Float = 0.3) -> [Float] {
+    (0..<Int(seconds * Double(rate))).map { level * sin(Float($0) * 0.2) }
+}
+
+private func silence(_ seconds: Double) -> [Float] { [Float](repeating: 0, count: Int(seconds * Double(rate))) }
+
+private func near(_ a: Double, _ b: Double, _ tolerance: Double = 0.05) -> Bool { abs(a - b) <= tolerance }
+
+/// 一時フォルダに wav を書く
+private func wav(_ samples: [Float], _ name: String = "\(UUID().uuidString).wav") throws -> URL {
+    let url = FileManager.default.temporaryDirectory.appendingPathComponent(name)
+    let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: Double(rate), channels: 1, interleaved: false)!
+    let file = try AVAudioFile(forWriting: url, settings: [AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: rate, AVNumberOfChannelsKey: 1,
+                                                          AVLinearPCMBitDepthKey: 16, AVLinearPCMIsFloatKey: false])
+    guard !samples.isEmpty else { return url }
+    let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(samples.count))!
+    buffer.frameLength = AVAudioFrameCount(samples.count)
+    samples.withUnsafeBufferPointer { buffer.floatChannelData![0].update(from: $0.baseAddress!, count: samples.count) }
+    try file.write(from: buffer)
+    return url
+}
+
+@Suite struct SubtitleTests {
+    private func section(_ start: Double, _ end: Double, _ text: String, words: [TimedText] = [], speech: [ClosedRange<Double>] = []) -> TranscribedSection {
+        TranscribedSection(start: start, end: end, text: text, words: words, speech: speech)
+    }
+
+    @Test func timestampsUseTheSRTFormat() {
+        #expect(Subtitles.timestamp(0) == "00:00:00,000")
+        #expect(Subtitles.timestamp(3723.4567) == "01:02:03,457")
+        #expect(Subtitles.timestamp(59.9996) == "00:01:00,000")
+        #expect(Subtitles.timestamp(-1) == "00:00:00,000")
+    }
+
+    @Test func srtNumbersTheCues() {
+        let srt = Subtitles.srt([section(1, 3, "おはようございます。"), section(10, 12, "始めます。")])
+        #expect(srt == "1\n00:00:01,000 --> 00:00:03,000\nおはようございます。\n\n2\n00:00:10,000 --> 00:00:12,000\n始めます。\n")
+        #expect(Subtitles.srt([]).isEmpty)
+    }
+
+    @Test func longTextIsSplitIntoReadableCuesWithoutLosingAnything() {
+        let text = "来月の展示会については会場の都合で日程が変わる可能性があるので決まり次第あらためて全員に連絡しますから予定を空けておいてください。次の議題です。"
+        let cues = Subtitles.cues([section(0, 20, text)])
+        #expect(cues.count > 1)
+        for cue in cues {
+            #expect(cue.lines.count <= Subtitles.maxLines)
+            for line in cue.lines { #expect(Subtitles.width(line) <= Subtitles.lineWidth, "\(line)") }
+        }
+        #expect(cues.flatMap(\.lines).joined() == text)
+    }
+
+    @Test func cuesNeverOverlapOrGoBack() {
+        // 区間が重なっていたり、長さが 0 だったりしても
+        let cues = Subtitles.cues([section(5, 5, "短い。"), section(0, 6, "一つ目の文です。二つ目の文がここにあります。"), section(5.1, 5.2, "はい。"), section(5.2, 8, "そうです。")])
+        for cue in cues { #expect(cue.end > cue.start) }
+        for (a, b) in zip(cues, cues.dropFirst()) { #expect(b.start >= a.end) }
+    }
+
+    @Test func wordTimesSurviveRewritingByTheDictionary() throws {
+        let words = [TimedText(text: "クロードコード", start: 1, end: 2), TimedText(text: "を使います。", start: 2, end: 3), TimedText(text: "便利です。", start: 6, end: 7)]
+        let cues = Subtitles.cues([section(1, 7, "Claude Codeを使います。便利です。", words: words)])
+        try #require(cues.count == 2)
+        #expect(near(cues[0].start, 1) && near(cues[0].end, 3))
+        #expect(near(cues[1].start, 6) && near(cues[1].end, 7))
+    }
+
+    @Test func leadingSilenceIsNotPartOfAWord() {
+        let speech = [0.0...2.0, 3.0...5.0]
+        #expect(Subtitles.voiced(1.95...4.0, in: speech) == 3.0...4.0)
+        #expect(Subtitles.voiced(0.5...1.5, in: speech) == 0.5...1.5)
+        #expect(Subtitles.voiced(2.2...2.8, in: speech) == 2.2...2.8, "声のない所だけなら、そのまま")
+        #expect(Subtitles.voiced(1...2, in: []) == 1...2)
+    }
+
+    @Test func estimatedSentenceEndsFollowThePauses() throws {
+        // 文の長さの割合では 2 秒目にならないが、近くの無音に合わせる
+        let cues = Subtitles.cues([section(0, 6, "最初の文はここまでで終わります。次の文もここで終わります。", speech: [0...2, 3...6])])
+        try #require(cues.count == 2)
+        #expect(near(cues[0].end, 2) && near(cues[1].start, 3) && near(cues[1].end, 6))
+    }
+
+    @Test func englishBreaksAtSpacesAndKeepsNumbersTogether() {
+        let cues = Subtitles.cues([section(0, 9, "The new version is 3.5 and it lives at example.com for everyone who wants to try it. Thanks.")])
+        #expect(cues.flatMap(\.lines).joined(separator: " ") == "The new version is 3.5 and it lives at example.com for everyone who wants to try it. Thanks.")
+    }
+
+    @Test func paragraphsBreakAtLongPauses() {
+        let paragraphs = Subtitles.paragraphs([section(0, 5, "一つ目。"), section(5.2, 9, "続き。"), section(12, 14, "別の話。")])
+        #expect(paragraphs == [TranscriptParagraph(start: 0, text: "一つ目。続き。"), TranscriptParagraph(start: 12, text: "別の話。")])
+        #expect(Subtitles.join("Hello.", "World.") == "Hello. World.")
+    }
+}
+
+@Suite struct AudioSectionerTests {
+    private func sections(_ samples: [Float], chunk: Int = 1000, max: Double = 20) -> [AudioSection] {
+        var sectioner = AudioSectioner(maxDuration: max)
+        var result: [AudioSection] = []
+        for i in stride(from: 0, to: samples.count, by: chunk) { result += sectioner.append(Array(samples[i..<min(i + chunk, samples.count)])) }
+        if let last = sectioner.finish() { result.append(last) }
+        return result
+    }
+
+    @Test func longPausesSeparateSectionsAndAreNotRecognized() {
+        let found = sections(silence(3) + tone(2) + silence(4) + tone(1) + silence(2))
+        #expect(found.count == 2)
+        #expect(near(Double(found[0].voice.lowerBound) / Double(rate), 3) && near(Double(found[0].voice.upperBound) / Double(rate), 5))
+        #expect(near(Double(found[1].voice.lowerBound) / Double(rate), 9))
+        for section in found { #expect(Double(section.samples.count) / Double(rate) < 2.5) }
+    }
+
+    @Test func chunkSizeDoesNotChangeTheSections() {
+        let audio = tone(3) + silence(0.5) + tone(4) + silence(2) + tone(1.234)
+        #expect(sections(audio, chunk: 777) == sections(audio, chunk: 50_000))
+    }
+
+    @Test func continuousSpeechIsCutAtTheQuietPlaceWithinTheLimit() {
+        let found = sections(tone(7) + silence(0.4) + tone(9), max: 10)
+        #expect(found.count == 2)
+        #expect(near(Double(found[0].resume) / Double(rate), 7.2, 0.25))
+        // 切れ目のない音声でも、上限を超えない
+        for section in sections(tone(35), max: 10) { #expect(Double(section.samples.count) / Double(rate) <= 10.05) }
+    }
+
+    @Test func silenceQuietNoiseAndClicksAreNotRecognized() {
+        #expect(sections(silence(30)).isEmpty)
+        #expect(sections(tone(30, 0.005)).isEmpty)
+        #expect(sections(silence(2) + tone(0.02) + silence(3)).isEmpty)
+        #expect(sections([]).isEmpty)
+    }
+
+    @Test func speechSpansSkipThePausesInside() {
+        let found = sections(tone(1) + silence(0.5) + tone(1) + silence(0.1) + tone(1))
+        #expect(found.count == 1)
+        #expect(found[0].speech.count == 2, "0.1 秒の間は、続いているとみなす")
+    }
+}
+
+@Suite struct AudioFileReaderTests {
+    private func readAll(_ url: URL, from: Double = 0) async throws -> [Float] {
+        let reader = try await AudioFileReader(url, from: from)
+        var all: [Float] = []
+        while let next = try reader.next() { all += next }
+        return all
+    }
+
+    @Test func readsAllOfTheAudioInPieces() async throws {
+        let url = try wav(silence(1) + tone(2))
+        defer { try? FileManager.default.removeItem(at: url) }
+        #expect(near(try await AudioFileReader.duration(of: url), 3))
+        let all = try await readAll(url)
+        #expect(abs(all.count - 3 * rate) < 200)
+        #expect(all[..<(rate / 2)].allSatisfy { abs($0) < 0.001 })
+        #expect(all[(rate * 2)...].contains { abs($0) > 0.2 })
+        #expect(abs(try await readAll(url, from: 2).count - rate) < 200)
+    }
+
+    private func error(_ url: URL) async -> AudioFileError? {
+        do {
+            _ = try await AudioFileReader.duration(of: url)
+            return nil
+        } catch { return error as? AudioFileError }
+    }
+
+    @Test func unreadableFilesSayWhy() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        func file(_ name: String, _ data: Data) throws -> URL {
+            let url = dir.appendingPathComponent(name)
+            try data.write(to: url)
+            return url
+        }
+        #expect(await error(dir) == .folder)
+        #expect(await error(dir.appendingPathComponent("none.wav")) == .notFound)
+        #expect(await error(try file("memo.txt", Data("hi".utf8))) == .unsupported("txt"))
+        #expect(await error(try file("broken.m4a", Data(repeating: 7, count: 3000))) == .damaged)
+        #expect(await error(try file("empty.mp4", Data())) == .damaged)
+    }
+
+    @Test func playbackTimeAddsHoursOnlyWhenNeeded() {
+        #expect(playbackTime(123.9) == "2:03")
+        #expect(playbackTime(3723) == "1:02:03")
+        #expect(playbackTime(.nan) == "0:00")
+    }
+}
+
+/// 録音しているかと、認識の呼び出しを、テストから動かす
+@MainActor private final class Stage {
+    var isDictating = false
+    var calls = 0
+    /// n 回目の認識で起こすこと
+    var onCall: (Int) throws -> Void = { _ in }
+    var dependencies: FileTranscriptionStore.Dependencies {
+        FileTranscriptionStore.Dependencies(
+            transcriber: { _, _ in
+                FileTranscriber(recognize: { audio in
+                    try await MainActor.run {
+                        self.calls += 1
+                        try self.onCall(self.calls)
+                        return .text("文\(self.calls)。")
+                    }
+                })
+            },
+            isDictating: { self.isDictating }, hasKey: { _ in false }, turnInterval: .milliseconds(5))
+    }
+}
+
+@MainActor
+@Suite struct FileTranscriptionStoreTests {
+    /// 声の出ている所が 3 つある音声
+    private func threeParts() throws -> URL { try wav(tone(1) + silence(2) + tone(1) + silence(2) + tone(1)) }
+
+    private func opened(_ stage: Stage, _ url: URL) async -> FileTranscriptionStore {
+        let store = FileTranscriptionStore(stage.dependencies)
+        store.open(url)
+        await store.finishWork()
+        return store
+    }
+
+    private func wait(until condition: () -> Bool) async {
+        for _ in 0..<1000 where !condition() { try? await Task.sleep(for: .milliseconds(5)) }
+    }
+
+    @Test func transcribesFromStartToFinish() async throws {
+        let url = try threeParts(), stage = Stage()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let store = await opened(stage, url)
+        #expect(store.phase == .ready)
+        #expect(stage.calls == 0, "ボタンを押すまで認識しない（クラウドなら、送らない）")
+        store.start(SettingsStore(preview: AppSettings()))
+        await store.finishWork()
+        #expect(store.phase == .finished)
+        #expect(store.sections.map(\.text) == ["文1。", "文2。", "文3。"])
+        #expect(near(store.progress, 1))
+        #expect(store.hasUnkeptResult && store.hasEstimatedTimes)
+        store.markKept()
+        #expect(!store.hasUnkeptResult)
+    }
+
+    @Test func failureKeepsTheResultAndResumesFromThere() async throws {
+        let url = try threeParts(), stage = Stage()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let store = await opened(stage, url)
+        stage.onCall = { if $0 == 2 { throw TranscriptionError.http(500, "down") } }
+        store.start(SettingsStore(preview: AppSettings()))
+        await store.finishWork()
+        #expect(store.phase == .stopped)
+        #expect(store.problem != nil)
+        #expect(store.sections.count == 1)
+        store.start(SettingsStore(preview: AppSettings()))
+        await store.finishWork()
+        #expect(store.phase == .finished)
+        #expect(store.problem == nil)
+        #expect(store.sections.count == 3, "済んだ区間をくり返さず、抜けもない")
+        #expect(zip(store.sections, [0.0, 3, 6]).allSatisfy { near($0.start, $1, 0.1) })
+    }
+
+    @Test func dictationGoesFirst() async throws {
+        let url = try threeParts(), stage = Stage()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let store = await opened(stage, url)
+        stage.onCall = { if $0 == 1 { stage.isDictating = true } }
+        store.start(SettingsStore(preview: AppSettings()))
+        await wait { store.isYielding }
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(stage.calls == 1, "録音の間は、次の区間を認識しない")
+        #expect(store.phase == .running)
+        stage.isDictating = false
+        await store.finishWork()
+        #expect(store.phase == .finished && !store.isYielding && store.sections.count == 3)
+    }
+
+    @Test func cancelingWhileWaitingStopsRightAway() async throws {
+        let url = try threeParts(), stage = Stage()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let store = await opened(stage, url)
+        stage.onCall = { if $0 == 1 { stage.isDictating = true } }
+        store.start(SettingsStore(preview: AppSettings()))
+        await wait { store.isYielding }
+        store.cancel()
+        #expect(store.phase == .stopped && !store.isYielding && store.problem == nil)
+        await store.finishWork()
+        #expect(store.phase == .stopped && store.sections.count == 1 && stage.calls == 1)
+    }
+
+    @Test func aResultThatArrivesAfterCancelingIsDropped() async throws {
+        let url = try threeParts(), stage = Stage()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let store = await opened(stage, url)
+        stage.onCall = { _ in store.cancel() }
+        store.start(SettingsStore(preview: AppSettings()))
+        await wait { store.phase != .running }
+        await store.finishWork()
+        #expect(store.sections.isEmpty)
+        #expect(store.phase == .ready, "何もできていなければ、始める前に戻る")
+    }
+
+    @Test func switchingTheLocalEngineStopsWithAReason() async throws {
+        let url = try threeParts(), stage = Stage()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let store = await opened(stage, url)
+        var settings = AppSettings()
+        SpeechEngineChoice.local(.kanaria).apply(to: &settings)
+        let shared = SettingsStore(preview: settings)
+        stage.onCall = { if $0 == 1 { SpeechEngineChoice.apple.apply(to: &shared.settings) } }
+        store.start(shared)
+        await store.finishWork()
+        #expect(store.phase == .stopped)
+        #expect(store.problem == TranscriptionError.modelUnloaded(LocalSpeechModel.kanaria.title).localizedDescription)
+        #expect(store.sections.count == 1)
+    }
+
+    @Test func openingAnUnreadableFileShowsTheReason() async {
+        let store = await opened(Stage(), URL(fileURLWithPath: "/nonexistent/a.mp3"))
+        #expect(store.phase == .empty)
+        #expect(store.problem?.hasPrefix("a.mp3: ") == true)
+    }
+
+    @Test func obstaclesAreFoundBeforeStarting() {
+        let store = FileTranscriptionStore(Stage().dependencies)
+        var s = AppSettings()
+        s.dictationLanguages = ["en-US"]
+        #expect(store.obstacle(s, models: LocalModelStore(preview: [:])) == nil)
+        SpeechEngineChoice.local(.haas15).apply(to: &s)
+        #expect(store.obstacle(s, models: LocalModelStore(preview: [:])) == .notDownloaded(LocalSpeechModel.haas15.title))
+        #expect(store.obstacle(s, models: LocalModelStore(preview: [.haas15: .downloading(0.2)])) == .downloading(LocalSpeechModel.haas15.title))
+        #expect(store.obstacle(s, models: LocalModelStore(preview: [.haas15: .ready]))
+            == .unsupportedLanguage(engine: LocalSpeechModel.haas15.title, language: Languages.name("en-US")))
+        SpeechEngineChoice.cloud(.groq).apply(to: &s)
+        #expect(store.obstacle(s, models: LocalModelStore(preview: [:])) == .missingKey("Groq"))
+    }
+
+    @Test func theDestinationNamesWhereTheAudioGoes() {
+        var s = AppSettings()
+        #expect(FileTranscriptionStore.destination(s) == nil)
+        SpeechEngineChoice.cloud(.openai).apply(to: &s)
+        #expect(FileTranscriptionStore.destination(s) == "OpenAI")
+        s.sttBaseURLs["openai"] = "https://proxy.example.com/v1"
+        #expect(FileTranscriptionStore.destination(s) == "proxy.example.com")
+        SpeechEngineChoice.cloud(.custom).apply(to: &s)
+        #expect(FileTranscriptionStore.destination(s) == "localhost")
+    }
+
+    @Test func dictionaryAndTimesAreAppliedToASection() {
+        let audio = AudioSection(samples: [], offset: rate * 10, voice: rate * 10..<rate * 14, resume: rate * 15)
+        let made = FileTranscriber.section(audio, .timed([TimedText(text: "クロードコード", start: -1, end: 9)]), aliases: ["クロードコード": "Claude Code"])
+        #expect(made?.text == "Claude Code")
+        #expect(made?.words.first?.start == 10 && made?.words.first?.end == 14, "声の範囲に収める")
+        #expect(FileTranscriber.section(audio, .text("。"), aliases: [:]) == nil)
+    }
+}
+
+@Suite struct SetupEngineStepTests {
+    private let ready = SetupStatus(microphone: true, accessibility: true, fnUsage: .doNothing, offersEngine: true)
+
+    @Test func theStepAppearsOnlyWhenNoEngineWasChosen() {
+        #expect(ready.current == .engine)
+        #expect(ready.steps.contains(.engine))
+        var other = ready
+        other.offersEngine = false
+        #expect(other.current == .tryOut)
+        #expect(!other.steps.contains(.engine))
+        #expect(other.step(after: .fnKey) == .tryOut)
+        #expect(ready.step(after: .fnKey) == .engine)
+    }
+
+    @Test func downloadingLetsYouMoveOnButDoesNotJumpAhead() {
+        var downloading = ready
+        downloading.engineDownloading = true
+        #expect(!downloading.isDone(.engine) && downloading.isPassed(.engine))
+        #expect(downloading.current == .tryOut && downloading.canOpen(.tryOut))
+        #expect(SetupStatus.next(from: .engine, before: ready, after: downloading) == nil)
+        var done = ready
+        done.engineChosen = true
+        #expect(SetupStatus.next(from: .engine, before: downloading, after: done) == .tryOut)
+        #expect(SetupStatus.next(from: .engine, before: ready, after: done) == .tryOut)
+    }
+
+    @Test func peopleWhoAlreadyChoseAreRecognized() throws {
+        func decode(_ json: String) throws -> AppSettings { try JSONDecoder().decode(AppSettings.self, from: Data(json.utf8)) }
+        #expect(!(try decode(#"{"onboardingCompleted":true}"#).hasChosenSpeechEngine))
+        #expect(try decode(#"{"sttProvider":"groq"}"#).hasChosenSpeechEngine)
+        #expect(try decode(#"{"sttProvider":"apple","sttModels":{"local":"kanaria-v1.0"}}"#).hasChosenSpeechEngine)
+        var settings = AppSettings()
+        #expect(!settings.hasChosenSpeechEngine)
+        SpeechEngineChoice.apple.apply(to: &settings)
+        #expect(settings.hasChosenSpeechEngine, "Apple のままを選んだ人にも、もう出さない")
+        #expect(try JSONDecoder().decode(AppSettings.self, from: JSONEncoder().encode(settings)).hasChosenSpeechEngine)
+    }
+}
