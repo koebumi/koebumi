@@ -110,6 +110,7 @@ private struct TileRow<Tiles: View>: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 14)
+        .pageAnchor(title)
     }
 }
 
@@ -140,7 +141,7 @@ private struct ChoiceTile<Preview: View>: View {
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
-        .animation(.easeOut(duration: 0.15), value: selected)
+        .motion(.hover, value: selected)
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
@@ -375,6 +376,7 @@ struct ShortcutSettingsPage: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 14)
+        .pageAnchor(title)
     }
 
     private func shortcutList(_ target: ShortcutTarget) -> some View {
@@ -493,7 +495,7 @@ private struct ShortcutChip<Keys: View>: View {
             }
         }
         .onHover { hovering = $0 }
-        .animation(.easeOut(duration: 0.12), value: hovering)
+        .motion(.hover, value: hovering)
     }
 }
 
@@ -687,7 +689,7 @@ struct LanguageSettingsPage: View {
         let j = index + delta
         guard list.indices.contains(j) else { return }
         list.swapAt(index, j)
-        withAnimation(.smooth(duration: 0.25)) { settingsStore.settings[keyPath: keyPath] = list }
+        withMotion(.page) { settingsStore.settings[keyPath: keyPath] = list }
     }
 }
 
@@ -1016,7 +1018,7 @@ struct PrivacySettingsPage: View {
                     PopupPicker(selection: $settingsStore.settings.historyRetention, options: Retention.allCases, title: { $0.title }, minWidth: 120)
                 }
                 ToggleRow(title: t("音声を保存する", "Save audio"),
-                          subtitle: t("履歴からの再処理と音声のダウンロードに使います", "Used to retry and download recordings from History"),
+                          subtitle: t("履歴から聞き直す・再処理する・ダウンロードするときに使います", "Used to play, retry and download recordings from History"),
                           isOn: $settingsStore.settings.keepAudio)
             }
             .onChange(of: settingsStore.settings.historyRetention) { _, new in

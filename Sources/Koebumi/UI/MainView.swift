@@ -58,7 +58,7 @@ enum SidebarItem: String, CaseIterable, Identifiable {
         }
     }
 
-    /// サイドバーの検索で拾う語
+    /// ⌘K の窓で拾う語
     var keywords: [String] {
         switch self {
         case .home: return ["統計", "使い方", "stats", "usage"]
@@ -74,11 +74,38 @@ enum SidebarItem: String, CaseIterable, Identifiable {
         case .privacy: return ["データ", "保存", "削除", "音声", "data", "retention", "delete"]
         }
     }
+}
 
-    func matches(_ query: String) -> Bool {
-        let q = query.trimmingCharacters(in: .whitespaces)
-        guard !q.isEmpty else { return true }
-        return ([title, section.title] + keywords).contains { $0.localizedCaseInsensitiveContains(q) }
+/// 画面を開いてから見せる場所や、することの指定（⌘K の窓から移るとき）
+struct PageTarget: Hashable {
+    enum Place: Hashable {
+        /// 設定の行。見出しの文字で探す
+        case setting(String)
+        case history(UUID)
+        case word(UUID)
+        case newWord, importWords, report
+    }
+
+    var page: SidebarItem
+    var place: Place
+    /// 同じ場所をもう一度選んでも、もう一度見せる
+    var token = UUID()
+
+    /// 数の多い一覧の行か。見えている分だけを並べるので、進め方が変わる
+    var isInLongList: Bool {
+        switch place {
+        case .history, .word: return true
+        default: return false
+        }
+    }
+
+    /// 進めて色を付ける行
+    var anchor: AnyHashable? {
+        switch place {
+        case .setting(let title): return AnyHashable(title)
+        case .history(let id), .word(let id): return AnyHashable(id)
+        case .newWord, .importWords, .report: return nil
+        }
     }
 }
 
@@ -87,9 +114,19 @@ final class Navigation: ObservableObject {
     static let shared = Navigation()
     @Published var selection: SidebarItem = .home
     @Published var showOnboarding = false
+    @Published var showPalette = false
+    @Published private(set) var target: PageTarget?
 
-    func go(_ item: SidebarItem) {
-        withAnimation(.smooth(duration: 0.28)) { selection = item }
+    func go(_ item: SidebarItem, to place: PageTarget.Place? = nil) {
+        withMotion(.page) {
+            selection = item
+            target = place.map { PageTarget(page: item, place: $0) }
+        }
+    }
+
+    /// 見せ終わったら消す。後で同じ画面を開いたときに、また動かないように
+    func finish(_ done: PageTarget) {
+        if target == done { target = nil }
     }
 }
 
@@ -133,6 +170,7 @@ struct MainView: View {
 
 private struct MainLayout: View {
     @EnvironmentObject var settingsStore: SettingsStore
+    @EnvironmentObject var navigation: Navigation
     @StateObject private var status: SystemStatus
 
     init(controller: DictationController) {
@@ -151,6 +189,19 @@ private struct MainLayout: View {
             .padding(.trailing, 8)
             .padding(.bottom, 8)
         }
+        .accessibilityHidden(navigation.showPalette)
+        .overlay {
+            if navigation.showPalette {
+                PaletteHost().transition(.opacity)
+            }
+        }
+        .background {
+            Button("") { withMotion(.reveal) { navigation.showPalette.toggle() } }
+                .keyboardShortcut("k", modifiers: .command)
+                .opacity(0)
+                .accessibilityHidden(true)
+        }
+        .onChange(of: navigation.selection) { navigation.showPalette = false }
         .background(ShellBackground(material: settingsStore.settings.sidebarMaterial))
         .ignoresSafeArea()
         .environmentObject(status)
@@ -158,68 +209,104 @@ private struct MainLayout: View {
     }
 }
 
+/// 開くたびに、候補を新しく集めた窓を出す
+private struct PaletteHost: View {
+    @EnvironmentObject var settingsStore: SettingsStore
+    @EnvironmentObject var history: HistoryStore
+    @EnvironmentObject var dictionary: DictionaryStore
+    @EnvironmentObject var navigation: Navigation
+    @Environment(\.palettePreview) private var preview
+    @StateObject private var model = CommandPaletteModel()
+
+    var body: some View {
+        CommandPalette(model: preview ?? model)
+            .onAppear {
+                guard preview == nil else { return }
+                model.onClose = { withMotion(.reveal) { navigation.showPalette = false } }
+                model.open(settings: settingsStore.settings, dictionary: dictionary.entries, history: history)
+            }
+    }
+}
+
+extension EnvironmentValues {
+    /// `--snapshot` で、検索語と候補を入れた窓を描く
+    @Entry var palettePreview: CommandPaletteModel? = nil
+}
+
 // MARK: - サイドバー
+
+/// 検索欄の見た目のボタン。押すと ⌘K の窓を開く
+private struct PaletteOpener: View {
+    var action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+        Button(action: action) {
+            HStack(spacing: 7) {
+                Image(systemName: "magnifyingglass").font(.system(size: 12, weight: .medium))
+                Text(t("検索", "Search"))
+                Spacer(minLength: 4)
+                HStack(spacing: 3) {
+                    KeyCap(text: "⌘", compact: true)
+                    KeyCap(text: "K", compact: true)
+                }
+            }
+            .font(.ui(13))
+            .foregroundStyle(Palette.textSecondary)
+            .padding(.horizontal, 10)
+            .frame(height: 32)
+            .background(shape.fill(hovering ? Palette.controlHover : Palette.control))
+            .overlay(shape.strokeBorder(Palette.controlBorder))
+            .contentShape(shape)
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .motion(.hover, value: hovering)
+        .accessibilityLabel(t("検索", "Search"))
+        .accessibilityHint(t("画面・設定・操作・履歴・辞書を探す窓を開きます", "Opens a window to search pages, settings, actions, history and words"))
+    }
+}
 
 private struct Sidebar: View {
     @EnvironmentObject var navigation: Navigation
     @EnvironmentObject var settingsStore: SettingsStore
     @EnvironmentObject var status: SystemStatus
-    @State private var query = ""
-    @FocusState private var searchFocused: Bool
     @Namespace private var namespace
-
-    private var results: [SidebarItem] { SidebarItem.allCases.filter { $0.matches(query) } }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Color.clear.frame(height: Metrics.titlebarHeight)  // 信号ボタンの列
 
-            SearchField(placeholder: t("検索", "Search"), text: $query, shortcut: ["⌘", "K"], focus: $searchFocused)
-                .onSubmit { if let first = results.first { navigation.go(first); query = "" } }
+            PaletteOpener { withMotion(.reveal) { navigation.showPalette = true } }
                 .padding(.horizontal, 12)
                 .padding(.top, 4)
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 1) {
                     ForEach(SidebarSection.allCases) { section in
-                        let items = results.filter { $0.section == section }
-                        if !items.isEmpty {
-                            Text(section.title)
-                                .font(.ui(12, .medium))
-                                .foregroundStyle(Palette.textTertiary)
-                                .padding(.horizontal, 10)
-                                .padding(.top, 18)
-                                .padding(.bottom, 6)
-                            ForEach(items) { item in
-                                SidebarRow(title: item.title, symbol: item.symbol,
-                                           selected: navigation.selection == item, namespace: namespace) {
-                                    navigation.go(item)
-                                }
-                            }
-                        }
-                    }
-                    if results.isEmpty {
-                        Text(t("一致する項目はありません", "No matches"))
-                            .font(.ui(12.5))
+                        Text(section.title)
+                            .font(.ui(12, .medium))
                             .foregroundStyle(Palette.textTertiary)
                             .padding(.horizontal, 10)
                             .padding(.top, 18)
+                            .padding(.bottom, 6)
+                        ForEach(SidebarItem.allCases.filter { $0.section == section }) { item in
+                            SidebarRow(title: item.title, symbol: item.symbol,
+                                       selected: navigation.selection == item, namespace: namespace) {
+                                navigation.go(item)
+                            }
+                        }
                     }
                 }
                 .padding(.horizontal, 12)
                 .padding(.bottom, 12)
-                .animation(.smooth(duration: 0.25), value: navigation.selection)
+                .motion(.page, value: navigation.selection)
             }
             .scrollIndicators(.never)
             .mask(EdgeFade(top: 6, bottom: 18))
 
             footer
-        }
-        .background {
-            Button("") { searchFocused = true }
-                .keyboardShortcut("k", modifiers: .command)
-                .opacity(0)
-                .accessibilityHidden(true)
         }
     }
 
@@ -411,6 +498,7 @@ struct StatusDot: View {
     var color: Color
     var pulsing: Bool
     @State private var pulse = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         Circle()
@@ -423,7 +511,7 @@ struct StatusDot: View {
                     .opacity(pulse ? 0 : 1)
             )
             .onAppear {
-                guard pulsing else { return }
+                guard pulsing, !reduceMotion else { return }
                 withAnimation(.easeOut(duration: 1.2).repeatForever(autoreverses: false)) { pulse = true }
             }
     }
@@ -433,13 +521,15 @@ struct StatusDot: View {
 
 private struct ContentPanel: View {
     @EnvironmentObject var navigation: Navigation
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: Metrics.panelRadius, style: .continuous)
         ZStack {
             page
                 .id(navigation.selection)
-                .transition(.asymmetric(insertion: .opacity.combined(with: .offset(y: 6)), removal: .opacity))
+                .environment(\.pageTarget, navigation.target?.page == navigation.selection ? navigation.target : nil)
+                .transition(reduceMotion ? .opacity : .asymmetric(insertion: .opacity.combined(with: .offset(y: 6)), removal: .opacity))
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Palette.panel)

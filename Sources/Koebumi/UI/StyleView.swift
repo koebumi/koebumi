@@ -272,7 +272,7 @@ private struct SnippetRow: View {
         .background(hovering ? Palette.hover.opacity(0.6) : .clear)
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
-        .animation(.easeOut(duration: 0.12), value: hovering)
+        .motion(.hover, value: hovering)
     }
 }
 
