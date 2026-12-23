@@ -98,6 +98,9 @@ struct ClaudeCodeEngine: LLMEngine {
         }
         let text = (json["result"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         if json["is_error"] as? Bool == true { throw failure(text) }
+        // 長さの上限で切れると、Claude Code は自分で続きを頼み、最後に書いた分だけを返す（ツールを使わせていないので、ほかに 2 往復になることはない）。
+        // 前半の抜けた文を、完成した文として使わない
+        if json["num_turns"] as? Int ?? 1 > 1 || json["stop_reason"] as? String == "max_tokens" { throw LLMError.interrupted }
         return text
     }
 

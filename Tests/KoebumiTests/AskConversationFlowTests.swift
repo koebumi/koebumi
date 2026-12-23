@@ -173,6 +173,27 @@ private struct FixedTranscriber: Transcriber {
         #expect(after.status == .failed && after.output == "書きかけの回答" && after.cutoff == .cut && after.destination == nil)
     }
 
+    /// claude に送ってよいかを確かめている間に、設定を、前のやり取りに答えた AI に戻したとき
+    @Test func goingBackToTheFirstServiceWhileAskingSendsNothing() async throws {
+        let sent = Locked<[String]>([])
+        let c = controller { request, _ in
+            sent.withLock { $0.append(request.query) }
+            throw LLMError.interrupted
+        }
+        c.makeTranscriber = { _ in FixedTranscriber(text: "2 番目は") }
+        let item = followUp(c, destination: AskDestination(service: "test"))
+        defer { try? FileManager.default.removeItem(at: item.audioURL!) }
+        c.retry(item, allowing: AskDestination(service: "claude"))
+        #expect(c.retrying.isEmpty && c.retryConsent == nil)
+        guard case .message(let text, _) = c.phase else {
+            Issue.record("\(c.phase)")
+            return
+        }
+        #expect(text.contains(t("もう一度「再処理」を選んでください", "Choose Retry again")))
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(sent.value.isEmpty)
+    }
+
     @Test func retryingWithTheSameServiceDoesNotAsk() async throws {
         let sent = Locked<[Int]>([])
         let c = controller { request, _ in

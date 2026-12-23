@@ -105,10 +105,15 @@ enum CLI {
         if let name = value("--stt"), STTProvider(rawValue: name) == nil {
             return "unknown --stt \(name): " + STTProvider.allCases.map(\.rawValue).joined(separator: "|")
         }
-        if let name = value("--stt-model"), speechSettings(args).sttProvider == .local, LocalSpeechModel(rawValue: name) == nil {
+        guard let name = value("--stt-model"), !name.isEmpty else { return nil }
+        switch speechSettings(args).sttProvider {
+        case .apple:
+            return "--stt-model \(name): Apple speech recognition has no models to choose. Add --stt local|openai|groq|elevenLabs|custom"
+        case .local where LocalSpeechModel(rawValue: name) == nil:
             return "unknown --stt-model \(name): " + LocalSpeechModel.allCases.map(\.rawValue).joined(separator: "|")
+        default:
+            return nil
         }
-        return nil
     }
 
     /// `--vocab` の語。なければ保存してある辞書

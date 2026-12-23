@@ -17,6 +17,12 @@ import Testing
         }
         // クラウドのモデルの名前は、サービスの側で増えるので確かめない
         #expect(CLI.speechArgumentProblem(["--stt", "openai", "--stt-model", "some-new-model"]) == nil)
+        // 空なら、指定しなかったのと同じ
+        #expect(CLI.speechArgumentProblem(["--stt", "local", "--stt-model", ""]) == nil)
         #expect(CLI.speechArgumentProblem([]) == nil)
+    }
+
+    @Test func aModelNameForAppleIsReported() {
+        #expect(CLI.speechArgumentProblem(["--stt", "apple", "--stt-model", "haas-ja-v1.5"]) != nil)
     }
 }

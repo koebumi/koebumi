@@ -948,11 +948,12 @@ final class DictationController: ObservableObject {
         let previous = conversation.filter { !$0.answer.isEmpty }
         // 認識を待つ間に設定が変わっても、確かめた AI に送る
         let engine = item.mode == .ask ? makeEngine() : nil
-        if let engine, engine.destination != allowed, AskHistory.carried(previous, to: engine.destination) != previous {
-            guard allowed == nil else {
-                notify(t("AI の設定が変わったので、送りませんでした。もう一度「再処理」を選んでください", "The AI setting changed, so nothing was sent. Choose Retry again"), isError: true)
-                return
-            }
+        // 確かめている間に設定が変わったら、確かめたのと違う AI には、前に答えた AI でも送らない
+        if let engine, let allowed, engine.destination != allowed {
+            notify(t("AI の設定が変わったので、送りませんでした。もう一度「再処理」を選んでください", "The AI setting changed, so nothing was sent. Choose Retry again"), isError: true)
+            return
+        }
+        if let engine, allowed == nil, AskHistory.carried(previous, to: engine.destination) != previous {
             retryConsent = RetryConsent(item: item, engine: engine.name, destination: engine.destination)
             return
         }

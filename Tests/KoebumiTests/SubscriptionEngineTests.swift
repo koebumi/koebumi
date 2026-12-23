@@ -12,6 +12,16 @@ import Testing
         #expect(try ClaudeCodeEngine.result(stdout: out, stderr: Data()) == "明日は4時にしましょう。")
     }
 
+    /// 長さの上限で切れると、Claude Code は自分で続きを頼み、後半だけを返す
+    @Test func aContinuedResultIsNotTheWholeText() throws {
+        let continued = json(["type": "result", "is_error": false, "num_turns": 2, "stop_reason": "end_turn", "result": "後半の文です。"])
+        #expect { try ClaudeCodeEngine.result(stdout: continued, stderr: Data()) } throws: { if case LLMError.interrupted = $0 { true } else { false } }
+        let cut = json(["type": "result", "is_error": false, "num_turns": 1, "stop_reason": "max_tokens", "result": "前半の"])
+        #expect { try ClaudeCodeEngine.result(stdout: cut, stderr: Data()) } throws: { if case LLMError.interrupted = $0 { true } else { false } }
+        let whole = json(["type": "result", "is_error": false, "num_turns": 1, "stop_reason": "end_turn", "result": "全部の文です。"])
+        #expect(try ClaudeCodeEngine.result(stdout: whole, stderr: Data()) == "全部の文です。")
+    }
+
     @Test func reportsSignedOutWithTheLoginSteps() {
         // ログインしていないときも subtype は success で、is_error と本文で分かる
         let out = json(["type": "result", "subtype": "success", "is_error": true, "result": "Not logged in · Please run /login"])
