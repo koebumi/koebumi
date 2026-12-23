@@ -40,10 +40,30 @@ enum Snapshot {
                 ("voicebar-ask", .recording, .ask),
                 ("voicebar-processing", .processing, .ask),
                 ("voicebar-error", .message(t("API キーが無効です (401)", "The API key was rejected (401)"), isError: true), .dictate),
+                ("voicebar-retry-failed", .message(DictationController.retryFailedMessage(TranscriptionError.empty), isError: true), .dictate),
+                ("voicebar-not-replaced", .message(DictationController.notReplacedMessage, isError: false), .ask),
+                ("voicebar-error-long", .message(TranscriptionError.unsupportedLocale("th-TH").errorDescription ?? "", isError: true), .dictate),
             ]
             for (name, phase, mode) in states {
                 controller.setPreviewState(phase, mode: mode)
                 await render(VoiceBarView(controller: controller, settings: SettingsStore.shared).padding(24 - VoiceBarView.margin).frame(width: 560, height: 96).background(SnapshotWallpaper()), name, size: NSSize(width: 560, height: 96))
+            }
+            // ポインタを載せたときのボタンと、知らせ
+            let notices: [(String, DictationController.Phase, Mode, RecordingNotice, Bool)] = [
+                ("voicebar-hover", .recording, .dictate, .none, true),
+                ("voicebar-hover-chip", .recording, .translate, .none, true),
+                ("voicebar-elapsed", .recording, .dictate, .elapsed(83), false),
+                ("voicebar-elapsed-hover", .recording, .dictate, .elapsed(83), true),
+                ("voicebar-remaining", .recording, .dictate, .remaining(42), false),
+                ("voicebar-remaining-chip", .recording, .translate, .remaining(42), false),
+                ("voicebar-novoice", .recording, .dictate, .noVoice, false),
+                ("voicebar-novoice-hover", .recording, .dictate, .noVoice, true),
+                ("voicebar-done", .done, .dictate, .none, false),
+                ("voicebar-done-chip", .done, .translate, .none, false),
+            ]
+            for (name, phase, mode, notice, hover) in notices {
+                controller.setPreviewState(phase, mode: mode, notice: notice)
+                await render(VoiceBarView(controller: controller, settings: SettingsStore.shared).environment(\.previewsBarControls, hover).padding(24 - VoiceBarView.margin).frame(width: 560, height: 96).background(SnapshotWallpaper()), name, size: NSSize(width: 560, height: 96))
             }
             // この Mac のモデルで、録音中に書き起こした内容をバーの上に出す。札の光は、決まった時点で止めて描く
             let short = t("明日の会議は3時から", "Let's move tomorrow's meeting")
@@ -61,6 +81,9 @@ enum Snapshot {
             let partials: [(String, DictationController.Phase, LiveTranscript, TimeInterval)] = [
                 ("voicebar-partial", .recording, live([.partial(short)]), 2),
                 ("voicebar-partial-long", .recording, live([.partial(long)]), 2),
+                // Apple の音声認識。確定した文に、まだ確定していない部分を続けて出す
+                ("voicebar-live-tentative", .recording, live([.progress(confirmed: short, tentative: String(longer.dropFirst(short.count)))]), 2),
+                ("voicebar-live-tentative-long", .recording, live([.progress(confirmed: String(long.prefix(60)), tentative: String(long.dropFirst(60)))]), 2),
                 // 書き起こしを始めて、末尾を虹が通っているところと、2 回通って薄いまま待っているところ
                 ("voicebar-live-transcribing", .recording, live([.partial(short), .transcribing]), 0.2),
                 ("voicebar-live-waiting", .recording, live([.partial(long), .transcribing]), 1.5),
@@ -76,6 +99,73 @@ enum Snapshot {
                 await render(VoiceBarView(controller: controller, settings: SettingsStore.shared).environment(\.liveTextNow, now).padding(24 - VoiceBarView.margin).frame(width: 560, height: 150).background(SnapshotWallpaper()), name, size: NSSize(width: 560, height: 150))
             }
             controller.setPreviewState(.idle, mode: .dictate)
+        }
+
+        /// 音声バーの動きの途中を、同じ画面のまま順に撮る（名前の数字は、状態を変えてからのミリ秒）
+        func renderVoiceBarMotion() async {
+            let size = NSSize(width: 560, height: 150)
+            let start = Date(timeIntervalSinceReferenceDate: 0)
+            func live(_ confirmed: String, _ tentative: String = "") -> LiveTranscript {
+                var live = LiveTranscript()
+                live.receive(.progress(confirmed: confirmed, tentative: tentative), at: start)
+                return live
+            }
+            let one = live(t("明日の会議なんですけど、資料は", "So about tomorrow's meeting,"))
+            let two = live(t("明日の会議なんですけど、資料はまだできていないので、先に議題だけ共有", "So about tomorrow's meeting, the slides aren't ready yet, so I'll share"))
+            let done = live(t("明日の会議なんですけど、", "So about tomorrow's meeting,"))
+            let hover = HoverPreview<VoiceBarView>.Hover()
+            typealias Step = (String, () -> Void, [Int])
+            let steps: [Step] = [
+                ("0-first", { controller.setPreviewState(.recording, mode: .dictate, live: one) }, [400]),
+                ("1-grow", { controller.setPreviewState(.recording, mode: .dictate, live: two) }, [60, 130, 400]),
+                ("2-notice", { controller.setPreviewState(.recording, mode: .dictate, live: two, notice: .noVoice) }, [60, 130, 400]),
+                ("3-processing", { controller.setPreviewState(.processing, mode: .dictate, live: done) }, [60, 130, 400]),
+                ("4-done", { controller.setPreviewState(.done, mode: .dictate) }, [60, 130, 350]),
+                ("5-next", { controller.setPreviewState(.recording, mode: .dictate) }, [30, 300]),
+                ("6-idle", { controller.setPreviewState(.idle, mode: .dictate) }, [60]),
+                // ポインタを載せて × を押す。消える間も、ボタンを出したまま
+                ("7-hover", { controller.setPreviewState(.recording, mode: .dictate, notice: .elapsed(12)); hover.isOn = true }, [60, 400]),
+                ("8-cancel", { controller.setPreviewState(.idle, mode: .dictate); hover.isOn = false }, [60, 180]),
+            ]
+            controller.setPreviewState(.idle, mode: .dictate)
+            let view = HoverPreview(hover: hover, content: VoiceBarView(controller: controller, settings: SettingsStore.shared))
+                .environment(\.liveTextNow, start + 5)
+                .frame(width: size.width, height: size.height, alignment: .bottom).background(SnapshotWallpaper())
+                .environment(\.isSnapshot, true)
+            let hosting = NSHostingView(rootView: view)
+            hosting.frame = NSRect(origin: .zero, size: size)
+            let window = NSWindow(contentRect: hosting.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+            window.contentView = hosting
+            window.appearance = NSAppearance(named: args.contains("--dark") ? .darkAqua : .aqua)
+            window.orderBack(nil)
+            try? await Task.sleep(for: .milliseconds(700))
+            for (name, change, times) in steps {
+                let changed = Date()
+                change()
+                for ms in times {
+                    try? await Task.sleep(for: .seconds(max(0, Double(ms) / 1000 - Date().timeIntervalSince(changed))))
+                    guard let rep = hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds) else { continue }
+                    hosting.cacheDisplay(in: hosting.bounds, to: rep)
+                    try? rep.representation(using: .png, properties: [:])?.write(to: dir.appendingPathComponent("motion-\(name)-\(ms).png"))
+                }
+            }
+            window.orderOut(nil)
+        }
+
+        func renderAnswerCard() async {
+            let answers: [(String, AnswerCardContent)] = [
+                ("answer-card", AnswerCardContent(question: "富士山の高さはどれくらい", answer: "富士山の標高は **3,776 m** です。日本で最も高い山で、山梨県と静岡県にまたがっています。")),
+                ("answer-card-markdown", AnswerCardContent(question: "Swift で配列を並べ替えるには", answer: Self.markdownSample)),
+                ("answer-card-table", AnswerCardContent(question: "東京と大阪と札幌を比べて", answer: Self.tableSample)),
+                ("answer-card-long", AnswerCardContent(question: "旅行の持ち物を挙げて", answer: Self.markdownSample + "\n\n" + Self.tableSample + "\n\n" + Self.markdownSample)),
+                // 届いている途中で、コードが閉じていない
+                ("answer-card-streaming", AnswerCardContent(question: "Swift で配列を並べ替えるには", answer: String(Self.markdownSample.prefix(while: { $0 != "}" })), isStreaming: true)),
+            ]
+            for (name, content) in answers {
+                controller.answer = content
+                await render(AnswerCardView(controller: controller).padding(30).frame(width: 520, height: 620, alignment: .bottom).background(SnapshotWallpaper()), name, size: NSSize(width: 520, height: 620))
+            }
+            controller.answer = nil
         }
 
         /// 定型文のシートと、履歴の AI の変更の表示
@@ -154,6 +244,8 @@ enum Snapshot {
         let only = args.firstIndex(of: "--only").flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil }
         if only == "voicebar" {
             await renderVoiceBar()
+            await renderVoiceBarMotion()
+            await renderAnswerCard()
             return 0
         }
         if only == "mail" {
@@ -259,13 +351,59 @@ enum Snapshot {
         await render(report, "sheet-report", size: NSSize(width: 540, height: 520))
         await renderMail()
         await renderVoiceBar()
-        controller.answer = AnswerCardContent(question: "富士山の高さはどれくらい", answer: "富士山の標高は **3,776 m** です。日本で最も高い山で、山梨県と静岡県にまたがっています。")
-        let card = FirstMouseHostingView(rootView: AnswerCardView(controller: controller))
-        card.layoutSubtreeIfNeeded()
-        await render(AnswerCardView(controller: controller).padding(30).background(SnapshotWallpaper()), "answer-card", size: NSSize(width: 520, height: max(200, card.fittingSize.height + 60)))
+        await renderVoiceBarMotion()
+        await renderAnswerCard()
         print("snapshots written to \(dir.path)")
         return 0
     }
+
+    private static let markdownSample = """
+    ## 並べ替えの方法
+
+    元の配列を**変えずに**並べ替えるなら `sorted()`、配列そのものを並べ替えるなら `sort()` を使います。**「大きい順」**にするには、比べ方を渡します。
+
+    1. 比べたい値を決める
+    2. `sorted(by:)` に渡す
+       - 小さい順は `<`
+       - 大きい順は `>`
+    3. 結果を受け取る
+
+    ```swift
+    let scores = [72, 95, 88]
+    let ranking = scores.sorted(by: >)
+    for (rank, score) in ranking.enumerated() { print("\\(rank + 1) 位: \\(score) 点") }
+    ```
+
+    > 同じ値の順番は、元の並びのまま変わりません。
+
+    詳しくは [Swift のドキュメント](https://developer.apple.com/documentation/swift/array) を見てください。
+    """
+
+    private static let tableSample = """
+    ### 3 つの都市
+
+    | 都市 | 人口 | 特徴 |
+    |:--|--:|:--|
+    | 東京 | 1,400 万人 | 政治と経済の中心。**夜間人口**より昼間人口が多い |
+    | 大阪 | 275 万人 | 商業の町 |
+    | 札幌 | 197 万人 | 冬は雪が多い |
+
+    ---
+
+    人口はおおよその数です。
+    """
+}
+
+/// 音声バーにポインタを載せたり外したりしたことにする
+private struct HoverPreview<Content: View>: View {
+    @MainActor final class Hover: ObservableObject {
+        @Published var isOn = false
+    }
+
+    @ObservedObject var hover: Hover
+    var content: Content
+
+    var body: some View { content.environment(\.previewsBarControls, hover.isOn) }
 }
 
 /// 画面に入れる見本。名前や中身はすべて架空
