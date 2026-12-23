@@ -123,15 +123,16 @@ import Testing
         #expect(plain("a *** b") == "a *** b")
     }
 
-    /// 印が多い文でも、時間が 2 乗で増えない（機械の速さに左右されないよう、長さを 4 倍にしたときの比で確かめる）
+    /// 印が多い文でも、時間が 2 乗で増えない（機械の速さに左右されないよう、長さを 4 倍にしたときの比で確かめる。
+    /// 同時に動くほかのテストに待たされた時間を含めないよう、このスレッドが使った CPU 時間で測る）
     @Test(arguments: ["あ**「太字」**い", "https://example.com/夏の・"])
     func manyMarksAreReadInLinearTime(_ unit: String) {
         func seconds(_ count: Int) -> Double {
             let text = String(repeating: unit, count: count)
             return (0..<3).map { _ in
-                let start = ContinuousClock.now
+                let start = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
                 _ = MarkdownInline.attributed(text)
-                return (ContinuousClock.now - start) / .seconds(1)
+                return Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - start) / 1e9
             }.min()!
         }
         // 比例なら 4 倍、2 乗なら 16 倍
