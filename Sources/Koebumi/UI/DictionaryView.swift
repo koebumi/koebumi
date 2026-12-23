@@ -57,7 +57,7 @@ struct DictionaryView: View {
                 SettingRow(title: t("読みを足すと、正しい表記で入力されます", "Add how a word is heard to get the right spelling"),
                            subtitle: t("音声認識は、知らない単語をカタカナや別の字で書くことがあります。その書かれ方を「読み」として足すと、認識結果に出てきたときに登録した単語へ置き換えます。例: クロードコード → Claude Code",
                                        "Speech recognition may write a word it doesn’t know in another way. Add that spelling under the word, and Koebumi replaces it when it appears. Example: cloud code → Claude Code"))
-                if ClaudeSkillRow.claudeCodeUsed {
+                if DictionarySkill.claudeCodeUsed {
                     ClaudeSkillRow()
                 }
             }
@@ -66,7 +66,7 @@ struct DictionaryView: View {
                 Callout(symbol: "checkmark", text: importMessage) {
                     IconButton(symbol: "xmark", help: t("閉じる", "Dismiss")) { withMotion(.reveal) { self.importMessage = nil } }
                 }
-                .transition(.opacity)
+                .transition(.entrance())
             }
 
             HStack(spacing: 12) {
@@ -97,8 +97,7 @@ struct DictionaryView: View {
                     LazyVStack(spacing: 0) {
                         ForEach(entries) { entry in
                             DictionaryRow(entry: entry, onEdit: { editing = entry })
-                                .pageAnchor(entry.id)
-                                .cardRow(first: entry.id == entries.first?.id, last: entry.id == entries.last?.id)
+                                .cardRow(entry.id, first: entry.id == entries.first?.id, last: entry.id == entries.last?.id)
                         }
                     }
                 }
@@ -159,11 +158,6 @@ struct DictionaryView: View {
 private struct ClaudeSkillRow: View {
     @State private var status = DictionarySkill.status(executable: DictionaryCommand.executablePath)
     @State private var failure: String?
-
-    /// Claude Code を使っている Mac でだけ行を出す
-    static var claudeCodeUsed: Bool {
-        FileManager.default.fileExists(atPath: NSHomeDirectory() + "/.claude")
-    }
 
     var body: some View {
         SettingRow(title: t("Claude Code から単語を追加", "Add words from Claude Code"), subtitle: subtitle) {
@@ -244,7 +238,6 @@ struct DictionaryRow: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 11)
-        .background(hovering ? Palette.hover.opacity(0.6) : .clear)
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
         .motion(.hover, value: hovering)
@@ -255,9 +248,9 @@ struct DictionaryRow: View {
         }
     }
 
-    /// 自動で追加した語は、同音語がありうる読みでは置き換えない（DictionaryStore.aliases）
+    /// 自動で学んだ読みは、同音語がありうるものでは置き換えない（DictionaryStore.aliases）
     private func help(_ heard: String) -> String {
-        entry.source == .auto && DictionaryStore.needsContext(heard)
+        !entry.isByHand(heard) && DictionaryStore.needsContext(heard)
             ? t("「\(heard)」は普通の語としても使うことがあるので、AI が文脈を見て「\(entry.term)」に直します", "“\(heard)” can be an ordinary word, so AI changes it to “\(entry.term)” only when the context fits")
             : t("認識結果の「\(heard)」を「\(entry.term)」に置き換えます", "Replaces “\(heard)” in the transcript with “\(entry.term)”")
     }
@@ -271,6 +264,8 @@ struct HeardChips: View {
     var onAdd: (String) -> Void
     @State private var adding = false
     @State private var draft = ""
+    /// Enter で足した直後。フォーカスがいったん外れても欄を閉じない
+    @State private var committing = false
     @FocusState private var focused: Bool
 
     var body: some View {
@@ -291,12 +286,13 @@ struct HeardChips: View {
                     .accessibilityLabel(t("読みを追加", "Add how it is heard"))
                     .onAppear { focused = true }
                     // Enter のたびに 1 つ足し、続けて書ける。空のまま Enter を押すと終わる
-                    .onSubmit { commit(continuing: true) }
+                    .onSubmit(commit)
                     .onExitCommand {
                         draft = ""
                         adding = false
                     }
-                    .onChange(of: focused) { if !focused { commit(continuing: false) } }
+                    // ほかの所を押しただけでは登録しない。書きかけは欄に残し、何も書いていなければ欄を閉じる
+                    .onChange(of: focused) { if !focused, isBlank, !committing { adding = false } }
             } else {
                 Button { adding = true } label: {
                     HStack(spacing: 4) {
@@ -314,15 +310,22 @@ struct HeardChips: View {
         }
     }
 
-    private func commit(continuing: Bool) {
-        let text = draft.trimmingCharacters(in: .whitespaces)
-        draft = ""
-        if !text.isEmpty { withMotion(.reveal) { onAdd(text) } }
-        if text.isEmpty || !continuing {
+    private var isBlank: Bool { draft.allSatisfy(\.isWhitespace) }
+
+    private func commit() {
+        guard !isBlank else {
+            draft = ""
             adding = false
-        } else {
-            // Enter で外れたフォーカスを戻す
-            DispatchQueue.main.async { focused = true }
+            return
+        }
+        let text = draft
+        committing = true
+        draft = ""
+        withMotion(.reveal) { onAdd(text) }
+        // 続けて書けるように、Enter で外れたフォーカスを戻す
+        DispatchQueue.main.async {
+            focused = true
+            committing = false
         }
     }
 }
@@ -433,7 +436,7 @@ struct EditWordSheet: View {
     }
 
     private func save() {
-        dictionary.update(entry, term: term, replaced: DictionaryEntry.addingHeard(draft, to: heard, term: term).joined(separator: ", "))
+        dictionary.update(entry, term: term, heard: DictionaryEntry.addingHeard(draft, to: heard, term: term))
         dismiss()
     }
 }
