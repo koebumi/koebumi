@@ -139,6 +139,16 @@ private func isRefused(_ error: Error) -> Bool { if case LLMError.refused = erro
         #expect(local != compatible("http://localhost:1234/v1", service: .ollama))
         #expect(compatible("https://api.example.com/v1") == compatible("https://api.example.com:443"))
     }
+
+    /// Ollama のクラウドのモデルは、この Mac のサーバーを通ってクラウドで動く
+    @Test(arguments: ["gpt-oss:120b-cloud", "glm-4.6:cloud", "GPT-OSS:20b-Cloud "]) func aCloudModelOnTheLocalServerIsAnotherDestination(model: String) {
+        let url = "http://localhost:11434/v1"
+        let local = compatible(url, service: .ollama, model: "gemma3")
+        let cloud = compatible(url, service: .ollama, model: model)
+        #expect(cloud != local)
+        #expect(cloud == compatible(url, service: .ollama, model: "other:cloud"))
+        #expect(local == compatible(url, service: .ollama, model: "cloud-notes:4b"))
+    }
 }
 
 @Suite struct AskHistoryTests {

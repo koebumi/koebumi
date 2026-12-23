@@ -18,7 +18,12 @@ struct OpenAICompatibleEngine: LLMEngine {
 
     var name: String { service.title }
     var supportsWebSearch: Bool { false }
-    var destination: AskDestination { AskDestination(service: service.rawValue, url: baseURL) }
+    var destination: AskDestination {
+        // Ollama の「-cloud」「:cloud」で終わるモデルは、接続先が localhost のままでもクラウドで動く
+        let name = model.trimmingCharacters(in: .whitespaces).lowercased()
+        let isCloud = name.hasSuffix("-cloud") || name.hasSuffix(":cloud")
+        return AskDestination(service: service.rawValue + (isCloud ? "-cloud" : ""), url: baseURL)
+    }
 
     /// 例は会話の往復として渡す（Ollama などの小さいモデルでも従いやすい）
     func polish(_ request: PolishRequest) async throws -> String {
