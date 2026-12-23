@@ -16,7 +16,7 @@ import Foundation
 /// 雑音が止んだところ: 前 10 秒の見積もりをそこから始め直す。引きずっていたときは、-32 dBFS の雑音の直後の -40 dBFS の声で、4 か所のうち 3 か所の文の頭が消え、
 /// Haas の読みの誤りが 16.13% だった（今は 0%。-30 dBFS の直後の -35 dBFS の声も 9.22% → 0%）。
 /// 大きさがゆっくり揺れる雑音: 大きさの動き方と波形の繰り返しの、両方が声らしくないときだけ除く。約 -45 dBFS の雑音だけの 60 秒に Kanaria が付ける文は、
-///   ±3 dB・4 秒周期 9 → 5 枚、±6 dB・4 秒周期 3 → 0 枚、±6 dB・15 秒周期 3 → 0 枚
+///   ±3 dB・4 秒周期 9 → 5 枚、±6 dB・4 秒周期 3 → 0 枚、±6 dB・15 秒周期 3 → 0 枚。約 -32 dBFS の ±6 dB・4 秒周期では 4 → 0 枚
 /// 完全にはなくしていない。voicePitch を 0.33 に上げるとさらに減るが、雑音に埋もれた「はい、わかりました。」の字幕が消えた。
 /// 揺れる雑音に Common Voice の声を混ぜた音声（声と雑音の差 0〜6 dB）で比べると、0.29 は、声のある 440 か所を 1 つも落とさず、雑音の 86% を除ける値だった（0.33 では 7 か所を落とす）
 ///
@@ -59,6 +59,8 @@ struct VoiceDetector {
     /// 揺れ方を測る長さ、ずらす間隔、比べる枠の間隔（枠の数）と、これより大きければ声とみなす比
     private static let swaySpan = 75, swayStep = 10, swayLag = 10
     private static let voiceSway: Float = 1.4
+    /// 平均がこれより大きいかたまりは、調べずに声とみなす（dBFS）
+    private static let loudestSway: Float = -20
     /// 声の高さを調べる波形は、4 サンプルを 1 つにまとめて持つ（4 kHz）。1 枠の数、比べる長さ、ずらす幅（63〜400 Hz の周期）
     private static let coarseFrame = frame / 4, pitchSpan = 128, pitchLags = 10..<64
     /// 続く 6 枠で平均した繰り返しの強さ（0〜1）が、これより大きければ声とみなす
@@ -255,7 +257,7 @@ struct VoiceDetector {
         // 前に決めた分と続いているなら、つなぎ目も調べる
         let from = min(max(burst, start - Self.swaySpan + Self.swayStep), end - Self.swaySpan)
         let sound = levels[from - first..<end - first]
-        guard sound.reduce(0, +) / Float(sound.count) < Self.loudestNoise else { return false }
+        guard sound.reduce(0, +) / Float(sound.count) < Self.loudestSway else { return false }
         var starts = Array(stride(from: sound.startIndex, through: sound.endIndex - Self.swaySpan, by: Self.swayStep))
         starts.append(sound.endIndex - Self.swaySpan)
         return starts.allSatisfy { Self.sway(sound[$0..<$0 + Self.swaySpan]) < Self.voiceSway } && !hasPitch(from..<end)

@@ -230,6 +230,6 @@ final class AudioFileReader: AudioSource {
 
     /// 小数で保存した音声には、数でない値や桁の大きすぎる値が入っていることがある。そのままでは大きさを測れず、認識もできない
     static func usable(_ samples: [Float]) -> [Float] {
-        samples.allSatisfy { abs($0) <= 100 } ? samples : samples.map { $0.isFinite ? min(max($0, -100), 100) : 0 }
+        samples.allSatisfy { abs($0) <= 100 } ? samples : samples.map { abs($0) <= 100 ? $0 : 0 }
     }
 }

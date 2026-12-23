@@ -207,13 +207,13 @@ private func compute<T: Sendable>(_ work: @escaping @Sendable () -> T) async -> 
     }
 
     /// 大きさが period 秒の周期で、上下に depth（dB）ずつ揺れる雑音
-    private func swaying(_ seconds: Double, _ level: Double, depth: Double, period: Double) -> [Float] {
-        noise(seconds, level, seed: 4).enumerated().map { $1 * Float(pow(10, depth * sin(2 * .pi * Double($0) / Double(rate) / period) / 20)) }
+    private func swaying(_ seconds: Double, _ level: Double, depth: Double, period: Double, seed: UInt64 = 4) -> [Float] {
+        noise(seconds, level, seed: seed).enumerated().map { $1 * Float(pow(10, depth * sin(2 * .pi * Double($0) / Double(rate) / period) / 20)) }
     }
 
-    @Test(.serialized, arguments: [(3.0, 4.0), (6, 4), (6, 15)]) func mostSwayingNoiseIsNotRecognized(depth: Double, period: Double) async {
+    @Test(.serialized, arguments: [(-45.0, 3.0, 4.0), (-45, 6, 4), (-45, 6, 15), (-32, 6, 4), (-26, 6, 4)]) func mostSwayingNoiseIsNotRecognized(level: Double, depth: Double, period: Double) async {
         // 声を落とさないことを優先するので、少しは残る。見分けないと、30 秒のうち 6 秒以上が声とみなされる
-        let voiced = await compute { sections(swaying(30, -45, depth: depth, period: period)) }.flatMap(\.speech).map(\.count).reduce(0, +)
+        let voiced = await compute { sections(swaying(30, level, depth: depth, period: period)) }.flatMap(\.speech).map(\.count).reduce(0, +)
         #expect(Double(voiced) / Double(rate) < 3)
     }
 
@@ -225,10 +225,12 @@ private func compute<T: Sendable>(_ work: @escaping @Sendable () -> T) async -> 
         }
     }
 
-    /// 大きさがほとんど動かない声が、揺れる雑音に埋もれているとき。波形の繰り返しで、雑音と見分ける
-    @Test(.serialized, arguments: [-42.0, -45]) func aSteadyVoiceBuriedInSwayingNoiseIsKept(level: Double) async {
-        let voice = silence(19) + tone(2, Float(pow(10, level / 20) * 2.0.squareRoot())) + silence(3)
-        let found = await compute { voices(mix(voice, swaying(24, -45, depth: 6, period: 15))) }
+    /// 大きさがほとんど動かない声（倍音のある、伸ばした母音）が、揺れる雑音に埋もれているとき。波形の繰り返しで、雑音と見分ける
+    @Test(.serialized, arguments: [-45.0, -30], [4, 5, 6, 7] as [UInt64]) func aSteadyVoiceBuriedInSwayingNoiseIsKept(level: Double, seed: UInt64) async {
+        let vowel = (0..<2 * rate).map { i in (1...12).map { sin(2 * .pi * 140 * Double($0 * i) / Double(rate)) / Double($0) }.reduce(0, +) }
+        let gain = pow(10, level / 20) / (vowel.map { $0 * $0 }.reduce(0, +) / Double(vowel.count)).squareRoot()
+        let voice = silence(19) + vowel.map { Float($0 * gain) } + silence(3)
+        let found = await compute { voices(mix(voice, swaying(24, level, depth: 6, period: 15, seed: seed))) }
         #expect(found.contains { $0.contains(20) }, "\(found)")
     }
 
@@ -306,7 +308,7 @@ private func compute<T: Sendable>(_ work: @escaping @Sendable () -> T) async -> 
         let url = try wav(audio, isFloat: true)
         defer { try? FileManager.default.removeItem(at: url) }
         let read = try await readAll(url)
-        #expect(read.count == audio.count && read.allSatisfy { abs($0) <= 100 })
+        #expect(read.count == audio.count && read[rate] == 0 && read.allSatisfy { abs($0) <= 1 })
         var sectioner = AudioSectioner()
         let found = sectioner.append(read) + sectioner.finish()
         #expect(found.count == 1 && found.first?.voice.lowerBound == 0)
