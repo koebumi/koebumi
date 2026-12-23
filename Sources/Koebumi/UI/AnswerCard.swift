@@ -6,22 +6,26 @@ import SwiftUI
 
 @MainActor
 final class AnswerCardController {
-    private let panel = FloatingPanel()
+    let panel = FloatingPanel()
+    /// テストでは、システムの設定によらずに切り替える
+    var reducesMotion = { Motion.isReduced }
     private var cancellables: Set<AnyCancellable> = []
     /// カードを出しているか。回答が伸びるたびに出し直すと、フェードをやり直してちらつく
     private var isShown = false
-    /// 画面の下からカードまでの高さ。音声バーの上に書き起こしの札や長い知らせが出ている間は、重ならないように上げる
+    /// 画面の下からカードまでの、今の高さ。動いている間は target へ近づいていく
     private var bottomOffset = AnswerCardController.restingOffset
+    /// 落ち着く高さ。音声バーの上に書き起こしの札や長い知らせが出ている間は、重ならないように上げる
+    private var target = AnswerCardController.restingOffset
+    private var motion: Timer?
+    private let hosting: FirstMouseHostingView<AnswerCardView>
 
     init(controller: DictationController) {
-        let hosting = FirstMouseHostingView(rootView: AnswerCardView(controller: controller))
+        hosting = FirstMouseHostingView(rootView: AnswerCardView(controller: controller))
         panel.contentView = hosting
+        panel.keepsBottom = true
         // 回答が伸びたら、下の端をそろえたまま上に広げる。SwiftUI が大きさを決めた後に置く
-        hosting.rootView.onResize = { [weak self, weak hosting] in
-            DispatchQueue.main.async {
-                guard let self, let hosting, self.isShown, self.panel.isVisible else { return }
-                ScreenPlacement.place(self.panel, hosting: hosting, on: self.panel.screen ?? ScreenPlacement.activeScreen, bottomOffset: self.bottomOffset)
-            }
+        hosting.rootView.onResize = { [weak self] in
+            DispatchQueue.main.async { self?.place() }
         }
         controller.answerCard.$content
             .receive(on: RunLoop.main)
@@ -47,18 +51,38 @@ final class AnswerCardController {
             .store(in: &cancellables)
     }
 
+    /// AppKit の動きに任せると、始めたときの大きさのまま動かし続け、途中で伸びたカードが下へずれる。
+    /// 高さだけを自分で動かし、大きさはいつも今のものを使う
     private func move(to offset: CGFloat) {
-        guard offset != bottomOffset else { return }
-        bottomOffset = offset
-        // 動いている途中でまた動かすことがあるので、今の位置からではなく、画面の下から数えて決める
-        guard isShown, panel.isVisible,
-              let frame = ScreenPlacement.frame(size: panel.frame.size, on: panel.screen ?? ScreenPlacement.activeScreen, bottomOffset: offset) else { return }
-        guard !Motion.isReduced else { return panel.setFrame(frame, display: true) }
-        NSAnimationContext.runAnimationGroup { context in
-            context.duration = Motion.reveal.duration
-            context.timingFunction = CAMediaTimingFunction(name: .easeOut)
-            panel.animator().setFrame(frame, display: true)
+        guard offset != target else { return }
+        target = offset
+        motion?.invalidate()
+        guard isShown, panel.isVisible, !reducesMotion() else {
+            bottomOffset = offset
+            return place()
         }
+        let start = bottomOffset, began = ContinuousClock.now
+        let timer = Timer(timeInterval: 1 / 120, repeats: true) { [weak self] timer in
+            MainActor.assumeIsolated {
+                guard let self else { return timer.invalidate() }
+                let left = max(0, 1 - (.now - began) / .seconds(Motion.reveal.duration))
+                self.bottomOffset = left == 0 ? offset : offset + (start - offset) * left * left
+                if left == 0 {
+                    timer.invalidate()
+                    self.place()
+                } else if let frame = ScreenPlacement.frame(size: self.panel.frame.size, on: self.panel.screen, bottomOffset: self.bottomOffset) {
+                    self.panel.place(frame)
+                }
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        motion = timer
+    }
+
+    /// 今の中身の大きさと高さに合わせて置き直す
+    private func place() {
+        guard isShown, panel.isVisible else { return }
+        ScreenPlacement.place(panel, hosting: hosting, on: panel.screen ?? ScreenPlacement.activeScreen, bottomOffset: bottomOffset)
     }
 
     static let restingOffset: CGFloat = 84

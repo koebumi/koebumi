@@ -17,6 +17,21 @@ final class FloatingPanel: NSPanel {
         isReleasedWhenClosed = false
     }
 
+    /// 中身が伸びると、SwiftUI は上の端をそろえてウインドウを下へ広げる。true なら、最後に置いた下の端にそろえて広げる
+    var keepsBottom = false
+    private var bottom: CGFloat?
+
+    func place(_ frame: NSRect) {
+        bottom = frame.minY
+        setFrame(frame, display: true)
+    }
+
+    override func setFrame(_ frameRect: NSRect, display flag: Bool) {
+        var frame = frameRect
+        if keepsBottom, let bottom { frame.origin.y = bottom }
+        super.setFrame(frame, display: flag)
+    }
+
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
 }
@@ -35,7 +50,7 @@ enum ScreenPlacement {
     /// 画面下中央にパネルを出す。SwiftUI の文字レイアウトが終わってから大きさが確定するので、少し後にもう一度合わせる。
     /// その間に高さが変わることがあるので、bottomOffset は置くたびに聞く
     @MainActor
-    static func show(_ panel: NSPanel, hosting: NSView, bottomOffset: @escaping @MainActor () -> CGFloat, while shouldShow: @escaping @MainActor () -> Bool) {
+    static func show(_ panel: FloatingPanel, hosting: NSView, bottomOffset: @escaping @MainActor () -> CGFloat, while shouldShow: @escaping @MainActor () -> Bool) {
         let screen = activeScreen
         func place() { Self.place(panel, hosting: hosting, on: screen, bottomOffset: bottomOffset()) }
         DispatchQueue.main.async {
@@ -55,10 +70,10 @@ enum ScreenPlacement {
 
     /// 中身の大きさに合わせて、画面下中央に置き直す
     @MainActor
-    static func place(_ panel: NSPanel, hosting: NSView, on screen: NSScreen?, bottomOffset: CGFloat) {
+    static func place(_ panel: FloatingPanel, hosting: NSView, on screen: NSScreen?, bottomOffset: CGFloat) {
         hosting.layoutSubtreeIfNeeded()
         guard let frame = frame(size: hosting.fittingSize, on: screen, bottomOffset: bottomOffset) else { return }
-        panel.setFrame(frame, display: true)
+        panel.place(frame)
     }
 
     static func frame(size: NSSize, on screen: NSScreen?, bottomOffset: CGFloat) -> NSRect? {
