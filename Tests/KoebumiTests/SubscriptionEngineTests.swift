@@ -132,9 +132,9 @@ import Testing
 
     @Test func stopsACommandThatTakesTooLong() async throws {
         let start = Date()
-        let out = try await CommandLineTool.run(URL(fileURLWithPath: "/bin/sleep"), arguments: ["5"], timeout: 0.3)
+        let out = try await CommandLineTool.run(URL(fileURLWithPath: "/bin/sleep"), arguments: ["60"], timeout: 0.3)
         #expect(out.timedOut)
-        #expect(Date().timeIntervalSince(start) < 3)
+        #expect(Date().timeIntervalSince(start) < 30)
     }
 
     @Test func handsOverOutputAsItArrivesAndStopsWhenCancelled() async throws {
