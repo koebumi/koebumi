@@ -19,8 +19,10 @@ enum TextInserter {
 
     /// テキストを入力先アプリに貼り付ける。keepInClipboard が false なら少し後に元のクリップボードを戻す。
     /// 戻す前に次の貼り付けが来たら、最初に退避した内容を使い回す（ユーザーのクリップボードを失わない）。
+    ///
+    /// 修飾キーが離れるのは、ここでは待たない。paste・insert・replaceSelection・replace を呼ぶ側が、先に一度だけ waitForModifierRelease を呼ぶ
+    /// （それぞれで待つと、押し続けたときに上限が何回分も重なるため）
     static func paste(_ text: String, keepInClipboard: Bool) async {
-        await waitForModifierRelease()
         let pb = NSPasteboard.general
         restoreTask?.cancel()
         if keepInClipboard {
@@ -50,7 +52,6 @@ enum TextInserter {
 
     /// paste と同じく入力するが、入力先がない（Finder のデスクトップなど）ときは貼り付けずにクリップボードに残し、false を返す
     static func insert(_ text: String, keepInClipboard: Bool) async -> Bool {
-        await waitForModifierRelease()
         guard hasPasteTarget() else {
             copyToClipboard(text)
             return false
@@ -62,7 +63,6 @@ enum TextInserter {
     /// 選択していた old を new に置き換える。入力先がないか、選択が外れたか変わっていたら、貼り付けずにクリップボードに残し、false を返す
     /// （カーソルの位置に貼り付けると、元の文を残したまま、書き直した文が足されてしまうため）
     static func replaceSelection(_ old: SelectionInfo, with new: String, keepInClipboard: Bool) async -> Bool {
-        await waitForModifierRelease()
         guard hasPasteTarget(), isSelected(old, now: focusedElement().flatMap(selectedText(of:))) else {
             copyToClipboard(new)
             return false
@@ -81,7 +81,6 @@ enum TextInserter {
     /// 入力欄の文字をアクセシビリティ API で読んで old があると確かめられたときだけ置き換え、確かめられなければ何もせずに false を返す
     /// （⌘Z で取り消すと、入力した後にユーザーが打った文まで消してしまうため）
     static func replace(_ old: String, with new: String, keepInClipboard: Bool) async -> Bool {
-        await waitForModifierRelease()
         guard let element = focusedElement() else { return false }
         guard let value = value(of: element), let range = selectedRange(element) else {
             return await replaceWithMarkers(old, with: new, in: element, keepInClipboard: keepInClipboard)

@@ -823,6 +823,7 @@ final class DictationController: ObservableObject {
         // 置き換えを、辞書の自動追加がユーザーの直しとみなさないよう、先に見張りを止める
         watcher.stop()
         Task {
+            await TextInserter.waitForModifierRelease()
             guard await TextInserter.replace(last.current, with: last.other, keepInClipboard: settings.keepResultInClipboard) else {
                 let other = last.other
                 TextInserter.copyToClipboard(other)
@@ -850,6 +851,7 @@ final class DictationController: ObservableObject {
 
     /// カーソル位置に入力する。入力欄がないところでは、貼り付けずにクリップボードに残して知らせる
     func insert(_ text: String) async {
+        await TextInserter.waitForModifierRelease()
         if !(await insertText(text, settings.keepResultInClipboard)) {
             notify(Self.copiedMessage, isError: false) { TextInserter.clipboardText == text ? Self.copiedMessage : nil }
         }
