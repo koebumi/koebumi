@@ -1,8 +1,9 @@
 import AppKit
-import XCTest
+import SwiftUI
+import Testing
 @testable import Koebumi
 
-final class CommandSearchTests: XCTestCase {
+@Suite struct CommandSearchTests {
     private func item(_ id: String, _ title: String, kind: CommandItem.Kind = .setting, keywords: [String] = [], subtitle: String? = nil) -> CommandItem {
         CommandItem(id: id, kind: kind, title: title, subtitle: subtitle, symbol: "gear", keywords: keywords)
     }
@@ -11,150 +12,352 @@ final class CommandSearchTests: XCTestCase {
         CommandSearch.search(query, in: items.map { IndexedCommand($0) }, recent: recent).flatMap(\.items).map(\.id)
     }
 
-    func testFoldIgnoresWidthCaseAndKana() {
-        XCTAssertEqual(SearchText.fold("ＡＰＩ キー"), "api きー")
-        XCTAssertEqual(SearchText.fold("ﾏｲｸ"), "まいく")
-        XCTAssertEqual(SearchText.fold("ガギグ"), "がぎぐ")
-        XCTAssertNotEqual(SearchText.fold("か"), SearchText.fold("が"))
+    @Test func foldIgnoresWidthCaseAndKana() {
+        #expect(SearchText.fold("ＡＰＩ キー") == "api きー")
+        #expect(SearchText.fold("ﾏｲｸ") == "まいく")
+        #expect(SearchText.fold("ガギグ") == "がぎぐ")
+        #expect(SearchText.fold("か") != SearchText.fold("が"))
     }
 
-    func testReadingOfKanji() {
-        XCTAssertEqual(SearchText.reading("履歴"), SearchText("りれき"))
-        XCTAssertEqual(SearchText.reading("会議室 A"), SearchText("かいぎしつ A"))
-        XCTAssertNil(SearchText.reading("マイク"))
-        XCTAssertEqual(SearchText.reading("東京"), SearchText("とうきょう"))
-        XCTAssertEqual(SearchText.reading("学校"), SearchText("がっこう"))
+    @Test func readingOfKanji() {
+        #expect(SearchText.reading("履歴") == SearchText("りれき"))
+        #expect(SearchText.reading("会議室 A") == SearchText("かいぎしつ A"))
+        #expect(SearchText.reading("マイク") == nil)
+        #expect(SearchText.reading("東京") == SearchText("とうきょう"))
+        #expect(SearchText.reading("学校") == SearchText("がっこう"))
     }
 
-    func testPrefixComesBeforeContains() {
+    @Test func prefixComesBeforeContains() {
         let items = [item("b", "自動のテーマ"), item("a", "テーマの色"), item("c", "テーマ")]
-        XCTAssertEqual(ids("てーま", items), ["c", "a", "b"])
+        #expect(ids("てーま", items) == ["c", "a", "b"])
     }
 
-    func testMatchesByReadingAndByHomophone() {
+    @Test func matchesByReadingAndByHomophone() {
         let items = [item("history", "履歴の保存期間"), item("name", "渡邉さん", kind: .dictionary), item("other", "マイク")]
-        XCTAssertEqual(ids("りれき", items), ["history"])
-        XCTAssertEqual(ids("渡辺", items), ["name"])
-        XCTAssertEqual(ids("ほぞん", items), ["history"])
+        #expect(ids("りれき", items) == ["history"])
+        #expect(ids("渡辺", items) == ["name"])
+        #expect(ids("ほぞん", items) == ["history"])
     }
 
-    func testAllWordsMustMatch() {
+    @Test func allWordsMustMatch() {
         let items = [item("a", "音声バー"), item("b", "音声を保存する")]
-        XCTAssertEqual(ids("音声 保存", items), ["b"])
-        XCTAssertEqual(ids("音声　ほぞん", items), ["b"])
-        XCTAssertTrue(ids("音声 翻訳", items).isEmpty)
+        #expect(ids("音声 保存", items) == ["b"])
+        #expect(ids("音声　ほぞん", items) == ["b"])
+        #expect(ids("音声 翻訳", items).isEmpty)
     }
 
-    func testKeywordsAndDetails() {
+    @Test func keywordsAndDetails() {
         let items = [item("a", "テーマ", keywords: ["ダークモード", "dark mode"]), item("b", "文", kind: .history, subtitle: "Slack")]
-        XCTAssertEqual(ids("DARK", items), ["a"])
-        XCTAssertEqual(ids("slack", items), ["b"])
+        #expect(ids("DARK", items) == ["a"])
+        #expect(ids("slack", items) == ["b"])
     }
 
-    func testRecentBreaksTiesButNotQuality() {
+    @Test func recentBreaksTiesButNotQuality() {
         let items = [item("a", "音声バー"), item("b", "音声認識"), item("c", "録音した音声")]
-        XCTAssertEqual(ids("音声", items, recent: ["c", "b"]), ["b", "a", "c"])
+        #expect(ids("音声", items, recent: ["c", "b"]) == ["b", "a", "c"])
     }
 
-    func testGroupWithBestMatchComesFirst() {
+    @Test func groupWithBestMatchComesFirst() {
         let items = [item("page", "辞書", kind: .page, keywords: ["単語"]), item("word", "単語帳", kind: .dictionary)]
-        XCTAssertEqual(CommandSearch.search("単語", in: items.map { IndexedCommand($0) }).map(\.kind), [.dictionary, .page])
+        #expect(CommandSearch.search("単語", in: items.map { IndexedCommand($0) }).map(\.kind) == [.dictionary, .page])
     }
 
-    func testLimitsEachGroup() {
+    @Test func limitsEachGroup() {
         let items = (0..<50).map { item("h\($0)", "会議 \($0)", kind: .history) }
-        XCTAssertEqual(ids("会議", items).count, CommandSearch.limit(.history))
+        #expect(ids("会議", items).count == CommandSearch.limit(.history))
     }
 
-    func testEmptyQueryShowsRecentThenActionsAndPages() {
+    @Test func emptyQueryShowsRecentThenActionsAndPages() {
         let items = [item("a", "操作", kind: .action), item("p", "画面", kind: .page), item("s", "設定"), item("h", "文", kind: .history)]
         let groups = CommandSearch.search("  ", in: items.map { IndexedCommand($0) }, recent: ["s", "消えた項目", "p"])
-        XCTAssertEqual(groups.map(\.kind), [nil, .action])
-        XCTAssertEqual(groups[0].items.map(\.id), ["s", "p"])
+        #expect(groups.map(\.kind) == [nil, .action])
+        #expect(groups[0].items.map(\.id) == ["s", "p"])
     }
 
-    func testExcerptShowsTheMatchInLongText() {
+    @Test func excerptShowsTheMatchInLongText() {
         let long = String(repeating: "あ", count: 60) + "会議の件"
-        XCTAssertEqual(CommandSearch.excerpt(long, around: "会議"), "…" + String(repeating: "あ", count: 10) + "会議の件")
-        XCTAssertEqual(CommandSearch.excerpt("会議の件", around: "会議"), "会議の件")
-        let english = "Thank you for sending the slides. I'll leave comments by Thursday. In the meeting, we decide."
-        XCTAssertEqual(CommandSearch.excerpt(english, around: "meeting"), "…In the meeting, we decide.")
-        XCTAssertEqual(CommandSearch.excerpt("I'll send you times for the meeting.", around: "meeting"), "I'll send you times for the meeting.")
-        XCTAssertEqual(CommandSearch.excerpt(long, around: "なし"), long)
-    }
-
-    func testRecentListKeepsNewestWithoutDuplicates() {
-        XCTAssertEqual(RecentCommands.adding("b", to: ["a", "b", "c"]), ["b", "a", "c"])
-        XCTAssertEqual(RecentCommands.adding("x", to: (0..<20).map(String.init)).count, RecentCommands.limit)
-    }
-
-    func testKeysAreLeftToTheInputMethodWhileComposing() {
-        let enter = #selector(NSResponder.insertNewline(_:)), down = #selector(NSResponder.moveDown(_:))
-        XCTAssertEqual(PaletteKey.action(for: enter, composing: false), .submit)
-        XCTAssertEqual(PaletteKey.action(for: down, composing: false), .down)
-        XCTAssertEqual(PaletteKey.action(for: #selector(NSResponder.cancelOperation(_:)), composing: false), .close)
-        for selector in [enter, down, #selector(NSResponder.moveUp(_:)), #selector(NSResponder.cancelOperation(_:))] {
-            XCTAssertNil(PaletteKey.action(for: selector, composing: true))
+        // 欄に入る文字数で、幅の代わりにする
+        func excerpt(_ text: String, _ query: String, width: Int) -> String {
+            CommandSearch.excerpt(text, around: query) { $0.count <= width }
         }
-        XCTAssertNil(PaletteKey.action(for: #selector(NSResponder.moveLeft(_:)), composing: false))
+        #expect(excerpt(long, "会議", width: 15) == "…" + String(repeating: "あ", count: 10) + "会議の件")
+        #expect(excerpt(long, "会議", width: 25) == "…" + String(repeating: "あ", count: 20) + "会議の件", "余った幅は前の文に使う")
+        #expect(excerpt("会議の件", "会議", width: 25) == "会議の件")
+        let english = "Thank you for sending the slides. I'll leave comments by Thursday. In the meeting, we decide."
+        #expect(excerpt(english, "meeting", width: 28) == "…In the meeting, we decide.")
+        #expect(excerpt(english, "meeting", width: 200) == english)
+        let short = "I'll send you three possible times for next week's meeting."
+        #expect(excerpt(short, "meeting", width: short.count) == short, "合った所が見えるなら省かない")
+        #expect(excerpt(english, "slides", width: 40) == english, "後ろだけが切れるなら、前は省かない")
+        #expect(excerpt(long, "なし", width: 10) == long)
     }
 
-    func testSelectionWrapsAround() {
-        XCTAssertEqual(PaletteKey.move(0, by: -1, count: 3), 2)
-        XCTAssertEqual(PaletteKey.move(2, by: 1, count: 3), 0)
-        XCTAssertEqual(PaletteKey.move(0, by: 1, count: 0), 0)
+    @Test func recentListKeepsNewestWithoutDuplicates() {
+        #expect(RecentCommands.adding("b", to: ["a", "b", "c"]) == ["b", "a", "c"])
+        #expect(RecentCommands.adding("x", to: (0..<20).map(String.init)).count == RecentCommands.limit)
+    }
+
+    @Test func keysAreLeftToTheInputMethodWhileComposing() {
+        let enter = #selector(NSResponder.insertNewline(_:)), down = #selector(NSResponder.moveDown(_:))
+        #expect(PaletteKey.action(for: enter, composing: false) == .submit)
+        #expect(PaletteKey.action(for: down, composing: false) == .down)
+        #expect(PaletteKey.action(for: #selector(NSResponder.cancelOperation(_:)), composing: false) == .close)
+        for selector in [enter, down, #selector(NSResponder.moveUp(_:)), #selector(NSResponder.cancelOperation(_:))] {
+            #expect(PaletteKey.action(for: selector, composing: true) == nil)
+        }
+        #expect(PaletteKey.action(for: #selector(NSResponder.moveLeft(_:)), composing: false) == nil)
+        // Tab は日本語入力にも後ろの画面にも渡さない
+        let tab = #selector(NSResponder.insertTab(_:)), backtab = #selector(NSResponder.insertBacktab(_:))
+        #expect(PaletteKey.action(for: tab, composing: false) == .down)
+        #expect(PaletteKey.action(for: backtab, composing: false) == .up)
+        #expect(PaletteKey.action(for: tab, composing: true) == .ignore)
+        #expect(PaletteKey.action(for: backtab, composing: true) == .ignore)
+    }
+
+    @Test func selectionWrapsAround() {
+        #expect(PaletteKey.move(0, by: -1, count: 3) == 2)
+        #expect(PaletteKey.move(2, by: 1, count: 3) == 0)
+        #expect(PaletteKey.move(0, by: 1, count: 0) == 0)
     }
 
     /// 履歴が 5,000 件あっても、1 回の検索が短く終わる（最適化なしのビルドで測るので、上限はゆるめ）
-    func testSearchIsFastWithThousandsOfItems() {
+    @Test func searchIsFastWithThousandsOfItems() {
         let text = "明日の会議は4時にしてください。資料は木曜までに確認して、コメントを入れておきます。"
         let commands = (0..<5000).map { IndexedCommand(item("h\($0)", "\($0) " + text, kind: .history, keywords: [text]), reading: false) }
         let start = Date()
-        XCTAssertTrue(CommandSearch.search("存在しない語", in: commands).isEmpty)
+        #expect(CommandSearch.search("存在しない語", in: commands).isEmpty)
         let elapsed = Date().timeIntervalSince(start)
         print("search 5000 items: \(Int(elapsed * 1000)) ms")
-        XCTAssertLessThan(elapsed, 0.25)
+        #expect(elapsed < 0.25)
     }
 
-    func testIndexFindsHistoryByReadingAndForgetsDeleted() async {
+    @Test func indexFindsHistoryByReadingAndForgetsDeleted() async {
         let index = CommandIndex()
-        await index.load([])
-        await index.loadHistory([item("h1", "明日の会議", kind: .history)])
-        let found = await index.search("かいぎ", recent: [])
-        XCTAssertEqual(found.flatMap(\.items).map(\.id), ["h1"])
-        await index.loadHistory([])
-        let gone = await index.search("会議", recent: [])
-        XCTAssertTrue(gone.isEmpty)
+        await index.load([item("h1", "明日の会議", kind: .history)], as: .history)
+        #expect(await index.search("会議", recent: []).flatMap(\.items).map(\.id) == ["h1"], "読みを作る前でも表記で探せる")
+        #expect(await index.search("かいぎ", recent: []).isEmpty)
+        await index.addReadings(to: .history)
+        #expect(await index.search("かいぎ", recent: []).flatMap(\.items).map(\.id) == ["h1"])
+        // 同じ候補を入れ直したときは、作った読みを使い回す
+        await index.load([item("h1", "明日の会議", kind: .history)], as: .history)
+        #expect(await index.search("かいぎ", recent: []).count == 1)
+        await index.load([], as: .history)
+        #expect(await index.search("会議", recent: []).isEmpty)
     }
 }
 
-final class CommandCatalogTests: XCTestCase {
+@MainActor
+@Suite(.serialized) struct CommandPaletteTests {
+    init() { TestHome.use() }
+
+    private func wait(_ condition: () -> Bool) async {
+        for _ in 0..<500 where !condition() { try? await Task.sleep(for: .milliseconds(10)) }
+    }
+
+    private let fixed = [
+        CommandItem(id: "page.a", kind: .page, title: "履歴", symbol: "clock"),
+        CommandItem(id: "page.b", kind: .page, title: "辞書", symbol: "book"),
+    ]
+
+    private func model(dictionary: [DictionaryEntry] = []) -> (CommandPaletteModel, () -> [String]) {
+        final class Log { var ids: [String] = [] }
+        let log = Log(), model = CommandPaletteModel(index: CommandIndex())
+        model.perform = { log.ids.append($0) }
+        model.load(fixed: fixed, dictionary: dictionary, history: [])
+        return (model, { log.ids })
+    }
+
+    @Test func enterRightAfterTypingRunsTheResultOfThatQuery() async {
+        let (model, performed) = model()
+        model.query = "辞書"
+        model.submit()
+        #expect(model.submitWhenReady)
+        await wait { !performed().isEmpty }
+        #expect(performed() == ["page.b"])
+    }
+
+    /// Enter の後に文字を足したら、新しい検索語の先頭を勝手に実行しない
+    @Test func typingMoreCancelsTheReservedEnter() async {
+        let (model, performed) = model()
+        model.query = "辞"
+        model.submit()
+        model.query = "辞書"
+        #expect(!model.submitWhenReady)
+        await wait { !model.items.isEmpty && model.searched == "辞書" }
+        try? await Task.sleep(for: .milliseconds(50))
+        #expect(model.selected?.id == "page.b")
+        #expect(performed().isEmpty)
+    }
+
+    /// 辞書が 3,000 語あっても、画面はすぐ探せて、辞書は後から足される
+    @Test func pagesAreFoundBeforeALargeDictionaryIsReady() async {
+        let words = (0..<3000).map { DictionaryEntry(term: "単語\($0)番", source: .manual, replaced: "読み\($0)番") }
+        let start = Date()
+        let (model, _) = model(dictionary: words)
+        model.query = "履歴"
+        await wait { model.selected?.id == "page.a" }
+        let elapsed = Date().timeIntervalSince(start)
+        print("first result with 3000 words: \(Int(elapsed * 1000)) ms")
+        #expect(model.selected?.id == "page.a")
+        #expect(elapsed < 0.5)
+        model.query = "単語2999"
+        await wait { model.selected?.title == "単語2999番" }
+        #expect(model.selected?.title == "単語2999番")
+    }
+
+    @Test func closingCancelsTheDelayedCloseAfterCopying() async {
+        let (model, performed) = model()
+        var closed = 0
+        model.onClose = { closed += 1 }
+        model.run(CommandItem(id: CommandAction.copyLast.id, kind: .action, title: "コピー", symbol: "doc"))
+        #expect(performed() == [CommandAction.copyLast.id])
+        #expect(closed == 0)
+        model.close()
+        try? await Task.sleep(for: .milliseconds(900))
+        #expect(closed == 1)
+    }
+}
+
+/// 設定・履歴・最近使ったものを、本物のフォルダに読み書きしない
+enum TestHome {
+    private static let folder: URL = {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("koebumi-tests-\(UUID().uuidString)")
+        try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        return url
+    }()
+    static func use() { if Storage.rootOverride == nil { Storage.rootOverride = folder } }
+}
+
+@MainActor
+@Suite(.serialized) struct CommandCatalogTests {
+    private static let controller: DictationController = {
+        TestHome.use()
+        return DictationController()
+    }()
+
+    init() { TestHome.use() }
+
     /// 窓から移る先の見出しが、画面の側にも同じ文字であること。片方だけ直すと、行を見つけられず色が付かない
-    func testEverySettingExistsOnScreen() throws {
+    @Test func everySettingExistsOnScreen() throws {
         let ui = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent("Sources/Koebumi/UI")
         let source = try FileManager.default.contentsOfDirectory(at: ui, includingPropertiesForKeys: nil)
             .filter { $0.pathExtension == "swift" && $0.lastPathComponent != "CommandCatalog.swift" }
             .map { try String(contentsOf: $0, encoding: .utf8) }.joined()
-        for entry in SettingEntry.all {
-            XCTAssertTrue(source.contains("t(\"\(entry.ja)\", \"\(entry.en)\")"), "画面に見つからない: \(entry.ja) / \(entry.en)")
+        for entry in SettingEntry.all(SettingsScreenState()) where entry.isLiteral && entry.ja != entry.en {
+            #expect(source.contains("t(\"\(entry.ja)\", \"\(entry.en)\")"), "画面に見つからない: \(entry.ja) / \(entry.en)")
         }
     }
 
-    @MainActor
-    func testIDsAreUnique() {
-        let items = CommandCatalog.fixedItems(settings: AppSettings(), dictionary: [], lastOutput: "x", updaterAvailable: true)
-        XCTAssertEqual(Set(items.map(\.id)).count, items.count)
+    /// 設定の画面を実際に組み立てて、出ている行（true）と小見出し（false）を集める
+    private func anchors(_ page: SidebarItem, _ settings: AppSettings, models: LocalModelStore) -> [String: Bool] {
+        final class Box { var found: [String: Bool] = [:] }
+        let box = Box()
+        let content: AnyView
+        switch page {
+        case .general: content = AnyView(GeneralSettingsPage())
+        case .shortcuts: content = AnyView(ShortcutSettingsPage())
+        case .audio: content = AnyView(AudioSettingsPage())
+        case .language: content = AnyView(LanguageSettingsPage())
+        case .engines: content = AnyView(EngineSettingsPage(models: models))
+        case .privacy: content = AnyView(PrivacySettingsPage())
+        case .style: content = AnyView(StyleView())
+        case .dictionary: content = AnyView(DictionaryView())
+        case .home, .history: return [:]
+        }
+        let view = content
+            .onPreferenceChange(SettingAnchorsKey.self) { value in MainActor.assumeIsolated { box.found = value } }
+            .environmentObject(SettingsStore(preview: settings))
+            .environmentObject(DictionaryStore(file: nil))
+            .environmentObject(HistoryStore(preview: []))
+            .environmentObject(PersonalizationStore(fileName: nil))
+            .environmentObject(Navigation.shared)
+            .environmentObject(Self.controller)
+            .environmentObject(SystemStatus(controller: Self.controller))
+            .environment(\.isSnapshot, true)
+            .frame(width: 860, height: 2400)
+        let hosting = NSHostingView(rootView: view)
+        hosting.frame = NSRect(x: 0, y: 0, width: 860, height: 2400)
+        hosting.layoutSubtreeIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+        return box.found
     }
 
-    @MainActor
-    func testUnavailableActionsAreHidden() {
+    private func compare(_ pages: [SidebarItem], _ settings: AppSettings, models: [LocalSpeechModel: LocalModelStore.State] = [:], _ note: String) {
+        let store = LocalModelStore(preview: models)
+        var state = SettingsScreenState.current(settings)
+        state.presentModels = store.present
+        let entries = SettingEntry.shown(state)
+        for page in pages {
+            let screen = anchors(page, settings, models: store)
+            #expect(!screen.isEmpty, "\(page) の行を集められない")
+            let candidates = Set(entries.filter { $0.page == page }.map(\.anchor))
+            #expect(Set(screen.filter(\.value).keys).subtracting(candidates).isEmpty, "\(note) \(page): 画面にあって候補にない")
+            #expect(candidates.subtracting(screen.keys).isEmpty, "\(note) \(page): 候補にあって画面にない")
+        }
+    }
+
+    private static let pages: [SidebarItem] = [.general, .shortcuts, .audio, .language, .engines, .privacy, .style, .dictionary]
+
+    @Test func candidatesMatchTheRowsOnEveryPage() {
+        compare(Self.pages, AppSettings(), "初期設定")
+        var other = AppSettings()
+        other.dictationLanguages = ["en-US"]
+        other.translationTargets = ["en-US"]
+        other.detectCodingAgents = false
+        #expect(!other.writesJapanese)
+        compare(Self.pages, other, "英語だけ")
+    }
+
+    @Test func candidatesMatchTheRowsForEveryCleanupEngine() {
+        for provider in LLMProvider.allCases {
+            for service in provider == .openAICompatible ? CompatService.allCases : [.openai] {
+                var settings = AppSettings()
+                settings.llmProvider = provider
+                settings.compatService = service
+                compare([.engines], settings, "\(provider) \(service)")
+            }
+        }
+    }
+
+    @Test func candidatesMatchTheRowsForEverySpeechEngine() {
+        let choices: [SpeechEngineChoice] = [.apple] + LocalSpeechModel.allCases.map { .local($0) } + SpeechEngineChoice.cloud
+        for choice in choices {
+            var settings = AppSettings()
+            choice.apply(to: &settings)
+            var models: [LocalSpeechModel: LocalModelStore.State] = [:]
+            if case .local(let model) = choice { models[model] = .ready }
+            compare([.engines], settings, models: models, choice.id)
+        }
+    }
+
+    @Test func rowsThatNeedAReleaseBuildFollowTheUpdater() {
+        func has(_ available: Bool) -> Bool {
+            SettingEntry.shown(SettingsScreenState(updaterAvailable: available)).contains { $0.en == "Check for updates automatically" }
+        }
+        #expect(has(true))
+        #expect(!has(false))
+    }
+
+    @Test func idsAreUnique() {
+        var settings = AppSettings()
+        for provider in LLMProvider.allCases {
+            settings.llmProvider = provider
+            let state = SettingsScreenState(settings: settings, updaterAvailable: true, usesClaudeCode: true)
+            let items = CommandCatalog.fixedItems(state, lastOutput: "x")
+            #expect(Set(items.map(\.id)).count == items.count)
+        }
+        let all = SettingEntry.all(SettingsScreenState())
+        #expect(Set(all.map(\.id)).count == all.count)
+    }
+
+    @Test func unavailableActionsAreHidden() {
         var settings = AppSettings()
         settings.appearance = .dark
-        let ids = CommandCatalog.fixedItems(settings: settings, dictionary: [], lastOutput: nil, updaterAvailable: false).map(\.id)
-        XCTAssertFalse(ids.contains(CommandAction.copyLast.id))
-        XCTAssertFalse(ids.contains(CommandAction.checkUpdates.id))
-        XCTAssertFalse(ids.contains(CommandAction.themeDark.id))
-        XCTAssertTrue(ids.contains(CommandAction.themeLight.id))
+        let ids = CommandCatalog.fixedItems(SettingsScreenState(settings: settings), lastOutput: nil).map(\.id)
+        #expect(!ids.contains(CommandAction.copyLast.id))
+        #expect(!ids.contains(CommandAction.checkUpdates.id))
+        #expect(!ids.contains(CommandAction.themeDark.id))
+        #expect(ids.contains(CommandAction.themeLight.id))
     }
 }

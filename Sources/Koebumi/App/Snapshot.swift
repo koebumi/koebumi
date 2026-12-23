@@ -99,12 +99,18 @@ enum Snapshot {
                 await render(view, name, size: NSSize(width: 600, height: 519))
             }
             await step("onboarding-1-mic")
+            status.microphoneDenied = true
+            await step("onboarding-1-mic-denied")
+            status.microphoneDenied = false
             status.microphone = true
             await step("onboarding-1-mic-done", showing: .microphone)
             await step("onboarding-2-accessibility")
             status.accessibility = true
             status.fnUsage = .emoji
             await step("onboarding-3-fn")
+            status.fnSkipped = true
+            await step("onboarding-3-fn-skipped", showing: .fnKey)
+            status.fnSkipped = false
             status.fnUsage = .unknown
             await step("onboarding-3-fn-unknown")
             status.fnUsage = .doNothing
@@ -217,11 +223,11 @@ enum Snapshot {
         }
         if only == nil || only == "palette" {
             Navigation.shared.go(.home)
-            let fixed = CommandCatalog.fixedItems(settings: SettingsStore.shared.settings, dictionary: words.entries, lastOutput: samples.lastOutput, updaterAvailable: true)
+            let fixed = CommandCatalog.fixedItems(SettingsScreenState(settings: SettingsStore.shared.settings, updaterAvailable: true), lastOutput: samples.lastOutput)
             let states = [("palette-empty", ""), ("palette-results", t("かいぎ", "meeting")), ("palette-settings", t("テーマ", "theme")), ("palette-none", "zzxxqq")]
             for (name, query) in states {
                 let model = CommandPaletteModel()
-                await model.setPreview(fixed: fixed, recent: [CommandAction.newWord.id, "setting:general:Theme"], history: sample, query: query)
+                await model.setPreview(fixed: fixed, dictionary: words.entries, recent: [CommandAction.newWord.id, "setting:general:Theme"], history: sample, query: query)
                 await renderMain(name, palette: model)
             }
         }
