@@ -330,14 +330,27 @@ struct MarkdownParser {
 enum MarkdownInline {
     /// isStreaming なら、末尾の閉じていない ** と ` を閉じたものとして読む（続きが届くまで記号が見えないように）
     static func attributed(_ text: String, isStreaming: Bool = false) -> AttributedString {
-        let source = linkingBareURLs(isStreaming ? closing(text) : text)
+        let text = isStreaming ? closing(text) : text
         // 本文にない私用領域の文字を目印にする（markingBold）
-        guard let mark = (0xE000...0xE0FF).lazy.compactMap(UnicodeScalar.init).first(where: { !source.unicodeScalars.contains($0) }).map(Character.init) else {
-            return sanitized(parse(source))
+        guard let mark = (0xE000...0xE0FF).lazy.compactMap(UnicodeScalar.init).first(where: { !text.unicodeScalars.contains($0) }).map(Character.init) else {
+            return sanitized(parse(text))
         }
-        var result = parse(markingBold(source, with: mark))
-        while let range = result.range(of: String(mark)) { result.removeSubrange(range) }
-        return sanitized(result)
+        let source = linkingBareURLs(text, with: mark)
+        return sanitized(removing(mark, from: parse(markingBold(source, with: mark))))
+    }
+
+    /// 目印を除く。見つけるたびに消すと先頭から探し直すことになり、太字の数の 2 乗で時間が増えるので、1 回の走査で作り直す
+    private static func removing(_ mark: Character, from text: AttributedString) -> AttributedString {
+        let scalar = mark.unicodeScalars.first!
+        guard text.unicodeScalars.contains(scalar) else { return text }
+        var result = AttributedString()
+        for run in text.runs {
+            // 目印の後ろに結合文字が続くと 1 つの字になるので、字ではなくスカラーの単位で除く
+            var kept = String.UnicodeScalarView()
+            kept.append(contentsOf: text.unicodeScalars[run.range].lazy.filter { $0 != scalar })
+            if !kept.isEmpty { result.append(AttributedString(String(kept), attributes: run.attributes)) }
+        }
+        return result
     }
 
     private static func parse(_ text: String) -> AttributedString {
@@ -367,19 +380,20 @@ enum MarkdownInline {
     /// 文を ** で切り分けて読むと、外側の * や ~~ の対が切れて見えてしまうので、1 つの文のまま読ませる
     private static func markingBold(_ text: String, with mark: Character) -> String {
         let chars = Array(text)
-        let marks = boldMarks(chars)
         var inserts: Set<Int> = []
-        var m = 0
-        while m + 1 < marks.count {
-            let open = marks[m], close = marks[m + 1]
-            // 開く側のすぐ後ろと、閉じる側のすぐ前には空白がない（2 ** 3 のような式を太字にしない）
-            guard open + 2 < close, !chars[open + 2].isWhitespace, !chars[close - 1].isWhitespace else {
-                m += 1
-                continue
+        for marks in boldMarks(chars) {
+            var m = 0
+            while m + 1 < marks.count {
+                let open = marks[m].start + marks[m].count, close = marks[m + 1].start
+                // 開く側のすぐ後ろと、閉じる側のすぐ前には空白がない（2 ** 3 のような式を太字にしない）
+                guard open < close, !chars[open].isWhitespace, !chars[close - 1].isWhitespace else {
+                    m += 1
+                    continue
+                }
+                inserts.insert(open)
+                inserts.insert(close)
+                m += 2
             }
-            inserts.insert(open + 2)
-            inserts.insert(close)
-            m += 2
         }
         guard !inserts.isEmpty else { return text }
         var result = ""
@@ -394,9 +408,10 @@ enum MarkdownInline {
 
     /// そのまま書かれた URL を <https://…> に直し、リンクにする範囲をここで決める。Markdown の読み取りに任せると、
     /// 空白までのすべて（続く日本語の文も）がリンクになる。[文字](URL) と <URL> は書いた範囲が決まっているので、手を付けない
-    private static func linkingBareURLs(_ text: String) -> String {
+    private static func linkingBareURLs(_ text: String, with mark: Character) -> String {
         guard text.range(of: "https?://|www\\.", options: [.regularExpression, .caseInsensitive]) != nil else { return text }
         let chars = Array(text)
+        let brackets = closingBrackets(chars)
         var result = ""
         var i = 0
         func copy(to end: Int) {
@@ -406,37 +421,48 @@ enum MarkdownInline {
         while i < chars.count {
             switch chars[i] {
             case "\\":
-                copy(to: min(chars.count, i + 2))
+                // 後ろの URL を <…> に直すと、字だった「\」が印になるので、字として書いておく
+                if !isEscape(chars, at: i), i + 1 < chars.count, "hHwW".contains(chars[i + 1]) { result.append("\\") }
+                copy(to: isEscape(chars, at: i) ? i + 2 : i + 1)
             case "`":
                 let n = run(chars, at: i)
                 copy(to: codeEnd(chars, from: i + n, count: n) ?? i + n)
             case "[":
-                copy(to: linkEnd(chars, from: i) ?? i + 1)
+                // リンクとして成り立たない [ ]( ) は、記号も中の URL も文の一部
+                copy(to: linkEnd(chars, from: i, brackets) ?? i + 1)
             case "<":
                 let end = chars[(i + 1)...].firstIndex { $0.isWhitespace || $0 == "<" || $0 == ">" }
                 copy(to: end.map { chars[$0] == ">" ? $0 + 1 : i + 1 } ?? i + 1)
             case "h", "H", "w", "W":
-                guard i == 0 || !isASCIIWord(chars[i - 1]), let prefix = urlPrefix(chars, at: i) else {
+                guard let prefix = urlPrefix(chars, at: i) else {
                     copy(to: i + 1)
                     continue
                 }
                 let hasScheme = chars[i + prefix - 1] == "/"
-                if !hasScheme, i > 0, "/.:@-_".contains(chars[i - 1]) {
-                    copy(to: i + 1)
-                    continue
-                }
+                // 語の途中（ahttps:// や、メールアドレスの @www. など）は URL の始まりではない
+                let startsHere = i == 0 || !(hasScheme ? isASCIIWord(chars[i - 1]) && !chars[i - 1].isNumber
+                    : isASCIIWord(chars[i - 1]) || "/.:@-".contains(chars[i - 1]))
                 let end = bareURLEnd(chars, host: i + prefix)
-                let url = String(chars[i..<end])
-                if end > i + prefix, let parsed = URL(string: hasScheme ? url : "http://" + url), isAllowed(parsed) {
+                // 「\_」のような書き方の「\」は、URL に含めない
+                var url = "", p = i
+                while p < end {
+                    if isEscape(chars, at: p) { p += 1 }
+                    url.append(chars[p])
+                    p += 1
+                }
+                if startsHere, end > i + prefix, let parsed = URL(string: hasScheme ? url : "http://" + url), isAllowed(parsed) {
                     if hasScheme {
                         result += "<\(url)>"
                     } else {
-                        let shown = url.map { $0.isASCII && !isASCIIWord($0) ? "\\\($0)" : String($0) }.joined()
-                        result += "[\(shown)](<http://\(url)>)"
+                        // &amp; のような文字参照は、書かれたとおりに読ませる
+                        let shown = url.map { $0.isASCII && !isASCIIWord($0) && $0 != "&" && $0 != ";" ? "\\\($0)" : String($0) }.joined()
+                        result += "[\(shown)](<http://\(url.replacingOccurrences(of: "\\", with: "%5C"))>)"
                     }
+                    // *https://…* の終わりの印の前が、> や ) のせいで終わりとみなされなくなるのを防ぐ
+                    if end < chars.count, "*_~".contains(chars[end]) { result.append(mark) }
                     i = end
                 } else {
-                    // どこまでが URL か決められない。記号を文字参照にして、Markdown の読み取りにもリンクにさせない
+                    // URL の始まりではないか、どこまでが URL か決められない。記号を文字参照にして、Markdown の読み取りにもリンクにさせない
                     result += hasScheme ? String(chars[i..<(i + prefix - 3)]) + "&#58;//" : String(chars[i..<(i + prefix - 1)]) + "&#46;"
                     i += prefix
                 }
@@ -454,77 +480,147 @@ enum MarkdownInline {
     }
 
     /// そのまま書かれた URL の終わり。host は https:// の後ろの位置。
+    /// 題名と文の続きを見分けられないときは、違うページを開くより、確実な所まで戻す。
     ///
-    /// 空白・引用符・句読点・日本語のかっこ・対になっていない閉じかっこで切る。日本語の字は次のように決める:
-    /// 1. パスの区切り（/ や = など）の直後から始まり、ひらがながなければ URL の一部（…/wiki/富士山）
-    /// 2. 「_(曖昧さ回避)」のようにかっこで閉じているか、後ろが空白と「を」なら、ひらがながあっても URL の一部
-    ///    （「…/となりのトトロ を参照」。文の続きなら「を」の前に空白は来ない）
-    /// 3. 最初のひらがなが「を」「です」「でした」なら、その前まで（…/富士山を参照 → …/富士山）
-    /// 4. それ以外は、題名（魔女の宅急便）と文の続き（富士山の説明）を見分けられない。違う項目を開かないよう、その日本語の前で切る
-    /// 5. 半角の英数字の直後に続く日本語は、文の続きとみなしてその前で切る（…/aをご覧ください → …/a）
+    /// まず候補の範囲を決める。空白・引用符・句読点・日本語のかっこ・対になっていない閉じかっこ・** ・~~ ・次の URL の手前まで。
+    /// ただし、…/web/2020/https://example.com のように / か = の直後にある URL は、外の URL の一部。
+    /// 候補の最初の日本語（_(…) の中は除く）を見て、次のように決める:
+    /// a. ドメインに続く日本語の前で切る（https://example.com参照）
+    /// b. / ? & = # _ - などの区切りの直後から始まり、ひらがながなければ、候補の全体が URL（…/wiki/第2次世界大戦）
+    /// c. 区切りの直後から始まり、ひらがながあれば、題名（君をのせて）か文の続き（富士山を参照）か決められないので、
+    ///    直前の / まで戻す。? や # の後ろなら、その前まで。_ や - では止めない（…/Foo_東京の を …/Foo にすると別のページになる）
+    /// d. 半角の英数字などの直後のひらがなは文の続きなので、その前で切る（…/aをご覧ください → …/a）
+    /// e. 半角の英数字などの直後の漢字・カタカナは決められないので、c と同じ所まで戻す（…/wiki/JR東日本 → …/wiki/）
+    /// f. _(…) と閉じていれば、中にひらがながあっても URL の一部で、直後に日本語が続けばそこで終わる（…/桜_(2020年の曲)を参照）。
+    ///    ほかの ( は、閉じていないか、中に日本語があれば、その前で切る（…/report(PDF形式) → …/report）
+    ///
+    /// ☆ や → などの記号が日本語の直後にあるか、「！」「？」「〜」の後ろにも日本語が続くときも、題名（ラブ★コン）か決められないので戻す
     private static func bareURLEnd(_ chars: [Character], host: Int) -> Int {
         var p = host
-        var inPath = false
-        var brackets: [Character] = []
+        var slash: Int?, query: Int?, fragment: Int?
+        var open: [(at: Int, close: Character, isTitle: Bool, hasJapanese: Bool)] = []
+        /// かっこの外にある最初の日本語と、決められないときに戻る所
+        var first: (at: Int, safe: Int)?
+        var hasHiragana = false, isCut = false
+        func isJapanese(at i: Int) -> Bool { i < chars.count && isJapaneseLetter(chars[i]) }
+
         scan: while p < chars.count {
+            let escaped = isEscape(chars, at: p)
+            let at = p
+            if escaped { p += 1 }
             let c = chars[p]
-            if c.isWhitespace || "<>\"`".contains(c) { break }
-            if c == "*" || c == "~", p + 1 < chars.count, chars[p + 1] == c { break }
+            let inPath = slash != nil || query != nil || fragment != nil
+            let previous = chars[at - 1]
+            if c.isWhitespace || "<>\"`".contains(c) {
+                p = at
+                break
+            }
+            if !escaped, "*~'".contains(c), p + 1 < chars.count {
+                if c != "'", chars[p + 1] == c { break }
+                // 囲みの終わり（*https://…/a*です）
+                if previous != "/", isJapanese(at: p + 1) { break }
+            }
+            if c == "h" || c == "H", let scheme = urlPrefix(chars, at: p) {
+                guard inPath, open.isEmpty, first == nil, previous == "/" || previous == "=" else { break }
+                p += scheme
+                continue
+            }
             if c.isASCII {
                 switch c {
-                case "(": brackets.append(")")
-                case "[": brackets.append("]")
+                case "(", "[":
+                    open.append((at, c == "(" ? ")" : "]", c == "(" && previous == "_", false))
                 case ")", "]":
-                    guard brackets.last == c else { break scan }
-                    brackets.removeLast()
-                case "/", "?", "#": inPath = true
+                    guard let last = open.last, last.close == c else {
+                        p = at
+                        break scan
+                    }
+                    if last.hasJapanese, !open.contains(where: \.isTitle) {
+                        p = open[0].at
+                        isCut = true
+                        break scan
+                    }
+                    open.removeLast()
+                    if last.hasJapanese, !open.isEmpty { open[open.count - 1].hasJapanese = true }
+                    if last.isTitle, open.isEmpty, isJapanese(at: p + 1) {
+                        p += 1
+                        break scan
+                    }
+                case "/": if query == nil, fragment == nil { slash = p + 1 }
+                case "?": if query == nil, fragment == nil { query = p }
+                case "#": if fragment == nil { fragment = p }
                 default: break
                 }
                 p += 1
                 continue
             }
-            var end = p
-            while end < chars.count, !chars[end].isASCII, chars[end].isLetter || chars[end].isNumber || chars[end] == "・" { end += 1 }
-            guard end > p else { break }
-            let word = chars[p..<end]
-            let next = end < chars.count ? chars[end] : nil
-            let previous = chars[p - 1]
-            // 日本語のドメイン（例え.jp）は、点で区切られているときだけ
-            guard inPath else {
-                guard p == host || previous == ".", next == "." else { break }
-                p = end
-                continue
+            guard c.isLetter || c.isNumber || c == "・" else {
+                if c.isSymbol || ("！？〜".contains(c) && isJapanese(at: p + 1)), isJapanese(at: p - 1), open.isEmpty, let first { return first.safe }
+                break
             }
             // é やキリル文字などは、日本語の文の続きではない
-            if word.allSatisfy({ $0.unicodeScalars.allSatisfy { $0.value < 0x2000 } }) {
+            guard isJapaneseLetter(c) || c == "・" else {
+                p += 1
+                continue
+            }
+            guard inPath else {
+                // 日本語のドメイン（例え.jp）は、点で区切られているときだけ
+                var end = p
+                while isJapanese(at: end) || (end < chars.count && chars[end] == "・") { end += 1 }
+                guard p == host || previous == ".", end < chars.count, chars[end] == "." else { break }
                 p = end
                 continue
             }
-            if isASCIIWord(previous) || previous == "*" || previous == "~" { break }
-            let bracketed = previous == "(" && p >= 2 && chars[p - 2] == "_"
-            if previous == "(", !bracketed { break }
-            let spacedParticle = next?.isWhitespace == true && end + 1 < chars.count && chars[end + 1] == "を"
-            guard let kana = word.firstIndex(where: isHiragana), !(bracketed && next == ")"), !spacedParticle else {
-                p = end
-                continue
+            if open.isEmpty {
+                if first == nil { first = (p, fragment ?? query ?? slash ?? p) }
+                if isHiragana(c) { hasHiragana = true }
+            } else {
+                open[open.count - 1].hasJapanese = true
             }
-            let rest = String(chars[kana..<end])
-            if ["を", "です", "でした"].contains(where: rest.hasPrefix) { p = kana }
-            break
+            p += 1
         }
-        // 文の句読点や、中身のない開きかっこは含めない
-        while p > host, "?!.,:;*_~'([".contains(chars[p - 1]) { p -= 1 }
+        if !isCut, let unclosed = open.first { p = unclosed.at }
+        p = trimmingEnd(chars, p, host: host)
+
+        guard let first, first.at < p else { return p }
+        if "/?&=#_-:+@~".contains(chars[first.at - 1]) { return hasHiragana ? first.safe : p }
+        return isHiragana(chars[first.at]) ? trimmingEnd(chars, first.at, host: host) : first.safe
+    }
+
+    /// 文の句読点や、中身のない開きかっこは、URL の終わりに含めない
+    private static func trimmingEnd(_ chars: [Character], _ end: Int, host: Int) -> Int {
+        var p = end
+        while p > host, "?!.,:;*_~'([・".contains(chars[p - 1]) {
+            p -= 1
+            if p > host, isEscape(chars, at: p - 1) { p -= 1 }
+        }
         return p
     }
 
+    /// 次の記号を、Markdown の印ではなく字として書くための「\」か
+    private static func isEscape(_ chars: [Character], at i: Int) -> Bool {
+        chars[i] == "\\" && i + 1 < chars.count && chars[i + 1].isASCII && (chars[i + 1].isPunctuation || chars[i + 1].isSymbol)
+    }
+
+    /// 漢字・かな・全角の英数字など（é やキリル文字などは含まない）
+    private static func isJapaneseLetter(_ c: Character) -> Bool {
+        (c.isLetter || c.isNumber) && c.unicodeScalars.first!.value >= 0x2000
+    }
     private static func isASCIIWord(_ c: Character) -> Bool { c.isASCII && (c.isLetter || c.isNumber) }
     private static func isHiragana(_ c: Character) -> Bool { c.unicodeScalars.first.map { (0x3041...0x309F).contains($0.value) } ?? false }
 
-    /// コードとリンク先の外にある ** の位置。*** は太字の斜体なので、Markdown の読み取りに任せる
-    private static func boldMarks(_ chars: [Character]) -> [Int] {
-        var marks: [Int] = []
+    /// コードとリンク先の外にある ** と *** の位置。対はまたがないので、外の文（最初の要素）と、リンクの文字ごとに分ける
+    private static func boldMarks(_ chars: [Character]) -> [[(start: Int, count: Int)]] {
+        let brackets = closingBrackets(chars)
+        var groups: [[(start: Int, count: Int)]] = [[]]
+        /// 今いるリンク（外から内の順）。close は ] の位置、end は ) の後ろ
+        var inside: [(group: Int, close: Int, end: Int)] = []
         var i = 0
         while i < chars.count {
+            if let link = inside.last, i >= link.close {
+                inside.removeLast()
+                i = max(i, link.end)
+                continue
+            }
             switch chars[i] {
             case "\\":
                 i += 2
@@ -532,17 +628,20 @@ enum MarkdownInline {
                 let n = run(chars, at: i)
                 i = codeEnd(chars, from: i + n, count: n) ?? i + n
             case "[":
-                // リンクの文字の中の ** で分けると、リンクが途中で切れる
-                i = linkEnd(chars, from: i) ?? i + 1
+                if let end = linkEnd(chars, from: i, brackets), let close = brackets[i] {
+                    inside.append((groups.count, close, end))
+                    groups.append([])
+                }
+                i += 1
             case "*":
                 let n = run(chars, at: i)
-                if n == 2 { marks.append(i) }
+                if n == 2 || n == 3 { groups[inside.last?.group ?? 0].append((i, n)) }
                 i += n
             default:
                 i += 1
             }
         }
-        return marks
+        return groups
     }
 
     private static func run(_ chars: [Character], at start: Int) -> Int {
@@ -565,37 +664,72 @@ enum MarkdownInline {
         return nil
     }
 
-    private static func linkEnd(_ chars: [Character], from start: Int) -> Int? {
-        guard let close = closingBracket(chars, from: start), close + 1 < chars.count, chars[close + 1] == "(",
-              let end = closingBracket(chars, from: close + 1) else { return nil }
-        return end + 1
+    /// start の [ から [文字](URL) か [文字](URL "題名") が始まっていれば、その終わり。
+    /// [注](詳しくは https://…) のように、URL に空白があるものはリンクではない
+    private static func linkEnd(_ chars: [Character], from start: Int, _ brackets: [Int?]) -> Int? {
+        guard let close = brackets[start], close + 1 < chars.count, chars[close + 1] == "(", let last = brackets[close + 1] ?? nil else { return nil }
+        var i = close + 2
+        func isSpace(_ c: Character) -> Bool { c.isASCII && c.isWhitespace }
+        func skipSpaces() { while i < chars.count, isSpace(chars[i]) { i += 1 } }
+        skipSpaces()
+        if i < last, chars[i] == "<" {
+            i += 1
+            while i < chars.count, chars[i] != ">" {
+                if chars[i] == "<" || chars[i].isNewline { return nil }
+                i += chars[i] == "\\" ? 2 : 1
+            }
+            i += 1
+        } else {
+            var depth = 0
+            while i < chars.count, !isSpace(chars[i]) {
+                if chars[i] == "(" { depth += 1 }
+                if chars[i] == ")" {
+                    if depth == 0 { return i + 1 }
+                    depth -= 1
+                }
+                // Markdown の読み取りと同じ上限。[a]([a]([a](… を何度も終わりまで読まない
+                if depth > 32 { return nil }
+                i += isEscape(chars, at: i) ? 2 : 1
+            }
+        }
+        let gap = i
+        skipSpaces()
+        if i > gap, i < chars.count, let quote = ["\"": "\"", "'": "'", "(": ")"][chars[i]] as Character? {
+            i += 1
+            while i < chars.count, chars[i] != quote { i += chars[i] == "\\" ? 2 : 1 }
+            i += 1
+            skipSpaces()
+        }
+        return i < chars.count && chars[i] == ")" ? i + 1 : nil
     }
 
-    /// start のかっこと対になる閉じかっこ（…/Foo_(bar) のように、中にもかっこがあることがある）
-    private static func closingBracket(_ chars: [Character], from start: Int) -> Int? {
-        let open = chars[start], close: Character = open == "[" ? "]" : ")"
-        var depth = 0, i = start
+    /// [ と ( の位置ごとの、対になる閉じかっこの位置（…/Foo_(bar) のように、中にもかっこがあることがある）。
+    /// 1 つずつ探すと、閉じていないかっこの数だけ終わりまで読み直すので、先に 1 回の走査で調べておく
+    private static func closingBrackets(_ chars: [Character]) -> [Int?] {
+        var result = [Int?](repeating: nil, count: chars.count)
+        var squares: [Int] = [], rounds: [Int] = []
+        var i = 0
         while i < chars.count {
-            if chars[i] == "\\" {
-                i += 2
-                continue
-            }
-            if chars[i] == open { depth += 1 }
-            if chars[i] == close {
-                depth -= 1
-                if depth == 0 { return i }
+            switch chars[i] {
+            case "\\": i += 1
+            case "[": squares.append(i)
+            case "(": rounds.append(i)
+            case "]": if let open = squares.popLast() { result[open] = i }
+            case ")": if let open = rounds.popLast() { result[open] = i }
+            default: break
             }
             i += 1
         }
-        return nil
+        return result
     }
 
     /// 届いている途中の文の、閉じていない印を閉じる
     static func closing(_ text: String) -> String {
         var chars = Array(text)
         // 書きかけのリンク（[名前](https://…）は、リンク先が届ききるまで名前だけを出す
-        if let open = chars.lastIndex(of: "["), linkEnd(chars, from: open) == nil,
-           let close = chars[open...].firstIndex(of: "]"), close + 1 < chars.count, chars[close + 1] == "(" {
+        let brackets = closingBrackets(chars)
+        if let open = chars.lastIndex(of: "["), let close = brackets[open],
+           close + 1 < chars.count, chars[close + 1] == "(", brackets[close + 1] == nil {
             chars = Array(chars[..<open]) + Array(chars[(open + 1)..<close])
         }
         var i = 0
@@ -611,13 +745,19 @@ enum MarkdownInline {
                 i += chars[i] == "\\" ? 2 : 1
             }
         }
-        let marks = boldMarks(chars)
+        let marks = boldMarks(chars)[0]
+        // *** を閉じる印が、2 つ目まで届いた
+        if marks.count % 2 == 0, let last = marks.last, last.count == 2, last.start + 2 == chars.count, marks[marks.count - 2].count == 3 {
+            return String(chars) + "*"
+        }
         if marks.count % 2 == 1, let last = marks.last {
-            if last + 2 == chars.count { return String(chars[..<last]) }
-            if chars.last == "*" { return String(chars) + "*" }
-            if !chars[last + 2].isWhitespace {
+            let end = last.start + last.count
+            if end == chars.count { return String(chars[..<last.start]) }
+            if !chars[end].isWhitespace {
                 while chars.last?.isWhitespace == true { chars.removeLast() }
-                return String(chars) + "**"
+                // 閉じる印が途中まで届いていれば、残りだけを足す
+                let arrived = chars.reversed().prefix { $0 == "*" }.count
+                return String(chars) + String(repeating: "*", count: max(0, last.count - arrived))
             }
         }
         return String(chars)

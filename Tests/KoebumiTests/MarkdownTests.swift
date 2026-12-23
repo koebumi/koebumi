@@ -108,6 +108,36 @@ import Testing
         #expect(plain("**太字の中の *斜体* です**を") == "太字の中の 斜体 ですを")
     }
 
+    /// 斜体の終わりと重なる *** や、リンクの文字の中でも、太字の記号を見せない
+    @Test func boldNextToOtherMarks() {
+        #expect(plain("*重要な**「太字」***です") == "重要な「太字」です" && bold("*重要な**「太字」***です") == ["「太字」"])
+        #expect(plain("***「強調」**の話*です") == "「強調」の話です" && bold("***「強調」**の話*です") == ["「強調」"])
+        #expect(plain("***「両方」***です") == "「両方」です" && bold("***「両方」***です") == ["「両方」"])
+        // リンクの文字の中の太字は、AttributedString(markdown:) が太字の印を残さない（[**a**](URL) でも同じ）ので、記号だけを消す
+        let link = "**前**と[**「強調」**の話](https://example.com/a)と**「後」**です"
+        #expect(plain(link) == "前と「強調」の話と「後」です" && bold(link) == ["前", "「後」"])
+        #expect(Set(links(link)) == ["https://example.com/a"])
+        // 対は、リンクの内と外をまたがない
+        #expect(links("**[a**b](https://example.com/a)").first == "https://example.com/a")
+        #expect(plain("***太", streaming: true) == "太" && plain("***太字**", streaming: true) == "太字")
+        #expect(plain("a *** b") == "a *** b")
+    }
+
+    /// 印が多い文でも、時間が 2 乗で増えない（機械の速さに左右されないよう、長さを 4 倍にしたときの比で確かめる）
+    @Test(arguments: ["あ**「太字」**い", "https://example.com/夏の・"])
+    func manyMarksAreReadInLinearTime(_ unit: String) {
+        func seconds(_ count: Int) -> Double {
+            let text = String(repeating: unit, count: count)
+            return (0..<3).map { _ in
+                let start = ContinuousClock.now
+                _ = MarkdownInline.attributed(text)
+                return (ContinuousClock.now - start) / .seconds(1)
+            }.min()!
+        }
+        // 比例なら 4 倍、2 乗なら 16 倍
+        #expect(seconds(2000) < seconds(500) * 10)
+    }
+
     func links(_ s: String) -> [String] {
         MarkdownInline.attributed(s).runs.compactMap { $0.link?.absoluteString.removingPercentEncoding }
     }
@@ -122,43 +152,99 @@ import Testing
         #expect(links("[[1]](https://example.com/a)") == ["https://example.com/a"])
     }
 
-    /// そのまま書かれた URL を、どこで切るか（MarkdownInline.bareURLEnd の決まり）
+    /// そのまま書かれた URL を、どこで切るか（MarkdownInline.bareURLEnd の決まり a〜f）
     @Test(arguments: [
-        // 日本語のパスは URL の一部
-        ("https://ja.wikipedia.org/wiki/富士山 を参照", "https://ja.wikipedia.org/wiki/富士山"),
+        // a. ドメインに続く日本語
+        ("https://example.com参照", "https://example.com"),
+        ("https://example.comを", "https://example.com"),
+        ("https://example.com、https", "https://example.com"),
+        ("https://例え.jp/a を", "https://xn--r8jz45g.jp/a"),
+        // b. 区切りの直後から始まり、ひらがながない
         ("https://ja.wikipedia.org/wiki/富士山", "https://ja.wikipedia.org/wiki/富士山"),
+        ("https://ja.wikipedia.org/wiki/富士山 を参照", "https://ja.wikipedia.org/wiki/富士山"),
+        ("https://ja.wikipedia.org/wiki/第2次世界大戦", "https://ja.wikipedia.org/wiki/第2次世界大戦"),
+        ("https://ja.wikipedia.org/wiki/東京2020オリンピック", "https://ja.wikipedia.org/wiki/東京2020オリンピック"),
         ("https://ja.wikipedia.org/wiki/レオナルド・ダ・ヴィンチ。", "https://ja.wikipedia.org/wiki/レオナルド・ダ・ヴィンチ"),
         ("https://example.com/s?q=東京&n=1 です", "https://example.com/s?q=東京&n=1"),
-        ("https://fr.wikipedia.org/wiki/Café", "https://fr.wikipedia.org/wiki/Café"),
-        // かっこや空白で終わりが分かれば、ひらがなも URL の一部
-        ("https://ja.wikipedia.org/wiki/東京_(曖昧さ回避)を", "https://ja.wikipedia.org/wiki/東京_(曖昧さ回避)"),
-        ("https://ja.wikipedia.org/wiki/となりのトトロ を参照", "https://ja.wikipedia.org/wiki/となりのトトロ"),
-        // 文の続きの前で切る
-        ("https://ja.wikipedia.org/wiki/富士山を参照", "https://ja.wikipedia.org/wiki/富士山"),
-        ("https://example.com/aをご覧ください", "https://example.com/a"),
-        ("https://example.com/a参照", "https://example.com/a"),
-        ("https://example.com、https", "https://example.com"),
-        ("https://example.comを", "https://example.com"),
-        // 決められないときは、日本語の前で切る
-        ("https://example.com/を見る", "https://example.com/"),
+        ("https://example.com/2020-夏", "https://example.com/2020-夏"),
+        ("「https://ja.wikipedia.org/wiki/富士山」です", "https://ja.wikipedia.org/wiki/富士山"),
+        ("https://ja.wikipedia.org/wiki/富士山！", "https://ja.wikipedia.org/wiki/富士山"),
+        // c. 区切りの直後から始まり、ひらがながある
+        ("https://ja.wikipedia.org/wiki/富士山を参照", "https://ja.wikipedia.org/wiki/"),
+        ("https://ja.wikipedia.org/wiki/君をのせて", "https://ja.wikipedia.org/wiki/"),
         ("https://ja.wikipedia.org/wiki/魔女の宅急便", "https://ja.wikipedia.org/wiki/"),
-        // 対になっていない閉じかっこ、日本語のかっこ、句読点
+        ("https://ja.wikipedia.org/wiki/となりのトトロ を参照", "https://ja.wikipedia.org/wiki/"),
+        ("https://example.com/を見る", "https://example.com/"),
+        ("https://example.com/s?q=夏の天気", "https://example.com/s"),
+        ("https://example.com/s?p=1&q=夏の天気", "https://example.com/s"),
+        ("https://example.com/a?p=1#夏の天気", "https://example.com/a?p=1"),
+        ("https://ja.wikipedia.org/wiki/Foo_東京の歌", "https://ja.wikipedia.org/wiki/"),
+        // d. 半角の英数字の直後がひらがな
+        ("https://example.com/aをご覧ください", "https://example.com/a"),
+        ("https://example.com/%E5%B1%B1を", "https://example.com/山"),
+        ("https://fr.wikipedia.org/wiki/Caféを", "https://fr.wikipedia.org/wiki/Café"),
+        ("'https://example.com/a'です", "https://example.com/a"),
+        // e. 半角の英数字の直後が漢字・カタカナ
+        ("https://ja.wikipedia.org/wiki/JR東日本", "https://ja.wikipedia.org/wiki/"),
+        ("https://example.com/a参照", "https://example.com/"),
+        ("https://example.com/a.pdf参照", "https://example.com/"),
+        // f. かっこ
+        ("https://ja.wikipedia.org/wiki/桜_(2020年の曲)", "https://ja.wikipedia.org/wiki/桜_(2020年の曲)"),
+        ("https://ja.wikipedia.org/wiki/桜_(2020年の曲)を参照", "https://ja.wikipedia.org/wiki/桜_(2020年の曲)"),
+        ("https://ja.wikipedia.org/wiki/東京_(曖昧さ回避)を", "https://ja.wikipedia.org/wiki/東京_(曖昧さ回避)"),
+        ("https://ja.wikipedia.org/wiki/JR_(企業)参照", "https://ja.wikipedia.org/wiki/JR_(企業)"),
+        ("https://ja.wikipedia.org/wiki/Foo_(bar)です", "https://ja.wikipedia.org/wiki/Foo_(bar)"),
+        ("https://example.com/report(PDF形式)", "https://example.com/report"),
+        ("https://example.com/a(see below)", "https://example.com/a"),
+        ("https://example.com/a(参照)", "https://example.com/a"),
+        ("https://example.com/f(x)", "https://example.com/f(x)"),
+        ("https://example.com/f(x)です", "https://example.com/f(x)"),
+        // 決めきれない記号は、確実な所まで戻す
+        ("https://ja.wikipedia.org/wiki/ラブ★コン", "https://ja.wikipedia.org/wiki/"),
+        ("https://ja.wikipedia.org/wiki/富士山→次", "https://ja.wikipedia.org/wiki/"),
+        ("https://ja.wikipedia.org/wiki/ラブライブ！サンシャイン", "https://ja.wikipedia.org/wiki/"),
+        ("https://example.com/a→b", "https://example.com/a"),
+        // é などは日本語の文の続きとみなさない
+        ("https://fr.wikipedia.org/wiki/Café", "https://fr.wikipedia.org/wiki/Café"),
+        // ほかの URL を含む URL
+        ("https://web.archive.org/web/2020/https://example.com/a", "https://web.archive.org/web/2020/https://example.com/a"),
+        // 対になっていない閉じかっこ、日本語のかっこ、句読点、Markdown の印
         ("(https://example.com/a)を", "https://example.com/a"),
         ("（https://example.com/a）", "https://example.com/a"),
-        ("「https://ja.wikipedia.org/wiki/富士山」です", "https://ja.wikipedia.org/wiki/富士山"),
-        ("https://ja.wikipedia.org/wiki/Foo_(bar)です", "https://ja.wikipedia.org/wiki/Foo_(bar)"),
-        ("https://example.com/a(参照)", "https://example.com/a"),
         ("https://example.com/a.", "https://example.com/a"),
         ("**https://example.com/a**を", "https://example.com/a"),
         ("*https://example.com/a* です", "https://example.com/a"),
+        ("*https://example.com/a*です", "https://example.com/a"),
         ("www.example.com/a_bを", "http://www.example.com/a_b"),
         ("https://example.com/a_b_c?x=1&amp;y=2", "https://example.com/a_b_c?x=1&y=2"),
+        ("www.example.com/?x=1&amp;y=2", "http://www.example.com/?x=1&y=2"),
+        ("https://example.com/a\\_b", "https://example.com/a_b"),
+        ("https://example.com/a\\_を", "https://example.com/"),
     ])
     func bareURLs(_ text: String, _ url: String) {
         #expect(links(text) == [url])
         // リンクにする範囲を変えても、見える字は変えない
-        #expect(plain(text) == text.replacingOccurrences(of: "**", with: "").replacingOccurrences(of: "&amp;", with: "&")
-            .replacingOccurrences(of: "*https://example.com/a*", with: "https://example.com/a"))
+        #expect(plain(text) == text.replacingOccurrences(of: "*", with: "").replacingOccurrences(of: "&amp;", with: "&").replacingOccurrences(of: "\\", with: ""))
+    }
+
+    @Test func severalBareURLsAreSeparateLinks() {
+        let text = "https://ja.wikipedia.org/wiki/富士山・https://ja.wikipedia.org/wiki/高尾山"
+        #expect(links(text) == ["https://ja.wikipedia.org/wiki/富士山", "https://ja.wikipedia.org/wiki/高尾山"])
+        #expect(plain(text) == text)
+        #expect(links("https://example.com/a,https://example.com/b") == ["https://example.com/a", "https://example.com/b"])
+    }
+
+    /// リンクにできない所で始まる URL も、書かれたとおりに見せる
+    @Test(arguments: ["ahttps://https://example.com", #"\https://example.com/夏の"#, #"\www.example.com です"#, "https://xhttp://http://", "a@www.example.com"])
+    func textAroundBareURLsIsKept(_ text: String) {
+        #expect(plain(text) == text)
+    }
+
+    /// [ ]( ) の形でも、リンクとして成り立たなければ、中の URL を文の中の URL として扱う
+    @Test func bracketsThatAreNotLinks() {
+        let note = "[注](詳しくは https://example.com/aを参照)"
+        #expect(links(note) == ["https://example.com/a"] && plain(note) == note)
+        #expect(links("[a](https://example.com/aを \"題名\")と[b](<https://example.com/b c>)") == ["https://example.com/aを", "https://example.com/b c"])
     }
 
     @Test func undecidableAddressesAreNotLinks() {
