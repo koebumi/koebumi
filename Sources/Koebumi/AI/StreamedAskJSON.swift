@@ -72,7 +72,8 @@ struct StreamedAskJSON {
     private var seen: Set<String> = []
     private var isRepeated = false
     private var hasUnknownKey = false
-    /// \d のような、JSON にないエスケープがあるか。text の \ がエスケープされていないので、\n なども元の字とは限らない
+    /// \d のような、JSON にないエスケープがあるか。text の \ がエスケープされていないので、\n なども元の字とは限らない。
+    /// \b と \f は JSON にあるが、文に使う字ではなく、\beta や \frac の書き始めなので、同じに扱う
     private var hasBadEscape = false
     private var action: String?
     /// 閉じた text の値
@@ -129,13 +130,11 @@ struct StreamedAskJSON {
         case .broken:
             return .cut(partialAnswer)
         case .tail:
-            guard ticks == 0 || ticks == 3 else { return nil }
+            guard ticks == 0 || ticks == 3, !mayBeQuoted(isCut: isCut) else { return nil }
             return isEmbedded && isCut ? plain(isCut: true) : json
         case .closed:
-            let rest = textAfterObject
-            // 開きの <think> がないので、引用した </think> と例の JSON かもしれない。JSON だけで終わらなければ、実行しない
-            if thoughtStart != nil, action != "answer", rest != nil || hasUnknownKey || isCut { return nil }
-            guard let rest else { return json }
+            if mayBeQuoted(isCut: isCut) { return nil }
+            guard let rest = textAfterObject else { return json }
             if rest.closesObject { return .cut(partialAnswer) }
             if action == "answer" { return json }
             // 切れているなら、後ろの文は、早く閉じた JSON の続きかもしれない
@@ -144,6 +143,13 @@ struct StreamedAskJSON {
         case .object:
             return unclosedReply(json: json, isCut: isCut)
         }
+    }
+
+    /// 開きの <think> がない </think> の後の JSON が、説明の中に引用した例かもしれないか。JSON だけで終わらなければ、例とみなして実行しない。
+    /// JSON の後ろにだけ ``` があるときも、前の文で開いたコードブロックの中にある
+    private func mayBeQuoted(isCut: Bool) -> Bool {
+        guard thoughtStart != nil, hasAction, action != "answer" else { return false }
+        return isCut || hasUnknownKey || textAfterObject != nil || raw[objectEnd...].contains(UInt8(ascii: "`")) && !raw[plainStart...].starts(with: Self.fence)
     }
 
     /// { が閉じないまま終わったときの結果
@@ -168,7 +174,8 @@ struct StreamedAskJSON {
     }
 
     /// 閉じた JSON の後ろの文。空白と閉じの ``` しかなければ nil。
-    /// closesObject は、文字列か null の後の } があるか。あれば、text の中の " がエスケープされず、JSON が早く閉じたとみなす
+    /// closesObject は、対になる { がない } か、文字列か null の後の } があるか。あれば、text の中の " がエスケープされず、JSON が早く閉じたとみなす。
+    /// すぐ後ろの } は、1 つ多いだけなので数えない
     private var textAfterObject: (startsOnNewLine: Bool, closesObject: Bool)? {
         var end = objectEnd
         var start = skipSpaces(from: end)
@@ -182,9 +189,15 @@ struct StreamedAskJSON {
         let startsOnNewLine = raw[end..<start].contains(0x0A)
         /// 空白を除いた、1 つ前の字の次
         var last = start
+        var depth = 0
         for i in start..<raw.count where !Self.isSpace(raw[i]) {
-            let before = raw[start..<last]
-            if raw[i] == UInt8(ascii: "}"), before.last == UInt8(ascii: "\"") || before.suffix(4).elementsEqual("null".utf8) { return (startsOnNewLine, true) }
+            if raw[i] == UInt8(ascii: "{") {
+                depth += 1
+            } else if raw[i] == UInt8(ascii: "}") {
+                let before = raw[start..<last]
+                if depth == 0 ? !before.isEmpty : before.last == UInt8(ascii: "\"") || before.suffix(4).elementsEqual("null".utf8) { return (startsOnNewLine, true) }
+                depth = max(depth - 1, 0)
+            }
             last = i + 1
         }
         return (startsOnNewLine, false)
@@ -488,8 +501,6 @@ struct StreamedAskJSON {
             case UInt8(ascii: "n"): value.append(0x0A)
             case UInt8(ascii: "t"): value.append(0x09)
             case UInt8(ascii: "r"): value.append(0x0D)
-            case UInt8(ascii: "b"): value.append(0x08)
-            case UInt8(ascii: "f"): value.append(0x0C)
             case UInt8(ascii: "\""), UInt8(ascii: "\\"), UInt8(ascii: "/"): value.append(byte)
             default: keepBadEscape()
             }
