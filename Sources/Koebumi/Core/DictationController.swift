@@ -107,6 +107,15 @@ final class DictationController: ObservableObject {
     private var parkedAnswer: AnswerCardContent?
     private var parkingTask: Task<Void, Never>?
     @Published private(set) var retrying: Set<UUID> = []
+    /// 再処理の前に、前のやり取りを別の AI に送ってよいかを確かめているところ
+    @Published var retryConsent: RetryConsent?
+
+    struct RetryConsent: Equatable {
+        var item: HistoryItem
+        /// これから送る AI
+        var engine: String
+        var destination: AskDestination
+    }
 
     let settingsStore = SettingsStore.shared
     /// テストでは、ファイルに書かないものに差し替える
@@ -759,11 +768,8 @@ final class DictationController: ObservableObject {
         return try await Polisher.run(request, engine: LLMFactory.make(settings: s))
     }
 
-    private func askEngine() throws -> LLMEngine {
-        guard let engine = makeEngine() else {
-            throw LLMError.unavailable(t("Ask anything には AI エンジンが必要です（設定 > AI エンジン）", "Ask anything needs an AI engine (Settings > AI engines)"))
-        }
-        return engine
+    private static var noAskEngine: LLMError {
+        .unavailable(t("Ask anything には AI エンジンが必要です（設定 > AI エンジン）", "Ask anything needs an AI engine (Settings > AI engines)"))
     }
 
     private func ask(_ query: String, engine: LLMEngine, selection: SelectionInfo?, appName: String, category: AppCategory = .other,
@@ -794,10 +800,11 @@ final class DictationController: ObservableObject {
     func performAsk(_ question: String, selection: SelectionInfo?, appName: String, category: AppCategory = .other,
                     reply: MailReplyContext? = nil, conversation: AnswerCardContent?, item: inout HistoryItem,
                     isCurrent: @escaping @MainActor () -> Bool) async throws {
-        let engine = try askEngine()
+        guard let engine = makeEngine() else { throw Self.noAskEngine }
         // 設定で AI を変えて送り先が変わっていたら、前のやり取りを送らず、カードにも出さない（新しい会話として始める）
         let previous = AskHistory.carried(conversation?.turns ?? [], to: engine.destination)
         if !previous.isEmpty { item.previousID = conversation?.itemID }
+        item.destination = engine.destination
         let itemID = item.id
         let card = { (text: String, isStreaming: Bool, interruption: String?) in
             AnswerCardContent(question: question, answer: text, isStreaming: isStreaming, selection: selection?.text,
@@ -927,7 +934,8 @@ final class DictationController: ObservableObject {
     // MARK: - 履歴からの操作
 
     /// 保存した音声をもう一度認識・整形する。結果はクリップボードにコピーする。
-    func retry(_ item: HistoryItem) {
+    /// 前のやり取りを別の AI に送ることになるときは、何も送らずに retryConsent で確かめる。allowed は、送ってよいと答えた送信先
+    func retry(_ item: HistoryItem, allowing allowed: AskDestination? = nil) {
         // 前のやり取りなしで「2 番目は？」だけを聞くと、見当違いの答えで元の回答を上書きしてしまう
         guard let conversation = history.conversation(before: item) else {
             notify(t("前のやり取りが履歴に残っていないので、再処理できません", "Can't reprocess this follow-up because the earlier questions are no longer in History"), isError: true)
@@ -937,12 +945,19 @@ final class DictationController: ObservableObject {
             notify(t("この履歴には音声が保存されていません", "No audio saved for this item"), isError: true)
             return
         }
+        let previous = conversation.filter { !$0.answer.isEmpty }
+        // 認識を待つ間に設定が変わっても、確かめた AI に送る
+        let engine = item.mode == .ask ? makeEngine() : nil
+        if let engine, engine.destination != allowed, AskHistory.carried(previous, to: engine.destination) != previous {
+            retryConsent = RetryConsent(item: item, engine: engine.name, destination: engine.destination)
+            return
+        }
         retrying.insert(item.id)
         Task {
             defer { retrying.remove(item.id) }
             var updated = item
             do {
-                try await reprocess(&updated, audio: audio, history: conversation.filter { !$0.answer.isEmpty })
+                try await reprocess(&updated, audio: audio, engine: engine, history: previous)
                 history.update(updated)
                 let output = updated.output
                 TextInserter.copyToClipboard(output)
@@ -960,22 +975,24 @@ final class DictationController: ObservableObject {
         }
     }
 
-    /// 音声をもう一度認識・整形して、結果を item に入れる。history は、続けて質問したときの前のやり取り。
+    /// 音声をもう一度認識・整形して、結果を item に入れる。engine は、質問する AI。
+    /// history は、続けて質問したときの前のやり取り（別の AI に送ってよいかは、retry で確かめてある）。
     /// 失敗したときは、認識し直した文だけが変わる
-    func reprocess(_ item: inout HistoryItem, audio: RecordedAudio, history: [AskTurn]) async throws {
+    func reprocess(_ item: inout HistoryItem, audio: RecordedAudio, engine: LLMEngine?, history: [AskTurn]) async throws {
         let language = item.language ?? settings.currentDictationLanguage
         let raw = try await makeTranscriber(language).transcribe(audio, transcriptionRequest(language: language))
         guard !raw.isEmpty else { throw TranscriptionError.empty }
         item.rawTranscript = raw
         if item.mode == .ask {
             let selection = item.selectedText.map { SelectionInfo(text: $0, editable: false) }
-            // 前のやり取りは、送り先が変わっていても渡す（今の AI でやり直すと、利用者が決めた操作なので）
-            switch try await ask(raw, engine: askEngine(), selection: selection, appName: item.appName, category: item.category, history: history) {
+            guard let engine else { throw Self.noAskEngine }
+            switch try await ask(raw, engine: engine, selection: selection, appName: item.appName, category: item.category, history: history) {
             case .answer(let s), .replace(let s), .insert(let s): item.output = s
             case .openURL(let u, _): item.output = u.absoluteString
             }
             item.errorMessage = nil
             item.cutoff = nil
+            item.destination = engine.destination
         } else {
             let out = try await polish(raw, mode: item.mode, category: item.category, appName: item.appName,
                                        target: item.targetLanguage, language: language)

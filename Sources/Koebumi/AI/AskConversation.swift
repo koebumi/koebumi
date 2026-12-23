@@ -13,7 +13,7 @@ struct AskTurn: Equatable, Sendable {
 }
 
 /// 質問と回答の送り先。同じ送り先なら、モデルを変えても会話を続ける
-struct AskDestination: Equatable, Sendable {
+struct AskDestination: Codable, Equatable, Sendable {
     var service: String
     /// 接続先を変えられるサービスの、URL のホスト（ポートがあれば付ける）
     var host = ""

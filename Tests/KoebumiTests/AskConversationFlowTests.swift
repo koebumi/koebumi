@@ -111,8 +111,8 @@ private struct FixedTranscriber: Transcriber {
         var three = HistoryItem(mode: .ask, status: .failed, rawTranscript: "三番目は", output: "書きかけ", errorMessage: "x", askAction: "answer", cutoff: .stopped, previousID: two.id)
         c.history = HistoryStore(preview: [three, two, one])
         let turns = try #require(c.history.conversation(before: three))
-        try await c.reprocess(&three, audio: RecordedAudio(samples: []), history: turns)
-        #expect(three.output == "間ノ岳です" && three.status == .success && three.errorMessage == nil && three.cutoff == nil)
+        try await c.reprocess(&three, audio: RecordedAudio(samples: []), engine: c.makeEngine(), history: turns)
+        #expect(three.output == "間ノ岳です" && three.status == .success && three.errorMessage == nil && three.cutoff == nil && three.destination == AskDestination(service: "test"))
         #expect(c.history.conversation(before: one) == [])
     }
 
@@ -125,17 +125,116 @@ private struct FixedTranscriber: Transcriber {
         #expect(c.history.items == [two] && c.retrying.isEmpty)
     }
 
+    /// 保存した音声のある、続けて質問した履歴。前のやり取りは destination の AI が答えた
+    private func followUp(_ c: DictationController, destination: AskDestination? = nil) -> HistoryItem {
+        let one = HistoryItem(mode: .ask, rawTranscript: "これを要約して", output: "要約", selectedText: "社外秘の文", askAction: "answer", destination: destination)
+        var two = HistoryItem(mode: .ask, rawTranscript: "2 番目は", output: "書きかけの回答", askAction: "answer", cutoff: .cut, previousID: one.id)
+        two.audioFile = HistoryStore.saveAudio(RecordedAudio(samples: Array(repeating: 0.1, count: 1600)), id: two.id)
+        c.history = HistoryStore(preview: [two, one])
+        return two
+    }
+
+    /// 前のやり取りを別の AI（または記録がなくて分からない AI）が答えていたら、送る前に確かめる
+    @Test(arguments: [nil, AskDestination(service: "appleOnDevice")]) func retryingDoesNotSendTheConversationToAnotherServiceUnasked(destination: AskDestination?) async throws {
+        let sent = Locked<[String]>([])
+        let c = controller { request, _ in
+            sent.withLock { $0 += request.history.map(\.answer) + [request.query] }
+            throw LLMError.interrupted
+        }
+        c.makeTranscriber = { _ in FixedTranscriber(text: "2 番目は") }
+        let item = followUp(c, destination: destination)
+        defer { try? FileManager.default.removeItem(at: item.audioURL!) }
+        let before = c.history.items
+        c.retry(item)
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(sent.value.isEmpty && c.history.items == before && c.retrying.isEmpty)
+        let consent = try #require(c.retryConsent)
+        #expect(consent == .init(item: item, engine: "test", destination: AskDestination(service: "test")))
+
+        // キャンセル
+        c.retryConsent = nil
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(sent.value.isEmpty && c.history.items == before)
+
+        // 答えた後で設定が変わっていたら、もう一度確かめる
+        c.retry(item, allowing: AskDestination(service: "claude"))
+        #expect(c.retryConsent == consent && c.retrying.isEmpty)
+        c.retryConsent = nil
+
+        c.retry(item, allowing: consent.destination)
+        #expect(await wait { c.retrying.isEmpty })
+        #expect(sent.value == ["要約", "2番目は"] && c.retryConsent == nil)
+        // 切れて失敗しても、元の回答と途中の印は残る
+        let after = try #require(c.history.items.first)
+        #expect(after.status == .failed && after.output == "書きかけの回答" && after.cutoff == .cut && after.destination == nil)
+    }
+
+    @Test func retryingWithTheSameServiceDoesNotAsk() async throws {
+        let sent = Locked<[Int]>([])
+        let c = controller { request, _ in
+            sent.withLock { $0.append(request.history.count) }
+            throw LLMError.interrupted
+        }
+        c.makeTranscriber = { _ in FixedTranscriber(text: "2 番目は") }
+        let item = followUp(c, destination: AskDestination(service: "test"))
+        defer { try? FileManager.default.removeItem(at: item.audioURL!) }
+        c.retry(item)
+        #expect(c.retryConsent == nil && c.retrying == [item.id])
+        #expect(await wait { c.retrying.isEmpty })
+        // 前のやり取りがなければ、別の AI が答えた項目でも確かめない
+        var alone = item
+        alone.previousID = nil
+        alone.destination = AskDestination(service: "appleOnDevice")
+        c.retry(alone)
+        #expect(c.retryConsent == nil && c.retrying == [item.id])
+        #expect(await wait { c.retrying.isEmpty })
+        #expect(sent.value == [1, 0])
+    }
+
+    /// 確認の文と、キーボードと VoiceOver で選べること
+    @Test func theQuestionCanBeAnsweredFromTheKeyboard() async throws {
+        let c = controller { _, _ in throw LLMError.interrupted }
+        let item = followUp(c)
+        defer { try? FileManager.default.removeItem(at: item.audioURL!) }
+        let view = HistoryView().environmentObject(c.history).environmentObject(c).environmentObject(SettingsStore.shared)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 700, height: 500), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = NSHostingView(rootView: view)
+        window.orderBack(nil)
+        defer { window.orderOut(nil) }
+        c.retry(item)
+        #expect(await wait { window.attachedSheet != nil })
+        let sheet = try #require(window.attachedSheet)
+        func all(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(all) }
+        let views = all(try #require(sheet.contentView))
+        let texts = views.compactMap { ($0 as? NSTextField)?.stringValue }.joined()
+        #expect(texts.contains("test") && texts.contains(t("そのとき選択していた文", "text you had selected")))
+        let buttons = views.compactMap { $0 as? NSButton }.filter { !$0.title.isEmpty && !$0.isHidden }
+        print("再処理の確認:", buttons.map { [$0.title, $0.keyEquivalent.debugDescription, $0.accessibilityLabel() ?? "-", "\($0.isAccessibilityElement() || $0.cell?.isAccessibilityElement() == true)"] })
+        let cancel = try #require(buttons.first { $0.title == t("キャンセル", "Cancel") })
+        let send = try #require(buttons.first { $0.title == t("送って再処理", "Send and reprocess") })
+        #expect(cancel.keyEquivalent == "\u{1b}" && send.keyEquivalent == "\r")
+        cancel.performClick(nil)
+        #expect(await wait { window.attachedSheet == nil && c.retryConsent == nil })
+        #expect(c.history.items.first == item && c.retrying.isEmpty)
+    }
+
     @Test func aFollowUpRemembersTheEarlierItem() async {
         let c = controller(.processing) { _, _ in .answer("北岳です") }
         let (item, _) = await ask(c, "2 番目は", conversation: first)
-        #expect(item.previousID == first.itemID && c.answer?.itemID == item.id)
+        #expect(item.previousID == first.itemID && item.destination == AskDestination(service: "test") && c.answer?.itemID == item.id)
     }
 
     /// 前の版の履歴も、後の版で増えた項目がないだけで読める
     @Test func olderHistoryCanBeRead() throws {
         let data = Data(#"[{"id":"6F9619FF-8B86-D011-B42D-00C04FC964FF","date":0,"mode":"ask","status":"success","rawTranscript":"q","output":"a","appName":"","category":"other","duration":1,"wordCount":0,"askAction":"answer"}]"#.utf8)
         let item = try #require(JSONDecoder().decode([HistoryItem].self, from: data).first)
-        #expect(item.previousID == nil && item.cutoff == nil && item.output == "a")
+        #expect(item.previousID == nil && item.cutoff == nil && item.destination == nil && item.output == "a")
+        // 送信先は保存して読み戻せる。この版が知らない項目は読み飛ばすので、項目が増えても前の版で読める
+        let saved = HistoryItem(mode: .ask, rawTranscript: "q", output: "a", destination: AskDestination(service: "ollama", url: "http://localhost:1234/v1"))
+        var json = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(saved)) as? [String: Any])
+        json["later"] = ["service": "x"]
+        #expect(try JSONDecoder().decode(HistoryItem.self, from: JSONSerialization.data(withJSONObject: json)) == saved)
     }
 
     // MARK: - 録音から取り消しまで

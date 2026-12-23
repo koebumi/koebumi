@@ -40,6 +40,8 @@ struct HistoryItem: Codable, Identifiable, Equatable {
     var cutoff: Cutoff?
     /// 続けて質問したときの、1 つ前の質問の履歴
     var previousID: UUID?
+    /// 質問した AI の送信先。前の版の履歴にはない
+    var destination: AskDestination?
     var audioFile: String?
     var feedback: String?
 
@@ -142,7 +144,8 @@ final class HistoryStore: ObservableObject {
         while let id = next {
             // 件数を超えてたどるのは、つながりが輪になっているときだけ
             guard turns.count < items.count, let found = items.first(where: { $0.id == id }) else { return nil }
-            turns.append(AskTurn(question: found.rawTranscript, answer: found.output, selection: found.selectedText, isPartial: found.cutoff != nil))
+            turns.append(AskTurn(question: found.rawTranscript, answer: found.output, selection: found.selectedText,
+                                 destination: found.destination, isPartial: found.cutoff != nil))
             next = found.previousID
         }
         return turns.reversed()
