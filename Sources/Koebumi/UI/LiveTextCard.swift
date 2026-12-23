@@ -12,6 +12,8 @@ struct LiveTextStyle: Equatable {
 
     enum Effect: Equatable {
         case none
+        /// まだ確定していない部分を、少し薄くする
+        case tentative
         /// 書き起こし中。光らせる部分を薄くし、band が nil でなければ虹の帯を通す（0〜1 が帯の位置）
         case transcribing(band: Double?)
         /// 届いた字を虹でなでる。帯より前は普通の色、後ろは薄い色
@@ -59,6 +61,9 @@ struct LiveTextStyle: Equatable {
                 let band = t * t * (3 - 2 * t)
                 return LiveTextStyle(shown: shown, markedFrom: mark(changed), effect: live.previous.isEmpty ? .appeared(band: band) : .arrived(band: band))
             }
+        }
+        if let from = live.tentativeFrom, case let start = flatten(String(live.text.prefix(from))).count, start < chars.count {
+            return LiveTextStyle(shown: shown, markedFrom: mark(start), effect: .tentative)
         }
         return LiveTextStyle(shown: shown, markedFrom: nil, effect: .none)
     }
@@ -199,6 +204,7 @@ struct RainbowTextRenderer: TextRenderer {
         let passed: Color, ahead: Color, band: Double?, ratio: CGFloat
         switch effect {
         case .none: return .color(colors.ink)
+        case .tentative: return .color(colors.mid)
         case .transcribing(let b): (passed, ahead, band, ratio) = (colors.dim, colors.dim, b, 0.84)
         case .arrived(let b): (passed, ahead, band, ratio) = (colors.ink, colors.dim, b, 0.5)
         case .appeared(let b): (passed, ahead, band, ratio) = (colors.ink, colors.ink, b, 0.5)

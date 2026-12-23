@@ -50,6 +50,9 @@ enum CLI {
             switch event {
             case .transcribing:
                 FileHandle.standardError.write(Data(String(format: "[%5.2fs] (書き起こし開始)\n", Date().timeIntervalSince(start)).utf8))
+            case .progress(let confirmed, let tentative):
+                // 確定していない部分は [ ] で囲む
+                FileHandle.standardError.write(Data(String(format: "[%5.2fs] %@[%@]\n", Date().timeIntervalSince(start), confirmed, tentative).utf8))
             case .partial(let text), .final(let text):
                 FileHandle.standardError.write(Data(String(format: "[%5.2fs] %@\n", Date().timeIntervalSince(start), text).utf8))
             }

@@ -214,7 +214,7 @@ import Testing
     /// 虹の帯の位置。帯がなければ nil
     static func band(_ effect: LiveTextStyle.Effect) -> Double? {
         switch effect {
-        case .none: nil
+        case .none, .tentative: nil
         case .transcribing(let band): band
         case .arrived(let band), .appeared(let band), .polishing(let band): band
         }
