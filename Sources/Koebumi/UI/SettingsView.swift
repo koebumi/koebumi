@@ -697,7 +697,10 @@ struct LanguageSettingsPage: View {
 
 struct EngineSettingsPage: View {
     @EnvironmentObject var settingsStore: SettingsStore
+    var models: LocalModelStore = .shared
     @State private var assetStatus: String?
+    /// まだ取っていない音声モデルがあるときだけ、ダウンロードのボタンを出す
+    @State private var canDownloadAssets = false
     @State private var downloading = false
     @State private var testResult: (ok: Bool, text: String)?
     @State private var testing = false
@@ -710,28 +713,32 @@ struct EngineSettingsPage: View {
                        subtitle: t("キーなしでも Apple のオンデバイスモデルで動きます。自分の API キー（BYOK）や、Claude・ChatGPT のサブスクも使えます。",
                                    "Koebumi works with Apple's on-device models without a key, with your own API keys (BYOK), or with your Claude or ChatGPT subscription."))
 
-            SpeechEngineList { choice in
+            SpeechEngineList(models: models) { choice in
                 switch choice {
                 case .apple:
                     SettingRow(title: t("音声モデル", "Speech model"), subtitle: assetStatus ?? "…") {
                         HStack(spacing: 8) {
                             if downloading { ProgressView().controlSize(.small) }
-                            Button(t("ダウンロード", "Download")) { downloadAssets() }
-                                .buttonStyle(.aside)
-                                .disabled(downloading)
+                            if canDownloadAssets {
+                                Button(t("ダウンロード", "Download")) { downloadAssets() }
+                                    .buttonStyle(.aside)
+                                    .disabled(downloading)
+                            }
                         }
                     }
                     .padding(.leading, 30)
                     .task(id: s.currentDictationLanguage) { await refreshAssetStatus() }
-                case .local:
-                    EmptyView()
+                case .local(let model):
+                    if model.canRemoveFillers { fillerToggle.padding(.leading, 30) }
                 case .cloud(let p):
                     Group {
                         if let account = p.keyAccount {
-                            SettingRow(title: t("API キー", "API key") + (p == .custom ? t("（任意）", " (optional)") : "")) {
-                                APIKeyField(account: account)
+                            SettingRow(title: t("API キー", "API key") + (p == .custom ? t("（任意）", " (optional)") : ""),
+                                       subtitle: p == .elevenLabs ? keytermsNote : nil) {
+                                APIKeyField(account: account, placeholder: p == .elevenLabs ? "sk_…" : "sk-…")
                             }
                         }
+                        if p == .elevenLabs { fillerToggle }
                         SettingRow(title: t("モデル", "Model")) {
                             AsideTextField(placeholder: p.defaultModel, text: dictBinding(\.sttModels, p.rawValue)).frame(width: 260)
                         }
@@ -825,6 +832,22 @@ struct EngineSettingsPage: View {
         }
     }
 
+    /// ElevenLabs に語（keyterms）を送る条件と料金。画面の語も送る設定なら、辞書が空でも送ることがある
+    private var keytermsNote: String {
+        s.shareSurroundingWithSTT
+            ? t("辞書の語、画面から拾った人名・用語、ターミナルの AI に話すときは作業中のファイル名を、音声と一緒に送ります。1 語でも送ると、ElevenLabs の料金が 20% 増えます",
+                "Words in your dictionary, names and terms found on screen, and the names of files you are working on when you talk to an AI in the terminal are sent with the audio. Sending any adds 20% to the ElevenLabs price")
+            : t("辞書に語があると音声と一緒に送り、ElevenLabs の料金が 20% 増えます",
+                "Words in your dictionary are sent with the audio, which adds 20% to the ElevenLabs price")
+    }
+
+    private var fillerToggle: some View {
+        ToggleRow(title: t("フィラーと言い直しを除いて書き起こす", "Leave out fillers and false starts"),
+                  subtitle: t("「えーと」「あのー」などと、言い直す前の言葉を除きます。言い直しは残ることもあります",
+                              "Leaves out words like \"um\" and \"uh\" and what you said before correcting yourself. Some false starts may remain"),
+                  isOn: $settingsStore.settings.removeFillersInTranscript)
+    }
+
     private func dictBinding(_ keyPath: WritableKeyPath<AppSettings, [String: String]>, _ key: String) -> Binding<String> {
         Binding(
             get: { settingsStore.settings[keyPath: keyPath][key] ?? "" },
@@ -836,6 +859,7 @@ struct EngineSettingsPage: View {
         let lang = s.currentDictationLanguage
         let status = await AppleTranscriber.assetStatus(locale: lang)
         let name = Languages.name(lang)
+        canDownloadAssets = status == .supported
         switch status {
         case .installed: assetStatus = t("\(name) の音声モデル: インストール済み", "\(name) speech model: installed")
         case .downloading: assetStatus = t("\(name) の音声モデル: ダウンロード中", "\(name) speech model: downloading")
@@ -963,13 +987,14 @@ private struct CodexSettingsRows: View {
 /// キーチェーンに保存する API キーの入力欄
 struct APIKeyField: View {
     var account: String
+    var placeholder = "sk-…"
     @EnvironmentObject var settingsStore: SettingsStore
     @State private var value = ""
     @State private var saved = false
 
     var body: some View {
         HStack(spacing: 8) {
-            AsideTextField(placeholder: "sk-…", text: $value, secure: true, onSubmit: save)
+            AsideTextField(placeholder: placeholder, text: $value, secure: true, onSubmit: save)
                 .frame(width: 200)
             if saved {
                 Badge(text: t("保存済み", "Saved"), tone: .neutral, symbol: "checkmark")

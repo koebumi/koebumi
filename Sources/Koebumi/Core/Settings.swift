@@ -37,6 +37,8 @@ struct AppSettings: Codable, Equatable {
     var sttProvider: STTProvider = .apple
     var sttModels: [String: String] = [:]  // provider → model
     var sttBaseURLs: [String: String] = [:]  // provider → base URL
+    /// 「えーと」などのフィラーと言い直しを除いて書き起こす（Haas ja v1.5 と ElevenLabs）
+    var removeFillersInTranscript = true
 
     // テキスト整形（BYOK）
     var llmProvider: LLMProvider = .appleOnDevice
@@ -69,6 +71,9 @@ struct AppSettings: Codable, Equatable {
     var mailReplyStyle = true
     /// 呼び出す言葉だけを話すと入力する定型文（署名・挨拶など）
     var snippets: [Snippet] = []
+
+    /// 既定のモデル名を替えた回数（ModelDefaults）。保存した設定がこれより古ければ、前の既定値のままのモデル名を今の既定値に移す
+    var modelDefaultsGeneration = ModelDefaults.generation
 
     init() {}
 
@@ -137,7 +142,7 @@ struct AppSettings: Codable, Equatable {
         switch sttProvider {
         case .apple: return t("Apple の音声認識", "Apple speech recognition")
         case .local: return localSpeechModel.title
-        case .openai, .groq: return sttProvider.title
+        case .openai, .groq, .elevenLabs: return sttProvider.title
         case .custom: return t("カスタムの音声認識", "Custom speech recognition")
         }
     }
@@ -155,6 +160,16 @@ struct AppSettings: Codable, Equatable {
     func compatBaseURL(_ s: CompatService) -> String {
         let v = compatBaseURLs[s.rawValue] ?? ""
         return v.isEmpty ? s.defaultBaseURL : v
+    }
+
+    /// 接続先が既定のままか（末尾の「/」の有無は区別しない）
+    func usesDefaultBaseURL(_ p: STTProvider) -> Bool { Self.isSameURL(sttBaseURL(p), p.defaultBaseURL) }
+
+    func usesDefaultBaseURL(_ s: CompatService) -> Bool { Self.isSameURL(compatBaseURL(s), s.defaultBaseURL) }
+
+    private static func isSameURL(_ a: String, _ b: String) -> Bool {
+        let slash = CharacterSet(charactersIn: "/")
+        return a.trimmingCharacters(in: slash) == b.trimmingCharacters(in: slash)
     }
 
     func style(for category: AppCategory) -> StylePreset {
@@ -192,6 +207,7 @@ struct AppSettings: Codable, Equatable {
         sttProvider = v(.sttProvider, d.sttProvider)
         sttModels = v(.sttModels, d.sttModels)
         sttBaseURLs = v(.sttBaseURLs, d.sttBaseURLs)
+        removeFillersInTranscript = v(.removeFillersInTranscript, d.removeFillersInTranscript)
         llmProvider = v(.llmProvider, d.llmProvider)
         claudeModel = v(.claudeModel, d.claudeModel)
         codexModel = v(.codexModel, d.codexModel)
@@ -213,6 +229,8 @@ struct AppSettings: Codable, Equatable {
         contextAwareness = v(.contextAwareness, d.contextAwareness)
         mailReplyStyle = v(.mailReplyStyle, d.mailReplyStyle)
         snippets = v(.snippets, d.snippets)
+        modelDefaultsGeneration = v(.modelDefaultsGeneration, 0)
+        ModelDefaults.migrate(&self)
     }
 
     /// チャットの句読点は、以前は日本語の表記ルールの中にあった。その前は「チャットでは文末の「。」を付けない」のオン・オフだった
@@ -237,12 +255,22 @@ final class SettingsStore: ObservableObject {
     @Published var settings: AppSettings {
         didSet {
             guard settings != oldValue else { return }
+            guard !isPreview else { return }
             L10n.current = settings.uiLanguage
             Storage.save(settings, to: Self.fileName)
         }
     }
 
+    /// `--snapshot` で決まった設定の画面を描くためのもの。ファイルに書かない
+    private let isPreview: Bool
+
+    init(preview settings: AppSettings) {
+        isPreview = true
+        self.settings = settings
+    }
+
     private init() {
+        isPreview = false
         let loaded = Storage.load(AppSettings.self, from: Self.fileName) ?? AppSettings()
         settings = loaded
         L10n.current = loaded.uiLanguage

@@ -8,6 +8,8 @@ struct TranscriptionRequest {
     var languages: [String]
     /// 辞書の単語（固有名詞・専門用語）
     var vocabulary: [String]
+    /// 辞書に登録した語（新しく足した順）と、その聞き取られ方。読みを受け取るモデルや、画面から拾った語より辞書を優先するエンジンで使う
+    var dictionary: [DictionaryTerm] = []
     /// 録音中の書き起こしの進み具合を受け取る（音声バーに出す）。録音中に書き起こすエンジンだけが呼ぶ
     var onLive: (@Sendable (LiveTranscriptEvent) -> Void)? = nil
 }
@@ -76,7 +78,11 @@ enum TranscriberFactory {
         case .apple:
             return AppleTranscriber(locale: language)
         case .local:
-            return LocalModelTranscriber(model: settings.localSpeechModel)
+            return LocalModelTranscriber(model: settings.localSpeechModel, removeFillers: settings.removeFillersInTranscript)
+        case .elevenLabs:
+            return ElevenLabsTranscriber(baseURL: settings.sttBaseURL(.elevenLabs), model: settings.sttModel(.elevenLabs),
+                                         apiKey: STTProvider.elevenLabs.keyAccount.flatMap { Keychain.get($0) },
+                                         removeFillers: settings.removeFillersInTranscript)
         case .openai, .groq, .custom:
             let p = settings.sttProvider
             return OpenAICompatibleTranscriber(
@@ -84,7 +90,8 @@ enum TranscriberFactory {
                 baseURL: settings.sttBaseURL(p),
                 model: settings.sttModel(p),
                 apiKey: p.keyAccount.flatMap { Keychain.get($0) },
-                requiresKey: p != .custom
+                requiresKey: p != .custom,
+                isOpenAI: p == .openai && settings.usesDefaultBaseURL(STTProvider.openai)
             )
         }
     }
@@ -353,6 +360,8 @@ struct OpenAICompatibleTranscriber: Transcriber {
     let model: String
     let apiKey: String?
     let requiresKey: Bool
+    /// OpenAI の API に直接つないでいるか。keywords[] と languages[] は、互換サーバーが受け取るとは限らない
+    let isOpenAI: Bool
 
     func makeSession(_ request: TranscriptionRequest) async throws -> TranscriptionSession? { nil }
 
@@ -361,35 +370,113 @@ struct OpenAICompatibleTranscriber: Transcriber {
         guard let url = URL(string: baseURL.trimmingCharacters(in: CharacterSet(charactersIn: "/")) + "/audio/transcriptions") else {
             throw TranscriptionError.http(0, "invalid URL")
         }
-        let boundary = "koebumi-\(UUID().uuidString)"
-        var body = Data()
-        func field(_ name: String, _ value: String) {
-            body.append(Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"\(name)\"\r\n\r\n\(value)\r\n".utf8))
+        let wav = WAV.encode(audio.normalized())
+        var headers: [String: String] = [:]
+        if let apiKey, !apiKey.isEmpty { headers["Authorization"] = "Bearer \(apiKey)" }
+        let (status, data) = try await Self.form(model: model, request: request, isOpenAI: isOpenAI).post(to: url, headers: headers, wav: wav)
+        return try MultipartForm.transcript(status: status, data: data)
+    }
+
+    /// 送る項目を組み立てる
+    static func form(model: String, request: TranscriptionRequest, isOpenAI: Bool) -> MultipartForm {
+        var form = MultipartForm(fields: [.init("model", model), .init("response_format", "json")])
+        if isOpenAI, takesKeywords(model) {
+            // gpt-transcribe は、辞書を keywords、話す言語を languages で受け取る。languages は language の代わりなので、両方は送らない
+            form.fields += keywords(request).map { .init("keywords[]", $0) }
+            form.fields += expectedLanguages(request.languages).map { .init("languages[]", $0) }
+            return form
         }
-        field("model", model)
-        field("response_format", "json")
-        field("temperature", "0")
+        form.fields.append(.init("temperature", "0"))
         // 話す言語が 1 つだけなら指定する。複数なら自動判定に任せる（混在した発話にも対応）。
         if request.languages.count == 1, let lang = request.languages.first {
-            field("language", Languages.isoCode(lang))
+            form.fields.append(.init("language", Languages.isoCode(lang)))
         }
         if !request.vocabulary.isEmpty {
-            field("prompt", request.vocabulary.prefix(60).joined(separator: ", "))
+            form.fields.append(.init("prompt", request.vocabulary.prefix(60).joined(separator: ", ")))
         }
-        body.append(Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"file\"; filename=\"audio.wav\"\r\nContent-Type: audio/wav\r\n\r\n".utf8))
-        body.append(WAV.encode(audio.normalized()))
-        body.append(Data("\r\n--\(boundary)--\r\n".utf8))
+        return form
+    }
 
-        var req = URLRequest(url: url, timeoutInterval: 120)
-        req.httpMethod = "POST"
-        req.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
-        if let apiKey, !apiKey.isEmpty { req.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization") }
-        req.httpBody = body
+    /// macOS の言語コードのうち、ISO 639-1 では別の書き方をするもの（nb は Whisper の一覧に合わせて no にする）
+    private static let isoCodes639_1 = ["fil": "tl", "nb": "no"]
+    /// OpenAI の説明に名前が出ている 3 文字のコード（https://developers.openai.com/api/docs/guides/speech-to-text の Supported languages）
+    private static let namedISO639_3: Set<String> = ["eng", "spa", "yue", "cmn"]
 
-        let (data, response) = try await URLSession.shared.data(for: req)
-        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-        guard status == 200 else { throw TranscriptionError.http(status, String(decoding: data, as: UTF8.self)) }
-        let json = try JSONSerialization.jsonObject(with: data) as? [String: Any]
-        return (json?["text"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    /// languages[] に送るコード。対応していないコードが 1 つでもあると依頼全体が断られるので、
+    /// 2 文字に直せず、OpenAI の説明にもない言語が混ざっていたら、何も送らずに自動判定に任せる
+    static func expectedLanguages(_ languages: [String]) -> [String] {
+        var codes: [String] = []
+        for code in languageCodes(languages) {
+            let code = isoCodes639_1[code] ?? code
+            guard code.count == 2 || namedISO639_3.contains(code) else { return [] }
+            if !codes.contains(code) { codes.append(code) }
+        }
+        return codes
+    }
+
+    static func takesKeywords(_ model: String) -> Bool { model == "gpt-transcribe" || model.hasPrefix("gpt-transcribe-") }
+
+    /// 「<」「>」と改行を含む語が 1 つでもあると、依頼全体が断られるので除く
+    private static func keywords(_ request: TranscriptionRequest) -> [String] {
+        Array(request.dictionaryFirst.map(\.term)
+            .filter { $0.rangeOfCharacter(from: CharacterSet(charactersIn: "<>").union(.newlines)) == nil }
+            .prefix(100))
+    }
+
+    /// 同じ言語の地域違い（en-US と en-GB）は 1 つにまとめる
+    static func languageCodes(_ languages: [String]) -> [String] {
+        var seen = Set<String>()
+        return languages.map(Languages.isoCode).filter { seen.insert($0).inserted }
+    }
+}
+
+// MARK: - ElevenLabs（Scribe）
+
+/// ElevenLabs の音声認識。OpenAI 互換ではないので、専用の形で送る（https://elevenlabs.io/docs/api-reference/speech-to-text/convert）
+struct ElevenLabsTranscriber: Transcriber {
+    let baseURL: String
+    let model: String
+    let apiKey: String?
+    /// 「えーと」などのフィラーと言い直しを除いて書き起こす
+    let removeFillers: Bool
+
+    func makeSession(_ request: TranscriptionRequest) async throws -> TranscriptionSession? { nil }
+
+    func transcribe(_ audio: RecordedAudio, _ request: TranscriptionRequest) async throws -> String {
+        guard let apiKey, !apiKey.isEmpty else { throw TranscriptionError.missingKey(STTProvider.elevenLabs.title) }
+        guard let url = URL(string: baseURL.trimmingCharacters(in: CharacterSet(charactersIn: "/")) + "/speech-to-text") else {
+            throw TranscriptionError.http(0, "invalid URL")
+        }
+        let form = Self.form(model: model, request: request, removeFillers: removeFillers)
+        let (status, data) = try await form.post(to: url, headers: ["xi-api-key": apiKey], wav: WAV.encode(audio.normalized()))
+        return try MultipartForm.transcript(status: status, data: data)
+    }
+
+    static func form(model: String, request: TranscriptionRequest, removeFillers: Bool) -> MultipartForm {
+        var form = MultipartForm(fields: [
+            .init("model_id", model),
+            // 「（笑い）」のような音の説明を文に入れない
+            .init("tag_audio_events", "false"),
+            .init("no_verbatim", removeFillers ? "true" : "false"),
+        ])
+        let languages = OpenAICompatibleTranscriber.languageCodes(request.languages)
+        // 2 つ目からの言語を受け取るのは Scribe v3 だけ。ほかのモデルで複数の言語を話すなら、先頭の言語に固定せず自動判定に任せる
+        if let first = languages.first, languages.count == 1 || model.hasPrefix("scribe_v3") {
+            form.fields.append(.init("language_code", first))
+            form.fields += languages.dropFirst().map { .init("secondary_language_codes", $0) }
+        }
+        form.fields += keyterms(request).map { .init("keyterms", $0) }
+        return form
+    }
+
+    /// 1 語は 50 文字・5 単語まで。使えない記号を含む語は除く。
+    /// 100 語を超えると短い音声でも 20 秒分の料金がかかるので、100 語までにする
+    private static func keyterms(_ request: TranscriptionRequest) -> [String] {
+        Array(request.dictionaryFirst.map(\.term)
+            .filter {
+                $0.count <= 50 && $0.split(whereSeparator: \.isWhitespace).count <= 5
+                    && $0.rangeOfCharacter(from: CharacterSet(charactersIn: "<>{}[]\\").union(.newlines)) == nil
+            }
+            .prefix(100))
     }
 }

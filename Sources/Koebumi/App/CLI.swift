@@ -9,7 +9,7 @@ enum CLI {
     static let usage = """
     usage: Koebumi (--transcribe <file> | --polish <text>) [--mode dictate|translate|ask] [--lang ja-JP] [--target en-US]
                  [--category chat] [--app Name] [--dir PATH] [--ssh HOST] [--selection TEXT] [--vocab "Term=heard|heard2,Term2~heard3"] [--json] [--prewarm] [--verbose] [--stream]
-                 [--llm appleOnDevice|claude|claudeCode|codex|openAICompatible|none] [--stt apple|local|openai|groq|custom] [--stt-model NAME] [--stt-base-url URL]
+                 [--llm appleOnDevice|claude|claudeCode|codex|openAICompatible|none] [--stt apple|local|openai|groq|elevenLabs|custom] [--stt-model NAME] [--stt-base-url URL] [--verbatim | --no-fillers]
                  [--service openai|groq|openrouter|gemini|ollama|custom] [--base-url URL] [--model NAME]
     """
 
@@ -90,6 +90,9 @@ enum CLI {
         if let stt = value("--stt").flatMap(STTProvider.init(rawValue:)) { settings.sttProvider = stt }
         if let url = value("--stt-base-url") { settings.sttBaseURLs[settings.sttProvider.rawValue] = url }
         if let model = value("--stt-model") { settings.sttModels[settings.sttProvider.rawValue] = model }
+        // 「えーと」などを残すか除くか（Haas ja v1.5 と ElevenLabs）。どちらもなければ設定に従う
+        if args.contains("--verbatim") { settings.removeFillersInTranscript = false }
+        if args.contains("--no-fillers") { settings.removeFillersInTranscript = true }
         if let service = value("--service").flatMap(CompatService.init(rawValue:)) { settings.compatService = service }
         if let url = value("--base-url") { settings.compatBaseURLs[settings.compatService.rawValue] = url }
         if let model = value("--model") {
@@ -106,8 +109,12 @@ enum CLI {
         var vocabulary = DictionaryStore.shared.terms
         var aliases = DictionaryStore.shared.aliases
         var aliasHints = DictionaryStore.shared.aliasHints
+        var dictionary = DictionaryStore.shared.entries.map(DictionaryTerm.init)
         if let spec = value("--vocab") {
             (vocabulary, aliases, aliasHints) = parseVocabulary(spec)
+            dictionary = vocabulary.map { term in
+                DictionaryTerm(term: term, heard: aliases.merging(aliasHints) { a, _ in a }.filter { $0.value == term }.keys.sorted())
+            }
         }
 
         func report(_ fields: [String: Any]) {
@@ -131,7 +138,7 @@ enum CLI {
             let raw: String
             if let path {
                 let audio = try loadAudio(URL(fileURLWithPath: path))
-                let request = TranscriptionRequest(languages: settings.sttLanguages(current: lang), vocabulary: vocabulary)
+                let request = TranscriptionRequest(languages: settings.sttLanguages(current: lang), vocabulary: vocabulary, dictionary: dictionary)
                 let transcriber = TranscriberFactory.make(settings: settings, language: lang)
                 if args.contains("--stream") {
                     // アプリはこの Mac のモデルを読み込んだままにしておくので、読み込む時間は測らない

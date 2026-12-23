@@ -1,16 +1,16 @@
 #!/bin/zsh
 # speech.cpp（https://github.com/nyosegawa/speech.cpp、MIT）の speech コマンドを取ってきて build/speech.cpp/ に置く。
-# Haas ja v1.0 を動かすのに使う（Sources/Koebumi/Speech/SpeechCppModel.swift）。build-app.sh はこれをアプリの Contents/Helpers に入れる。
+# Haas ja と Kanaria を動かすのに使う（Sources/Koebumi/Speech/SpeechCppModel.swift）。build-app.sh はこれをアプリの Contents/Helpers に入れる。
 #   ./scripts/fetch-speech-cpp.sh
 # 版とチェックサムはここで固定する。版を上げるときは、SHA256SUMS の値と SpeechCpp.version も合わせる。
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-VERSION="0.10.0"
-SHA256="4f48ac4aefe65a00e2724e94749f01f7993de6190998c49bb347662f96f7af6d"
+VERSION="0.20.0"
+SHA256="51a42cc2b0ad5e084de9f82d9d382af9b777bfeb4f7f058c7fcbc1607940be3a"
 # speech は ggml を静的にリンクしている。ライセンス文を配るものに入れるため、その版の ggml（サブモジュール）のコミットも固定する
 GGML_REPO="nyosegawa/ggml"
-GGML_COMMIT="700c9d743ed7cc583c0f1b6507afebb6c0e88bc0"
+GGML_COMMIT="2e0321200c448d94b3528ff69e432125967a8430"
 DEST="$ROOT/build/speech.cpp"
 
 if [[ -x "$DEST/speech" && "$(cat "$DEST/VERSION" 2>/dev/null)" == "$VERSION" ]]; then

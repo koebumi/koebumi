@@ -5,6 +5,10 @@ struct ClaudeEngine: LLMEngine {
     let apiKey: String
     let model: String
     let webSearch: Bool
+    /// 送信。テストでは決まった応答を返すものに差し替える
+    var post: @Sendable (_ headers: [String: String], _ body: [String: Any]) async throws -> (Int, Data) = {
+        try await HTTP.postJSON(url: Self.endpoint, headers: $0, body: $1, timeout: 120)
+    }
 
     var name: String { "Claude" }
     var supportsWebSearch: Bool { webSearch }
@@ -31,7 +35,7 @@ struct ClaudeEngine: LLMEngine {
     func ask(_ request: AskRequest) async throws -> AskOutcome {
         var tools: [[String: Any]] = []
         if webSearch {
-            tools.append(["type": isHaiku ? "web_search_20250305" : "web_search_20260209", "name": "web_search", "max_uses": 3])
+            tools.append(["type": "web_search_20260318", "name": "web_search", "max_uses": 3])
         }
         let hasSelection = request.selection?.isEmpty == false
         if hasSelection && request.selectionEditable {
@@ -54,7 +58,10 @@ struct ClaudeEngine: LLMEngine {
                 messages.append(["role": "assistant", "content": content])
                 continue
             }
-            for block in content where block["type"] as? String == "tool_use" {
+            let calls = content.filter { $0["type"] as? String == "tool_use" }
+            // 長さの上限などで止まった応答では、ツールの引数が途中で切れていることがあるので実行しない
+            guard calls.isEmpty || response["stop_reason"] as? String == "tool_use" else { throw LLMError.badResponse }
+            for block in calls {
                 let input = block["input"] as? [String: Any] ?? [:]
                 switch block["name"] as? String {
                 case "replace_selection":
@@ -122,7 +129,17 @@ struct ClaudeEngine: LLMEngine {
         ]
     }
 
+    /// 決めた形（strict のツール・JSON スキーマ）に合わない応答は、stop_reason が schema_enforcement_failed になる（HTTP は 200）。
+    /// 中身は使えないので捨てて、1 回だけ送り直す
     private func send(system: String, messages: [[String: Any]], outputConfig: [String: Any], tools: [[String: Any]] = []) async throws -> [String: Any] {
+        for _ in 0..<2 {
+            let response = try await sendOnce(system: system, messages: messages, outputConfig: outputConfig, tools: tools)
+            if response["stop_reason"] as? String != "schema_enforcement_failed" { return response }
+        }
+        throw LLMError.badResponse
+    }
+
+    private func sendOnce(system: String, messages: [[String: Any]], outputConfig: [String: Any], tools: [[String: Any]]) async throws -> [String: Any] {
         guard !apiKey.isEmpty else { throw LLMError.missingKey("Anthropic") }
         var body: [String: Any] = [
             "model": model,
@@ -139,7 +156,7 @@ struct ClaudeEngine: LLMEngine {
             headers["anthropic-beta"] = Self.fallbackBeta
         }
 
-        let (status, data) = try await HTTP.postJSON(url: Self.endpoint, headers: headers, body: body, timeout: 120)
+        let (status, data) = try await post(headers, body)
         guard status == 200 else { throw LLMError.http(status, HTTP.errorMessage(data)) }
         guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw LLMError.badResponse }
         if json["stop_reason"] as? String == "refusal" { throw LLMError.refused }

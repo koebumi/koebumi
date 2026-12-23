@@ -165,7 +165,7 @@ enum VoiceBarAppearance: String, Codable, CaseIterable, Identifiable {
 
 /// 音声認識エンジン
 enum STTProvider: String, Codable, CaseIterable, Identifiable {
-    case apple, local, openai, groq, custom
+    case apple, local, openai, groq, elevenLabs, custom
     var id: String { rawValue }
 
     var title: String {
@@ -174,6 +174,7 @@ enum STTProvider: String, Codable, CaseIterable, Identifiable {
         case .local: return t("この Mac のモデル（キー不要）", "Model on this Mac (no key)")
         case .openai: return "OpenAI"
         case .groq: return "Groq"
+        case .elevenLabs: return "ElevenLabs"
         case .custom: return t("カスタム（OpenAI 互換）", "Custom (OpenAI-compatible)")
         }
     }
@@ -183,6 +184,7 @@ enum STTProvider: String, Codable, CaseIterable, Identifiable {
         case .apple, .local: return nil
         case .openai: return "openai"
         case .groq: return "groq"
+        case .elevenLabs: return "elevenlabs"
         case .custom: return "custom-stt"
         }
     }
@@ -192,6 +194,7 @@ enum STTProvider: String, Codable, CaseIterable, Identifiable {
         case .apple, .local: return ""
         case .openai: return "https://api.openai.com/v1"
         case .groq: return "https://api.groq.com/openai/v1"
+        case .elevenLabs: return "https://api.elevenlabs.io/v1"
         case .custom: return "http://localhost:8080/v1"
         }
     }
@@ -200,8 +203,9 @@ enum STTProvider: String, Codable, CaseIterable, Identifiable {
         switch self {
         case .apple: return ""
         case .local: return LocalSpeechModel.qwen3Small.rawValue
-        case .openai: return "gpt-4o-transcribe"
+        case .openai: return "gpt-transcribe"
         case .groq: return "whisper-large-v3-turbo"
+        case .elevenLabs: return "scribe_v3"
         case .custom: return "whisper-1"
         }
     }
@@ -264,10 +268,10 @@ enum CompatService: String, Codable, CaseIterable, Identifiable {
 
     var defaultModel: String {
         switch self {
-        case .openai: return "gpt-5-mini"
+        case .openai: return "gpt-6-luna"
         case .groq: return "openai/gpt-oss-120b"
-        case .openrouter: return "openai/gpt-5-mini"
-        case .gemini: return "gemini-2.5-flash"
+        case .openrouter: return "openai/gpt-6-luna"
+        case .gemini: return "gemini-3.5-flash-lite"
         case .ollama: return "qwen3:8b"
         case .custom: return "local-model"
         }
@@ -277,15 +281,15 @@ enum CompatService: String, Codable, CaseIterable, Identifiable {
 }
 
 enum ClaudeModel: String, CaseIterable, Identifiable {
-    case opus = "claude-opus-5-5"
-    case sonnet = "claude-sonnet-5-5"
+    case opus = "claude-opus-5-6"
+    case sonnet = "claude-sonnet-5-6"
     case haiku = "claude-haiku-5-5"
     var id: String { rawValue }
 
     var title: String {
         switch self {
-        case .opus: return "Claude Opus 5.5"
-        case .sonnet: return "Claude Sonnet 5.5"
+        case .opus: return "Claude Opus 5.6"
+        case .sonnet: return "Claude Sonnet 5.6"
         case .haiku: return t("Claude Haiku 5.5（最速）", "Claude Haiku 5.5 (fastest)")
         }
     }
