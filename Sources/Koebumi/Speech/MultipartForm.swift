@@ -27,8 +27,8 @@ struct MultipartForm: Equatable {
         return body
     }
 
-    /// 送って、応答の状態コードと本文を返す
-    func post(to url: URL, headers: [String: String], wav: Data) async throws -> (Int, Data) {
+    /// 送って、応答の状態コードと本文、待つように指示された秒数を返す
+    func post(to url: URL, headers: [String: String], wav: Data) async throws -> (status: Int, data: Data, retryAfter: TimeInterval?) {
         let boundary = "koebumi-\(UUID().uuidString)"
         var request = URLRequest(url: url, timeoutInterval: 120)
         request.httpMethod = "POST"
@@ -36,12 +36,13 @@ struct MultipartForm: Equatable {
         for (name, value) in headers { request.setValue(value, forHTTPHeaderField: name) }
         request.httpBody = body(boundary: boundary, wav: wav)
         let (data, response) = try await URLSession.shared.data(for: request)
-        return ((response as? HTTPURLResponse)?.statusCode ?? 0, data)
+        let http = response as? HTTPURLResponse
+        return (http?.statusCode ?? 0, data, http?.value(forHTTPHeaderField: "Retry-After").flatMap { ServiceLimit.seconds(retryAfter: $0) })
     }
 
     /// 書き起こしの応答（JSON の text）を読む。OpenAI 互換の API と ElevenLabs で同じ形
-    static func transcript(status: Int, data: Data) throws -> String {
-        guard status == 200 else { throw TranscriptionError.http(status, String(decoding: data, as: UTF8.self)) }
+    static func transcript(status: Int, data: Data, retryAfter: TimeInterval? = nil) throws -> String {
+        guard status == 200 else { throw TranscriptionError.http(status, String(decoding: data, as: UTF8.self), retryAfter: retryAfter) }
         guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any], let text = json["text"] as? String else {
             throw TranscriptionError.http(status, String(decoding: data, as: UTF8.self))
         }

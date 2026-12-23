@@ -16,6 +16,8 @@ struct AppSettings: Codable, Equatable {
     var fnKeyConfirmed = false
     /// セットアップの Fn キーの段階を、設定を変えずに飛ばした
     var fnKeySkipped = false
+    /// 音声認識のエンジンを自分で選んだ（セットアップの段階か、設定 > AI エンジン）
+    var speechEngineChosen = false
 
     // ショートカット（各操作に複数登録できる）
     var dictateShortcuts: [Shortcut] = [.fn]
@@ -137,6 +139,11 @@ struct AppSettings: Codable, Equatable {
         sttNeedsFixedLanguage ? [current] : dictationLanguages
     }
 
+    /// 音声認識のエンジンをもう選んであるか。speechEngineChosen がなかった版で選んだ人も、選んだ跡から見分ける
+    var hasChosenSpeechEngine: Bool {
+        speechEngineChosen || sttProvider != .apple || sttModels[STTProvider.local.rawValue]?.isEmpty == false
+    }
+
     /// 画面に出す音声認識の名前
     var sttTitle: String {
         sttProvider == .local ? localSpeechModel.title : sttProvider.title
@@ -198,6 +205,7 @@ struct AppSettings: Codable, Equatable {
         onboardingCompleted = v(.onboardingCompleted, d.onboardingCompleted)
         fnKeyConfirmed = v(.fnKeyConfirmed, d.fnKeyConfirmed)
         fnKeySkipped = v(.fnKeySkipped, d.fnKeySkipped)
+        speechEngineChosen = v(.speechEngineChosen, d.speechEngineChosen)
         dictateShortcuts = v(.dictateShortcuts, d.dictateShortcuts)
         translateShortcuts = v(.translateShortcuts, d.translateShortcuts)
         askShortcuts = v(.askShortcuts, d.askShortcuts)

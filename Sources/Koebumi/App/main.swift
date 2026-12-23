@@ -13,6 +13,12 @@ if CommandLine.arguments.contains("--transcribe") || CommandLine.arguments.conta
     dispatchMain()
 }
 
+// `Koebumi --transcribe-file <音声・動画ファイル> --srt <出力>` で、ファイルの書き起こしの画面と同じ処理を動かす
+if CommandLine.arguments.contains("--transcribe-file") {
+    Task { @MainActor in exit(await CLI.transcribeFile(CommandLine.arguments)) }
+    dispatchMain()
+}
+
 // `Koebumi --download-model <モデル>` で、この Mac のモデルを取ってきて読み込めることを確かめる（設定画面のダウンロードと同じ）
 if CommandLine.arguments.contains("--download-model") {
     Task { @MainActor in exit(await CLI.downloadModel(CommandLine.arguments)) }

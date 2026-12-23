@@ -66,6 +66,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return true
     }
 
+    /// 自動アップデートの再起動も、ここを通る（Sparkle は、終了の依頼を送ってアプリが終わるのを待つ）
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        let files = FileTranscriptionStore.shared
+        guard files.losesWorkOnQuit else { return .terminateNow }
+        let alert = NSAlert()
+        alert.messageText = files.phase == .running ? t("ファイルを書き起こしている途中です。終了しますか？", "A file is still being transcribed. Quit anyway?")
+                                                    : t("保存していない書き起こしがあります。終了しますか？", "You have an unsaved transcript. Quit anyway?")
+        alert.informativeText = t("終了すると、ここまでの書き起こしは消えます。", "If you quit, the transcript so far is lost.")
+        alert.addButton(withTitle: t("終了する", "Quit"))
+        alert.addButton(withTitle: t("キャンセル", "Cancel"))
+        NSApp.activate()
+        return alert.runModal() == .alertFirstButtonReturn ? .terminateNow : .terminateCancel
+    }
+
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
     // MARK: - ショートカット

@@ -307,6 +307,17 @@ import Testing
         await runtime.release(.qwen3Small)
         #expect(fake.unloaded == [.qwen3Small])
     }
+
+    /// ファイルの書き起こしの途中でモデルを消しても、読み込み直さずにエラーで止まる
+    @Test func aDeletedModelIsNotLoadedAgain() async throws {
+        let fake = FakeModelFiles(downloaded: [.qwen3Small])
+        let runtime = LocalSpeechRuntime(files: fake.files)
+        _ = try await runtime.model(.qwen3Small)
+        try await runtime.delete(.qwen3Small)
+        #expect(fake.unloaded == [.qwen3Small] && fake.deleted == [.qwen3Small])
+        #expect(await thrownError { try await runtime.model(.qwen3Small) } == .modelNotDownloaded)
+        #expect(fake.loads(.qwen3Small) == 1)
+    }
 }
 
 @MainActor @Suite struct LocalModelStoreTests {
