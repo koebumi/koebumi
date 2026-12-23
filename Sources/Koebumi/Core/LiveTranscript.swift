@@ -138,19 +138,19 @@ struct VoicePresence {
     static let floor: Float = 0.02
     /// 境目を下げるのに必要な、大きい音の長さ。物音や、開始の音の回り込み（0.4 秒弱）より長い
     static let speechLength: TimeInterval = 0.5
-    /// 語の間の切れ目。これより長く途切れたら、大きい音の長さを数え直す
-    static let speechGap: TimeInterval = 0.3
+    /// 小さい音の間に、大きい音の長さが 37% まで減る秒数。語を区切って話しても長さがたまり、離れた物音はたまらない
+    static let speechDecay: TimeInterval = 2
     /// まわりの雑音とみなす、いちばん小さい音を探す長さ。話していても、語の間でこの大きさまで下がる
     static let noiseWindow: TimeInterval = 3
     /// 雑音の揺れより大きい差（約 1.8 dB）
     static let noiseMargin: Float = 0.04
 
-    /// 大きい音が続いたときの、その間の平均の大きさ。まだ話していなければ nil
+    /// 大きい音がたまったときの、その間の平均の大きさ。まだ話していなければ nil
     private var loudness: Float?
     private var lastVoice: TimeInterval = 0
     private var lastHeard: TimeInterval?
-    /// 続いている大きい音の、長さと、大きさと長さの積の和と、最後の時刻
-    private var loud: (length: TimeInterval, sum: Float, last: TimeInterval) = (0, 0, 0)
+    /// ここまでの大きい音の、長さと、大きさと長さの積の和。小さい音の間は、どちらも同じ割合で減らす
+    private var loud: (length: TimeInterval, sum: Float) = (0, 0)
     /// 0.03 秒でならした大きさ。10 ミリ秒ごとの大きさは、同じ雑音でも 1 dB 以上揺れる。長くならすと、語の間の切れ目が埋もれる
     private var smoothed: Float = 0
     /// 0.5 秒ごとの、smoothed のいちばん小さい値
@@ -176,9 +176,11 @@ struct VoicePresence {
         }
 
         if level >= Self.quietLevel {
-            if time - loud.last > Self.speechGap { loud = (0, 0, time) }
-            loud = (loud.length + step, loud.sum + level * Float(step), time)
+            loud = (loud.length + step, loud.sum + level * Float(step))
             if loud.length >= Self.speechLength { loudness = max(loudness ?? 0, loud.sum / Float(loud.length)) }
+        } else {
+            let kept = exp(-step / Self.speechDecay)
+            loud = (loud.length * kept, loud.sum * Float(kept))
         }
         if level >= Self.quietLevel || (loudness != nil && smoothed >= threshold) { lastVoice = max(lastVoice, time) }
     }

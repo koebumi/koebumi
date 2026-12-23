@@ -52,7 +52,7 @@ import Testing
     }
 
     /// 物音が 1 回入っても、その後の雑音を声とみなさない
-    @Test(arguments: [0.01, 0.1, 0.3])
+    @Test(arguments: [0.01, 0.1, 0.2, 0.3])
     func aKnockDoesNotHideMissingVoice(_ length: Double) throws {
         var voice = VoicePresence()
         _ = Self.play(&voice, 0, 1, Self.noise)
@@ -93,6 +93,25 @@ import Testing
         #expect(voice.threshold < VoicePresence.quietLevel)
         // 無音に近い音は、声とみなさない
         #expect(Self.play(&voice, 50, 55) { _ in background * 0.5 } != nil)
+    }
+
+    /// 小さな声で語を区切って話し、さらに小さくなっても、声とみなす
+    @Test(arguments: [(0.2, 0.6, 0.5), (0.09, 1, 0.4)])
+    func quietSpeakerWhoPausesIsNotReported(_ peak: Float, _ talk: Double, _ pause: Double) {
+        var voice = VoicePresence()
+        func paused(_ peak: Float) -> (Double) -> Float {
+            { $0.truncatingRemainder(dividingBy: talk + pause) < talk ? peak * Float(abs(sin($0 * .pi / 0.25))) : 0 }
+        }
+        #expect(Self.play(&voice, 0, 10, paused(peak)) == nil)
+        #expect(Self.play(&voice, 10, 40, paused(0.075)) == nil)
+    }
+
+    /// 離れた物音は、何度あってもためない
+    @Test func repeatedKnocksDoNotHideMissingVoice() throws {
+        var voice = VoicePresence()
+        _ = Self.play(&voice, 0, 20) { $0.truncatingRemainder(dividingBy: 1) < 0.1 ? 0.3 : Self.noise($0) }
+        #expect(voice.threshold == VoicePresence.quietLevel)
+        #expect(try #require(Self.play(&voice, 20, 50, Self.noise)) < 23.2)
     }
 
     @Test func recognizedTextCountsAsVoice() {
