@@ -35,7 +35,7 @@ final class AnswerCardController {
                 }
                 guard !isShown else { return }
                 isShown = true
-                ScreenPlacement.show(panel, hosting: hosting, bottomOffset: bottomOffset, while: shouldShow)
+                ScreenPlacement.show(panel, hosting: hosting, bottomOffset: { [weak self] in self?.bottomOffset ?? Self.restingOffset }, while: shouldShow)
             }
             .store(in: &cancellables)
         controller.$phase.map { _ in () }.merge(with: controller.$live.map(\.text.isEmpty).removeDuplicates().map { _ in () })
@@ -49,15 +49,15 @@ final class AnswerCardController {
 
     private func move(to offset: CGFloat) {
         guard offset != bottomOffset else { return }
-        let lift = offset - bottomOffset
         bottomOffset = offset
-        guard isShown, panel.isVisible else { return }
-        let origin = NSPoint(x: panel.frame.minX, y: panel.frame.minY + lift)
-        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return panel.setFrameOrigin(origin) }
+        // 動いている途中でまた動かすことがあるので、今の位置からではなく、画面の下から数えて決める
+        guard isShown, panel.isVisible,
+              let frame = ScreenPlacement.frame(size: panel.frame.size, on: panel.screen ?? ScreenPlacement.activeScreen, bottomOffset: offset) else { return }
+        guard !Motion.isReduced else { return panel.setFrame(frame, display: true) }
         NSAnimationContext.runAnimationGroup { context in
-            context.duration = 0.22
+            context.duration = Motion.reveal.duration
             context.timingFunction = CAMediaTimingFunction(name: .easeOut)
-            panel.animator().setFrame(NSRect(origin: origin, size: panel.frame.size), display: true)
+            panel.animator().setFrame(frame, display: true)
         }
     }
 
@@ -139,7 +139,7 @@ struct AnswerCardView: View {
                     Group {
                         Button {
                             TextInserter.copyToClipboard(content.answer)
-                            copied = true
+                            withMotion(.reveal) { copied = true }
                         } label: {
                             Label(copied ? t("コピーしました", "Copied") : t("コピー", "Copy"), systemImage: copied ? "checkmark" : "doc.on.doc")
                         }

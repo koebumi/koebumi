@@ -33,17 +33,18 @@ enum ScreenPlacement {
     }
 
     /// 画面下中央にパネルを出す。SwiftUI の文字レイアウトが終わってから大きさが確定するので、少し後にもう一度合わせる。
+    /// その間に高さが変わることがあるので、bottomOffset は置くたびに聞く
     @MainActor
-    static func show(_ panel: NSPanel, hosting: NSView, bottomOffset: CGFloat, while shouldShow: @escaping @MainActor () -> Bool) {
+    static func show(_ panel: NSPanel, hosting: NSView, bottomOffset: @escaping @MainActor () -> CGFloat, while shouldShow: @escaping @MainActor () -> Bool) {
         let screen = activeScreen
-        func place() { Self.place(panel, hosting: hosting, on: screen, bottomOffset: bottomOffset) }
+        func place() { Self.place(panel, hosting: hosting, on: screen, bottomOffset: bottomOffset()) }
         DispatchQueue.main.async {
             guard shouldShow() else { return }
             place()
             if !panel.isVisible { panel.alphaValue = 0 }
             panel.orderFrontRegardless()
             NSAnimationContext.runAnimationGroup { context in
-                context.duration = 0.15
+                context.duration = Motion.fade.duration
                 panel.animator().alphaValue = 1
             }
         }
@@ -56,17 +57,20 @@ enum ScreenPlacement {
     @MainActor
     static func place(_ panel: NSPanel, hosting: NSView, on screen: NSScreen?, bottomOffset: CGFloat) {
         hosting.layoutSubtreeIfNeeded()
-        let size = hosting.fittingSize
-        guard let frame = screen?.visibleFrame, size.width > 0 else { return }
-        let origin = NSPoint(x: frame.midX - size.width / 2, y: frame.minY + bottomOffset)
-        panel.setFrame(NSRect(origin: origin, size: size), display: true)
+        guard let frame = frame(size: hosting.fittingSize, on: screen, bottomOffset: bottomOffset) else { return }
+        panel.setFrame(frame, display: true)
+    }
+
+    static func frame(size: NSSize, on screen: NSScreen?, bottomOffset: CGFloat) -> NSRect? {
+        guard let visible = screen?.visibleFrame, size.width > 0 else { return nil }
+        return NSRect(origin: NSPoint(x: visible.midX - size.width / 2, y: visible.minY + bottomOffset), size: size)
     }
 
     /// フェードしてから隠す。消えている途中でまた出すことになったら（shouldShow が true なら）隠さない。
     /// alphaValue だけでは見分けられない。録音の開始でメインスレッドが止まると、フェードが 0 まで進んだ後で show が出す動きを始め、
     /// その後に完了が呼ばれる。そこで隠すと、alphaValue は 1 に戻るのにパネルは隠れたままになり、録音の間ずっとバーが出なかった。
     @MainActor
-    static func hide(_ panel: NSPanel, duration: TimeInterval = 0.12, unless shouldShow: @escaping @MainActor () -> Bool) {
+    static func hide(_ panel: NSPanel, duration: TimeInterval = Motion.fade.duration, unless shouldShow: @escaping @MainActor () -> Bool) {
         guard panel.isVisible else { return }
         NSAnimationContext.runAnimationGroup({ context in
             context.duration = duration
@@ -124,7 +128,7 @@ final class VoiceBarController {
             return
         }
         // バーのまわりの余白（VoiceBarView.margin）の分だけ下げ、見た目の位置を前と同じにする
-        ScreenPlacement.show(panel, hosting: hosting, bottomOffset: Self.bottomOffset, while: shouldShow)
+        ScreenPlacement.show(panel, hosting: hosting, bottomOffset: { Self.bottomOffset }, while: shouldShow)
     }
 
     private static let bottomOffset = 28 - VoiceBarView.margin
