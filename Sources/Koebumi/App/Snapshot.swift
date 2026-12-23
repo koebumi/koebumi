@@ -214,6 +214,9 @@ enum Snapshot {
             status.engineDownloading = true
             await step("onboarding-4-engine-downloading", showing: .engine, models: downloading)
             await step("onboarding-5-try-downloading", models: downloading)
+            // 設定の画面で、おすすめとは別のモデルを選んで待っているとき
+            let other: LocalSpeechModel = model == .kanaria ? .haas15 : .kanaria
+            await step("onboarding-4-engine-downloading-other", showing: .engine, models: LocalModelStore(preview: [other: .downloading(0.42)], waiting: other))
             status.engineDownloading = false
             status.engineChosen = true
             await step("onboarding-4-engine-done", showing: .engine)

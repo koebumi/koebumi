@@ -269,8 +269,7 @@ struct OnboardingView: View {
                 fnKeyContent
             }
         case .engine:
-            page(step, status.isDone(.engine) ? t("話した声を文字にするエンジンです。", "The engine that turns your speech into text.") : t("はじめは macOS に入っている Apple の音声認識を使います。話す言語（\(languageNames)）には、次のエンジンがおすすめです。",
-                         "Koebumi starts with Apple speech recognition, built into macOS. For the language you speak (\(languageNames)), we recommend this one.")) {
+            page(step, engineDetail) {
                 engineContent
             }
         case .tryOut:
@@ -333,6 +332,15 @@ struct OnboardingView: View {
 
     /// ダウンロードしているモデル。設定の画面で別のモデルを選んで待っていれば、それを見せる
     private var downloading: LocalSpeechModel? { models.waiting }
+
+    private var engineDetail: String {
+        if status.isDone(.engine) { return t("話した声を文字にするエンジンです。", "The engine that turns your speech into text.") }
+        if let downloading, downloading != recommended {
+            return t("設定の画面で選んだ \(downloading.title) をダウンロードしています。", "Downloading \(downloading.title), the engine you chose in Settings.")
+        }
+        return t("はじめは macOS に入っている Apple の音声認識を使います。話す言語（\(languageNames)）には、次のエンジンがおすすめです。",
+                 "Koebumi starts with Apple speech recognition, built into macOS. For the language you speak (\(languageNames)), we recommend this one.")
+    }
 
     @ViewBuilder
     private var engineContent: some View {
