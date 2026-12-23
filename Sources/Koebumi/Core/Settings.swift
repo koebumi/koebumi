@@ -12,6 +12,8 @@ struct AppSettings: Codable, Equatable {
     var launchAtLogin = false
     var showInDock = true
     var onboardingCompleted = false
+    /// セットアップの Fn キーの段階で「できた」を押した
+    var fnKeyConfirmed = false
 
     // ショートカット（各操作に複数登録できる）
     var dictateShortcuts: [Shortcut] = [.fn]
@@ -174,6 +176,7 @@ struct AppSettings: Codable, Equatable {
         launchAtLogin = v(.launchAtLogin, d.launchAtLogin)
         showInDock = v(.showInDock, d.showInDock)
         onboardingCompleted = v(.onboardingCompleted, d.onboardingCompleted)
+        fnKeyConfirmed = v(.fnKeyConfirmed, d.fnKeyConfirmed)
         dictateShortcuts = v(.dictateShortcuts, d.dictateShortcuts)
         translateShortcuts = v(.translateShortcuts, d.translateShortcuts)
         askShortcuts = v(.askShortcuts, d.askShortcuts)
