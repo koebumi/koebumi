@@ -160,12 +160,17 @@ struct VoiceBarView: View {
         var phase: DictationController.Phase
         var live: LiveTranscript
         var notice: RecordingNotice
+        /// 取り消しと確定のボタンを出しているか
+        var showsControls: Bool
 
         /// 録音中に書き起こした内容は、バーの上に別の札で出す（バーの幅と位置は変えない）
         var showsCard: Bool { !live.text.isEmpty && (phase == .recording || phase == .processing) }
     }
 
-    private var current: Shown { Shown(phase: controller.phase, live: controller.live, notice: notice) }
+    private var current: Shown {
+        Shown(phase: controller.phase, live: controller.live, notice: notice,
+              showsControls: controller.phase == .recording && (hovering || previewsControls))
+    }
 
     var body: some View {
         // 消えていく間に中身を消すと、空のガラスがフェードして見える。消える前の見た目のまま消す
@@ -182,7 +187,7 @@ struct VoiceBarView: View {
         .padding(Self.margin)
         // 録音から処理中、完了へは、同じ形のまま中身と幅をなめらかに変える。録音の始まりは待たせず、すぐ切り替える
         .animation(reduceMotion || shown.phase == .recording ? nil : .smooth(duration: 0.25), value: shown.phase)
-        .animation(reduceMotion ? .easeOut(duration: 0.12) : .smooth(duration: 0.2), value: hovering)
+        .animation(reduceMotion ? nil : .smooth(duration: 0.2), value: shown.showsControls)
         .animation(reduceMotion ? nil : .smooth(duration: 0.25), value: shown.notice.text?.count)
         // 札は 0.22 秒でふわっと出入りし、字が増えたら幅と高さを 0.25 秒でなめらかに広げる。動きを減らす設定では広げる動きをなくす
         .animation(.easeOut(duration: 0.22), value: showsCard)
@@ -299,13 +304,21 @@ struct VoiceBarView: View {
         // 線を左のアイコンの右側の真ん中に置くと右に寄って見え、バー全体の真ん中に置くと右が空きすぎる。その間を取る
         let trailing: CGFloat = showsLanguageChip ? 8 : label != nil ? 17 : 24
         let gap: CGFloat = showsLanguageChip ? 8 : 13
-        return BarLayout(showsControls: recording && (hovering || previewsControls), label: label, trailing: trailing, confirmGap: gap,
+        return BarLayout(showsControls: shown.showsControls, label: label, trailing: trailing, confirmGap: gap,
                          reserved: recording ? gap + Self.badgeSize + Self.inset - trailing : 0)
     }
 
-    /// バーが広がってから出し、狭まる前に消す。広がる途中では場所が足りず、線やバーの縁に重なって見える
-    private static let afterWidening = AnyTransition.asymmetric(insertion: .opacity.animation(.easeOut(duration: 0.14).delay(0.1)),
-                                                                removal: .opacity.animation(.easeOut(duration: 0.06)))
+    /// バーが広がってから出し、狭まる前に消す。広がる途中では場所が足りず、線やバーの縁に重なって見える。
+    /// 動きを減らす設定では幅がすぐ変わるので、待たずにフェードだけする
+    private var afterWidening: AnyTransition {
+        reduceMotion ? fade : .asymmetric(insertion: .opacity.animation(.easeOut(duration: 0.14).delay(0.1)),
+                                          removal: .opacity.animation(.easeOut(duration: 0.06)))
+    }
+
+    /// 同じ場所での入れ替え。動きを減らす設定では、まわりの動きがなくてもフェードする
+    private var fade: AnyTransition {
+        reduceMotion ? .opacity.animation(.easeOut(duration: 0.12)) : .opacity
+    }
 
     private static let badgeSize: CGFloat = 28
     private static let inset: CGFloat = 7
@@ -317,10 +330,10 @@ struct VoiceBarView: View {
             ZStack {
                 if layout.showsControls {
                     BarButton(symbol: "xmark", label: t("取り消す", "Cancel"), prominent: false) { controller.cancel() }
-                        .transition(.opacity)
+                        .transition(fade)
                 } else {
                     SymbolBadge(symbol: controller.mode.symbol, size: Self.badgeSize)
-                        .transition(.opacity)
+                        .transition(fade)
                 }
             }
             .frame(width: Self.badgeSize, height: Self.badgeSize)
@@ -338,7 +351,7 @@ struct VoiceBarView: View {
                     .foregroundStyle(Palette.text.opacity(shown.notice.isSameKind(as: .elapsed(0)) ? 0.62 : 1))
                     .fixedSize()
                     .padding(.leading, 10)
-                    .transition(Self.afterWidening)
+                    .transition(afterWidening)
                     .accessibilityHidden(true)
             }
             if showsLanguageChip {
@@ -350,7 +363,7 @@ struct VoiceBarView: View {
             if layout.showsControls {
                 BarButton(symbol: "checkmark", label: t("確定", "Finish"), prominent: true) { controller.finish() }
                     .padding(.leading, layout.confirmGap)
-                    .transition(Self.afterWidening)
+                    .transition(afterWidening)
             }
         }
         .padding(.leading, Self.inset)

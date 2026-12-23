@@ -108,6 +108,7 @@ enum Snapshot {
             let one = live(t("明日の会議なんですけど、資料は", "So about tomorrow's meeting,"))
             let two = live(t("明日の会議なんですけど、資料はまだできていないので、先に議題だけ共有", "So about tomorrow's meeting, the slides aren't ready yet, so I'll share"))
             let done = live(t("明日の会議なんですけど、", "So about tomorrow's meeting,"))
+            let hover = HoverPreview<VoiceBarView>.Hover()
             typealias Step = (String, () -> Void, [Int])
             let steps: [Step] = [
                 ("0-first", { controller.setPreviewState(.recording, mode: .dictate, live: one) }, [400]),
@@ -117,9 +118,12 @@ enum Snapshot {
                 ("4-done", { controller.setPreviewState(.done, mode: .dictate) }, [60, 130, 350]),
                 ("5-next", { controller.setPreviewState(.recording, mode: .dictate) }, [30, 300]),
                 ("6-idle", { controller.setPreviewState(.idle, mode: .dictate) }, [60]),
+                // ポインタを載せて × を押す。消える間も、ボタンを出したまま
+                ("7-hover", { controller.setPreviewState(.recording, mode: .dictate, notice: .elapsed(12)); hover.isOn = true }, [60, 400]),
+                ("8-cancel", { controller.setPreviewState(.idle, mode: .dictate); hover.isOn = false }, [60, 180]),
             ]
             controller.setPreviewState(.idle, mode: .dictate)
-            let view = VoiceBarView(controller: controller, settings: SettingsStore.shared)
+            let view = HoverPreview(hover: hover, content: VoiceBarView(controller: controller, settings: SettingsStore.shared))
                 .environment(\.liveTextNow, start + 5)
                 .frame(width: size.width, height: size.height, alignment: .bottom).background(SnapshotWallpaper())
                 .environment(\.isSnapshot, true)
@@ -262,4 +266,16 @@ enum Snapshot {
 
     人口はおおよその数です。
     """
+}
+
+/// 音声バーにポインタを載せたり外したりしたことにする
+private struct HoverPreview<Content: View>: View {
+    @MainActor final class Hover: ObservableObject {
+        @Published var isOn = false
+    }
+
+    @ObservedObject var hover: Hover
+    var content: Content
+
+    var body: some View { content.environment(\.previewsBarControls, hover.isOn) }
 }
