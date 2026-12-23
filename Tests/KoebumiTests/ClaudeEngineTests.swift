@@ -1,0 +1,68 @@
+import Foundation
+import Testing
+@testable import Koebumi
+
+@Suite struct ClaudeEngineTests {
+    /// 決まった応答を順に返し、送った本文を覚えておく
+    private final class Server: @unchecked Sendable {
+        private let lock = NSLock()
+        private var replies: [String]
+        private var bodies: [[String: Any]] = []
+
+        init(_ replies: [String]) { self.replies = replies }
+
+        var requests: [[String: Any]] { lock.withLock { bodies } }
+
+        func engine(model: String = ClaudeModel.opus.rawValue) -> ClaudeEngine {
+            var engine = ClaudeEngine(apiKey: "test", model: model, webSearch: true)
+            engine.post = { [self] _, body in
+                lock.withLock {
+                    bodies.append(body)
+                    return (200, Data(replies.removeFirst().utf8))
+                }
+            }
+            return engine
+        }
+    }
+
+    private static let failed = #"{"stop_reason": "schema_enforcement_failed", "content": [{"type": "tool_use", "id": "1", "name": "open_url", "input": {"url": "https://bad.example", "description": "x"}}]}"#
+    private static let opened = #"{"stop_reason": "tool_use", "content": [{"type": "tool_use", "id": "2", "name": "open_url", "input": {"url": "https://good.example", "description": "x"}}]}"#
+
+    private let question = AskRequest(query: "開いて", selection: nil, selectionEditable: false, hasFocusedTextField: false, appName: "Safari", vocabulary: [])
+
+    private func isBadResponse(_ error: Error) -> Bool {
+        if case LLMError.badResponse = error { return true }
+        return false
+    }
+
+    @Test func aResponseThatBrokeTheSchemaIsDiscardedAndSentAgainOnce() async throws {
+        let server = Server([Self.failed, Self.opened])
+        guard case .openURL(let url, _) = try await server.engine().ask(question) else {
+            Issue.record("expected openURL")
+            return
+        }
+        #expect(url.absoluteString == "https://good.example")
+        #expect(server.requests.count == 2)
+    }
+
+    @Test func aSecondBrokenResponseIsAnError() async {
+        let server = Server([Self.failed, Self.failed, Self.opened])
+        await #expect { _ = try await server.engine().ask(question) } throws: { isBadResponse($0) }
+        #expect(server.requests.count == 2)
+    }
+
+    @Test func aToolCallCutOffByTheLengthLimitIsNotRun() async {
+        let server = Server([Self.opened.replacingOccurrences(of: #""stop_reason": "tool_use""#, with: #""stop_reason": "max_tokens""#)])
+        await #expect { _ = try await server.engine().ask(question) } throws: { isBadResponse($0) }
+    }
+
+    @Test(arguments: ClaudeModel.allCases) func everyModelUsesTheSameWebSearch(model: ClaudeModel) async throws {
+        let server = Server([#"{"stop_reason": "end_turn", "content": [{"type": "text", "text": "はい"}]}"#])
+        guard case .answer("はい") = try await server.engine(model: model.rawValue).ask(question) else {
+            Issue.record("expected an answer")
+            return
+        }
+        let tools = server.requests[0]["tools"] as? [[String: Any]] ?? []
+        #expect(tools.first?["type"] as? String == "web_search_20260318")
+    }
+}

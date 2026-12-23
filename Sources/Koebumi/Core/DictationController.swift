@@ -312,7 +312,8 @@ final class DictationController: ObservableObject {
     }
 
     private func transcriptionRequest(language: String) -> TranscriptionRequest {
-        TranscriptionRequest(languages: settings.sttLanguages(current: language), vocabulary: dictionary.terms)
+        TranscriptionRequest(languages: settings.sttLanguages(current: language), vocabulary: dictionary.terms,
+                             dictionary: dictionary.entries.map(DictionaryTerm.init))
     }
 
     /// 画面から拾った語を辞書の前に足す（ヒントの数に上限があるため、その場の語を優先する）

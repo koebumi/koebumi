@@ -30,7 +30,7 @@ SPARKLE_PUBLIC_KEY="OcnN2ZJSqAxZK4mp7OgIkyB8+jGDSvxsL6AmTR8iZzM="
 
 cd "$ROOT"
 swift build -c release --product Koebumi
-# Haas ja v1.0 を動かす speech.cpp の speech コマンド（版とチェックサムは fetch-speech-cpp.sh で固定）
+# Haas ja と Kanaria を動かす speech.cpp の speech コマンド（版とチェックサムは fetch-speech-cpp.sh で固定）
 "$ROOT/scripts/fetch-speech-cpp.sh"
 
 rm -rf "$APP"

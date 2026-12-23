@@ -86,6 +86,39 @@ enum Snapshot {
             await render(changes, "history-changes", size: NSSize(width: 520, height: 90))
         }
 
+        /// AI エンジンの画面を、話す言語・選んだエンジン・ダウンロードの状態を変えて描く
+        func renderEngines() async {
+            typealias Models = [LocalSpeechModel: LocalModelStore.State]
+            var verbatim = AppSettings()
+            verbatim.removeFillersInTranscript = false
+            verbatim.contextAwareness = .always
+            let states: [(String, [String], SpeechEngineChoice, Models)] = [
+                ("engines-japanese", ["ja-JP"], .apple, [:]),
+                // 今のエンジンのまま、ダウンロードが終わるのを待っているところ
+                ("engines-downloading", ["ja-JP"], .apple, [.haas15: .downloading(0.42), .kanaria: .downloading(0)]),
+                // 前の版の Haas を使っている人
+                ("engines-old-haas", ["ja-JP"], .local(.haas), [.haas: .ready, .haas15: .ready]),
+                ("engines-haas-in-use", ["ja-JP"], .local(.haas15), [.haas15: .ready]),
+                // 途中まで取ってきたファイルが残っている行と、失敗した行
+                ("engines-partial", ["ja-JP"], .apple, [.kanaria: .failed(t("通信できませんでした", "Could not connect"))]),
+                // フィラーを残し、画面の語をクラウドにも送る設定
+                ("engines-verbatim", ["ja-JP"], .cloud(.elevenLabs), [:]),
+                ("engines-multilingual", ["ja-JP", "en-US"], .cloud(.elevenLabs), [.qwen3Small: .ready]),
+            ]
+            for (name, languages, choice, models) in states {
+                var settings = name == "engines-verbatim" ? verbatim : AppSettings()
+                settings.dictationLanguages = languages
+                choice.apply(to: &settings)
+                let store = LocalModelStore(preview: models, partial: name == "engines-partial" ? [.haas15, .kanaria, .moss] : [],
+                                            waiting: name == "engines-downloading" ? .haas15 : nil)
+                let view = EngineSettingsPage(models: store)
+                    .environmentObject(SettingsStore(preview: settings))
+                    .background(Palette.panel)
+                // 音声認識の一覧は長いので、最後の行まで入る高さで描く
+                await render(view, name, size: NSSize(width: width - Metrics.sidebarWidth, height: 1900))
+            }
+        }
+
         let only = args.firstIndex(of: "--only").flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil }
         if only == "voicebar" {
             await renderVoiceBar()
@@ -108,6 +141,7 @@ enum Snapshot {
                 .environmentObject(controller)
             await render(view, item.rawValue, size: NSSize(width: width, height: args.contains("--tall") ? 1500 : 760), titled: true)
         }
+        if only == nil || only == SidebarItem.engines.rawValue { await renderEngines() }
         // 本物と同じウィンドウを枠ごと描く（信号ボタンとタイトルバーの位置を確かめる）
         Navigation.shared.selection = .general
         let window = AppDelegate.makeMainWindow(controller: controller, snapshot: true)
