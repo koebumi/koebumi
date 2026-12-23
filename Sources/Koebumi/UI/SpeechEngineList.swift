@@ -4,38 +4,59 @@ import SwiftUI
 /// 音声認識のエンジンを選ぶ一覧（設定 > AI エンジン）。速さ・正確さ・大きさを並べて、その場でダウンロードして選べる。
 struct SpeechEngineList<Detail: View>: View {
     @EnvironmentObject var settingsStore: SettingsStore
-    @ObservedObject var models = LocalModelStore.shared
+    @ObservedObject var models: LocalModelStore
     /// 選んだ行のすぐ下に出す設定（API キーなど）
     @ViewBuilder var detail: (SpeechEngineChoice) -> Detail
 
     private var selected: SpeechEngineChoice { SpeechEngineChoice(settingsStore.settings) }
 
+    private var sections: SpeechEngineSections {
+        SpeechEngineSections(languages: settingsStore.settings.dictationLanguages, selected: selected, downloaded: models.present)
+    }
+
     var body: some View {
+        let sections = sections
         VStack(alignment: .leading, spacing: 16) {
-            SectionLabel(t("音声認識", "Speech recognition"),
-                         subtitle: t("この Mac で動かすモデルはキーが要らず、音声が Mac の外に出ません。", "Models on this Mac need no key, and audio never leaves your Mac."))
+            SectionLabel(t("音声認識のおすすめ", "Recommended speech recognition"),
+                         subtitle: t("話す言語（\(languageNames)）に合わせて選んでいます。", "Chosen for the language you speak (\(languageNames))."))
+            SettingsGroup { rowWithDetail(sections.recommended, prominent: true) }
+            SectionLabel(t("日本語専用", "Japanese only"),
+                         subtitle: t("この Mac で動きます。ほかの言語は認識しません。", "Runs on this Mac. Does not recognize other languages."))
             SettingsGroup {
-                ForEach(SpeechEngineChoice.onDevice) { rowWithDetail($0) }
+                ForEach(sections.japaneseOnly) { rowWithDetail($0) }
             }
-            SectionLabel(t("クラウドの音声認識", "Cloud speech recognition"),
+            SectionLabel(t("多言語", "Multilingual"),
+                         subtitle: t("この Mac で動きます。キーは要らず、音声は Mac の外に出ません。", "Runs on this Mac. No key needed, and audio never leaves your Mac."))
+            SettingsGroup {
+                ForEach(sections.multilingual) { rowWithDetail($0) }
+            }
+            SectionLabel(t("クラウド", "Cloud"),
                          subtitle: t("API キーが必要です。音声を選んだサービスに送ります。", "Needs an API key. Audio is sent to the service you choose."))
             SettingsGroup {
-                ForEach(SpeechEngineChoice.cloud) { rowWithDetail($0) }
+                ForEach(sections.cloud) { rowWithDetail($0) }
             }
         }
         .onAppear { models.refresh() }
     }
 
+    private var languageNames: String {
+        // 地域は付けない（「日本語（日本）」ではなく「日本語」）
+        let languages = OpenAICompatibleTranscriber.languageCodes(settingsStore.settings.dictationLanguages)
+        let names = languages.prefix(3).map(Languages.name).joined(separator: t("、", ", "))
+        return languages.count > 3 ? names + t(" など", " and more") : names
+    }
+
     @ViewBuilder
-    private func rowWithDetail(_ choice: SpeechEngineChoice) -> some View {
-        row(choice)
+    private func rowWithDetail(_ choice: SpeechEngineChoice, prominent: Bool = false) -> some View {
+        row(choice, prominent: prominent)
         if choice == selected { detail(choice) }
     }
 
-    private func row(_ choice: SpeechEngineChoice) -> some View {
-        SpeechEngineRow(choice: choice, isSelected: choice == selected, state: state(choice),
+    private func row(_ choice: SpeechEngineChoice, prominent: Bool) -> some View {
+        SpeechEngineRow(choice: choice, isSelected: choice == selected, state: state(choice), prominent: prominent,
                         select: { select(choice) },
                         download: { if case .local(let m) = choice { models.download(m) } },
+                        cancel: { if case .local(let m) = choice { models.cancelDownload(m) } },
                         delete: { if case .local(let m) = choice { models.delete(m) } },
                         reveal: { if case .local(let m) = choice, let dir = m.cacheDirectory { NSWorkspace.shared.activateFileViewerSelecting([dir]) } })
     }
@@ -56,8 +77,11 @@ private struct SpeechEngineRow: View {
     let choice: SpeechEngineChoice
     let isSelected: Bool
     let state: LocalModelStore.State?
+    /// おすすめの行。文字とボタンを大きくする
+    let prominent: Bool
     let select: () -> Void
     let download: () -> Void
+    let cancel: () -> Void
     let delete: () -> Void
     let reveal: () -> Void
     @State private var hovering = false
@@ -67,15 +91,12 @@ private struct SpeechEngineRow: View {
     var body: some View {
         HStack(alignment: .center, spacing: 14) {
             RadioMark(isOn: isSelected)
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 6) {
-                    Text(info.title)
-                        .font(.ui(13.5, .medium))
-                        .foregroundStyle(Palette.text)
-                    if info.recommended { Badge(text: t("おすすめ", "Recommended"), tone: .neutral) }
-                }
+            VStack(alignment: .leading, spacing: prominent ? 6 : 4) {
+                Text(info.title)
+                    .font(.ui(prominent ? 17 : 13.5, prominent ? .semibold : .medium))
+                    .foregroundStyle(Palette.text)
                 Text(info.summary)
-                    .font(.ui(12.5))
+                    .font(.ui(prominent ? 13 : 12.5))
                     .foregroundStyle(Palette.textSecondary)
                     .lineSpacing(2)
                     .fixedSize(horizontal: false, vertical: true)
@@ -89,9 +110,10 @@ private struct SpeechEngineRow: View {
                     }
                 } else {
                     HStack(spacing: 10) {
-                        Text((info.details + [info.languageNote]).joined(separator: "  ·  "))
+                        Text((info.details + (info.languageNote.map { [$0] } ?? [])).joined(separator: "  ·  "))
                             .foregroundStyle(Palette.textTertiary)
-                        if state == .ready {
+                        // 選んでいる行は「使用中」と出るので、ダウンロード済みとは書かない
+                        if state == .ready, !isSelected {
                             HStack(spacing: 4) {
                                 Image(systemName: "checkmark").font(.system(size: 9.5, weight: .bold)).foregroundStyle(Palette.textSecondary)
                                 Text(t("ダウンロード済み", "Downloaded")).foregroundStyle(Palette.textTertiary)
@@ -124,13 +146,15 @@ private struct SpeechEngineRow: View {
             .frame(width: 92)
         }
         .padding(.horizontal, 16)
-        .padding(.vertical, 13)
+        .padding(.vertical, prominent ? 20 : 13)
         .background(isSelected || hovering ? Palette.hover : .clear)
         .contentShape(Rectangle())
         .onTapGesture(perform: select)
         .onHover { hovering = $0 }
         .animation(.easeOut(duration: 0.12), value: hovering)
         .accessibilityElement(children: .contain)
+        .accessibilityLabel(info.title)
+        .accessibilityAction(named: t("使う", "Use"), select)
         .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
     }
 
@@ -140,22 +164,35 @@ private struct SpeechEngineRow: View {
         case .none:
             if isSelected { Badge(text: t("使用中", "In use"), tone: .neutral, symbol: "checkmark") }
         case .notDownloaded:
-            Button(t("ダウンロード", "Download"), action: download)
-                .buttonStyle(.aside(compact: true))
+            Button(t("ダウンロード", "Download"), action: prominent ? select : download)
+                .buttonStyle(.aside(prominent ? .primary : .secondary, compact: true))
+                .accessibilityLabel(t("\(info.title) をダウンロード", "Download \(info.title)"))
         case .failed:
             Button(t("再試行", "Retry"), action: download)
                 .buttonStyle(.aside(compact: true))
         case .downloading(let progress):
             VStack(alignment: .trailing, spacing: 5) {
-                Text(progress > 0 ? "\(Int(progress * 100))%" : t("準備中…", "Starting…"))
-                    .font(.ui(11.5, .medium).monospacedDigit())
-                    .foregroundStyle(Palette.textSecondary)
+                HStack(spacing: 2) {
+                    Text(progress > 0 ? "\(Int(progress * 100))%" : t("準備中…", "Starting…"))
+                        .font(.ui(11.5, .medium).monospacedDigit())
+                        .foregroundStyle(Palette.textSecondary)
+                    Spacer(minLength: 0)
+                    IconButton(symbol: "xmark", help: t("ダウンロードを取り消す", "Cancel download"), size: 20, action: cancel)
+                        .accessibilityLabel(t("\(info.title) のダウンロードを取り消す", "Cancel downloading \(info.title)"))
+                }
+                .frame(width: 80)
                 ProgressBar(value: progress, tint: Palette.inverse)
                     .frame(width: 80)
             }
         case .ready:
             HStack(spacing: 6) {
-                if isSelected { Badge(text: t("使用中", "In use"), tone: .neutral, symbol: "checkmark") }
+                if isSelected {
+                    Badge(text: t("使用中", "In use"), tone: .neutral, symbol: "checkmark")
+                } else if prominent {
+                    Button(t("使う", "Use"), action: select)
+                        .buttonStyle(.aside(.primary, compact: true))
+                        .accessibilityLabel(t("\(info.title) を使う", "Use \(info.title)"))
+                }
                 MenuButton(trailing: true, entries: {
                     [
                         .item(t("Finder で表示", "Show in Finder"), symbol: "folder", action: reveal),
@@ -170,6 +207,7 @@ private struct SpeechEngineRow: View {
                 }
                 .buttonStyle(.plain)
                 .help(t("その他", "More"))
+                .accessibilityLabel(t("\(info.title) のその他の操作", "More actions for \(info.title)"))
             }
         }
     }
@@ -217,10 +255,12 @@ private struct SpeechEngineInfo {
     var speed: Int?
     var accuracy: Int?
     var detectsLanguage = false
-    var recommended = false
+    var japaneseOnly = false
 
-    var languageNote: String {
-        detectsLanguage ? t("言語を自動判定", "Detects language") : t("言語は音声バーで選ぶ", "Language set on the voice bar")
+    /// 日本語専用のモデルでは、選ぶ言語がないので出さない
+    var languageNote: String? {
+        if japaneseOnly { return nil }
+        return detectsLanguage ? t("言語を自動判定", "Detects language") : t("言語は音声バーで選ぶ", "Language set on the voice bar")
     }
 
     init(_ choice: SpeechEngineChoice) {
@@ -240,14 +280,18 @@ private struct SpeechEngineInfo {
             speed = m.speed
             accuracy = m.accuracy
             detectsLanguage = m.detectsLanguage
-            recommended = m.isRecommended
+            japaneseOnly = m.isJapaneseOnly
         case .cloud(let p):
             title = p == .custom ? t("カスタム（OpenAI 互換）", "Custom (OpenAI-compatible)") : p.title
             detectsLanguage = true
             switch p {
             case .openai:
-                summary = t("OpenAI の gpt-4o-transcribe で認識します。", "Transcribes with OpenAI's gpt-4o-transcribe.")
+                summary = t("OpenAI の gpt-transcribe で認識します。辞書に登録した語も聞き取りやすくします。", "Transcribes with OpenAI's gpt-transcribe and listens for the words in your dictionary.")
                 details = ["OpenAI", t("API キーが必要", "API key required")]
+            case .elevenLabs:
+                summary = t("ElevenLabs の Scribe v3 で認識します。「えーと」を除き、辞書に登録した語も聞き取りやすくします。",
+                            "Transcribes with ElevenLabs Scribe v3. Leaves out fillers and listens for the words in your dictionary.")
+                details = ["ElevenLabs", t("API キーが必要", "API key required")]
             case .groq:
                 summary = t("Groq の上で Whisper Large v3 Turbo を動かします。", "Runs Whisper Large v3 Turbo on Groq.")
                 details = ["Groq", t("API キーが必要", "API key required")]

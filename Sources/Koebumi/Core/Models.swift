@@ -165,7 +165,7 @@ enum VoiceBarAppearance: String, Codable, CaseIterable, Identifiable {
 
 /// 音声認識エンジン
 enum STTProvider: String, Codable, CaseIterable, Identifiable {
-    case apple, local, openai, groq, custom
+    case apple, local, openai, groq, elevenLabs, custom
     var id: String { rawValue }
 
     var title: String {
@@ -174,6 +174,7 @@ enum STTProvider: String, Codable, CaseIterable, Identifiable {
         case .local: return t("この Mac のモデル（キー不要）", "Model on this Mac (no key)")
         case .openai: return "OpenAI"
         case .groq: return "Groq"
+        case .elevenLabs: return "ElevenLabs"
         case .custom: return t("カスタム（OpenAI 互換）", "Custom (OpenAI-compatible)")
         }
     }
@@ -183,6 +184,7 @@ enum STTProvider: String, Codable, CaseIterable, Identifiable {
         case .apple, .local: return nil
         case .openai: return "openai"
         case .groq: return "groq"
+        case .elevenLabs: return "elevenlabs"
         case .custom: return "custom-stt"
         }
     }
@@ -192,6 +194,7 @@ enum STTProvider: String, Codable, CaseIterable, Identifiable {
         case .apple, .local: return ""
         case .openai: return "https://api.openai.com/v1"
         case .groq: return "https://api.groq.com/openai/v1"
+        case .elevenLabs: return "https://api.elevenlabs.io/v1"
         case .custom: return "http://localhost:8080/v1"
         }
     }
@@ -202,6 +205,7 @@ enum STTProvider: String, Codable, CaseIterable, Identifiable {
         case .local: return LocalSpeechModel.qwen3Small.rawValue
         case .openai: return "gpt-transcribe"
         case .groq: return "whisper-large-v3-turbo"
+        case .elevenLabs: return "scribe_v3"
         case .custom: return "whisper-1"
         }
     }

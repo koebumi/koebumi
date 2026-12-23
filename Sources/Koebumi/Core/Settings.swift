@@ -35,6 +35,8 @@ struct AppSettings: Codable, Equatable {
     var sttProvider: STTProvider = .apple
     var sttModels: [String: String] = [:]  // provider → model
     var sttBaseURLs: [String: String] = [:]  // provider → base URL
+    /// 「えーと」「あのー」を除いて書き起こす（Haas ja v1.5 と ElevenLabs）
+    var removeFillersInTranscript = true
 
     // テキスト整形（BYOK）
     var llmProvider: LLMProvider = .appleOnDevice
@@ -138,7 +140,7 @@ struct AppSettings: Codable, Equatable {
         switch sttProvider {
         case .apple: return t("Apple の音声認識", "Apple speech recognition")
         case .local: return localSpeechModel.title
-        case .openai, .groq: return sttProvider.title
+        case .openai, .groq, .elevenLabs: return sttProvider.title
         case .custom: return t("カスタムの音声認識", "Custom speech recognition")
         }
     }
@@ -192,6 +194,7 @@ struct AppSettings: Codable, Equatable {
         sttProvider = v(.sttProvider, d.sttProvider)
         sttModels = v(.sttModels, d.sttModels)
         sttBaseURLs = v(.sttBaseURLs, d.sttBaseURLs)
+        removeFillersInTranscript = v(.removeFillersInTranscript, d.removeFillersInTranscript)
         llmProvider = v(.llmProvider, d.llmProvider)
         claudeModel = v(.claudeModel, d.claudeModel)
         codexModel = v(.codexModel, d.codexModel)
@@ -239,12 +242,22 @@ final class SettingsStore: ObservableObject {
     @Published var settings: AppSettings {
         didSet {
             guard settings != oldValue else { return }
+            guard !isPreview else { return }
             L10n.current = settings.uiLanguage
             Storage.save(settings, to: Self.fileName)
         }
     }
 
+    /// `--snapshot` で決まった設定の画面を描くためのもの。ファイルに書かない
+    private let isPreview: Bool
+
+    init(preview settings: AppSettings) {
+        isPreview = true
+        self.settings = settings
+    }
+
     private init() {
+        isPreview = false
         let loaded = Storage.load(AppSettings.self, from: Self.fileName) ?? AppSettings()
         settings = loaded
         L10n.current = loaded.uiLanguage

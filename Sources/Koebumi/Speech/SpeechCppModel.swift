@@ -2,14 +2,14 @@
 import Foundation
 
 // speech.cpp（https://github.com/nyosegawa/speech.cpp、MIT）の `speech worker` を子プロセスで動かし、音声認識に使う。
-// speech-swift にない日本語のモデル（Haas）を、ggml と Metal で動かすため。
+// speech-swift にない日本語のモデル（Haas・Kanaria）を、ggml と Metal で動かすため。
 // アプリには `speech` コマンドを 1 つ同梱する（scripts/fetch-speech-cpp.sh、Contents/Helpers/speech）。
 // やりとりは JSON Lines（https://github.com/nyosegawa/speech.cpp/blob/main/docs/worker.md）。
 
 /// 同梱した speech.cpp のコマンドの場所
 enum SpeechCpp {
     /// 動作を確かめた版。scripts/fetch-speech-cpp.sh で取ってくる版と同じにする
-    static let version = "0.10.0"
+    static let version = "0.20.0"
 
     static var executable: URL? {
         candidates.first { FileManager.default.isExecutableFile(atPath: $0.path) }
@@ -80,6 +80,7 @@ final class SpeechCppModel: SpeechRecognitionModel, ModelMemoryManageable, @unch
     static func load(repo: String, file: String, offline: Bool, progress: @escaping @Sendable (Double) -> Void) async throws -> SpeechCppModel {
         let dir = try HuggingFaceDownloader.getCacheDirectory(for: repo)
         try await HuggingFaceDownloader.downloadFiles(modelId: repo, to: dir, files: [file], offlineMode: offline) { progress($0 * 0.9) }
+        try Task.checkCancellation()
         guard let executable = SpeechCpp.executable else { throw SpeechCppError.missingExecutable }
         let modelFile = dir.appendingPathComponent(file)
         // ready が届くまで数秒かかる。並行処理用のスレッドを塞がないよう、別のスレッドで待つ
@@ -154,20 +155,20 @@ final class SpeechCppModel: SpeechRecognitionModel, ModelMemoryManageable, @unch
         (try? transcribeAudio(audio, sampleRate: sampleRate)) ?? ""
     }
 
-    /// 音声を書き起こす。keywords は Haas のカスタム語彙（表記だけ、または「表記=読み,読み」）
-    func transcribeAudio(_ audio: [Float], sampleRate: Int, keywords: [String] = []) throws -> String {
+    /// 音声を書き起こす。keywords は Haas のカスタム語彙で、keywordLines が作った行（「表記」か「表記=読み,読み」）。
+    /// options は依頼に添える設定（transcript_mode など）。モデルが受け取らない設定を渡すとエラーになる
+    func transcribeAudio(_ audio: [Float], sampleRate: Int, keywords: [String] = [], options: [String: String] = [:]) throws -> String {
         guard !audio.isEmpty else { return "" }
-        let keywords = Self.sanitized(keywords)
         do {
-            return try request(audio, sampleRate: sampleRate, keywords: keywords)
+            return try request(audio, sampleRate: sampleRate, keywords: keywords, options: options)
         } catch SpeechCppError.workerFailed(let message) where !keywords.isEmpty && message.contains("keywords") {
             // 語彙を受け付けなかったときは、語彙なしで認識し直す（辞書の語のせいで書き起こせなくしない）
             NSLog("Koebumi: speech.cpp refused the keywords: \(message)")
-            return try request(audio, sampleRate: sampleRate, keywords: [])
+            return try request(audio, sampleRate: sampleRate, keywords: [], options: options)
         }
     }
 
-    private func request(_ audio: [Float], sampleRate: Int, keywords: [String]) throws -> String {
+    private func request(_ audio: [Float], sampleRate: Int, keywords: [String], options: [String: String]) throws -> String {
         guard isLoaded else { throw SpeechCppError.workerExited("") }
         nextID += 1
         let id = String(nextID)
@@ -178,6 +179,7 @@ final class SpeechCppModel: SpeechRecognitionModel, ModelMemoryManageable, @unch
                 try send(["type": "chunk", "id": id, "seq": seq, "pcm": Self.pcm16Base64(chunk)])
             }
             var transcribe: [String: Any] = ["type": "transcribe", "id": id, "sample_rate": sampleRate]
+            transcribe.merge(options) { required, _ in required }
             if !keywords.isEmpty { transcribe["keywords"] = keywords.joined(separator: "\n") }
             try send(transcribe)
             while true {
@@ -256,12 +258,22 @@ extension SpeechCppModel {
         return data.base64EncodedString()
     }
 
-    /// Haas の語彙は 1 行に 1 語で、「=」と「,」で表記と読みを分ける。区切りの文字を含む語や空の語は渡さない
-    static func sanitized(_ keywords: [String]) -> [String] {
+    /// Haas に渡す語の数の上限。20 語では読み上げ 100 文の結果が 1 つも変わらず、60 語では言っていない語が入った
+    /// （docs/research/2026-12-models/README.md）
+    static let maxKeywords = 20
+
+    /// 辞書の語を Haas の語彙の行にする。1 行に 1 語で、「=」の後に読みを「,」で区切って並べる（「ChatGPT=チャットジーピーティー」）。
+    /// 区切りの文字を含む語は、表記と読みを取り違えるので渡さない。先頭から maxKeywords 語まで
+    static func keywordLines(_ terms: [DictionaryTerm]) -> [String] {
         var seen = Set<String>()
-        return keywords
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty && $0.rangeOfCharacter(from: CharacterSet(charactersIn: "=,\n\r")) == nil && seen.insert($0).inserted }
+        let separators = CharacterSet(charactersIn: "=＝,，、").union(.newlines)
+        let lines: [String] = terms.compactMap { entry in
+            let term = entry.term.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !term.isEmpty, term.rangeOfCharacter(from: separators) == nil, seen.insert(term).inserted else { return nil }
+            let readings = entry.readings
+            return readings.isEmpty ? term : term + "=" + readings.joined(separator: ",")
+        }
+        return Array(lines.prefix(maxKeywords))
     }
 }
 

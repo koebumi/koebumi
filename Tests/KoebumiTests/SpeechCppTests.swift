@@ -10,9 +10,43 @@ import Testing
         #expect(values == [0, 32767, -32767, 32767])
     }
 
-    @Test func keywordsWithSeparatorsAreDropped() {
-        // Haas の語彙は「表記=読み,読み」の形なので、区切りの文字を含む語は渡せない
-        #expect(SpeechCppModel.sanitized([" Koebumi ", "a=b", "x,y", "", "Koebumi", "改\n行"]) == ["Koebumi"])
+    @Test func dictionaryWordsBecomeLinesWithTheirReadings() {
+        let lines = SpeechCppModel.keywordLines([
+            DictionaryTerm(term: " ChatGPT ", heard: ["チャットジーピーティー", "ちゃっとじーぴーてぃー", "茶トGPT"]),
+            // 読みになる聞き取られ方がなければ、表記だけを渡す
+            DictionaryTerm(term: "渡邊", heard: ["渡辺"]),
+            // 区切りの文字を含む語・空の語・同じ語は渡さない
+            DictionaryTerm(term: "a=b"), DictionaryTerm(term: "x,y"), DictionaryTerm(term: "一、二"), DictionaryTerm(term: "改\n行"),
+            DictionaryTerm(term: ""), DictionaryTerm(term: "渡邊"),
+        ])
+        #expect(lines == ["ChatGPT=チャットジーピーティー,ちゃっとじーぴーてぃー", "渡邊"])
+    }
+
+    @Test func onlyTheNewestTwentyWordsAreGiven() {
+        let terms = (0..<30).map { DictionaryTerm(term: "語\($0)") }
+        #expect(SpeechCppModel.keywordLines(terms) == (0..<20).map { "語\($0)" })
+    }
+
+    @Test func eachModelGetsOnlyTheOptionsItTakes() {
+        let request = TranscriptionRequest(languages: ["ja-JP"], vocabulary: ["画面の語", "GitHub"],
+                                           dictionary: [DictionaryTerm(term: "GitHub", heard: ["ギットハブ"])])
+        #expect(LocalSpeechModel.haas15.speechCppOptions(removeFillers: true) == ["transcript_mode": "intended"])
+        #expect(LocalSpeechModel.haas15.speechCppOptions(removeFillers: false) == ["transcript_mode": "verbatim"])
+        // 辞書に登録した語が、画面から拾った語より先
+        #expect(LocalSpeechModel.haas15.speechCppKeywords(request) == ["GitHub=ギットハブ", "画面の語"])
+        for model in [LocalSpeechModel.haas, .kanaria] {
+            #expect(model.speechCppOptions(removeFillers: true).isEmpty)
+            #expect(model.speechCppKeywords(request).isEmpty)
+        }
+    }
+
+    @Test func optionsAreSentWithTheRequest() throws {
+        let model = try SpeechCppModel(executable: try FakeWorker.make(), modelFile: URL(fileURLWithPath: "/tmp/fake.gguf"))
+        #expect(try model.transcribeAudio([0.1], sampleRate: 16_000, options: ["transcript_mode": "intended"]) == "chunks=1 keywords=no intended")
+        // 語彙を断られたら、語彙だけを外して送り直す
+        #expect(try model.transcribeAudio([0.1], sampleRate: 16_000, keywords: ["拒否"], options: ["transcript_mode": "intended"])
+                == "chunks=1 keywords=no intended")
+        model.unload()
     }
 
     @Test func audioIsSentInChunksAndTheTextComesBack() throws {
@@ -54,14 +88,18 @@ private enum FakeWorker {
         exit 1
         """ : """
         #!/bin/sh
-        echo '{"type":"ready","protocol":4,"version":"0.10.0","defaults":{},"model":{}}'
+        echo '{"type":"ready","protocol":4,"version":"0.20.0","defaults":{},"model":{}}'
         chunks=0
         while IFS= read -r line; do
           case "$line" in
             *'"type":"chunk"'*) chunks=$((chunks + 1)) ;;
             *'"type":"transcribe"'*)
               id=$(printf '%s' "$line" | sed -E 's/.*"id":"([^"]*)".*/\\1/')
+              case "$line" in *'"keywords":"拒否"'*)
+                echo "{\\"type\\":\\"error\\",\\"id\\":\\"$id\\",\\"error\\":{\\"code\\":\\"bad\\",\\"option\\":\\"keywords\\",\\"message\\":\\"refused\\"}}"
+                chunks=0; continue ;; esac
               case "$line" in *'"keywords"'*) kw=yes ;; *) kw=no ;; esac
+              case "$line" in *'"transcript_mode":"intended"'*) kw="$kw intended" ;; esac
               echo "{\\"type\\":\\"end\\",\\"id\\":\\"$id\\",\\"text\\":\\"chunks=$chunks keywords=$kw\\",\\"stop\\":\\"complete\\"}"
               chunks=0 ;;
           esac

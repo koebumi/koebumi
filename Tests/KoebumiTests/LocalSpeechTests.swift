@@ -130,7 +130,38 @@ import Testing
         for m in LocalSpeechModel.allCases {
             #expect((1...5).contains(m.speed) && (1...5).contains(m.accuracy), "\(m)")
         }
-        #expect(LocalSpeechModel.allCases.filter(\.isRecommended).count == 1)
+    }
+
+    @Test func recommendationFollowsTheSpokenLanguages() {
+        #expect(LocalSpeechModel.recommended(for: ["ja-JP"]) == .haas15)
+        #expect(LocalSpeechModel.recommended(for: ["ja-JP", "en-US"]) == .qwen3Small)
+        #expect(LocalSpeechModel.recommended(for: ["en-US"]) == .qwen3Small)
+        #expect(LocalSpeechModel.recommended(for: []) == .qwen3Small)
+    }
+
+    @Test func japaneseOnlyModelsBehaveAlike() {
+        for m in [LocalSpeechModel.haas, .haas15, .kanaria] {
+            #expect(m.supports("ja-JP") && !m.supports("en-US"))
+            #expect(!m.detectsLanguage && m.isJapaneseOnly && m.transcribesWhileRecording)
+            #expect(m.languageHint(for: ["ja-JP"]) == nil)
+            #expect(m.speechCppFile?.hasSuffix(".gguf") == true)
+        }
+    }
+
+    @Test func oldHaasIsListedOnlyForThoseWhoUseIt() {
+        func sections(_ selected: SpeechEngineChoice, _ downloaded: Set<LocalSpeechModel>) -> SpeechEngineSections {
+            SpeechEngineSections(languages: ["ja-JP"], selected: selected, downloaded: downloaded)
+        }
+        #expect(sections(.apple, []).japaneseOnly == [.local(.kanaria)])
+        #expect(sections(.apple, [.haas]).japaneseOnly == [.local(.kanaria), .local(.haas)])
+        #expect(sections(.local(.haas), []).japaneseOnly == [.local(.kanaria), .local(.haas)])
+    }
+
+    @Test(arguments: [["ja-JP"], ["ja-JP", "en-US"]]) func everyEngineIsListedOnce(languages: [String]) {
+        let s = SpeechEngineSections(languages: languages, selected: .apple, downloaded: Set(LocalSpeechModel.allCases))
+        #expect(s.recommended == .local(LocalSpeechModel.recommended(for: languages)))
+        #expect(s.all.count == Set(s.all).count)
+        #expect(Set(s.all) == Set([.apple] + LocalSpeechModel.allCases.map { .local($0) } + SpeechEngineChoice.cloud))
     }
 }
 
@@ -274,6 +305,48 @@ import Testing
         await runtime.retain(.qwen3Small)
         await runtime.release(.qwen3Small)
         #expect(fake.unloaded == [.qwen3Small])
+    }
+}
+
+@MainActor @Suite struct LocalModelStoreTests {
+    private func store(_ fake: FakeModelFiles) -> LocalModelStore {
+        LocalModelStore(runtime: LocalSpeechRuntime(files: fake.files), isDownloaded: fake.files.isDownloaded)
+    }
+
+    private func wait(until condition: () -> Bool) async {
+        for _ in 0..<400 where !condition() { try? await Task.sleep(for: .milliseconds(5)) }
+    }
+
+    @Test func cancellingReturnsTheModelToNotDownloaded() async {
+        let fake = FakeModelFiles(downloaded: [])
+        let store = store(fake)
+        store.download(.kanaria)
+        await fake.waitForDownload()
+        store.cancelDownload(.kanaria)
+        #expect(store.state(.kanaria) == .notDownloaded)
+        // 取り消しに気付かず読み込みまで終わっても、ダウンロード済みにしない
+        fake.finishDownload()
+        await wait { fake.unloaded == [.kanaria] }
+        #expect(fake.unloaded == [.kanaria])
+        #expect(!fake.files.isDownloaded(.kanaria))
+        #expect(store.state(.kanaria) == .notDownloaded)
+    }
+
+    @Test func downloadingAgainRightAfterCancellingWorks() async {
+        let fake = FakeModelFiles(downloaded: [])
+        let store = store(fake)
+        store.download(.kanaria)
+        await fake.waitForDownload()
+        store.cancelDownload(.kanaria)
+        // 前のダウンロードが片付く前に押し直しても、エラーにせず、終わるのを待って始める
+        store.download(.kanaria)
+        #expect(store.state(.kanaria) == .downloading(0))
+        fake.finishDownload()
+        await fake.waitForDownload()
+        #expect(store.state(.kanaria) == .downloading(0))
+        fake.finishDownload()
+        await wait { store.state(.kanaria) == .ready }
+        #expect(store.state(.kanaria) == .ready)
     }
 }
 

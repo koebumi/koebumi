@@ -695,6 +695,7 @@ struct LanguageSettingsPage: View {
 
 struct EngineSettingsPage: View {
     @EnvironmentObject var settingsStore: SettingsStore
+    var models: LocalModelStore = .shared
     @State private var assetStatus: String?
     @State private var downloading = false
     @State private var testResult: (ok: Bool, text: String)?
@@ -708,7 +709,7 @@ struct EngineSettingsPage: View {
                        subtitle: t("キーなしでも Apple のオンデバイスモデルで動きます。自分の API キー（BYOK）や、Claude・ChatGPT のサブスクも使えます。",
                                    "Koebumi works with Apple's on-device models without a key, with your own API keys (BYOK), or with your Claude or ChatGPT subscription."))
 
-            SpeechEngineList { choice in
+            SpeechEngineList(models: models) { choice in
                 switch choice {
                 case .apple:
                     SettingRow(title: t("音声モデル", "Speech model"), subtitle: assetStatus ?? "…") {
@@ -721,15 +722,17 @@ struct EngineSettingsPage: View {
                     }
                     .padding(.leading, 30)
                     .task(id: s.currentDictationLanguage) { await refreshAssetStatus() }
-                case .local:
-                    EmptyView()
+                case .local(let model):
+                    if model.canRemoveFillers { fillerToggle.padding(.leading, 30) }
                 case .cloud(let p):
                     Group {
                         if let account = p.keyAccount {
-                            SettingRow(title: t("API キー", "API key") + (p == .custom ? t("（任意）", " (optional)") : "")) {
-                                APIKeyField(account: account)
+                            SettingRow(title: t("API キー", "API key") + (p == .custom ? t("（任意）", " (optional)") : ""),
+                                       subtitle: p == .elevenLabs ? t("辞書に語があると音声と一緒に送り、ElevenLabs の料金が 20% 増えます", "Words in your dictionary are sent with the audio, which adds 20% to the ElevenLabs price") : nil) {
+                                APIKeyField(account: account, placeholder: p == .elevenLabs ? "sk_…" : "sk-…")
                             }
                         }
+                        if p == .elevenLabs { fillerToggle }
                         SettingRow(title: t("モデル", "Model")) {
                             AsideTextField(placeholder: p.defaultModel, text: dictBinding(\.sttModels, p.rawValue)).frame(width: 260)
                         }
@@ -821,6 +824,12 @@ struct EngineSettingsPage: View {
                              "API keys are stored in the macOS Keychain. Audio and text are sent only to the services you choose."),
                      symbol: "key")
         }
+    }
+
+    private var fillerToggle: some View {
+        ToggleRow(title: t("フィラーを除いて書き起こす", "Leave out fillers"),
+                  subtitle: t("「えーと」「あのー」などを書き起こしに入れません", "Words like \"um\" and \"uh\" are not written"),
+                  isOn: $settingsStore.settings.removeFillersInTranscript)
     }
 
     private func dictBinding(_ keyPath: WritableKeyPath<AppSettings, [String: String]>, _ key: String) -> Binding<String> {
@@ -961,13 +970,14 @@ private struct CodexSettingsRows: View {
 /// キーチェーンに保存する API キーの入力欄
 struct APIKeyField: View {
     var account: String
+    var placeholder = "sk-…"
     @EnvironmentObject var settingsStore: SettingsStore
     @State private var value = ""
     @State private var saved = false
 
     var body: some View {
         HStack(spacing: 8) {
-            AsideTextField(placeholder: "sk-…", text: $value, secure: true, onSubmit: save)
+            AsideTextField(placeholder: placeholder, text: $value, secure: true, onSubmit: save)
                 .frame(width: 200)
             if saved {
                 Badge(text: t("保存済み", "Saved"), tone: .neutral, symbol: "checkmark")
