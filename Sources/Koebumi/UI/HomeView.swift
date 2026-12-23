@@ -5,26 +5,36 @@ struct HomeView: View {
     @EnvironmentObject var settingsStore: SettingsStore
     @EnvironmentObject var stats: StatsStore
     @EnvironmentObject var personalization: PersonalizationStore
+    @EnvironmentObject var history: HistoryStore
     @EnvironmentObject var navigation: Navigation
+    @Environment(\.pageTarget) private var target
     @State private var showReport = false
+
+    /// 一度でも使ったか。履歴を保存しない設定でも、統計には残る
+    private var used: Bool { stats.stats.sessions > 0 || !history.items.isEmpty }
 
     var body: some View {
         Page {
             PageHeader(eyebrow: Date().formatted(.dateTime.month(.wide).day().weekday(.wide).locale(Locale(identifier: L10n.current == .en ? "en_US" : "ja_JP"))), title: greeting,
                        subtitle: t("どのアプリでも、話すだけで整った文章に。", "Speak in any app and get polished writing."))
 
-            HeroDemo(shortcut: settingsStore.settings.dictateShortcuts.first, appearance: settingsStore.settings.voiceBarAppearance)
+            if used {
+                RecentSection(items: history.recentOutputs(5), keepsHistory: settingsStore.settings.historyRetention != .never)
+            } else {
+                HeroDemo(shortcut: settingsStore.settings.dictateShortcuts.first, appearance: settingsStore.settings.voiceBarAppearance)
+            }
 
+            SectionLabel(t("これまでの記録", "Your totals"))
             StatsStrip(items: [
-                (t("入力した単語", "Words dictated"), "text.word.spacing", "\(stats.stats.totalWords)"),
+                (t("入力した単語", "Words"), "text.word.spacing", stats.stats.totalWords.formatted()),
                 (t("節約した時間", "Time saved"), "hourglass", durationString(stats.timeSaved)),
                 (t("平均 WPM", "Average WPM"), "speedometer", "\(stats.averageWPM)"),
                 (t("連続日数", "Day streak"), "flame", "\(stats.streak)"),
             ])
 
-            ActivityChart(days: stats.lastDays(30))
+            ActivityChart(daily: stats.stats.dailyWords)
 
-            SectionLabel(t("はじめに", "Start here"))
+            SectionLabel(used ? t("使い方", "How to use") : t("はじめに", "Start here"))
             HStack(alignment: .top, spacing: 12) {
                 GuideCard(mode: .dictate,
                           text: t("押して話し、もう一度押して確定。押し続けて話し、離して確定もできます。",
@@ -75,6 +85,11 @@ struct HomeView: View {
             }
         }
         .sheet(isPresented: $showReport) { PersonalizationReportView() }
+        .onChange(of: target, initial: true) {
+            guard let target, target.place == .report else { return }
+            showReport = true
+            navigation.finish(target)
+        }
     }
 
     private var greeting: String {
@@ -89,6 +104,83 @@ struct HomeView: View {
         let minutes = Int(seconds / 60)
         if minutes < 60 { return t("\(minutes)分", "\(minutes) min") }
         return t("\(minutes / 60)時間\(minutes % 60)分", "\(minutes / 60)h \(minutes % 60)m")
+    }
+}
+
+// MARK: - 最近の入力
+
+/// 直近に入力した文。その場でコピーできる
+struct RecentSection: View {
+    var items: [HistoryItem]
+    var keepsHistory: Bool
+    @EnvironmentObject var navigation: Navigation
+
+    var body: some View {
+        SectionLabel(title: t("最近の入力", "Recent")) {
+            if !items.isEmpty {
+                Button(t("履歴をすべて見る", "See all history")) { navigation.go(.history) }
+                    .buttonStyle(.aside(.ghost, compact: true))
+            }
+        }
+        SettingsGroup {
+            if !items.isEmpty {
+                ForEach(items) { RecentRow(item: $0) }
+            } else if keepsHistory {
+                SettingRow(title: t("表示できる入力がありません", "Nothing to show yet"),
+                           subtitle: t("次に話した文から、ここに 5 件まで並びます。", "Your next five dictations will appear here."), symbol: "clock")
+            } else {
+                SettingRow(title: t("履歴を保存しない設定です", "History is turned off"),
+                           subtitle: t("話した文を残していないので、ここには何も出ません。", "What you say is not kept, so nothing appears here."), symbol: "clock") {
+                    Button(t("設定を開く", "Open setting")) { navigation.go(.privacy, to: .setting(t("履歴の保存期間", "Keep history"))) }
+                        .buttonStyle(.aside)
+                }
+            }
+        }
+    }
+}
+
+private struct RecentRow: View {
+    var item: HistoryItem
+    @EnvironmentObject var navigation: Navigation
+    @State private var hovering = false
+    @State private var copied = false
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Button { navigation.go(.history, to: .history(item.id)) } label: {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(item.output)
+                        .font(.ui(13.5))
+                        .foregroundStyle(Palette.text)
+                        .lineSpacing(2.5)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                    HStack(spacing: 6) {
+                        if let bundleID = item.appBundleID, AppIconCache.icon(bundleID) != nil {
+                            AppIcon(bundleID: bundleID, size: 13)
+                        }
+                        if !item.appName.isEmpty {
+                            Text(item.appName)
+                            Text("·")
+                        }
+                        Text(relativeDate(item.date))
+                    }
+                    .font(.ui(11.5))
+                    .foregroundStyle(Palette.textTertiary)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint(t("履歴で開きます", "Opens in History"))
+            CopyButton(text: item.output, showsLabel: true, copied: $copied)
+        }
+        .padding(.leading, 16)
+        .padding(.trailing, 10)
+        .padding(.vertical, 12)
+        .background(hovering ? Palette.hover.opacity(0.6) : .clear)
+        .onHover { hovering = $0 }
+        .motion(.hover, value: hovering)
     }
 }
 
@@ -291,76 +383,141 @@ private struct StatsStrip: View {
     }
 }
 
+/// 期間ごとの単語数。棒にポインタを載せると、その日（長い期間では週か月）の語数を出す
 private struct ActivityChart: View {
-    var days: [(date: Date, words: Int)]
-    @State private var grown = false
-    @State private var hovered: Date?
-
-    private var maxWords: Int { max(days.map(\.words).max() ?? 0, 1) }
-    private var total: Int { days.reduce(0) { $0 + $1.words } }
+    var daily: [String: Int]
+    @State private var period: StatsPeriod = .month
 
     var body: some View {
+        let summary = StatsSummary.make(daily: daily, period: period)
         CardBox {
-            HStack(alignment: .firstTextBaseline) {
-                Text(t("過去 30 日", "Last 30 days")).font(.ui(14, .medium)).foregroundStyle(Palette.text)
+            HStack(alignment: .center) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(t("入力した語数", "Words by day")).font(.ui(14, .medium)).foregroundStyle(Palette.text)
+                    Text(t("合計 \(summary.total.formatted()) 語 · 使った日 \(summary.activeDays) 日", "\(summary.total.formatted()) words · \(summary.activeDays) active days"))
+                        .font(.ui(12.5).monospacedDigit())
+                        .foregroundStyle(Palette.textSecondary)
+                }
                 Spacer()
-                Text(t("合計 \(total) 語", "\(total) words"))
-                    .font(.ui(12.5).monospacedDigit())
-                    .foregroundStyle(Palette.textSecondary)
+                SegmentedControl(selection: $period, options: StatsPeriod.allCases, title: { $0.title })
             }
-            Chart {
-                ForEach(days, id: \.date) { day in
-                    // 日ごとの列（値がない日もリズムが見えるようにする）
-                    BarMark(x: .value("Day", day.date, unit: .day), yStart: .value("Words", 0), yEnd: .value("Words", maxWords), width: .ratio(0.62))
-                        .foregroundStyle(Palette.hover.opacity(0.75))
-                        .clipShape(Capsule())
-                    BarMark(x: .value("Day", day.date, unit: .day), yStart: .value("Words", 0),
-                            yEnd: .value("Words", grown ? day.words : 0), width: .ratio(0.62))
-                        .foregroundStyle(barStyle(day))
-                        .clipShape(Capsule())
-                }
-                if let hovered, let day = days.first(where: { Calendar.current.isDate($0.date, inSameDayAs: hovered) }) {
-                    RuleMark(x: .value("Day", day.date, unit: .day))
-                        .foregroundStyle(.clear)
-                        .annotation(position: .top, spacing: 2, overflowResolution: .init(x: .fit(to: .chart), y: .disabled)) {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(day.date, format: .dateTime.month(.abbreviated).day())
-                                    .font(.ui(10.5))
-                                    .foregroundStyle(Palette.textSecondary)
-                                Text(t("\(day.words) 語", "\(day.words) words"))
-                                    .font(.ui(12, .medium).monospacedDigit())
-                                    .foregroundStyle(Palette.text)
-                            }
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 5)
-                            .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Palette.panel))
-                            .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(Palette.panelBorder))
-                            .shadow(color: .black.opacity(0.08), radius: 6, y: 3)
-                        }
-                }
-            }
-            .chartXSelection(value: $hovered)
-            .chartYScale(domain: 0...maxWords)
-            .chartYAxis(.hidden)
-            .chartXAxis {
-                AxisMarks(values: .stride(by: .day, count: 7)) { _ in
-                    AxisValueLabel(format: .dateTime.month(.defaultDigits).day())
-                        .font(.ui(10.5))
-                        .foregroundStyle(Palette.textTertiary)
-                }
-            }
-            .frame(height: 132)
-            .padding(.top, 6)
+            ActivityBars(summary: summary)
+                .id(period)
+                .transition(.opacity)
         }
-        .onAppear {
-            withAnimation(.spring(response: 0.55, dampingFraction: 0.85)) { grown = true }
+    }
+}
+
+private struct ActivityBars: View {
+    var summary: StatsSummary
+    @State private var grown = false
+    @State private var hovered: StatsBar?
+    @Environment(\.snapshotHoversChart) private var snapshotHover
+
+    private var maxWords: Int { max(summary.bars.map(\.words).max() ?? 0, 1) }
+
+    private var unit: Calendar.Component {
+        switch summary.unit {
+        case .day: return .day
+        case .week: return .weekOfYear
+        case .month: return .month
         }
     }
 
-    private func barStyle(_ day: (date: Date, words: Int)) -> AnyShapeStyle {
-        let highlighted = hovered.map { Calendar.current.isDate($0, inSameDayAs: day.date) } ?? Calendar.current.isDateInToday(day.date)
-        return AnyShapeStyle(Palette.inverse.opacity(highlighted ? 1 : 0.22))
+    var body: some View {
+        Chart {
+            ForEach(summary.bars) { bar in
+                // 棒ごとの列（値がない日もリズムが見えるようにする）
+                BarMark(x: .value("Day", bar.start, unit: unit), yStart: .value("Words", 0), yEnd: .value("Words", maxWords), width: .ratio(0.62))
+                    .foregroundStyle(Palette.hover.opacity(0.75))
+                    .clipShape(Capsule())
+                    .accessibilityHidden(true)
+                BarMark(x: .value("Day", bar.start, unit: unit), yStart: .value("Words", 0),
+                        yEnd: .value("Words", grown ? bar.words : 0), width: .ratio(0.62))
+                    .foregroundStyle(Palette.inverse.opacity(isStrong(bar) ? 1 : 0.22))
+                    .clipShape(Capsule())
+                    .accessibilityLabel(Self.label(bar))
+                    .accessibilityValue(t("\(bar.words.formatted()) 語", "\(bar.words.formatted()) words"))
+            }
+            if let hovered {
+                RuleMark(x: .value("Day", hovered.start, unit: unit))
+                    .foregroundStyle(.clear)
+                    .annotation(position: .top, spacing: 2, overflowResolution: .init(x: .fit(to: .chart), y: .disabled)) { tooltip(hovered) }
+                    .accessibilityHidden(true)
+            }
+        }
+        .chartYScale(domain: 0...maxWords)
+        .chartYAxis(.hidden)
+        .chartXAxis {
+            if summary.unit == .day {
+                AxisMarks(values: .stride(by: .day, count: summary.bars.count <= 10 ? 1 : 7)) { _ in axisLabel(.dateTime.month(.defaultDigits).day()) }
+            } else if summary.unit == .week {
+                AxisMarks(values: .automatic(desiredCount: 6)) { _ in axisLabel(.dateTime.month(.defaultDigits).day()) }
+            } else {
+                AxisMarks(values: .automatic(desiredCount: 6)) { _ in axisLabel(.dateTime.year().month(.defaultDigits)) }
+            }
+        }
+        .chartOverlay { proxy in
+            GeometryReader { geo in
+                Rectangle().fill(.clear).contentShape(Rectangle())
+                    .onContinuousHover { phase in
+                        switch phase {
+                        case .active(let point):
+                            guard let frame = proxy.plotFrame, let date = proxy.value(atX: point.x - geo[frame].minX, as: Date.self) else { return }
+                            let bar = summary.bars.last { $0.start <= date } ?? summary.bars.first
+                            if bar != hovered { hovered = bar }
+                        case .ended:
+                            hovered = nil
+                        }
+                    }
+            }
+        }
+        .frame(height: 132)
+        .padding(.top, 14)
+        .onAppear {
+            withMotion(.grow) { grown = true }
+            if snapshotHover { hovered = summary.bars.dropLast(4).last }
+        }
     }
+
+    private func axisLabel(_ format: Date.FormatStyle) -> some AxisMark {
+        AxisValueLabel(format: format)
+            .font(.ui(10.5))
+            .foregroundStyle(Palette.textTertiary)
+    }
+
+    /// ポインタを載せた棒を濃くする。載せていないときは今日を含む棒
+    private func isStrong(_ bar: StatsBar) -> Bool { bar == (hovered ?? summary.bars.last) }
+
+    private func tooltip(_ bar: StatsBar) -> some View {
+        // 1 行にして、上の期間の切り替えにかぶらない高さに収める
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Text(Self.label(bar))
+                .font(.ui(11))
+                .foregroundStyle(Palette.textSecondary)
+            Text(t("\(bar.words.formatted()) 語", "\(bar.words.formatted()) words"))
+                .font(.ui(12, .medium).monospacedDigit())
+                .foregroundStyle(Palette.text)
+        }
+        .fixedSize()
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4)
+        .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Palette.panel))
+        .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(Palette.panelBorder))
+        .shadow(color: .black.opacity(0.08), radius: 6, y: 3)
+    }
+
+    private static func label(_ bar: StatsBar) -> String {
+        let locale = Locale(identifier: L10n.current == .en ? "en_US" : "ja_JP")
+        let start = bar.start.formatted(.dateTime.month(.abbreviated).day().locale(locale))
+        guard bar.end != bar.start else { return start }
+        return start + t("〜", " – ") + bar.end.formatted(.dateTime.month(.abbreviated).day().locale(locale))
+    }
+}
+
+extension EnvironmentValues {
+    /// `--snapshot` で、棒にポインタを載せた見た目にする
+    @Entry var snapshotHoversChart = false
 }
 
 // MARK: - はじめに
@@ -412,7 +569,7 @@ private struct GuideCard: View {
         .background(shape.fill(hovering ? Palette.controlHover : Palette.card))
         .shadow(color: .black.opacity(hovering ? 0.07 : 0), radius: 12, y: 6)
         .offset(y: hovering ? -2 : 0)
-        .animation(.spring(response: 0.3, dampingFraction: 0.8), value: hovering)
+        .motion(.slide, value: hovering)
         .onHover { hovering = $0 }
     }
 }
