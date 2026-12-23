@@ -36,11 +36,11 @@ private func speech(_ seconds: Double, _ level: Float = 0.3) -> [Float] {
 private func mix(_ a: [Float], _ b: [Float]) -> [Float] { zip(a, b).map(+) }
 
 /// 一時フォルダに wav を書く
-private func wav(_ samples: [Float], _ name: String = "\(UUID().uuidString).wav") throws -> URL {
+private func wav(_ samples: [Float], _ name: String = "\(UUID().uuidString).wav", isFloat: Bool = false) throws -> URL {
     let url = FileManager.default.temporaryDirectory.appendingPathComponent(name)
     let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: Double(rate), channels: 1, interleaved: false)!
     let file = try AVAudioFile(forWriting: url, settings: [AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: rate, AVNumberOfChannelsKey: 1,
-                                                          AVLinearPCMBitDepthKey: 16, AVLinearPCMIsFloatKey: false])
+                                                          AVLinearPCMBitDepthKey: isFloat ? 32 : 16, AVLinearPCMIsFloatKey: isFloat])
     guard !samples.isEmpty else { return url }
     let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(samples.count))!
     buffer.frameLength = AVAudioFrameCount(samples.count)
@@ -158,6 +158,15 @@ private func wav(_ samples: [Float], _ name: String = "\(UUID().uuidString).wav"
         for section in sections(tone(35), max: 10) { #expect(Double(section.samples.count) / Double(rate) <= 10.05) }
     }
 
+    /// 切れ目なく話したまま、10 ミリ秒の倍数でない長さで終わる
+    @Test(arguments: [10.0, 20], [0.001, 0.005, 0.0099, 0.01, 0.5]) func aFileMayEndInTheMiddleOfAFrame(limit: Double, extra: Double) throws {
+        var sectioner = AudioSectioner(maxDuration: limit)
+        let audio = tone(limit + extra)
+        let found = sectioner.append(audio) + sectioner.finish()
+        #expect(found.last?.resume == audio.count && found.allSatisfy { Double($0.samples.count) <= limit * Double(rate) })
+        #expect(found.map(\.samples.count).reduce(0, +) == audio.count)
+    }
+
     @Test func silenceQuietNoiseAndClicksAreNotRecognized() {
         #expect(sections(silence(30)).isEmpty)
         #expect(sections(tone(30, 0.005)).isEmpty)
@@ -214,8 +223,10 @@ private func wav(_ samples: [Float], _ name: String = "\(UUID().uuidString).wav"
 @Suite struct AudioFileReaderTests {
     private func readAll(_ url: URL, from: Double = 0) async throws -> [Float] {
         let reader = try await AudioFileReader(url, from: from)
+        // アプリと同じく専用のキューで読む。並行処理用のスレッドで読むと、同時に走るテストが増えたときに全部が待ち合って止まる
+        let queue = DispatchQueue(label: "test.file-reading")
         var all: [Float] = []
-        while let next = try reader.next() { all += next }
+        while let next = try await FileTranscriber.read(reader, on: queue) { all += next }
         return all
     }
 
@@ -228,6 +239,18 @@ private func wav(_ samples: [Float], _ name: String = "\(UUID().uuidString).wav"
         #expect(all[..<(rate / 2)].allSatisfy { abs($0) < 0.001 })
         #expect(all[(rate * 2)...].contains { abs($0) > 0.2 })
         #expect(abs(try await readAll(url, from: 2).count - rate) < 200)
+    }
+
+    @Test(arguments: [Float.nan, .infinity, -.infinity, 1e30]) func brokenSamplesAreReadAsSilence(value: Float) async throws {
+        var audio = tone(3)
+        audio[rate] = value
+        let url = try wav(audio, isFloat: true)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let read = try await readAll(url)
+        #expect(read.count == audio.count && read.allSatisfy { abs($0) <= 100 })
+        var sectioner = AudioSectioner()
+        let found = sectioner.append(read) + sectioner.finish()
+        #expect(found.count == 1 && found.first?.voice.lowerBound == 0)
     }
 
     private func error(_ url: URL) async -> AudioFileError? {
@@ -251,6 +274,19 @@ private func wav(_ samples: [Float], _ name: String = "\(UUID().uuidString).wav"
         #expect(await error(try file("memo.txt", Data("hi".utf8))) == .unsupported("txt"))
         #expect(await error(try file("broken.m4a", Data(repeating: 7, count: 3000))) == .damaged)
         #expect(await error(try file("empty.mp4", Data())) == .damaged)
+        // 入れ物は m4a だが、中の音声の圧縮形式がわからない
+        let m4a = dir.appendingPathComponent("a.m4a")
+        do {
+            let settings: [String: Any] = [AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 44100, AVNumberOfChannelsKey: 1]
+            let output = try AVAudioFile(forWriting: m4a, settings: settings)
+            let buffer = try #require(AVAudioPCMBuffer(pcmFormat: output.processingFormat, frameCapacity: 44100))
+            buffer.frameLength = 44100
+            try output.write(from: buffer)
+        }
+        #expect(await error(m4a) == nil)
+        var data = try Data(contentsOf: m4a)
+        while let range = data.range(of: Data("mp4a".utf8)) { data.replaceSubrange(range, with: Data("zzzz".utf8)) }
+        #expect(await error(try file("codec.m4a", data)) == .undecodable)
     }
 
     @Test func playbackTimeAddsHoursOnlyWhenNeeded() {
@@ -440,6 +476,25 @@ private final class FailingSource: AudioSource {
         #expect(store.phase == .finished)
         #expect(store.problem == AudioFileError.brokenAfter(8).localizedDescription)
         #expect(store.sections.count == 2, "同じところで続けて読めなければ、読めた分で終わりにする")
+    }
+
+    /// 開くところで読めないときも、同じところで続けて失敗したら、読めた分で終わりにする
+    @Test func aFileThatCannotBeOpenedAgainEnds() async throws {
+        let audio = tone(1) + silence(6) + tone(1), calls = Locked(0)
+        let transcriber = FileTranscriber(recognize: { _ in .text("文です。") }, open: { _, start in
+            guard calls.withLock({ $0 += 1; return $0 }) == 1 else { throw AudioFileError.readFailed(start) }
+            return FailingSource(audio: audio, duration: 12, from: start)
+        })
+        func run(from start: TimeInterval, _ last: TimeInterval?) async -> AudioFileError? {
+            do {
+                try await transcriber.run(URL(fileURLWithPath: "/x"), from: start, lastFailure: last) { _, _ in }
+                return nil
+            } catch { return error as? AudioFileError }
+        }
+        #expect(await run(from: 0, nil) == .readFailed(8))
+        #expect(await run(from: 6.5, 8) == .readFailed(6.5))
+        #expect(await run(from: 6.5, 6.5) == .brokenAfter(6.5))
+        #expect(await run(from: 0, 0) == .damaged, "1 度も読めていなければ、壊れていると伝える")
     }
 
     @Test func resumingAfterAPassingReadFailureGetsEverything() async throws {

@@ -110,7 +110,7 @@ final class FakeHTTPServer: @unchecked Sendable {
                                          .init(status: 503, body: "busy"), .init(status: 529, headers: ["Retry-After": "90"], body: "busy"), .text("文。")])
         let result = try await run(server)
         #expect(result.texts == ["文。"] && result.failure == nil)
-        #expect(result.waits == [7, 10, 60], "指示があれば従い、なければ間隔を延ばす。1 回に待つのは 60 秒まで")
+        #expect(result.waits == [7, 10, 90], "伝えられた長さがあれば従い、なければ間隔を延ばす")
         #expect(server.requests == 4)
     }
 
@@ -133,7 +133,10 @@ final class FakeHTTPServer: @unchecked Sendable {
         #expect(ServiceLimit.wait(TranscriptionError.http(401, ""), retries: 0) == nil)
         #expect(ServiceLimit.wait(CancellationError(), retries: 0) == nil)
         #expect(ServiceLimit.wait(TranscriptionError.http(429, "", retryAfter: 3600), retries: 0) == nil)
-        #expect(ServiceLimit.wait(TranscriptionError.http(429, "", retryAfter: 300), retries: 0) == 60)
+        #expect(ServiceLimit.wait(TranscriptionError.http(429, "", retryAfter: 301), retries: 0) == nil)
+        #expect(ServiceLimit.wait(TranscriptionError.http(429, "", retryAfter: 300), retries: 0) == 300)
+        #expect(ServiceLimit.wait(TranscriptionError.http(429, "", retryAfter: 90), retries: 2) == 90, "伝えられた長さより早くやり直さない")
+        #expect((0...5).map { ServiceLimit.wait(TranscriptionError.http(429, "", retryAfter: 0), retries: $0) } == [0, 2, 4, 8, 16, nil])
     }
 
     @Test func retryAfterIsSecondsOrADate() {
@@ -270,7 +273,8 @@ final class FakeHTTPServer: @unchecked Sendable {
     private func sections(_ url: URL, from start: Double = 0) async throws -> (all: [Float], sections: [AudioSection]) {
         let reader = try await AudioFileReader(url, from: start)
         var sectioner = AudioSectioner(from: reader.position), all: [Float] = [], found: [AudioSection] = []
-        while let next = try reader.next() {
+        let queue = DispatchQueue(label: "test.file-reading")
+        while let next = try await FileTranscriber.read(reader, on: queue) {
             all += next
             found += sectioner.append(next)
         }

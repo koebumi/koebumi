@@ -55,7 +55,14 @@ struct FileTranscriber: Sendable {
     /// 途中で読めなくなったら AudioFileError.readFailed を投げる。続きからやり直すときに、その位置を lastFailure に渡すと、
     /// 同じところでまた読めなければ壊れているとみなし、読めた分を最後まで書き起こす
     func run(_ url: URL, from start: TimeInterval = 0, lastFailure: TimeInterval? = nil, onAdvance: @Sendable (TimeInterval, TranscribedSection?) async -> Void) async throws {
-        let reader = try await open(url, start)
+        // 前に読めなくなったところと同じか。読み始める位置で、届く音声の切れ目が少し変わるので、近ければ同じとみなす
+        func failedAgain(_ time: TimeInterval) -> Bool { lastFailure.map { abs(time - $0) <= 1 } ?? false }
+        let reader: any AudioSource
+        do {
+            reader = try await open(url, start)
+        } catch AudioFileError.readFailed(let time) where failedAgain(time) {
+            throw time < 1 ? AudioFileError.damaged : .brokenAfter(time)
+        }
         let queue = DispatchQueue(label: "io.github.koebumi.file-reading", qos: .userInitiated)
         var sectioner = AudioSectioner(from: reader.position, maxDuration: maxDuration)
         var reported = start
@@ -70,8 +77,7 @@ struct FileTranscriber: Sendable {
                 broken = .brokenAfter(time)
                 break
             } catch AudioFileError.readFailed(let time) {
-                // 読み始める位置で、届く音声の切れ目が少し変わるので、近ければ同じところとみなす
-                guard let lastFailure, abs(time - lastFailure) <= 1 else { throw AudioFileError.readFailed(time) }
+                guard failedAgain(time) else { throw AudioFileError.readFailed(time) }
                 broken = .brokenAfter(time)
                 break
             }
@@ -92,7 +98,7 @@ struct FileTranscriber: Sendable {
     }
 
     /// 続きの音声を読む。読み終わるまでスレッドを止めるので、並行処理用のスレッドは使わない（いくつも同時に止めると、AVFoundation も進めなくなる）
-    private static func read(_ source: any AudioSource, on queue: DispatchQueue) async throws -> [Float]? {
+    static func read(_ source: any AudioSource, on queue: DispatchQueue) async throws -> [Float]? {
         let source = UncheckedBox(source)
         return try await withCheckedThrowingContinuation { continuation in
             queue.async {

@@ -2,18 +2,20 @@ import Foundation
 
 /// クラウドのサービスの回数制限（429）や混雑（503・529）を受けたときに、待ってからやり直すかを決める。ファイルの書き起こしで使う
 enum ServiceLimit {
-    /// 続けてやり直す回数と、1 回に待つ長さの上限（秒）
+    /// 続けてやり直す回数と、待つ長さの上限（秒）。サービスが長さを伝えてこないときは longestGuess、伝えてきたときは longestWait まで待つ
     static let maxRetries = 5
-    static let longestWait: TimeInterval = 60
+    static let longestGuess: TimeInterval = 60
+    static let longestWait: TimeInterval = 300
 
     /// やり直す前に待つ秒数。やり直しても通らないエラーなら nil。retries は、同じ区間を続けてやり直した回数
     static func wait(_ error: Error, retries: Int) -> TimeInterval? {
         guard case TranscriptionError.http(let status, let body, let retryAfter) = error, [429, 503, 529].contains(status),
               retries < maxRetries, !isOutOfCredit(body) else { return nil }
-        guard let retryAfter else { return min(longestWait, 5 * pow(2, Double(retries))) }
-        // 上限まで待ってやり直しても届かない長さ（1 日の上限に達したときなど）なら、待たずに理由を伝える
-        guard retryAfter <= longestWait * Double(maxRetries) else { return nil }
-        return min(longestWait, max(0, retryAfter))
+        guard let retryAfter else { return min(longestGuess, 5 * pow(2, Double(retries))) }
+        // 長すぎるとき（1 日の上限に達したときなど）は、待たずに理由を伝える
+        guard retryAfter <= longestWait else { return nil }
+        // 0 秒と伝えてきても、続けて断られたら間を空ける
+        return max(retryAfter, retries == 0 ? 0 : pow(2, Double(retries)))
     }
 
     /// 残高がないか、利用枠を使い切ったことを表す印。文面には支払いの案内が入ることがあるので、印だけを見る

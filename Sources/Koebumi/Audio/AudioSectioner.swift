@@ -74,7 +74,8 @@ struct AudioSectioner {
                     if let section = cut(at: i + 1 - Self.frames(Self.padding)) { sections.append(section) }
                 } else if i + 1 - max(0, firstVoiced - Self.frames(Self.padding)) > Self.frames(maxDuration) {
                     let from = max(0, firstVoiced - Self.frames(Self.padding)) * Self.frame
-                    let head = RecordedAudio(samples: Array(buffer[from..<voiced.count * Self.frame])).split(maxDuration: maxDuration)[0]
+                    // ファイルの最後の枠は、1 枠に満たないことがある
+                    let head = RecordedAudio(samples: Array(buffer[from..<min(voiced.count * Self.frame, buffer.count)])).split(maxDuration: maxDuration)[0]
                     if let section = cut(at: (from + head.samples.count) / Self.frame) { sections.append(section) }
                 }
             } else if voiced.count > Self.frames(1) {

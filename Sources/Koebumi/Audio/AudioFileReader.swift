@@ -8,6 +8,8 @@ enum AudioFileError: LocalizedError, Equatable {
     case folder
     case unsupported(String)
     case damaged
+    /// 入れ物（m4a など）は読めるが、中の音声の圧縮形式を読めない
+    case undecodable
     case noAudio
     case protected
     case empty
@@ -30,6 +32,9 @@ enum AudioFileError: LocalizedError, Equatable {
                      "This format\(name) can’t be read. Convert it to mp3, m4a, wav, mp4 or mov.")
         case .damaged:
             return t("ファイルを開けません。壊れているか、書き出しが途中で止まっています。", "The file can’t be opened. It is damaged or was not fully exported.")
+        case .undecodable:
+            return t("中の音声の圧縮形式に対応していないので、読めません。ほかのアプリで mp3 や wav などに変換してください。",
+                     "The audio inside uses a compression format that can’t be read. Convert it to mp3 or wav in another app.")
         case .noAudio:
             return t("このファイルには音声が入っていません。", "This file has no audio.")
         case .protected:
@@ -81,8 +86,11 @@ final class AudioFileReader: AudioSource {
             if try await asset.load(.hasProtectedContent) { throw AudioFileError.protected }
             let all = try await asset.load(.tracks)
             guard !all.isEmpty else { throw unreadable(url) }
-            let audio = all.filter { $0.mediaType == .audio }
-            guard let first = audio.first else { throw AudioFileError.noAudio }
+            var audio: [AVAssetTrack] = []
+            for track in all where track.mediaType == .audio {
+                if try await track.load(.isDecodable) { audio.append(track) }
+            }
+            guard let first = audio.first else { throw all.contains { $0.mediaType == .audio } ? AudioFileError.undecodable : .noAudio }
             // 吹き替えなど、切ってあるトラックは混ぜない
             var tracks: [AVAssetTrack] = []
             for track in audio where try await track.load(.isEnabled) { tracks.append(track) }
@@ -217,6 +225,11 @@ final class AudioFileReader: AudioSource {
         let bytes = CMBlockBufferGetDataLength(block)
         var out = [Float](repeating: 0, count: bytes / MemoryLayout<Float>.size)
         let status = out.withUnsafeMutableBytes { CMBlockBufferCopyDataBytes(block, atOffset: 0, dataLength: $0.count, destination: $0.baseAddress!) }
-        return status == kCMBlockBufferNoErr ? out : nil
+        return status == kCMBlockBufferNoErr ? usable(out) : nil
+    }
+
+    /// 小数で保存した音声には、数でない値や桁の大きすぎる値が入っていることがある。そのままでは大きさを測れず、認識もできない
+    static func usable(_ samples: [Float]) -> [Float] {
+        samples.allSatisfy { abs($0) <= 100 } ? samples : samples.map { $0.isFinite ? min(max($0, -100), 100) : 0 }
     }
 }
