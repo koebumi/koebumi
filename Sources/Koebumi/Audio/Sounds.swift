@@ -18,10 +18,13 @@ enum Sounds {
 
     enum Cue { case start, stop, cancel, error }
 
+    /// テストで音を鳴らさない
+    static var isMuted = false
+
     private static var cache: [Cue: (sound: NSSound, length: TimeInterval)] = [:]
 
     private static func play(_ cue: Cue) {
-        guard SettingsStore.shared.settings.interactionSounds, let sound = made(cue)?.sound else { return }
+        guard !isMuted, SettingsStore.shared.settings.interactionSounds, let sound = made(cue)?.sound else { return }
         // 鳴っている途中でもう一度鳴らすときは、頭から鳴らし直す
         sound.stop()
         sound.play()
