@@ -85,6 +85,8 @@ final class DictationController: ObservableObject {
             hotkeys.refreshState()
             if phase != .recording && phase != .processing { live = LiveTranscript() }
             if phase != .recording { notice = .none }
+            // didSet の中で phase を変えると画面に届かないので、終わってから出す
+            if phase == .idle, !waitingNotices.isEmpty { Task { showWaitingNotice() } }
         }
     }
     @Published private(set) var mode: Mode = .dictate {
@@ -124,6 +126,11 @@ final class DictationController: ObservableObject {
     private var voice = VoicePresence()
     private var tick: Timer?
     private var messageTask: Task<Void, Never>?
+    /// 録音中・処理中に届いた、今の録音と関係のない知らせ。待機中に戻ったら順に出す。出すときに意味がなくなっていれば nil を返す
+    private var waitingNotices: [(text: () -> String?, isError: Bool)] = []
+    /// 入力先のアプリに書き込む処理（テストで差し替える）
+    var insertText = TextInserter.insert
+    var replaceSelection = TextInserter.replaceSelection
     private var sessionLanguage = "ja-JP"
     /// 録音ごとに増える番号。キャンセル済みの古い処理が新しい録音の状態を書き換えないようにする。
     private var generation = 0
@@ -459,6 +466,7 @@ final class DictationController: ObservableObject {
         let isCurrent = { [unowned self] in job.generation == generation && !Task.isCancelled }
         if audio.isSilent {
             Self.cancelSession(job.session)
+            guard isCurrent() else { return }
             showMessage(t("音声が検出されませんでした", "No speech detected"), isError: false)
             return
         }
@@ -528,7 +536,7 @@ final class DictationController: ObservableObject {
                     output = lead + SnippetExpander.join(parts, body: body.text, reply: reply)
                     plain = lead + SnippetExpander.join(parts, body: body.plain.isEmpty ? body.text : body.plain, reply: reply)
                 }
-                try Task.checkCancellation()
+                try await readyToInsert()
                 if output.isEmpty, submit {
                     // 「送信」だけを話した（入力欄にある文を送る）
                     await TextInserter.pressReturn()
@@ -537,7 +545,7 @@ final class DictationController: ObservableObject {
                 }
                 // 「えーと」だけなど、整形すると何も残らなかった
                 guard !output.isEmpty else { throw TranscriptionError.empty }
-                let inserted = await TextInserter.insert(output, keepInClipboard: s.keepResultInClipboard)
+                let inserted = await insertText(output, s.keepResultInClipboard)
                 if submit, inserted { await TextInserter.pressReturn() }
                 item.output = output
                 if !plain.isEmpty, plain != output { item.plainOutput = plain }
@@ -587,6 +595,12 @@ final class DictationController: ObservableObject {
         }
     }
 
+    /// ⌘ 以外の修飾キーが離れるのを待つ。待っている間に取り消されたら、入力せずに終える
+    private func readyToInsert() async throws {
+        await TextInserter.waitForModifierRelease()
+        try Task.checkCancellation()
+    }
+
     private static func cancelSession(_ task: Task<TranscriptionSession?, Error>?) {
         Task { (try? await task?.value)??.cancel() }
     }
@@ -616,7 +630,7 @@ final class DictationController: ObservableObject {
             instruction = try await polish(named.text, mode: .dictate, category: ctx.category, appName: ctx.appName, target: nil,
                                            language: job.language, surrounding: surrounding, terms: named.names).text
         }
-        try Task.checkCancellation()
+        try await readyToInsert()
         // 話している間にキーボードで答えていたら押さない。選択肢を矢印で動かしていることもあるので、選んでいる位置は読み直したものを使う
         let title = job.context.windowTitle
         guard let pid = job.context.pid,
@@ -694,16 +708,22 @@ final class DictationController: ObservableObject {
         }
     }
 
-    private func apply(_ outcome: AskOutcome, question: String, selection: SelectionInfo?, item: inout HistoryItem,
+    func apply(_ outcome: AskOutcome, question: String, selection: SelectionInfo?, item: inout HistoryItem,
                        isCurrent: () -> Bool) async throws {
         switch outcome {
         case .replace(let text):
             item.askAction = "replace"
             item.output = text
             lastInsertion = nil
-            if selection?.editable == true {
-                await TextInserter.paste(text, keepInClipboard: settings.keepResultInClipboard)
-                if isCurrent() { showDone() }
+            if let selection, selection.editable {
+                try await readyToInsert()
+                let replaced = await replaceSelection(selection, text, settings.keepResultInClipboard)
+                guard isCurrent() else { return }
+                if replaced {
+                    showDone()
+                } else {
+                    showMessage(t("選択が外れていたので、クリップボードにコピーしました", "The selection changed, so the result was copied to the clipboard"), isError: false)
+                }
                 return
             } else if isCurrent() {
                 answer = AnswerCardContent(question: question, answer: text)
@@ -712,8 +732,10 @@ final class DictationController: ObservableObject {
             item.askAction = "insert"
             item.output = text
             lastInsertion = nil
-            await TextInserter.paste(text, keepInClipboard: settings.keepResultInClipboard)
-            if isCurrent() { showDone() }
+            try await readyToInsert()
+            let inserted = await insertText(text, settings.keepResultInClipboard)
+            guard isCurrent() else { return }
+            if inserted { showDone() } else { showMessage(Self.copiedMessage, isError: false) }
             return
         case .openURL(let url, let description):
             item.askAction = "open_url"
@@ -739,7 +761,7 @@ final class DictationController: ObservableObject {
     /// 保存した音声をもう一度認識・整形する。結果はクリップボードにコピーする。
     func retry(_ item: HistoryItem) {
         guard let url = item.audioURL, let data = try? Data(contentsOf: url), let audio = WAV.decode(data) else {
-            showMessage(t("この履歴には音声が保存されていません", "No audio saved for this item"), isError: true)
+            notify(t("この履歴には音声が保存されていません", "No audio saved for this item"), isError: true)
             return
         }
         retrying.insert(item.id)
@@ -769,13 +791,17 @@ final class DictationController: ObservableObject {
                 updated.status = .success
                 if updated.errorMessage != nil, item.mode == .ask { updated.errorMessage = nil }
                 history.update(updated)
-                TextInserter.copyToClipboard(updated.output)
-                showMessage(t("再処理しました。結果をコピーしました", "Reprocessed and copied to the clipboard"), isError: false)
+                let output = updated.output
+                TextInserter.copyToClipboard(output)
+                let copied = t("再処理しました。結果をコピーしました", "Reprocessed and copied to the clipboard")
+                notify(copied, isError: false) {
+                    TextInserter.clipboardText == output ? copied : t("再処理しました。結果は履歴にあります", "Reprocessed. The result is in History")
+                }
             } catch {
                 updated.status = .failed
                 updated.errorMessage = error.localizedDescription
                 history.update(updated)
-                showMessage(error.localizedDescription, isError: true)
+                notify(error.localizedDescription, isError: true)
             }
         }
     }
@@ -786,11 +812,11 @@ final class DictationController: ObservableObject {
         if case .recording = phase { return }
         if phase == .processing { return }
         guard var last = lastInsertion else {
-            showMessage(t("元に戻せる入力がありません", "Nothing to revert"), isError: false)
+            notify(t("元に戻せる入力がありません", "Nothing to revert"), isError: false)
             return
         }
         guard last.plain != last.polished else {
-            showMessage(t("AI の整形で変わったところはありません", "AI cleanup changed nothing"), isError: false)
+            notify(t("AI の整形で変わったところはありません", "AI cleanup changed nothing"), isError: false)
             return
         }
         let toPlain = !last.showingPlain
@@ -798,20 +824,22 @@ final class DictationController: ObservableObject {
         watcher.stop()
         Task {
             guard await TextInserter.replace(last.current, with: last.other, keepInClipboard: settings.keepResultInClipboard) else {
-                TextInserter.copyToClipboard(last.other)
-                showMessage(toPlain
+                let other = last.other
+                TextInserter.copyToClipboard(other)
+                let copied = toPlain
                     ? t("入力した文を入力欄で確かめられなかったため、AI で整える前の文をクリップボードにコピーしました", "Couldn't find the text in the field, so the text before AI cleanup was copied")
-                    : t("入力した文を入力欄で確かめられなかったため、AI で整えた文をクリップボードにコピーしました", "Couldn't find the text in the field, so the AI-polished text was copied"),
-                    isError: false)
+                    : t("入力した文を入力欄で確かめられなかったため、AI で整えた文をクリップボードにコピーしました", "Couldn't find the text in the field, so the AI-polished text was copied")
+                notify(copied, isError: false) { TextInserter.clipboardText == other ? copied : nil }
                 return
             }
             last.showingPlain = toPlain
             lastInsertion = last
             if settings.autoAddDictionary { watcher.start(inserted: last.current) }
-            showMessage(toPlain
+            // 次の録音の後に出しても、どの文のことか分からないので、録音中なら出さない
+            notify(toPlain
                 ? t("AI で整える前の文に戻しました。もう一度押すと、AI で整えた文に戻ります", "Reverted AI cleanup. Press again to restore it")
                 : t("AI で整えた文に戻しました", "Restored the AI-polished text"),
-                isError: false)
+                isError: false) { nil }
         }
     }
 
@@ -822,8 +850,8 @@ final class DictationController: ObservableObject {
 
     /// カーソル位置に入力する。入力欄がないところでは、貼り付けずにクリップボードに残して知らせる
     func insert(_ text: String) async {
-        if !(await TextInserter.insert(text, keepInClipboard: settings.keepResultInClipboard)) {
-            showMessage(Self.copiedMessage, isError: false)
+        if !(await insertText(text, settings.keepResultInClipboard)) {
+            notify(Self.copiedMessage, isError: false) { TextInserter.clipboardText == text ? Self.copiedMessage : nil }
         }
     }
 
@@ -852,7 +880,7 @@ final class DictationController: ObservableObject {
     static let doneDuration: TimeInterval = 0.4
 
     /// 入力が終わった後に、短いチェックを見せて消す。表示中に次の録音を始めたら、messageTask を取り消してすぐ切り替わる
-    private func showDone() {
+    func showDone() {
         messageTask?.cancel()
         phase = .done
         messageTask = Task {
@@ -861,7 +889,25 @@ final class DictationController: ObservableObject {
         }
     }
 
-    func showMessage(_ text: String, isError: Bool) {
+    /// 今の録音と関係のないこと（履歴の再処理の終わりなど）を知らせる。録音中・処理中に出すと、録音が続いているのに
+    /// バーが消え、キーを離しても止まらなくなるので、待機中に戻ってから出す。later は、そのときに出す文（出す意味がなければ nil）
+    func notify(_ text: String, isError: Bool, later: (() -> String?)? = nil) {
+        guard phase == .recording || phase == .processing else {
+            showMessage(text, isError: isError)
+            return
+        }
+        waitingNotices.append((later ?? { text }, isError))
+    }
+
+    private func showWaitingNotice() {
+        while phase == .idle, !waitingNotices.isEmpty {
+            let notice = waitingNotices.removeFirst()
+            if let text = notice.text() { showMessage(text, isError: notice.isError) }
+        }
+    }
+
+    /// 今の録音の結果やエラーを出す。録音・処理が終わったものとして phase を変えるので、ほかの知らせには notify を使う
+    private func showMessage(_ text: String, isError: Bool) {
         messageTask?.cancel()
         let message = Phase.message(text, isError: isError)
         phase = message

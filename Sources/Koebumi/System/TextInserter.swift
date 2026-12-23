@@ -4,6 +4,8 @@ import ApplicationServices
 struct SelectionInfo {
     var text: String
     var editable: Bool
+    /// アクセシビリティ API で読んだか（⌘C で読んだなら false）。読み直して比べられるのは、これが true のときだけ
+    var isReadable = false
 }
 
 /// カーソル位置への入力と、選択中テキストの取得。
@@ -18,6 +20,7 @@ enum TextInserter {
     /// テキストを入力先アプリに貼り付ける。keepInClipboard が false なら少し後に元のクリップボードを戻す。
     /// 戻す前に次の貼り付けが来たら、最初に退避した内容を使い回す（ユーザーのクリップボードを失わない）。
     static func paste(_ text: String, keepInClipboard: Bool) async {
+        await waitForModifierRelease()
         let pb = NSPasteboard.general
         restoreTask?.cancel()
         if keepInClipboard {
@@ -47,6 +50,7 @@ enum TextInserter {
 
     /// paste と同じく入力するが、入力先がない（Finder のデスクトップなど）ときは貼り付けずにクリップボードに残し、false を返す
     static func insert(_ text: String, keepInClipboard: Bool) async -> Bool {
+        await waitForModifierRelease()
         guard hasPasteTarget() else {
             copyToClipboard(text)
             return false
@@ -55,10 +59,29 @@ enum TextInserter {
         return true
     }
 
+    /// 選択していた old を new に置き換える。入力先がないか、選択が外れたか変わっていたら、貼り付けずにクリップボードに残し、false を返す
+    /// （カーソルの位置に貼り付けると、元の文を残したまま、書き直した文が足されてしまうため）
+    static func replaceSelection(_ old: SelectionInfo, with new: String, keepInClipboard: Bool) async -> Bool {
+        await waitForModifierRelease()
+        guard hasPasteTarget(), isSelected(old, now: focusedElement().flatMap(selectedText(of:))) else {
+            copyToClipboard(new)
+            return false
+        }
+        await paste(new, keepInClipboard: keepInClipboard)
+        return true
+    }
+
+    /// old が選択されたままか。now は今の選択（読めなければ nil）。確かめられないアプリでは、選択されたままとみなす
+    static func isSelected(_ old: SelectionInfo, now: String?) -> Bool {
+        guard old.isReadable, let now else { return true }
+        return sameText(old.text, now)
+    }
+
     /// 入力欄でカーソルの直前（選択しているならその範囲）にある old を、new に置き換える。
     /// 入力欄の文字をアクセシビリティ API で読んで old があると確かめられたときだけ置き換え、確かめられなければ何もせずに false を返す
     /// （⌘Z で取り消すと、入力した後にユーザーが打った文まで消してしまうため）
     static func replace(_ old: String, with new: String, keepInClipboard: Bool) async -> Bool {
+        await waitForModifierRelease()
         guard let element = focusedElement() else { return false }
         guard let value = value(of: element), let range = selectedRange(element) else {
             return await replaceWithMarkers(old, with: new, in: element, keepInClipboard: keepInClipboard)
@@ -140,6 +163,12 @@ enum TextInserter {
         postKey(KeyNames.returnKey, flags: [])
     }
 
+    /// 貼り付けに使っている間も含めた、ユーザーのクリップボードの文字列
+    static var clipboardText: String? {
+        guard let savedClipboard else { return NSPasteboard.general.string(forType: .string) }
+        return savedClipboard.lazy.compactMap { $0[.string] }.first.map { String(decoding: $0, as: UTF8.self) }
+    }
+
     static func copyToClipboard(_ text: String) {
         let pb = NSPasteboard.general
         pb.clearContents()
@@ -149,11 +178,9 @@ enum TextInserter {
     /// 選択中のテキストを取得する。アクセシビリティ API で取れないアプリでは ⌘C で取得する。
     static func selectedText() async -> SelectionInfo? {
         if let element = focusedElement() {
-            var value: CFTypeRef?
-            if AXUIElementCopyAttributeValue(element, kAXSelectedTextAttribute as CFString, &value) == .success {
+            if let text = selectedText(of: element) {
                 // 取得できて空なら「選択なし」。⌘C は使わない（VS Code などは選択なしで行全体をコピーするため）
-                guard let text = value as? String, !text.isEmpty else { return nil }
-                return SelectionInfo(text: text, editable: isEditable(element))
+                return text.isEmpty ? nil : SelectionInfo(text: text, editable: isEditable(element), isReadable: true)
             }
         }
 
@@ -173,6 +200,13 @@ enum TextInserter {
         guard let copied, !copied.isEmpty else { return nil }
         let editable = focusedElement().map(isEditable) ?? false
         return SelectionInfo(text: copied, editable: editable)
+    }
+
+    /// 入力欄で選択中の文字列。選択がなければ空、読めなければ nil
+    private static func selectedText(of element: AXUIElement) -> String? {
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, kAXSelectedTextAttribute as CFString, &value) == .success else { return nil }
+        return value as? String ?? ""
     }
 
     static func focusedElement() -> AXUIElement? {
@@ -220,6 +254,24 @@ enum TextInserter {
         var value: CFTypeRef?
         guard AXUIElementCopyAttributeValue(element, kAXValueAttribute as CFString, &value) == .success else { return nil }
         return value as? String
+    }
+
+    // MARK: - 修飾キー
+
+    /// 修飾キーが離れるのを待つ上限。過ぎたら、押されたままでも入力する
+    static let modifierWaitLimit: TimeInterval = 1.5
+
+    /// ⌘V などを送るのを待つか。Fn + Shift を押したままバーの ✓ を押すと、⌘V に混ざって別のショートカットになるおそれがある
+    static func mustWait(for flags: CGEventFlags, waited: TimeInterval) -> Bool {
+        waited < modifierWaitLimit && !flags.isDisjoint(with: [.maskShift, .maskControl, .maskAlternate, .maskSecondaryFn])
+    }
+
+    /// ⌘ 以外の修飾キーが離れるまで待つ。押されていなければ、待たずに戻る
+    static func waitForModifierRelease(flags: () -> CGEventFlags = { CGEventSource.flagsState(.hidSystemState) }) async {
+        let start = ContinuousClock.now
+        while !Task.isCancelled, mustWait(for: flags(), waited: (ContinuousClock.now - start) / .seconds(1)) {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
     }
 
     // MARK: - 内部
