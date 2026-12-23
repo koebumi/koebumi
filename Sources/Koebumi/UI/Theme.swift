@@ -86,7 +86,7 @@ extension EnvironmentValues {
 enum Motion {
     /// ボタンや行にポインタを載せたときの色
     case hover
-    /// ボタンを押し込んだとき
+    /// ボタンを押し込んだときと、すぐ引っ込めたいものを消すとき
     case press
     /// 開閉、表示の切り替え、コピーの合図
     case reveal
