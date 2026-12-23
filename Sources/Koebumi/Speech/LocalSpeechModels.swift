@@ -222,6 +222,9 @@ enum LocalSpeechModel: String, Codable, CaseIterable, Identifiable {
         }
     }
 
+    /// ダウンロードを始める前に空けておいてほしい大きさ。取ってきたファイルのほかに、macOS が使う分の余裕を足す
+    var requiredFreeBytes: Int64 { downloadBytes + 500_000_000 }
+
     var sizeText: String {
         ByteCountFormatter.string(fromByteCount: downloadBytes, countStyle: .file)
     }
@@ -261,6 +264,7 @@ enum SpeechEngineChoice: Hashable, Identifiable {
     }
 
     func apply(to settings: inout AppSettings) {
+        settings.speechEngineChosen = true
         switch self {
         case .apple: settings.sttProvider = .apple
         case .local(let m):

@@ -2,7 +2,7 @@ import Foundation
 
 /// セットアップの段階。上から 1 つずつ進める
 enum SetupStep: Int, CaseIterable, Identifiable {
-    case microphone, accessibility, fnKey, tryOut
+    case microphone, accessibility, fnKey, engine, tryOut
     var id: Int { rawValue }
 }
 
@@ -47,6 +47,16 @@ struct SetupStatus: Equatable {
     var fnSkipped = false
     /// 登録しているショートカットに Fn を使うものがある
     var usesFn = true
+    /// 音声認識のエンジンを選ぶ段階を出すか。セットアップを開いたときに、もう選んである人には出さない
+    var offersEngine = false
+    var engineChosen = false
+    /// 選んだエンジンをダウンロードしている（失敗して再試行を待っているときも含む）。終わるのを待たずに先へ進める
+    var engineDownloading = false
+
+    /// 出す段階
+    var steps: [SetupStep] { SetupStep.allCases.filter { $0 != .engine || offersEngine } }
+
+    func step(after step: SetupStep) -> SetupStep? { steps.first { $0.rawValue > step.rawValue } }
 
     func isDone(_ step: SetupStep) -> Bool {
         switch step {
@@ -54,6 +64,7 @@ struct SetupStatus: Equatable {
         case .accessibility: return accessibility
         // ほかの用途に使われていると読めているなら、「できた」を押してあっても済んでいない
         case .fnKey: return !usesFn || fnUsage == .doNothing || (fnUsage == .unknown && fnConfirmed)
+        case .engine: return !offersEngine || engineChosen
         case .tryOut: return false
         }
     }
@@ -61,17 +72,19 @@ struct SetupStatus: Equatable {
     /// 済んではいないが、飛ばして先へ進んだ
     func isSkipped(_ step: SetupStep) -> Bool { step == .fnKey && fnSkipped && !isDone(step) }
 
-    /// 済んだか飛ばしたかで、先へ進める
-    func isPassed(_ step: SetupStep) -> Bool { isDone(step) || isSkipped(step) }
+    /// 済んだか、飛ばしたか、ダウンロード中なら、先へ進める
+    func isPassed(_ step: SetupStep) -> Bool { isDone(step) || isSkipped(step) || (step == .engine && engineDownloading) }
 
     /// まだ済ませても飛ばしてもいない最初の段階。途中で閉じても、次に開いたときはここから始まる
-    var current: SetupStep { SetupStep.allCases.first { !isPassed($0) } ?? .tryOut }
+    var current: SetupStep { steps.first { !isPassed($0) } ?? .tryOut }
 
     /// 上の一覧から開ける段階。通った所は見返せて、まだの所は順番に進める
     func canOpen(_ step: SetupStep) -> Bool { step.rawValue <= current.rawValue }
 
     /// 見ている段階をいま済ませたか飛ばしたなら、次に開く段階。見返しているだけのときや、まだのときは nil
     static func next(from step: SetupStep, before: SetupStatus, after: SetupStatus) -> SetupStep? {
+        // ダウンロードを始めたときは、進み具合が見えるように、この段階にとどまる
+        if step == .engine, !after.isDone(step) { return nil }
         guard (!before.isDone(step) && after.isDone(step)) || (!before.isPassed(step) && after.isPassed(step)) else { return nil }
         return after.current
     }

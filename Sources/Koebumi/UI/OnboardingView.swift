@@ -5,6 +5,7 @@ import SwiftUI
 struct OnboardingView: View {
     @EnvironmentObject var settingsStore: SettingsStore
     @EnvironmentObject var controller: DictationController
+    @ObservedObject private var models: LocalModelStore
     @Environment(\.dismiss) private var dismiss
     /// `--snapshot` で見せる状態。渡したときは、この Mac の許可を確かめない
     private let preview: SetupStatus?
@@ -15,19 +16,24 @@ struct OnboardingView: View {
     // 許可が変わっても通知は来ないので、定期的に確かめる
     private let timer = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
-    init(preview: SetupStatus? = nil, showing step: SetupStep? = nil, tryText: String = "") {
+    init(preview: SetupStatus? = nil, showing step: SetupStep? = nil, tryText: String = "", models: LocalModelStore? = nil) {
         self.preview = preview
-        let status = preview ?? Self.readStatus(SettingsStore.shared.settings)
+        let models = models ?? .shared
+        self.models = models
+        let settings = SettingsStore.shared.settings
+        let status = preview ?? Self.readStatus(settings, models: models, offersEngine: !settings.hasChosenSpeechEngine)
         _status = State(initialValue: status)
         _shown = State(initialValue: step ?? status.current)
         _tryText = State(initialValue: tryText)
     }
 
-    private static func readStatus(_ settings: AppSettings) -> SetupStatus {
+    /// offersEngine は、開いたときに決める。この画面で選んだ後も、選んだ段階を見返せるように残す
+    private static func readStatus(_ settings: AppSettings, models: LocalModelStore, offersEngine: Bool) -> SetupStatus {
         SetupStatus(microphone: Permissions.microphoneGranted, microphoneDenied: Permissions.microphoneDenied,
                     accessibility: Permissions.accessibilityGranted,
                     fnUsage: Permissions.fnKeyUsage, fnConfirmed: settings.fnKeyConfirmed, fnSkipped: settings.fnKeySkipped,
-                    usesFn: Mode.allCases.contains { settings.shortcuts(for: $0).contains { $0.mods.contains(.fn) } })
+                    usesFn: Mode.allCases.contains { settings.shortcuts(for: $0).contains { $0.mods.contains(.fn) } },
+                    offersEngine: offersEngine, engineChosen: settings.hasChosenSpeechEngine, engineDownloading: models.waiting != nil)
     }
 
     var body: some View {
@@ -57,7 +63,7 @@ struct OnboardingView: View {
 
     private func refresh() {
         guard preview == nil else { return }
-        update(Self.readStatus(settingsStore.settings))
+        update(Self.readStatus(settingsStore.settings, models: models, offersEngine: status.offersEngine))
     }
 
     private func update(_ new: SetupStatus) {
@@ -125,7 +131,7 @@ struct OnboardingView: View {
 
     private var stepper: some View {
         HStack(spacing: 10) {
-            ForEach(SetupStep.allCases) { step in
+            ForEach(status.steps) { step in
                 if step != .microphone {
                     Rectangle().fill(Palette.divider).frame(height: 1).frame(minWidth: 12)
                 }
@@ -157,7 +163,7 @@ struct OnboardingView: View {
             if done {
                 Image(systemName: "checkmark").font(.system(size: 9.5, weight: .bold)).transition(.entrance(scale: 0.4))
             } else {
-                Text("\(step.rawValue + 1)").font(.ui(11, .semibold).monospacedDigit())
+                Text("\((status.steps.firstIndex(of: step) ?? 0) + 1)").font(.ui(11, .semibold).monospacedDigit())
             }
         }
         .foregroundStyle(current ? Palette.inverseText : Palette.textSecondary)
@@ -180,7 +186,7 @@ struct OnboardingView: View {
                 Button(t("あとで", "Later")) { dismiss() }
                     .keyboardShortcut(.cancelAction)
                     .buttonStyle(.aside)
-                if status.isPassed(shown), let next = SetupStep(rawValue: shown.rawValue + 1) {
+                if status.isPassed(shown), let next = status.step(after: shown) {
                     Button(t("次へ", "Next")) { show(next) }
                         .keyboardShortcut(.defaultAction)
                         .buttonStyle(.aside(.primary))
@@ -199,6 +205,7 @@ struct OnboardingView: View {
         case .microphone: return t("マイク", "Microphone")
         case .accessibility: return t("アクセシビリティ", "Accessibility")
         case .fnKey: return t("Fn キー", "Fn key")
+        case .engine: return t("音声認識", "Speech")
         case .tryOut: return t("試す", "Try it")
         }
     }
@@ -208,6 +215,7 @@ struct OnboardingView: View {
         case .microphone: return t("マイクを使えるようにする", "Allow the microphone")
         case .accessibility: return t("ほかのアプリに入力できるようにする", "Let Koebumi type in other apps")
         case .fnKey: return t("Fn（🌐）キーで話せるようにする", "Use the Fn (🌐) key to dictate")
+        case .engine: return t("音声認識を選ぶ", "Choose speech recognition")
         case .tryOut: return t("試してみる", "Try it out")
         }
     }
@@ -260,6 +268,11 @@ struct OnboardingView: View {
                          "The Fn key may open emoji or switch input sources. Free it up so it only starts dictation.")) {
                 fnKeyContent
             }
+        case .engine:
+            page(step, status.isDone(.engine) ? t("話した声を文字にするエンジンです。", "The engine that turns your speech into text.") : t("はじめは macOS に入っている Apple の音声認識を使います。話す言語（\(languageNames)）には、次のエンジンがおすすめです。",
+                         "Koebumi starts with Apple speech recognition, built into macOS. For the language you speak (\(languageNames)), we recommend this one.")) {
+                engineContent
+            }
         case .tryOut:
             tryOut
         }
@@ -310,6 +323,125 @@ struct OnboardingView: View {
         }
     }
 
+    // MARK: - 音声認識のエンジン
+
+    private var languageNames: String {
+        OpenAICompatibleTranscriber.languageCodes(settingsStore.settings.dictationLanguages).prefix(3).map(Languages.name).joined(separator: t("、", ", "))
+    }
+
+    private var recommended: LocalSpeechModel { .recommended(for: settingsStore.settings.dictationLanguages) }
+
+    /// ダウンロードしているモデル。設定の画面で別のモデルを選んで待っていれば、それを見せる
+    private var downloading: LocalSpeechModel? { models.waiting }
+
+    @ViewBuilder
+    private var engineContent: some View {
+        if status.isDone(.engine) {
+            doneLine(t("使うエンジン: ", "Engine: ") + settingsStore.settings.sttName)
+            waiting(t("後から、設定 > AI エンジン で変えられます", "You can change it later in Settings > AI engines"))
+        } else {
+            let model = downloading ?? recommended
+            let state = models.state(model)
+            CardBox(padding: 14) {
+                VStack(alignment: .leading, spacing: 5) {
+                    HStack(alignment: .firstTextBaseline, spacing: 10) {
+                        Text(model.title).font(.ui(14.5, .medium)).foregroundStyle(Palette.text)
+                        Text(t("この Mac で動き、音声は外に出ません", "Runs on this Mac; audio stays here"))
+                            .font(.ui(12))
+                            .foregroundStyle(Palette.textTertiary)
+                    }
+                    Text(model.summary(removesFillers: settingsStore.settings.removeFillersInTranscript))
+                        .font(.ui(12.5))
+                        .foregroundStyle(Palette.textSecondary)
+                        .lineSpacing(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                    engineState(model, state)
+                }
+            }
+            HStack(spacing: 8) {
+                if case .downloading = state {
+                    waiting(t("終わるまでは Apple の音声認識を使い、終わったら切り替えます。", "Apple speech recognition is used until it finishes, then Koebumi switches."))
+                } else {
+                    Button(downloadTitle(model, state)) { select(.local(model)) }
+                        .buttonStyle(.aside(.primary))
+                    Button(t("Apple の音声認識のまま始める", "Keep Apple speech recognition")) { select(.apple) }
+                        .buttonStyle(.aside(.ghost))
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func engineState(_ model: LocalSpeechModel, _ state: LocalModelStore.State) -> some View {
+        switch state {
+        case .downloading(let progress):
+            HStack(spacing: 10) {
+                ProgressBar(value: progress)
+                Text(progress > 0 ? "\(Int(progress * 100))%" : t("準備中…", "Starting…"))
+                    .font(.ui(12, .medium).monospacedDigit())
+                    .foregroundStyle(Palette.textSecondary)
+                IconButton(symbol: "xmark", help: t("ダウンロードを取り消す", "Cancel download"), size: 20) {
+                    models.cancelDownload(model)
+                    refresh()
+                }
+            }
+            .padding(.top, 3)
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel(t("\(model.title) のダウンロード", "Downloading \(model.title)"))
+        case .failed(let message):
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                SymbolBadge(symbol: "exclamationmark", size: 14)
+                Text(message).font(.ui(12.5)).foregroundStyle(Palette.text).lineLimit(2)
+            }
+        case .notDownloaded:
+            let needed = ByteCountFormatter.string(fromByteCount: model.requiredFreeBytes, countStyle: .file)
+            if let free = freeBytes, free < model.requiredFreeBytes {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    SymbolBadge(symbol: "exclamationmark", size: 14)
+                    let available = ByteCountFormatter.string(fromByteCount: free, countStyle: .file)
+                    Text(t("Mac の空きが足りません。\(needed) 必要で、いまの空きは \(available) です。", "Not enough free space. It needs \(needed), and \(available) is free."))
+                        .font(.ui(12.5))
+                        .foregroundStyle(Palette.text)
+                }
+            } else {
+                Text(t("ダウンロード \(model.sizeText)  ·  必要な空き \(needed)", "\(model.sizeText) download  ·  \(needed) of free space needed"))
+                    .font(.ui(12))
+                    .foregroundStyle(Palette.textTertiary)
+            }
+        case .ready:
+            Text(t("ダウンロード済み", "Downloaded")).font(.ui(12)).foregroundStyle(Palette.textTertiary)
+        }
+    }
+
+    private func downloadTitle(_ model: LocalSpeechModel, _ state: LocalModelStore.State) -> String {
+        switch state {
+        case .ready: return t("使う", "Use it")
+        case .failed: return t("再試行", "Retry")
+        default: return models.partial.contains(model) ? t("ダウンロードを再開して使う", "Resume download and use it") : t("ダウンロードして使う", "Download and use it")
+        }
+    }
+
+    private var freeBytes: Int64? {
+        if preview != nil { return nil }
+        return (try? URL.homeDirectory.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?.volumeAvailableCapacityForImportantUsage
+    }
+
+    private func select(_ choice: SpeechEngineChoice) {
+        withMotion(.reveal) { models.select(choice, in: settingsStore) }
+        refresh()
+    }
+
+    /// 最後の段階に出す、音声認識の行。ダウンロードが続いていれば、進み具合も添える
+    private var speechLine: String {
+        let current = t("音声認識: ", "Speech: ") + settingsStore.settings.sttTitle
+        guard let model = models.waiting else { return current }
+        switch models.state(model) {
+        case .downloading(let progress): return current + t("（\(model.title) をダウンロード中 \(Int(progress * 100))%）", " (downloading \(model.title), \(Int(progress * 100))%)")
+        case .failed: return current + t("（\(model.title) をダウンロードできませんでした）", " (couldn’t download \(model.title))")
+        default: return current
+        }
+    }
+
     private var tryOut: some View {
         let spoken = !tryText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         return VStack(alignment: .leading, spacing: 0) {
@@ -340,7 +472,7 @@ struct OnboardingView: View {
             .motion(.confirm, value: spoken)
             SettingsGroup {
                 SettingRow(title: t("AI エンジン", "AI engines"),
-                           subtitle: t("音声認識: ", "Speech: ") + settingsStore.settings.sttTitle + "\n"
+                           subtitle: speechLine + "\n"
                                + t("整形: ", "Cleanup: ") + settingsStore.settings.llmProvider.title) {
                     Button(t("変更", "Change")) {
                         Navigation.shared.go(.engines)
