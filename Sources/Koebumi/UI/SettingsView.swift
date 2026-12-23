@@ -1041,8 +1041,8 @@ struct PrivacySettingsPage: View {
     var body: some View {
         Page {
             PageHeader(title: t("プライバシー", "Privacy"),
-                       subtitle: t("履歴・音声・辞書・学習した文体はすべてこの Mac の中に保存され、外部に送信されません。",
-                                   "History, audio, dictionary and learned style are stored only on this Mac."))
+                       subtitle: t("履歴・音声・辞書・学習した文体は、この Mac の中だけに保存します。クラウドやサブスクの AI エンジンを選ぶと、処理に使う音声や文章、辞書の語、学習した文体を、そのサービスに送ります。",
+                                   "History, audio, dictionary and learned style are stored only on this Mac. If you choose a cloud or subscription AI engine, the audio or text it processes is sent to that service, along with dictionary words and your learned style."))
 
             SettingsGroup {
                 SettingRow(title: t("履歴の保存期間", "Keep history"), subtitle: t("期間を過ぎた履歴は自動で削除します", "Older history is deleted automatically")) {
