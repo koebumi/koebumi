@@ -50,6 +50,18 @@ Keywords are hints, not required output. Include only relevant terms, and evalua
 
 For `gpt-transcribe`, `languages` replaces the singular `language` field. Don't send both fields. Keep each keyword on one line and don't include `<`, `>`, a carriage return, or a line feed. The API rejects the entire request when it encounters one of these characters or when `prompt` exceeds the model's length limit.
 
+### Supported languages
+
+Use `languages` with `gpt-transcribe` when you know which input languages to expect. Supported language-code formats include:
+
+- ISO 639-1 codes, such as `en`, `es`, and `fr`.
+- Selected ISO 639-3 codes, such as `eng`, `spa`, `yue`, and `cmn`.
+- Regional `zh` locale codes, such as `zh-cn`, `zh-tw`, and `zh-hk`.
+
+The API rejects unsupported or incorrectly formatted language codes. The response also identifies any languages that the model can reliably detect.
+
+For `whisper-1`, consult the [Whisper language list](https://github.com/openai/whisper#available-models-and-languages). Whisper supports 98 languages, but accuracy varies by language. Existing models that accept one language hint use `language` instead of `languages`.
+
 ## Speaker diarization
 
 ## ElevenLabs: speech-to-text の引数

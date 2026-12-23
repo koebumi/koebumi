@@ -90,7 +90,8 @@ enum TranscriberFactory {
                 baseURL: settings.sttBaseURL(p),
                 model: settings.sttModel(p),
                 apiKey: p.keyAccount.flatMap { Keychain.get($0) },
-                requiresKey: p != .custom
+                requiresKey: p != .custom,
+                isOpenAI: p == .openai && settings.usesDefaultBaseURL(STTProvider.openai)
             )
         }
     }
@@ -359,6 +360,8 @@ struct OpenAICompatibleTranscriber: Transcriber {
     let model: String
     let apiKey: String?
     let requiresKey: Bool
+    /// OpenAI の API に直接つないでいるか。keywords[] と languages[] は、互換サーバーが受け取るとは限らない
+    let isOpenAI: Bool
 
     func makeSession(_ request: TranscriptionRequest) async throws -> TranscriptionSession? { nil }
 
@@ -370,17 +373,17 @@ struct OpenAICompatibleTranscriber: Transcriber {
         let wav = WAV.encode(audio.normalized())
         var headers: [String: String] = [:]
         if let apiKey, !apiKey.isEmpty { headers["Authorization"] = "Bearer \(apiKey)" }
-        let (status, data) = try await Self.form(model: model, request: request).post(to: url, headers: headers, wav: wav)
+        let (status, data) = try await Self.form(model: model, request: request, isOpenAI: isOpenAI).post(to: url, headers: headers, wav: wav)
         return try MultipartForm.transcript(status: status, data: data)
     }
 
     /// 送る項目を組み立てる
-    static func form(model: String, request: TranscriptionRequest) -> MultipartForm {
+    static func form(model: String, request: TranscriptionRequest, isOpenAI: Bool) -> MultipartForm {
         var form = MultipartForm(fields: [.init("model", model), .init("response_format", "json")])
-        if takesKeywords(model) {
+        if isOpenAI, takesKeywords(model) {
             // gpt-transcribe は、辞書を keywords、話す言語を languages で受け取る。languages は language の代わりなので、両方は送らない
             form.fields += keywords(request).map { .init("keywords[]", $0) }
-            form.fields += languageCodes(request.languages).map { .init("languages[]", isoCodes639_1[$0] ?? $0) }
+            form.fields += expectedLanguages(request.languages).map { .init("languages[]", $0) }
             return form
         }
         form.fields.append(.init("temperature", "0"))
@@ -394,8 +397,22 @@ struct OpenAICompatibleTranscriber: Transcriber {
         return form
     }
 
-    /// macOS の言語コードのうち、OpenAI の言語の一覧では別の書き方になっているもの。知らないコードを送ると依頼が断られる
+    /// macOS の言語コードのうち、ISO 639-1 では別の書き方をするもの（nb は Whisper の一覧に合わせて no にする）
     private static let isoCodes639_1 = ["fil": "tl", "nb": "no"]
+    /// OpenAI の説明に名前が出ている 3 文字のコード（https://developers.openai.com/api/docs/guides/speech-to-text の Supported languages）
+    private static let namedISO639_3: Set<String> = ["eng", "spa", "yue", "cmn"]
+
+    /// languages[] に送るコード。対応していないコードが 1 つでもあると依頼全体が断られるので、
+    /// 2 文字に直せず、OpenAI の説明にもない言語が混ざっていたら、何も送らずに自動判定に任せる
+    static func expectedLanguages(_ languages: [String]) -> [String] {
+        var codes: [String] = []
+        for code in languageCodes(languages) {
+            let code = isoCodes639_1[code] ?? code
+            guard code.count == 2 || namedISO639_3.contains(code) else { return [] }
+            if !codes.contains(code) { codes.append(code) }
+        }
+        return codes
+    }
 
     static func takesKeywords(_ model: String) -> Bool { model == "gpt-transcribe" || model.hasPrefix("gpt-transcribe-") }
 
@@ -420,7 +437,7 @@ struct ElevenLabsTranscriber: Transcriber {
     let baseURL: String
     let model: String
     let apiKey: String?
-    /// 「えーと」などを除いて書き起こす
+    /// 「えーと」などのフィラーと言い直しを除いて書き起こす
     let removeFillers: Bool
 
     func makeSession(_ request: TranscriptionRequest) async throws -> TranscriptionSession? { nil }
@@ -443,9 +460,9 @@ struct ElevenLabsTranscriber: Transcriber {
             .init("no_verbatim", removeFillers ? "true" : "false"),
         ])
         let languages = OpenAICompatibleTranscriber.languageCodes(request.languages)
-        if let first = languages.first { form.fields.append(.init("language_code", first)) }
-        // 2 つ目からの言語を受け取るのは Scribe v3 だけ
-        if model.hasPrefix("scribe_v3") {
+        // 2 つ目からの言語を受け取るのは Scribe v3 だけ。ほかのモデルで複数の言語を話すなら、先頭の言語に固定せず自動判定に任せる
+        if let first = languages.first, languages.count == 1 || model.hasPrefix("scribe_v3") {
+            form.fields.append(.init("language_code", first))
             form.fields += languages.dropFirst().map { .init("secondary_language_codes", $0) }
         }
         form.fields += keyterms(request).map { .init("keyterms", $0) }
