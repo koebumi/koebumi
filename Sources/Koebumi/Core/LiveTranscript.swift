@@ -78,3 +78,87 @@ struct ProgressiveTranscript {
         return String(text.dropFirst(confirmed.count))
     }
 }
+
+/// 録音中のバーに出す、短い知らせ
+enum RecordingNotice: Equatable {
+    case none
+    /// 録音を始めてからの秒数
+    case elapsed(Int)
+    /// 録音できる残りの秒数
+    case remaining(Int)
+    /// 声が入っていない
+    case noVoice
+
+    /// 短い発話では何も出さない
+    static let elapsedAfter: TimeInterval = 10
+    static let remainingWithin: TimeInterval = 60
+
+    static func at(elapsed: TimeInterval, limit: TimeInterval, voiceMissing: Bool) -> RecordingNotice {
+        if voiceMissing { return .noVoice }
+        let left = limit - elapsed
+        if left <= remainingWithin { return .remaining(max(0, Int(left.rounded(.up)))) }
+        return elapsed >= elapsedAfter ? .elapsed(Int(elapsed)) : .none
+    }
+
+    var text: String? {
+        func clock(_ seconds: Int) -> String { String(format: "%d:%02d", seconds / 60, seconds % 60) }
+        switch self {
+        case .none: return nil
+        case .elapsed(let s): return clock(s)
+        case .remaining(let s): return t("残り \(clock(s))", "\(clock(s)) left")
+        case .noVoice: return t("声が聞こえません", "Can't hear you")
+        }
+    }
+
+    /// 数字だけが違うなら同じ種類（バーの幅が変わらない）
+    func isSameKind(as other: RecordingNotice) -> Bool {
+        switch (self, other) {
+        case (.none, .none), (.elapsed, .elapsed), (.remaining, .remaining), (.noVoice, .noVoice): return true
+        default: return false
+        }
+    }
+
+    /// バーに次に出す知らせ。holding の間は、幅が変わる切り替えを見送る（押そうとしたボタンを動かさない）
+    func next(_ new: RecordingNotice, holding: Bool) -> RecordingNotice {
+        holding && !isSameKind(as: new) ? self : new
+    }
+}
+
+/// 声の大きさ（AudioRecorder.onLevel の 0〜1。約 -50 dB が 0、1 増えると 45 dB 大きい）から、声が入っているかを決める
+struct VoicePresence {
+    /// これだけ声がなければ知らせる
+    static let missingAfter: TimeInterval = 3
+    /// これより大きければ声とみなす（約 -46 dB）。静かな部屋の雑音より大きく、ささやき声より小さい
+    static let quietLevel: Float = 0.08
+    /// 声より 16.5 dB 小さい音（LocalModelSession.isQuiet の 15% と同じ）
+    static let quietDrop: Float = 0.366
+    /// マイクが無音に近い音しか拾っていない
+    static let floor: Float = 0.02
+
+    private var loudest: Float = 0
+    private var lastVoice: TimeInterval = 0
+
+    /// 小さな声の人では、それまでの声の大きさに合わせて境目を下げる
+    var threshold: Float {
+        loudest < Self.quietLevel ? Self.quietLevel : max(Self.floor, min(Self.quietLevel, loudest - Self.quietDrop))
+    }
+
+    mutating func hear(_ level: Float, at time: TimeInterval) {
+        guard level >= threshold else { return }
+        loudest = max(loudest, level)
+        lastVoice = max(lastVoice, time)
+    }
+
+    /// 書き起こしに字が増えた。大きさでは分からないほど小さな声でも、聞き取れている
+    mutating func recognized(at time: TimeInterval) {
+        lastVoice = max(lastVoice, time)
+    }
+
+    func isMissing(at time: TimeInterval) -> Bool { time - lastVoice >= Self.missingAfter }
+}
+
+/// 今の声の大きさ（0〜1）。1 秒に何十回も変わるので画面には変化を知らせず、線を描くときに読む
+@MainActor
+final class VoiceLevel {
+    var value: Float = 0
+}

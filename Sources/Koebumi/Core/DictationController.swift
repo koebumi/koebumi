@@ -75,6 +75,8 @@ final class DictationController: ObservableObject {
         case idle
         case recording
         case processing
+        /// 入力し終えた。短いチェックを見せて消えるまでの間で、待機中と同じく次の録音を始められる
+        case done
         case message(String, isError: Bool)
     }
 
@@ -82,14 +84,16 @@ final class DictationController: ObservableObject {
         didSet {
             hotkeys.refreshState()
             if phase != .recording && phase != .processing { live = LiveTranscript() }
+            if phase != .recording { notice = .none }
         }
     }
     @Published private(set) var mode: Mode = .dictate {
         didSet { hotkeys.refreshState() }
     }
     /// 今の声の大きさ（0〜1）。音声バーの線の高さに使う
-    @Published private(set) var level: Float = 0
-    @Published private(set) var elapsed: TimeInterval = 0
+    let voiceLevel = VoiceLevel()
+    /// 録音中のバーに出す知らせ（経過時間・残り時間・声が聞こえない）
+    @Published private(set) var notice = RecordingNotice.none
     /// 録音中に書き起こした、ここまでに話した内容（音声バーに出す）。録音中に書き起こすエンジンでだけ入る
     @Published private(set) var live = LiveTranscript()
     @Published var answer: AnswerCardContent? {
@@ -117,6 +121,7 @@ final class DictationController: ObservableObject {
     /// 開始の音が鳴り終わるのを待ってからミュートする予約。録音が終わったら取り消す
     private var muteTask: Task<Void, Never>?
     private var recordStart = Date()
+    private var voice = VoicePresence()
     private var tick: Timer?
     private var messageTask: Task<Void, Never>?
     private var sessionLanguage = "ja-JP"
@@ -156,7 +161,7 @@ final class DictationController: ObservableObject {
         switch phase {
         case .recording: return .recording(mode)
         case .processing: return .busy
-        case .idle, .message: return .idle
+        case .idle, .done, .message: return .idle
         }
     }
 
@@ -242,8 +247,8 @@ final class DictationController: ObservableObject {
         live = LiveTranscript()
         phase = .recording
         recordStart = Date()
-        elapsed = 0
-        level = 0
+        voice = VoicePresence()
+        voiceLevel.value = 0
         let timer = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.onTick() }
         }
@@ -288,15 +293,21 @@ final class DictationController: ObservableObject {
         let transcriber = TranscriberFactory.make(settings: settings, language: language)
         var request = transcriptionRequest(language: language)
         let generation = generation
+        let feeder = feeder
+        let epoch = feeder.currentEpoch
         request.onLive = { [weak self] event in
             let now = Date()
             Task { @MainActor in
-                guard let self, self.generation == generation, self.phase == .recording || self.phase == .processing else { return }
+                // epoch が違うのは、話す言語を切り替える前のセッションから遅れて届いたもの
+                guard let self, self.generation == generation, feeder.currentEpoch == epoch,
+                      self.phase == .recording || self.phase == .processing else { return }
+                let shown = self.live.text
                 self.live.receive(event, at: now)
+                if self.live.text != shown { self.voice.recognized(at: now.timeIntervalSince(self.recordStart)) }
             }
         }
-        let feeder = feeder
-        let epoch = feeder.currentEpoch
+        // Apple の音声認識は、録音中の表示のためだけに認識をもう 1 つ動かすので、札を出さない設定なら頼まない
+        if settings.sttProvider == .apple, !settings.showLiveTranscript { request.onLive = nil }
         let surrounding = settings.shareSurroundingWithSTT ? surroundingTask : nil
         // この Mac のモデルは、話し終えたときの認識もこのセッションで行うので、録音の後にまとめて認識するときと同じく作業フォルダのファイル名も渡す
         let agent = settings.shareSurroundingWithSTT && settings.sttProvider == .local ? agentTask : nil
@@ -342,6 +353,7 @@ final class DictationController: ObservableObject {
         let old = sessionTask
         Task { (try? await old?.value)??.cancel() }
         feeder.restart(with: recorder)
+        live = LiveTranscript()
         startSession(language: language)
     }
 
@@ -425,13 +437,20 @@ final class DictationController: ObservableObject {
     }
 
     private func onTick() {
-        elapsed = Date().timeIntervalSince(recordStart)
-        if elapsed >= Self.maxDuration { finish() }
+        let elapsed = Date().timeIntervalSince(recordStart)
+        if elapsed >= Self.maxDuration {
+            finish()
+            return
+        }
+        guard phase == .recording else { return }
+        let next = RecordingNotice.at(elapsed: elapsed, limit: Self.maxDuration, voiceMissing: voice.isMissing(at: elapsed))
+        if next != notice { notice = next }
     }
 
     private func pushLevel(_ level: Float) {
         guard phase == .recording else { return }
-        self.level = level
+        voiceLevel.value = level
+        voice.hear(level, at: Date().timeIntervalSince(recordStart))
     }
 
     // MARK: - 認識と整形
@@ -484,7 +503,7 @@ final class DictationController: ObservableObject {
                 if voiceCommands, let prompt = agent.prompt {
                     item.output = try await answer(spoken, to: prompt, agent: agent, job: job, ctx: ctx, surrounding: surrounding)
                     history.add(item, retention: s.historyRetention)
-                    if isCurrent() { phase = .idle }
+                    if isCurrent() { showDone() }
                     return
                 }
                 var output = "", plain = "", warning: String?
@@ -513,7 +532,7 @@ final class DictationController: ObservableObject {
                 if output.isEmpty, submit {
                     // 「送信」だけを話した（入力欄にある文を送る）
                     await TextInserter.pressReturn()
-                    if isCurrent() { phase = .idle }
+                    if isCurrent() { showDone() }
                     return
                 }
                 // 「えーと」だけなど、整形すると何も残らなかった
@@ -540,7 +559,7 @@ final class DictationController: ObservableObject {
                     } else if !inserted {
                         showMessage(Self.copiedMessage, isError: false)
                     } else {
-                        phase = .idle
+                        showDone()
                     }
                 }
 
@@ -684,6 +703,8 @@ final class DictationController: ObservableObject {
             lastInsertion = nil
             if selection?.editable == true {
                 await TextInserter.paste(text, keepInClipboard: settings.keepResultInClipboard)
+                if isCurrent() { showDone() }
+                return
             } else if isCurrent() {
                 answer = AnswerCardContent(question: question, answer: text)
             }
@@ -692,6 +713,8 @@ final class DictationController: ObservableObject {
             item.output = text
             lastInsertion = nil
             await TextInserter.paste(text, keepInClipboard: settings.keepResultInClipboard)
+            if isCurrent() { showDone() }
+            return
         case .openURL(let url, let description):
             item.askAction = "open_url"
             item.output = url.absoluteString
@@ -814,15 +837,29 @@ final class DictationController: ObservableObject {
     }
 
     /// 開発用（--snapshot）: 音声バーの見た目を確認するために状態を直接設定する
-    func setPreviewState(_ phase: Phase, mode: Mode, live: LiveTranscript = LiveTranscript()) {
+    func setPreviewState(_ phase: Phase, mode: Mode, live: LiveTranscript = LiveTranscript(),
+                         notice: RecordingNotice = .none) {
         self.phase = phase
         self.mode = mode
         self.live = live
-        level = 0.55
-        elapsed = 12
+        self.notice = notice
+        voiceLevel.value = 0.55
     }
 
     // MARK: - メッセージ
+
+    /// チェックを見せる秒数。この後 0.2 秒でフェードするので、合わせて 0.6 秒で消える
+    static let doneDuration: TimeInterval = 0.4
+
+    /// 入力が終わった後に、短いチェックを見せて消す。表示中に次の録音を始めたら、messageTask を取り消してすぐ切り替わる
+    private func showDone() {
+        messageTask?.cancel()
+        phase = .done
+        messageTask = Task {
+            try? await Task.sleep(for: .seconds(Self.doneDuration))
+            if !Task.isCancelled, phase == .done { phase = .idle }
+        }
+    }
 
     func showMessage(_ text: String, isError: Bool) {
         messageTask?.cancel()
