@@ -150,6 +150,7 @@ enum Snapshot {
         }
 
         func renderAnswerCard() async {
+            let fuji = AskTurn(question: "富士山の高さはどれくらい", answer: "富士山の標高は **3,776 m** です。日本で最も高い山で、山梨県と静岡県にまたがっています。")
             let answers: [(String, AnswerCardContent)] = [
                 ("answer-card", AnswerCardContent(question: "富士山の高さはどれくらい", answer: "富士山の標高は **3,776 m** です。日本で最も高い山で、山梨県と静岡県にまたがっています。")),
                 ("answer-card-markdown", AnswerCardContent(question: "Swift で配列を並べ替えるには", answer: Self.markdownSample)),
@@ -157,11 +158,22 @@ enum Snapshot {
                 ("answer-card-long", AnswerCardContent(question: "旅行の持ち物を挙げて", answer: Self.markdownSample + "\n\n" + Self.tableSample + "\n\n" + Self.markdownSample)),
                 // 届いている途中で、コードが閉じていない
                 ("answer-card-streaming", AnswerCardContent(question: "Swift で配列を並べ替えるには", answer: String(Self.markdownSample.prefix(while: { $0 != "}" })), isStreaming: true)),
+                ("answer-card-follow-up", AnswerCardContent(question: "2 番目に高い山は", answer: "**北岳**（3,193 m）です。山梨県の南アルプスにあります。", previous: [fuji])),
+                // 続きの回答を書いている途中。今の質問が見えるところまで送る
+                ("answer-card-follow-up-streaming", AnswerCardContent(question: "大きい順に並べるには", answer: "`sorted(by: >)` を使います。\n\n1. 比べたい値を決める\n2. `sorted(by: >)` に渡", isStreaming: true,
+                                                                      previous: [fuji, AskTurn(question: "Swift で配列を並べ替えるには", answer: Self.markdownSample)])),
+                ("answer-card-interrupted", AnswerCardContent(question: "Swift で配列を並べ替えるには", answer: "元の配列を変えずに並べ替えるなら `sorted()`、配列そのものを並べ替えるなら",
+                                                              interruption: DictationController.interruption(URLError(.networkConnectionLost)))),
             ]
             for (name, content) in answers {
                 controller.answer = content
                 await render(AnswerCardView(controller: controller).padding(30).frame(width: 520, height: 620, alignment: .bottom).background(SnapshotWallpaper()), name, size: NSSize(width: 520, height: 620))
             }
+            // 続きの質問を話しているところ
+            controller.answer = answers[0].1
+            controller.setPreviewState(.recording, mode: .ask)
+            await render(AnswerCardView(controller: controller).padding(30).frame(width: 520, height: 300, alignment: .bottom).background(SnapshotWallpaper()), "answer-card-follow-up-recording", size: NSSize(width: 520, height: 300))
+            controller.setPreviewState(.idle, mode: .ask)
             controller.answer = nil
         }
 

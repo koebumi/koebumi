@@ -102,7 +102,8 @@ final class HistoryStore: ObservableObject {
     }
 
     var lastOutput: String? {
-        items.first { $0.status == .success && !$0.output.isEmpty }?.output
+        // 途中で止めた回答（知らせの付いた回答）は、書きかけなので貼り付けない
+        items.first { $0.status == .success && !$0.output.isEmpty && !($0.askAction == "answer" && $0.errorMessage != nil) }?.output
     }
 
     private func save() {

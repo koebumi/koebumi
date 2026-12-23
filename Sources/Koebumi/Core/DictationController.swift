@@ -62,13 +62,6 @@ final class StreamFeeder: @unchecked Sendable {
     }
 }
 
-struct AnswerCardContent: Equatable {
-    var question: String
-    var answer: String
-    /// 回答が届いている途中か（answer が少しずつ伸びる間 true にする）
-    var isStreaming = false
-}
-
 @MainActor
 final class DictationController: ObservableObject {
     enum Phase: Equatable {
@@ -98,9 +91,21 @@ final class DictationController: ObservableObject {
     @Published private(set) var notice = RecordingNotice.none
     /// 録音中に書き起こした、ここまでに話した内容（音声バーに出す）。録音中に書き起こすエンジンでだけ入る
     @Published private(set) var live = LiveTranscript()
-    @Published var answer: AnswerCardContent? {
-        didSet { hotkeys.refreshState() }
+    let answerCard = AnswerCardModel()
+    /// 回答カードの中身。出ている間に Ask anything で話すと、続きの質問になる
+    var answer: AnswerCardContent? {
+        get { answerCard.content }
+        set {
+            let changesVisibility = (answerCard.content == nil) != (newValue == nil)
+            answerCard.content = newValue
+            // Esc の行き先だけに関わるので、回答が伸びるたびには呼ばない
+            if changesVisibility { hotkeys.refreshState() }
+        }
     }
+    /// 整形のための録音を始めて、いったん隠したカード。Fn + Space のように押すと整形の録音から始まって Ask anything に切り替わるので、
+    /// 切り替わったら元に戻す
+    private var parkedAnswer: AnswerCardContent?
+    private var parkingTask: Task<Void, Never>?
     @Published private(set) var retrying: Set<UUID> = []
 
     let settingsStore = SettingsStore.shared
@@ -139,6 +144,7 @@ final class DictationController: ObservableObject {
     var currentContext = AppContext.current(overrides:)
     lazy var startRecorder: (String?) throws -> Void = { [recorder] in try recorder.start(deviceUID: $0) }
     lazy var startEngines: (Mode) -> Void = { [unowned self] in prepareEngines(for: $0) }
+    lazy var makeEngine: () -> LLMEngine? = { [settingsStore] in LLMFactory.make(settings: settingsStore.settings) }
     var modifierFlags: () -> CGEventFlags = { CGEventSource.flagsState(.hidSystemState) }
     private var sessionLanguage = "ja-JP"
     /// 録音ごとに増える番号。キャンセル済みの古い処理が新しい録音の状態を書き換えないようにする。
@@ -167,6 +173,8 @@ final class DictationController: ObservableObject {
         var selection: Task<SelectionInfo?, Never>?
         var surrounding: Task<SurroundingText?, Never>?
         var agent: Task<AgentTarget, Never>?
+        /// 続けて質問したときの、話し終えたときに出ていたカード
+        var conversation: AnswerCardContent?
     }
 
     static let maxDuration: TimeInterval = 10 * 60
@@ -185,7 +193,7 @@ final class DictationController: ObservableObject {
         hotkeys.stateProvider = { [unowned self] in engineState }
         hotkeys.onCommand = { [unowned self] command in handle(command) }
         hotkeys.escapeTargetProvider = { [unowned self] in answer != nil }
-        hotkeys.onIdleEscape = { [unowned self] in answer = nil }
+        hotkeys.onIdleEscape = { [unowned self] in closeAnswer() }
         recorder.onLevel = { [weak self] level in self?.pushLevel(level) }
         recorder.onBuffer = { [feeder] buffer in feeder.append(buffer) }
         watcher.onLearn = { [weak self] term, replaced in
@@ -226,7 +234,6 @@ final class DictationController: ObservableObject {
             return
         }
 
-        answer = nil
         watcher.stop()
         // 文体の学習が AI を使っていると、この録音の整形がその後ろで待たされる
         personalization.cancelAnalysis()
@@ -253,6 +260,7 @@ final class DictationController: ObservableObject {
 
         live = LiveTranscript()
         phase = .recording
+        if newMode != .ask { parkAnswer() }
         recordStart = Date()
         voice = VoicePresence()
         voiceLevel.value = 0
@@ -360,6 +368,7 @@ final class DictationController: ObservableObject {
     func switchMode(_ newMode: Mode) {
         guard phase == .recording, newMode != mode else { return }
         mode = newMode
+        if newMode == .ask { unparkAnswer() } else { parkAnswer() }
         if settings.llmProvider == .appleOnDevice {
             AppleLLMEngine.prewarm(mode: newMode, language: sessionLanguage)
         }
@@ -385,11 +394,15 @@ final class DictationController: ObservableObject {
 
     func finish() {
         guard phase == .recording else { return }
+        forgetParkedAnswer()
+        // 整形と翻訳を始めたら、前の会話は終わり
+        if mode != .ask { answer = nil }
         phase = .processing
         let job = Job(
             generation: generation, mode: mode, context: context, language: sessionLanguage,
             targetLanguage: mode == .translate ? settings.currentTranslationTarget : nil,
-            session: sessionTask, selection: selectionTask, surrounding: surroundingTask, agent: agentTask
+            session: sessionTask, selection: selectionTask, surrounding: surroundingTask, agent: agentTask,
+            conversation: answer
         )
         sessionTask = nil
         selectionTask = nil
@@ -414,7 +427,9 @@ final class DictationController: ObservableObject {
         case .recording:
             _ = stopRecording()
             discardSession()
+            forgetParkedAnswer()
             Sounds.cancel()
+            // 続けて質問するのをやめただけなので、前の回答のカードは残す
             phase = .idle
         case .processing:
             processingTask?.cancel()
@@ -422,10 +437,51 @@ final class DictationController: ObservableObject {
             generation += 1
             if recorder.isRecording { _ = stopRecording() }
             Sounds.cancel()
+            // 書いている途中なら、カードごと閉じる（カードの Esc の表示と同じ動き）。届いた分は履歴に残る。
+            // まだ書き始めていなければ、続けて質問する前の回答を残す
+            if answer?.isStreaming == true { answer = nil }
             phase = .idle
         default:
             answer = nil
         }
+    }
+
+    /// カードを閉じて、会話を終える。書いている途中や、続きの質問に答えている途中なら、それも止める
+    func closeAnswer() {
+        if phase == .processing, mode == .ask { cancel() }
+        answer = nil
+    }
+
+    /// カードのボタンから、続きの質問を話し始める。もう一度押すと話し終える
+    func followUp() {
+        if phase == .recording, mode == .ask {
+            finish()
+        } else if answer?.isStreaming == false {
+            begin(.ask)
+        }
+    }
+
+    /// 整形や翻訳の録音が始まったので、カードを隠す。Ask anything に切り替わるかもしれない間は待つ
+    private func parkAnswer() {
+        parkingTask?.cancel()
+        guard answer != nil else { return }
+        parkingTask = Task {
+            try? await Task.sleep(for: .seconds(0.4))
+            guard !Task.isCancelled, phase == .recording, mode != .ask else { return }
+            parkedAnswer = answer
+            answer = nil
+        }
+    }
+
+    private func unparkAnswer() {
+        parkingTask?.cancel()
+        if answer == nil { answer = parkedAnswer }
+        parkedAnswer = nil
+    }
+
+    private func forgetParkedAnswer() {
+        parkingTask?.cancel()
+        parkedAnswer = nil
     }
 
     /// Fn + 矢印キーなど、ディクテーションのつもりではなかった操作。音を鳴らさず黙って止める。
@@ -433,6 +489,8 @@ final class DictationController: ObservableObject {
         guard phase == .recording else { return }
         _ = stopRecording()
         discardSession()
+        // 話すつもりではなかったので、隠したカードを元に戻す
+        unparkAnswer()
         phase = .idle
     }
 
@@ -589,16 +647,16 @@ final class DictationController: ObservableObject {
             case .ask:
                 let selection = await job.selection?.value
                 item.selectedText = selection?.text
-                var outcome = try await ask(raw, selection: selection, appName: ctx.appName, category: ctx.category, reply: reply)
-                try Task.checkCancellation()
-                if let reply { outcome = Self.fitting(outcome, to: reply) }
-                try await apply(outcome, question: raw, selection: selection, item: &item, isCurrent: isCurrent)
+                try await performAsk(raw, selection: selection, appName: ctx.appName, category: ctx.category, reply: reply,
+                                     conversation: job.conversation, item: &item) { [unowned self] in job.generation == generation }
                 history.add(item, retention: s.historyRetention)
             }
         } catch {
             // キャンセルされた（URLSession は URLError.cancelled を投げる）なら履歴に残さず黙って終える
             if error is CancellationError || Task.isCancelled || job.generation != generation {
                 Self.cancelSession(job.session)
+                // 途中で止めた回答は、読んだところまでを後から探せるように残す。まだ書き始めていなければ、ほかと同じく残さない
+                if item.askAction == "answer", !item.output.isEmpty { history.add(item, retention: s.historyRetention) }
                 return
             }
             item.status = .failed
@@ -696,8 +754,8 @@ final class DictationController: ObservableObject {
     }
 
     private func ask(_ query: String, selection: SelectionInfo?, appName: String, category: AppCategory = .other,
-                     reply: MailReplyContext? = nil) async throws -> AskOutcome {
-        guard let engine = LLMFactory.make(settings: settings) else {
+                     reply: MailReplyContext? = nil, history: [AskTurn] = [], onAnswer: AskProgress? = nil) async throws -> AskOutcome {
+        guard let engine = makeEngine() else {
             throw LLMError.unavailable(t("Ask anything には AI エンジンが必要です（設定 > AI エンジン）", "Ask anything needs an AI engine (Settings > AI engines)"))
         }
         let request = AskRequest(
@@ -709,10 +767,89 @@ final class DictationController: ObservableObject {
             vocabulary: dictionary.terms,
             category: category,
             // 返信先の名前は画面から読んだものなので、画面の文脈を AI に渡してよいときだけ渡す
-            mailReply: settings.shareSurroundingWithLLM ? reply : nil
+            mailReply: settings.shareSurroundingWithLLM ? reply : nil,
+            // 今も同じ文を選択しているなら、選択していた文を 2 度渡さない
+            history: history.map { turn in
+                var turn = turn
+                if turn.selection == selection?.text { turn.selection = nil }
+                return turn
+            }
         )
-        return try await engine.ask(request)
+        return try await engine.ask(request, onAnswer: onAnswer)
     }
+
+    /// Ask anything の質問に答える。回答なら届いた分からカードに出し、書き換え・挿入・ページを開く動作は全部届いてから 1 回だけ行う。
+    /// conversation は、続けて質問したときに出ていたカード。isCurrent は、この質問がまだ取り消されていないか。
+    /// 途中で止めたり切れたりしたときも、1 つの質問を 1 件として、届いた分を item に入れる
+    func performAsk(_ question: String, selection: SelectionInfo?, appName: String, category: AppCategory = .other,
+                    reply: MailReplyContext? = nil, conversation: AnswerCardContent?, item: inout HistoryItem,
+                    isCurrent: @escaping @MainActor () -> Bool) async throws {
+        // 空の回答は、前のやり取りとして渡さない（空の発言を受け付けない API がある）
+        let previous = (conversation?.turns ?? []).filter { !$0.answer.isEmpty && $0.answer != Self.emptyAnswer }
+        let card = { (text: String, isStreaming: Bool, interruption: String?) in
+            AnswerCardContent(question: question, answer: text, isStreaming: isStreaming, selection: selection?.text,
+                              interruption: interruption, previous: conversation?.turns ?? [])
+        }
+        let feed = AnswerFeed { [weak self] text in
+            // 取り消した質問の回答を、後から始めた質問のカードに混ぜない
+            guard let self, isCurrent() else { return }
+            if let text, !text.isEmpty {
+                answer = card(text, true, nil)
+            } else if answer?.isStreaming == true {
+                answer = conversation
+            }
+        }
+        // 書きかけの回答を取り下げて、質問する前のカードに戻す
+        let withdraw = { [unowned self] in
+            if isCurrent(), answer?.isStreaming == true { answer = conversation }
+        }
+        var outcome: AskOutcome
+        do {
+            outcome = try await ask(question, selection: selection, appName: appName, category: category, reply: reply,
+                                    history: previous, onAnswer: { feed.receive($0) })
+            try Task.checkCancellation()
+            feed.close()
+        } catch {
+            let written = feed.close()?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            // 断られたときは、途中まで届いた文を回答として残さない
+            if case LLMError.refused = error {
+                withdraw()
+                throw error
+            }
+            let isCancelled = error is CancellationError || Task.isCancelled || !isCurrent()
+            guard !written.isEmpty else {
+                withdraw()
+                throw error
+            }
+            item.askAction = "answer"
+            item.output = written
+            if isCancelled {
+                item.errorMessage = t("途中で止めました", "Stopped before it finished")
+                throw CancellationError()
+            }
+            item.status = .failed
+            item.errorMessage = error.localizedDescription
+            answer = card(written, false, Self.interruption(error))
+            Sounds.error()
+            phase = .idle
+            return
+        }
+        if let reply { outcome = Self.fitting(outcome, to: reply) }
+        if case .answer = outcome {} else { withdraw() }
+        try await apply(outcome, question: question, selection: selection, conversation: conversation, item: &item,
+                        isCurrent: { isCurrent() && !Task.isCancelled })
+    }
+
+    /// 途中で切れた回答の下に出す知らせ
+    static func interruption(_ error: Error) -> String {
+        let cut = t("回答が途中で切れました。届いたところまでを表示しています", "The answer was cut off. This is what arrived")
+        // AI からの知らせ（混雑・利用上限など）だけを添える。通信エラーの文は、読んでも切れたこと以外は分からない
+        guard let error = error as? LLMError else { return cut }
+        if case .interrupted = error { return cut }
+        return cut + t("（\(error.localizedDescription)）", " (\(error.localizedDescription))")
+    }
+
+    static var emptyAnswer: String { t("（回答が空でした）", "(Empty answer)") }
 
     /// メールで頼まれて書いた文の宛名と挨拶を、返信先に合わせる（AI に名前を渡さなかったときも、ここで宛名を入れる）
     private static func fitting(_ outcome: AskOutcome, to reply: MailReplyContext) -> AskOutcome {
@@ -723,8 +860,11 @@ final class DictationController: ObservableObject {
         }
     }
 
-    func apply(_ outcome: AskOutcome, question: String, selection: SelectionInfo?, item: inout HistoryItem,
+    func apply(_ outcome: AskOutcome, question: String, selection: SelectionInfo?, conversation: AnswerCardContent? = nil, item: inout HistoryItem,
                        isCurrent: () -> Bool) async throws {
+        let card = { (text: String) in
+            AnswerCardContent(question: question, answer: text, selection: selection?.text, previous: conversation?.turns ?? [])
+        }
         switch outcome {
         case .replace(let text):
             item.askAction = "replace"
@@ -741,7 +881,7 @@ final class DictationController: ObservableObject {
                 }
                 return
             } else if isCurrent() {
-                answer = AnswerCardContent(question: question, answer: text)
+                answer = card(text)
             }
         case .insert(let text):
             item.askAction = "insert"
@@ -765,7 +905,7 @@ final class DictationController: ObservableObject {
             item.askAction = "answer"
             item.output = text
             if isCurrent() {
-                answer = AnswerCardContent(question: question, answer: text.isEmpty ? t("（回答が空でした）", "(Empty answer)") : text)
+                answer = card(text.isEmpty ? Self.emptyAnswer : text)
             }
         }
         if isCurrent() { phase = .idle }
