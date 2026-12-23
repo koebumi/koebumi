@@ -1,0 +1,315 @@
+import Foundation
+import Testing
+@testable import Koebumi
+
+private final class Progress: @unchecked Sendable {
+    private let lock = NSLock()
+    private var values: [String?] = []
+    var all: [String?] { lock.withLock { values } }
+    var report: AskProgress { { [self] text in lock.withLock { values.append(text) } } }
+}
+
+private func request(_ query: String = "教えて", history: [AskTurn] = []) -> AskRequest {
+    AskRequest(query: query, selection: nil, selectionEditable: false, hasFocusedTextField: false, appName: "Safari", vocabulary: [], history: history)
+}
+
+private func isInterrupted(_ error: Error) -> Bool { if case LLMError.interrupted = error { true } else { false } }
+private func isRefused(_ error: Error) -> Bool { if case LLMError.refused = error { true } else { false } }
+
+/// 届いている途中の JSON から、回答だけを取り出す
+@Suite struct StreamedAskJSONTests {
+    /// 1 字ずつ渡して、出てきた回答をすべて返す
+    private func answers(_ json: String) -> [String] {
+        var reader = StreamedAskJSON()
+        var shown: [String] = []
+        for c in json.unicodeScalars {
+            reader.append(String(c))
+            if let answer = reader.answer, answer != shown.last { shown.append(answer) }
+        }
+        return shown
+    }
+
+    @Test(arguments: [
+        (#"{"action":"answer","text":"一行目\n\"引用\" と \\ と \/ と \t。","url":""}"#, "一行目\n\"引用\" と \\ と / と \t。"),
+        (#"{"action":"answer","text":"\u5bcc\u58eb\u5c71 \ud83d\ude00 \u0041"}"#, "富士山 😀 A"),
+        ("```json\n{\"action\": \"answer\", \"text\": \"囲み\"}\n```", "囲み"),
+        (#"<think>{"action":"x"}</think> {"action":"answer","text":"考えた後"}"#, "考えた後"),
+        (#"{"url":"","text":"キーの順が違う","action":"answer"}"#, "キーの順が違う"),
+        (#"{"n":[1,{"text":"違う"}],"b":true,"action":"answer","text":"使わない値がある"}"#, "使わない値がある"),
+    ])
+    func theWholeAnswerArrivesInAnySplit(json: String, expected: String) {
+        let shown = answers(json)
+        #expect(shown.last == expected)
+        // 途中の文は、どれも最後の文の書きかけになっている（エスケープの途中の字を出さない）
+        for text in shown { #expect(expected.hasPrefix(text), "\(text)") }
+        #expect(StreamedAskJSON(json).answer == expected)
+    }
+
+    @Test func half_escapes_areHeldBack() {
+        #expect(StreamedAskJSON(#"{"action":"answer","text":"あ\"#).answer == "あ")
+        #expect(StreamedAskJSON(#"{"action":"answer","text":"あ\u30"#).answer == "あ")
+        #expect(StreamedAskJSON(#"{"action":"answer","text":"あ\ud83d"#).answer == "あ")
+        #expect(StreamedAskJSON(#"{"action":"answer","text":"あ\ud83d\ude"#).answer == "あ")
+        #expect(StreamedAskJSON(#"{"action":"answer","text":"あ\ud83d\ude00"#).answer == "あ😀")
+    }
+
+    @Test(arguments: ["replace", "insert", "open_url"])
+    func otherActionsAreNeverShown(action: String) {
+        #expect(answers(#"{"action":"\#(action)","text":"置き換える文","url":"https://example.com"}"#).isEmpty)
+        #expect(answers(#"{"text":"置き換える文","url":"","action":"\#(action)"}"#).isEmpty)
+    }
+
+    @Test func nothingIsShownBeforeTheActionIsKnown() {
+        #expect(StreamedAskJSON(#"{"text":"まだ分からない","#).answer == nil)
+        #expect(StreamedAskJSON(#"{"action":"ans"#).answer == nil)
+        #expect(StreamedAskJSON("```").answer == nil)
+    }
+
+    @Test func plainTextIsShownOnceItIsClearlyNotAPreamble() {
+        let text = String(repeating: "これはふつうの文です。", count: 12)
+        let shown = answers(text)
+        #expect(shown.last == text)
+        #expect(shown.allSatisfy { $0.count >= StreamedAskJSON.plainThreshold && text.hasPrefix($0) })
+        #expect(answers("短い文").isEmpty)
+        #expect(answers("次の JSON です: {\"action\":\"answer\",\"text\":\"本文\"}").last == "本文")
+        #expect(!answers("次の JSON です: {\"action\":\"answer\",\"text\":\"本文\"}").contains { $0.contains("JSON") })
+    }
+}
+
+@Suite struct AskHistoryTests {
+    private func turn(_ n: Int, length: Int, selection: String? = nil) -> AskTurn {
+        AskTurn(question: "質問\(n)", answer: String(repeating: "あ", count: length), selection: selection)
+    }
+
+    @Test func oldTurnsAreDroppedFirst() {
+        let turns = (1...5).map { turn($0, length: 100) }
+        #expect(AskHistory.fit(turns, limit: 10_000) == turns)
+        #expect(AskHistory.fit(turns, limit: 250).map(\.question) == ["質問4", "質問5"])
+        #expect(AskHistory.fit([], limit: 100).isEmpty)
+        #expect(AskHistory.fit(turns, limit: 0).isEmpty)
+    }
+
+    @Test func theSelectionIsDroppedBeforeTheAnswer() {
+        let kept = AskHistory.fit([turn(1, length: 100, selection: String(repeating: "選", count: 500))], limit: 200)
+        #expect(kept == [turn(1, length: 100)])
+    }
+
+    /// 途中だけが抜けると、話のつながりが分からなくなる
+    @Test func nothingOlderThanADroppedTurnIsKept() {
+        let kept = AskHistory.fit([turn(1, length: 10), turn(2, length: 1000), turn(3, length: 50)], limit: 300)
+        #expect(kept.map(\.question) == ["質問3"])
+    }
+
+    @Test(arguments: [80, 200, 1500]) func aLongLastTurnIsShortenedToFit(limit: Int) throws {
+        let answer = "始まり" + String(repeating: "あbc ", count: 5000) + "終わり"
+        let kept = AskHistory.fit([AskTurn(question: "質問", answer: answer)], limit: limit)
+        let last = try #require(kept.first)
+        #expect(AskHistory.tokens(last) <= limit)
+        #expect(last.answer.hasPrefix("始まり") && last.answer.hasSuffix("終わり") && last.answer.contains("…"))
+    }
+}
+
+@Suite struct ServerSentEventsTests {
+    @Test(arguments: [1, 2, 3, 7, 1000]) func eventsSurviveAnySplit(size: Int) {
+        // U+2028 は JSON の文字列にそのまま入ることがあり、行の区切りではない
+        let bytes = Array(": ping\r\nevent: a\r\ndata: {\"t\":\"あ\u{2028}い\"}\r\n\r\ndata:一\ndata: 二\n\n\n\ndata: [DONE]".utf8)
+        var parser = SSEParser()
+        var events: [String] = []
+        for start in stride(from: 0, to: bytes.count, by: size) {
+            events += parser.append(bytes[start..<min(bytes.count, start + size)])
+        }
+        #expect(events == ["{\"t\":\"あ\u{2028}い\"}", "一\n二"])
+        #expect(parser.finish() == "[DONE]")
+        #expect(parser.finish() == nil)
+    }
+}
+
+@Suite struct ClaudeStreamingTests {
+    /// 決まった SSE を順に返す
+    private final class Server: @unchecked Sendable {
+        private let lock = NSLock()
+        private var replies: [[String]]
+        private var bodies: [[String: Any]] = []
+        var requests: [[String: Any]] { lock.withLock { bodies } }
+
+        init(_ replies: [[String]]) { self.replies = replies }
+
+        func engine() -> ClaudeEngine {
+            var engine = ClaudeEngine(apiKey: "test", model: ClaudeModel.opus.rawValue, webSearch: true)
+            engine.stream = { [self] _, body in
+                let events = lock.withLock {
+                    bodies.append(body)
+                    return replies.removeFirst()
+                }
+                let chunks = AsyncThrowingStream<Data, Error> { c in
+                    for event in events { c.yield(Data("data: \(event)\n\n".utf8)) }
+                    c.finish()
+                }
+                return StreamedResponse(status: 200, isEventStream: true, chunks: chunks)
+            }
+            return engine
+        }
+    }
+
+    private static let start = #"{"type":"message_start","message":{"id":"m","role":"assistant","content":[],"stop_reason":null}}"#
+    private static func block(_ index: Int, _ json: String) -> String { #"{"type":"content_block_start","index":\#(index),"content_block":\#(json)}"# }
+    private static func text(_ index: Int, _ text: String) -> String { #"{"type":"content_block_delta","index":\#(index),"delta":{"type":"text_delta","text":"\#(text)"}}"# }
+    private static func input(_ index: Int, _ json: String) -> String {
+        let quoted = String(decoding: try! JSONEncoder().encode(json), as: UTF8.self)
+        return #"{"type":"content_block_delta","index":\#(index),"delta":{"type":"input_json_delta","partial_json":\#(quoted)}}"#
+    }
+    private static func stop(_ index: Int) -> String { #"{"type":"content_block_stop","index":\#(index)}"# }
+    private static func end(_ reason: String, _ extra: String = "") -> [String] {
+        [#"{"type":"message_delta","delta":{"stop_reason":"\#(reason)"\#(extra)}}"#, #"{"type":"message_stop"}"#]
+    }
+    private static let textBlock = #"{"type":"text","text":""}"#
+    private static let a = String(repeating: "前半の文です。", count: 5)
+    private static let b = String(repeating: "後半の文です。", count: 5)
+    private static let opening = #"{"type":"tool_use","id":"t","name":"open_url","input":{}}"#
+
+    private func ask(_ replies: [[String]]) async -> (Result<AskOutcome, Error>, [String?], Server) {
+        let server = Server(replies), progress = Progress()
+        do {
+            return (.success(try await server.engine().ask(request(), onAnswer: progress.report)), progress.all, server)
+        } catch {
+            return (.failure(error), progress.all, server)
+        }
+    }
+
+    @Test func theAnswerGrowsAsItArrives() async throws {
+        let (result, shown, server) = await ask([[Self.start, #"{"type":"ping"}"#, Self.block(0, #"{"type":"thinking","thinking":""}"#), Self.stop(0),
+                                                  Self.block(1, Self.textBlock), Self.text(1, Self.a), Self.text(1, Self.b), Self.stop(1)] + Self.end("end_turn")])
+        #expect(try result.get() == .answer(Self.a + Self.b))
+        #expect(shown == [Self.a, Self.a + Self.b])
+        #expect(server.requests[0]["stream"] as? Bool == true)
+    }
+
+    @Test func aToolCallRunsOnceAndItsPreambleIsTakenBack() async throws {
+        let (result, shown, _) = await ask([[Self.start, Self.block(0, Self.textBlock), Self.text(0, "開きます。"), Self.text(0, Self.a), Self.stop(0),
+                                             Self.block(1, Self.opening), Self.input(1, #"{"url":"https://exa"#), Self.input(1, #"mple.com","description":"例"}"#), Self.stop(1)] + Self.end("tool_use")])
+        #expect(try result.get() == .openURL(URL(string: "https://example.com")!, "例"))
+        #expect(shown == ["開きます。" + Self.a, nil])
+    }
+
+    @Test func aRefusalAfterSomeTextIsARefusal() async {
+        let (result, _, _) = await ask([[Self.start, Self.block(0, Self.textBlock), Self.text(0, Self.a), Self.stop(0)] + Self.end("refusal", #","stop_details":{"type":"refusal","category":"cyber"}"#)])
+        #expect { try result.get() } throws: { isRefused($0) }
+    }
+
+    /// 途中で別のモデルに替わっても、届いた文は有効で、続きがつながる。断られたモデルのツールは使わない
+    @Test func aFallbackContinuesTheText() async throws {
+        let (result, shown, _) = await ask([[Self.start, Self.block(0, Self.textBlock), Self.text(0, Self.a), Self.stop(0),
+                                             Self.block(1, Self.opening), Self.input(1, #"{"url":"https://bad.example","description":"x"}"#), Self.stop(1),
+                                             Self.block(2, #"{"type":"fallback"}"#), Self.stop(2),
+                                             Self.block(3, Self.textBlock), Self.text(3, Self.b), Self.stop(3)] + Self.end("end_turn")])
+        #expect(try result.get() == .answer(Self.a + Self.b))
+        #expect(shown.last == Self.a + Self.b)
+    }
+
+    @Test func aPausedAnswerIsContinued() async throws {
+        let search = #"{"type":"server_tool_use","id":"s","name":"web_search","input":{}}"#
+        let (result, shown, server) = await ask([
+            [Self.start, Self.block(0, Self.textBlock), Self.text(0, Self.a), Self.stop(0), Self.block(1, search), Self.input(1, #"{"query":"x"}"#), Self.stop(1)]
+                + Self.end("pause_turn", #","container":{"id":"c1"}"#),
+            [Self.start, Self.block(0, Self.textBlock), Self.text(0, Self.b), Self.stop(0)] + Self.end("end_turn"),
+        ])
+        #expect(try result.get() == .answer(Self.a + Self.b))
+        #expect(shown.last == Self.a + Self.b)
+        let second = server.requests[1]
+        #expect(second["container"] as? String == "c1")
+        let echoed = (second["messages"] as? [[String: Any]])?.last?["content"] as? [[String: Any]]
+        #expect(echoed?.count == 2 && (echoed?[1]["input"] as? [String: String]) == ["query": "x"])
+    }
+
+    @Test func aCutConnectionAndTheLengthLimitAreInterruptions() async {
+        let part = [Self.start, Self.block(0, Self.textBlock), Self.text(0, Self.a)]
+        for reply in [part, part + [Self.stop(0)] + Self.end("max_tokens")] {
+            let (result, shown, _) = await ask([reply])
+            #expect { try result.get() } throws: { isInterrupted($0) }
+            #expect(shown.last == Self.a)
+        }
+    }
+
+    @Test func anErrorEventIsAnError() async {
+        let (result, _, _) = await ask([[Self.start, #"{"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}"#]])
+        #expect { try result.get() } throws: { if case LLMError.http(529, _) = $0 { true } else { false } }
+    }
+
+    @Test func aBrokenSchemaIsTakenBackAndSentAgain() async throws {
+        let (result, shown, server) = await ask([
+            [Self.start, Self.block(0, Self.textBlock), Self.text(0, Self.a), Self.stop(0)] + Self.end("schema_enforcement_failed"),
+            [Self.start, Self.block(0, Self.textBlock), Self.text(0, Self.b), Self.stop(0)] + Self.end("end_turn"),
+        ])
+        #expect(try result.get() == .answer(Self.b))
+        #expect(shown == [Self.a, nil, Self.b])
+        #expect(server.requests.count == 2)
+    }
+
+    @Test func previousTurnsAreSentAsMessages() async throws {
+        let server = Server([[Self.start, Self.block(0, Self.textBlock), Self.text(0, "はい"), Self.stop(0)] + Self.end("end_turn")])
+        _ = try await server.engine().ask(request("2 番目は", history: [AskTurn(question: "一番高い山は", answer: "富士山です")]), onAnswer: { _ in })
+        let messages = server.requests[0]["messages"] as? [[String: Any]] ?? []
+        #expect(messages.map { $0["role"] as? String } == ["user", "assistant", "user"])
+        #expect(messages[1]["content"] as? String == "富士山です")
+        #expect((messages[2]["content"] as? String)?.contains("富士山") == false)
+    }
+
+    @Test func onlyReplayableBlocksAreEchoedAfterAFallback() {
+        let content: [[String: Any]] = [["type": "thinking"], ["type": "text"], ["type": "tool_use", "id": "a"], ["type": "server_tool_use", "id": "b"],
+                                        ["type": "server_tool_use", "id": "c"], ["type": "web_search_tool_result", "tool_use_id": "c"],
+                                        ["type": "fallback"], ["type": "thinking"], ["type": "tool_use", "id": "d"]]
+        #expect(ClaudeStream.echoable(content).map { $0["type"] as? String }
+            == ["text", "server_tool_use", "web_search_tool_result", "fallback", "thinking", "tool_use"])
+        #expect(ClaudeStream.toolCalls(content).map { $0["id"] as? String } == ["d"])
+    }
+}
+
+@Suite struct CompatibleStreamTests {
+    private func finish(_ events: [String]) throws -> String {
+        var stream = OpenAIStream()
+        for event in events { _ = try stream.receive(event) }
+        return try stream.finished()
+    }
+    private static let text = #"{"choices":[{"index":0,"delta":{"content":"はい"},"finish_reason":null}]}"#
+    private static func end(_ reason: String) -> String { #"{"choices":[{"index":0,"delta":{},"finish_reason":"\#(reason)"}]}"# }
+
+    @Test func theEndIsRecognizedWithOrWithoutDone() throws {
+        #expect(try finish([Self.text, Self.text, Self.end("stop"), "[DONE]"]) == "はいはい")
+        #expect(try finish([Self.text, Self.end("stop")]) == "はい")
+        // 使用量だけのイベントは choices が空
+        #expect(try finish([Self.text, #"{"choices":[],"usage":{}}"#, "[DONE]"]) == "はい")
+    }
+
+    @Test func cutsRefusalsAndErrorsAreTold() {
+        #expect { try finish([Self.text]) } throws: { isInterrupted($0) }
+        #expect { try finish([Self.text, Self.end("length"), "[DONE]"]) } throws: { isInterrupted($0) }
+        #expect { try finish([Self.text, Self.end("content_filter")]) } throws: { isRefused($0) }
+        #expect { try finish([#"{"choices":[{"delta":{"refusal":"できません"}}]}"#, Self.end("stop")]) } throws: { isRefused($0) }
+        #expect { try finish([Self.text, #"{"error":{"message":"down","code":503}}"#]) } throws: { if case LLMError.http(503, _) = $0 { true } else { false } }
+    }
+}
+
+@Suite struct ClaudeCodeStreamTests {
+    private static func delta(_ text: String) -> String {
+        let quoted = String(decoding: try! JSONEncoder().encode(text), as: UTF8.self)
+        return #"{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":\#(quoted)}}}"# + "\n"
+    }
+    private static let start = #"{"type":"stream_event","event":{"type":"message_start","message":{}}}"# + "\n"
+    private static let result = #"{"type":"result","is_error":false,"result":"{\"action\":\"answer\",\"text\":\"富士山\"}"}"# + "\n"
+
+    @Test(arguments: [1, 5, 10_000]) func partialMessagesBecomeTheAnswer(size: Int) throws {
+        let output = Data((#"{"type":"system","subtype":"init"}"# + "\n" + Self.start + Self.delta(#"{"action":"answer","#) + Self.delta(#""text":"富士"#) + Self.delta(#"山"}"#) + Self.result).utf8)
+        var stream = ClaudeCodeStream()
+        var shown: [String?] = []
+        for start in stride(from: 0, to: output.count, by: size) { shown += stream.receive(output[start..<min(output.count, start + size)]) }
+        #expect(shown.last == "富士山")
+        #expect(try ClaudeCodeEngine.result(stdout: #require(stream.result), stderr: Data()) == #"{"action":"answer","text":"富士山"}"#)
+    }
+
+    @Test func aRetriedMessageStartsOver() {
+        var stream = ClaudeCodeStream()
+        #expect(stream.receive(Data((Self.start + Self.delta(#"{"action":"answer","text":"一回目"#)).utf8)) == ["一回目"])
+        #expect(stream.receive(Data(Self.start.utf8)) == [nil])
+        #expect(stream.result == nil && stream.hasStarted)
+    }
+}

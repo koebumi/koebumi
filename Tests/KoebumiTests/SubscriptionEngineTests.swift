@@ -126,4 +126,19 @@ import Testing
         #expect(out.timedOut)
         #expect(Date().timeIntervalSince(start) < 3)
     }
+
+    @Test func handsOverOutputAsItArrivesAndStopsWhenCancelled() async throws {
+        let received = Locked(Data())
+        let start = Date()
+        let task = Task {
+            try await CommandLineTool.run(URL(fileURLWithPath: "/bin/sh"), arguments: ["-c", "echo first; exec sleep 20"]) { data in
+                received.withLock { $0.append(data) }
+            }
+        }
+        while received.value.isEmpty, Date().timeIntervalSince(start) < 5 { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(received.value == Data("first\n".utf8))
+        task.cancel()
+        _ = try await task.value
+        #expect(Date().timeIntervalSince(start) < 8)
+    }
 }

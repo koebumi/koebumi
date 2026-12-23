@@ -41,6 +41,8 @@ struct AskRequest {
     var category: AppCategory = .other
     /// メールの返信先。画面の文脈を AI に渡してよいときだけ入れる
     var mailReply: MailReplyContext? = nil
+    /// 続けて質問したときの、前のやり取り（古い順）。エンジンが、入る量まで減らして使う
+    var history: [AskTurn] = []
 }
 
 enum AskOutcome: Equatable {
@@ -292,7 +294,7 @@ enum Prompts {
     static let askSystemTools = askSystemCommon + """
 
 
-    Use the replace_selection, insert_text or open_url tool for those actions. To answer, reply with the answer text directly. Use web search when the question needs current information.
+    Use the replace_selection, insert_text or open_url tool for those actions, and call it without writing any text first. To answer, reply with the answer text directly. Use web search when the question needs current information.
     """
 
     /// メールを頼まれて書くときの、日本語のメールの型
@@ -305,8 +307,32 @@ enum Prompts {
     Do not write a signature or the sender's name, and do not invent names, dates or facts the user did not give.
     """
 
-    static func askUser(_ r: AskRequest) -> String {
-        var lines: [String] = ["App: \(r.appName)"]
+    /// 前のやり取りがあるときに添える指示
+    static let askFollowUp = """
+    This request continues the conversation above. Interpret it in light of the earlier questions and answers. \
+    Questions about an earlier answer and requests to redo it (shorter, in another language, with an example) are Answer. \
+    Use Replace or Insert only when the user clearly asks to put text into the app.
+    """
+
+    /// 前のやり取りの質問を、会話の 1 往復として渡すときの文
+    static func previousUser(_ turn: AskTurn) -> String {
+        (turn.selection.map { "<selection>\n\($0)\n</selection>\n" } ?? "") + "<request>\n\(turn.question)\n</request>"
+    }
+
+    /// 前のやり取りを、1 つの文にして渡すエンジン用（Claude Code・Codex・Apple）
+    static func conversation(_ turns: [AskTurn]) -> String {
+        let body = turns.map { "<user>\n\(previousUser($0))\n</user>\n<assistant>\n\($0.answer)\n</assistant>" }
+        return "<conversation>\n\(body.joined(separator: "\n"))\n</conversation>"
+    }
+
+    /// embedsHistory は、前のやり取りをこの文に含めるか。会話の往復として別に渡すエンジンでは false にする
+    static func askUser(_ r: AskRequest, embedsHistory: Bool = true) -> String {
+        var lines: [String] = []
+        if !r.history.isEmpty {
+            if embedsHistory { lines.append(conversation(r.history)) }
+            lines.append(askFollowUp)
+        }
+        lines.append("App: \(r.appName)")
         if let s = r.selection, !s.isEmpty {
             lines.append("Selected text is editable: \(r.selectionEditable ? "yes" : "no")")
             lines.append("<selection>\n\(s)\n</selection>")
@@ -335,6 +361,8 @@ enum Prompts {
     /// JSON で返すエンジン（OpenAI 互換・Claude Code・Codex）の応答を AskOutcome に変換する。JSON でなければ回答として扱う
     static func outcome(json raw: String, request: AskRequest) -> AskOutcome {
         guard let obj = try? JSONSerialization.jsonObject(with: Data(extractJSON(raw).utf8)) as? [String: Any] else {
+            // 途中で切れたり書式が崩れたりした JSON をそのまま見せない。読めた文だけを、置き換えなどには使わずに回答として出す
+            if let text = StreamedAskJSON(raw).textInObject { return .answer(text.trimmingCharacters(in: .whitespacesAndNewlines)) }
             return .answer(stripThinking(raw))
         }
         return outcome(

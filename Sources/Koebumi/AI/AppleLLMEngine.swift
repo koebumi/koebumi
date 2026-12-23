@@ -111,12 +111,33 @@ struct AppleLLMEngine: LLMEngine {
         return outputs.joined().trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    func ask(_ request: AskRequest) async throws -> AskOutcome {
+    /// 前のやり取りに使えるトークン数。指示・今回の質問・返す形の説明と、回答を書く分を先に取っておく
+    static func historyLimit(for request: AskRequest, contextSize: Int) -> Int {
+        var current = request
+        current.history = []
+        let used = AskHistory.tokens(Prompts.askSystemCommon) + AskHistory.tokens(Prompts.askUser(current)) + AskHistory.tokens(Prompts.askFollowUp)
+        return max(0, contextSize - used - 200 - 1_000)
+    }
+
+    func ask(_ request: AskRequest, onAnswer: AskProgress?) async throws -> AskOutcome {
         let session = try makeSession(instructions: Prompts.askSystemCommon)
+        var request = request
+        request.history = AskHistory.fit(request.history, limit: Self.historyLimit(for: request, contextSize: SystemLanguageModel.default.contextSize))
+        let prompt = Prompts.askUser(request)
         let outcome = try await mapErrors {
-            let response = try await session.respond(to: Prompts.askUser(request), generating: AppleAskDecision.self)
-            let d = response.content
-            return Prompts.outcome(action: d.action, text: d.text, url: d.url, request: request)
+            guard let onAnswer else {
+                let d = try await session.respond(to: prompt, generating: AppleAskDecision.self).content
+                return Prompts.outcome(action: d.action, text: d.text, url: d.url, request: request)
+            }
+            var last: AppleAskDecision.PartiallyGenerated?
+            for try await snapshot in session.streamResponse(to: prompt, generating: AppleAskDecision.self) {
+                last = snapshot.content
+                // 項目は宣言した順に書かれるので、text が届くときには action が決まっている
+                if last?.action == "answer", let text = last?.text, !text.isEmpty { onAnswer(text) }
+            }
+            try Task.checkCancellation()
+            guard let last, let action = last.action, let text = last.text else { throw LLMError.interrupted }
+            return Prompts.outcome(action: action, text: text, url: last.url ?? "", request: request)
         }
         // 書き換えは、決めるときに一緒に書いた文より、例を見せて書き換えだけをさせた方が意味を変えない
         guard case .replace = outcome, let selection = request.selection else { return outcome }

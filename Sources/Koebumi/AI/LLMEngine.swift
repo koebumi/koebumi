@@ -7,6 +7,8 @@ enum LLMError: LocalizedError {
     case contextTooLong
     case unavailable(String)
     case badResponse
+    /// 応答が最後まで届かずに終わった（通信が切れた、長さの上限に達した）
+    case interrupted
 
     var errorDescription: String? {
         switch self {
@@ -24,6 +26,8 @@ enum LLMError: LocalizedError {
             return reason
         case .badResponse:
             return t("AI から予期しない応答がありました", "Unexpected response from the AI")
+        case .interrupted:
+            return t("AI の応答が途中で切れました", "The AI's response was cut off")
         }
     }
 }
@@ -51,8 +55,14 @@ protocol LLMEngine: Sendable {
     var name: String { get }
     var supportsWebSearch: Bool { get }
     func polish(_ request: PolishRequest) async throws -> String
-    func ask(_ request: AskRequest) async throws -> AskOutcome
+    /// 質問や頼みごとに答える。onAnswer を渡すと、回答を届いた分から渡す。
+    /// 渡すのは回答だけ。書き換え・挿入・ページを開く動作は、全部届いてから戻り値で返す
+    func ask(_ request: AskRequest, onAnswer: AskProgress?) async throws -> AskOutcome
     func analyzeStyle(samples: [StyleSample], current: StyleProfile) async throws -> StyleAnalysis
+}
+
+extension LLMEngine {
+    func ask(_ request: AskRequest) async throws -> AskOutcome { try await ask(request, onAnswer: nil) }
 }
 
 enum LLMFactory {
@@ -84,25 +94,39 @@ enum LLMFactory {
 /// HTTP の共通処理（429 / 5xx は少し待って最大 2 回まで再試行）
 enum HTTP {
     static func postJSON(url: URL, headers: [String: String], body: [String: Any], timeout: TimeInterval = 90) async throws -> (Int, Data) {
+        let request = try jsonRequest(url: url, headers: headers, body: body, timeout: timeout)
+        let (data, http) = try await retrying {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            return (data, response as? HTTPURLResponse)
+        }
+        return (http?.statusCode ?? 0, data)
+    }
+
+    static func jsonRequest(url: URL, headers: [String: String], body: [String: Any], timeout: TimeInterval) throws -> URLRequest {
         var request = URLRequest(url: url, timeoutInterval: timeout)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         for (k, v) in headers { request.setValue(v, forHTTPHeaderField: k) }
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        return request
+    }
 
+    /// discard は、送り直す前に、使わない応答を片付ける
+    static func retrying<Body>(_ send: () async throws -> (Body, HTTPURLResponse?),
+                               discard: (Body) -> Void = { _ in }) async throws -> (Body, HTTPURLResponse?) {
         var attempt = 0
         while true {
-            let (data, response) = try await URLSession.shared.data(for: request)
-            let http = response as? HTTPURLResponse
+            let (body, http) = try await send()
             let status = http?.statusCode ?? 0
             let retryable = status == 429 || status == 529 || (500...599).contains(status)
             if retryable, attempt < 2 {
                 attempt += 1
+                discard(body)
                 let wait = Double(http?.value(forHTTPHeaderField: "retry-after") ?? "") ?? Double(attempt)
                 try await Task.sleep(for: .seconds(min(wait, 8)))
                 continue
             }
-            return (status, data)
+            return (body, http)
         }
     }
 

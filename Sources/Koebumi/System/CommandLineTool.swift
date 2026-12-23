@@ -62,9 +62,11 @@ enum CommandLineTool {
         return env
     }
 
-    /// コマンドを動かし、標準入力に input を渡して、終わるまで待つ。タスクを取り消すとコマンドも止める
+    /// コマンドを動かし、標準入力に input を渡して、終わるまで待つ。タスクを取り消すとコマンドも止める。
+    /// onOutput には、標準出力を届いた分から渡す（別のスレッドから、届いた順に呼ぶ）
     static func run(_ executable: URL, arguments: [String], input: String? = nil, directory: URL? = nil,
-                    environment: [String: String]? = nil, timeout: TimeInterval = 60) async throws -> Output {
+                    environment: [String: String]? = nil, timeout: TimeInterval = 60,
+                    onOutput: (@Sendable (Data) -> Void)? = nil) async throws -> Output {
         let process = Process()
         process.executableURL = executable
         process.arguments = arguments
@@ -84,7 +86,14 @@ enum CommandLineTool {
                 for (pipe, box) in [(stdout, out), (stderr, err)] {
                     reading.enter()
                     DispatchQueue.global().async {
-                        box.value = pipe.fileHandleForReading.readDataToEndOfFile()
+                        if let onOutput, pipe === stdout {
+                            while case let data = pipe.fileHandleForReading.availableData, !data.isEmpty {
+                                box.withLock { $0.append(data) }
+                                onOutput(data)
+                            }
+                        } else {
+                            box.value = pipe.fileHandleForReading.readDataToEndOfFile()
+                        }
                         reading.leave()
                     }
                 }
@@ -102,6 +111,8 @@ enum CommandLineTool {
                     continuation.resume(throwing: error)
                     return
                 }
+                // 起動する前に取り消されていたら、onCancel では止められていない
+                if Task.isCancelled { handle.stop(timedOut: false) }
                 if let input {
                     let writer = stdin.fileHandleForWriting
                     // 子プロセスが先に終わっても、書き込みで SIGPIPE を受けて Koebumi ごと落ちないようにする

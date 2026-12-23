@@ -28,8 +28,11 @@ struct ClaudeCodeEngine: LLMEngine {
         return Prompts.cleanOutput(try await complete(system: system, user: Prompts.polishUser(request)))
     }
 
-    func ask(_ request: AskRequest) async throws -> AskOutcome {
-        Prompts.outcome(json: try await complete(system: Prompts.askSystemJSON, user: Prompts.askUser(request)), request: request)
+    func ask(_ request: AskRequest, onAnswer: AskProgress?) async throws -> AskOutcome {
+        var request = request
+        request.history = AskHistory.fit(request.history, limit: ClaudeEngine.historyLimit)
+        let raw = try await complete(system: Prompts.askSystemJSON, user: Prompts.askUser(request), onAnswer: onAnswer)
+        return Prompts.outcome(json: raw, request: request)
     }
 
     func analyzeStyle(samples: [StyleSample], current: StyleProfile) async throws -> StyleAnalysis {
@@ -37,9 +40,10 @@ struct ClaudeCodeEngine: LLMEngine {
         return try JSONDecoder().decode(StyleAnalysis.self, from: Data(Prompts.extractJSON(raw).utf8))
     }
 
-    static func arguments(model: String, system: String) -> [String] {
-        [
-            "-p", "--model", model, "--output-format", "json", "--effort", "low",
+    /// streams なら、書いている途中の文も 1 行ずつの JSON で受け取る（-p の stream-json には --verbose が要る）
+    static func arguments(model: String, system: String, streams: Bool = false) -> [String] {
+        ["-p", "--model", model, "--output-format"] + (streams ? ["stream-json", "--include-partial-messages", "--verbose"] : ["json"]) + [
+            "--effort", "low",
             "--system-prompt", system,
             // ユーザーの設定・フック・プラグイン・MCP サーバーを読まず、会話も残さない（起動が速くなり、Koebumi の指示だけで動く）
             "--setting-sources", "", "--strict-mcp-config", "--no-session-persistence", "--disable-slash-commands",
@@ -48,14 +52,24 @@ struct ClaudeCodeEngine: LLMEngine {
         ]
     }
 
-    private func complete(system: String, user: String) async throws -> String {
+    private func complete(system: String, user: String, onAnswer: AskProgress? = nil) async throws -> String {
         guard let claude = CommandLineTool.locate("claude") else { throw LLMError.unavailable(Self.notInstalled) }
+        let reader = onAnswer.map { onAnswer in (reader: Locked(ClaudeCodeStream()), onAnswer: onAnswer) }
         let out = try await CommandLineTool.run(
-            claude, arguments: Self.arguments(model: model, system: system), input: user, directory: Self.workspace,
-            environment: CommandLineTool.environment(for: claude, removing: Self.apiKeyVariables), timeout: 90
+            claude, arguments: Self.arguments(model: model, system: system, streams: onAnswer != nil), input: user, directory: Self.workspace,
+            environment: CommandLineTool.environment(for: claude, removing: Self.apiKeyVariables), timeout: onAnswer == nil ? 90 : 180,
+            onOutput: reader.map { r in { @Sendable data in for update in r.reader.withLock({ $0.receive(data) }) { r.onAnswer(update) } } }
         )
+        try Task.checkCancellation()
         if out.timedOut { throw LLMError.unavailable(t("Claude Code から応答がありませんでした", "Claude Code did not respond")) }
-        return try Self.result(stdout: out.stdout, stderr: out.stderr)
+        guard let stream = reader?.reader.value else { return try Self.result(stdout: out.stdout, stderr: out.stderr) }
+        if stream.isRefused { throw LLMError.refused }
+        guard let result = stream.result else {
+            // 途中まで書いてから終わったなら、通信が切れたのと同じに扱う
+            if stream.hasStarted { throw LLMError.interrupted }
+            throw Self.failure(String(decoding: out.stderr.isEmpty ? out.stdout : out.stderr, as: UTF8.self))
+        }
+        return try Self.result(stdout: result, stderr: out.stderr)
     }
 
     /// 作業フォルダは空のフォルダにする（どこかのプロジェクトの CLAUDE.md を読まないように）
@@ -121,5 +135,56 @@ struct ClaudeCodeEngine: LLMEngine {
         case "enterprise": return "Enterprise"
         default: return raw.prefix(1).uppercased() + raw.dropFirst()
         }
+    }
+}
+
+/// `claude -p --output-format stream-json --include-partial-messages` の出力（1 行に 1 つの JSON）を読む
+struct ClaudeCodeStream {
+    private var line = Data()
+    private var reader = StreamedAskJSON()
+    private var shown: String?
+    /// 最後に届く、`--output-format json` と同じ形の結果
+    private(set) var result: Data?
+    private(set) var hasStarted = false
+    private(set) var isRefused = false
+
+    /// 届いた出力を読み、回答の新しい全文（取り下げなら nil）を返す
+    mutating func receive(_ data: Data) -> [String?] {
+        let before = shown
+        var updates: [String?] = []
+        for byte in data {
+            guard byte == 0x0A else {
+                line.append(byte)
+                continue
+            }
+            read(line)
+            line = Data()
+        }
+        if shown != before { updates.append(shown) }
+        return updates
+    }
+
+    private mutating func read(_ line: Data) {
+        guard let message = try? JSONSerialization.jsonObject(with: line) as? [String: Any] else { return }
+        if message["type"] as? String == "result" {
+            result = line
+            return
+        }
+        guard message["type"] as? String == "stream_event", let event = message["event"] as? [String: Any] else { return }
+        let delta = event["delta"] as? [String: Any]
+        switch event["type"] as? String {
+        case "message_start":
+            // Claude Code が送り直すと、応答は最初から始まる
+            reader = StreamedAskJSON()
+            hasStarted = true
+            isRefused = false
+        case "content_block_delta" where delta?["type"] as? String == "text_delta":
+            reader.append(delta?["text"] as? String ?? "")
+        case "message_delta":
+            isRefused = delta?["stop_reason"] as? String == "refusal"
+        default:
+            return
+        }
+        shown = reader.answer
     }
 }
