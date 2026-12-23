@@ -29,6 +29,8 @@ enum Subtitles {
     static let maxShift: TimeInterval = 1.5
     /// 段落の長さの目安（字）
     static let paragraphLength = 250
+    /// これより長くなったら、文が終わっていなくても区間の境目で改める（字）。句読点を付けないエンジンで、全部が 1 つの段落になるのを防ぐ
+    static let longestParagraph = 400
 
     // MARK: - SRT
 
@@ -303,7 +305,8 @@ enum Subtitles {
         for section in sections.sorted(by: { $0.start < $1.start }) {
             defer { end = section.end }
             guard var last = paragraphs.last, section.start - end < AudioSectioner.longPause,
-                  last.text.count < paragraphLength || !(last.text.last.map { enders.contains($0) || closers.contains($0) } ?? true)
+                  last.text.count < paragraphLength
+                    || last.text.count < longestParagraph && !(last.text.last.map { enders.contains($0) || closers.contains($0) } ?? true)
             else {
                 paragraphs.append(TranscriptParagraph(start: section.start, text: section.text))
                 continue

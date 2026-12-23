@@ -113,6 +113,14 @@ private func wav(_ samples: [Float], _ name: String = "\(UUID().uuidString).wav"
         #expect(cues.flatMap(\.lines).joined(separator: " ") == "The new version is 3.5 and it lives at example.com for everyone who wants to try it. Thanks.")
     }
 
+    @Test func paragraphsBreakWithoutPunctuation() {
+        // 句読点を付けないエンジン。区間は続けて話している
+        let sections = (0..<40).map { section(Double($0) * 10, Double($0) * 10 + 9.8, String(repeating: "あ", count: 60)) }
+        let paragraphs = Subtitles.paragraphs(sections)
+        #expect(paragraphs.allSatisfy { $0.text.count <= 480 })
+        #expect(paragraphs.map(\.text.count).reduce(0, +) == 2400)
+    }
+
     @Test func paragraphsBreakAtLongPauses() {
         let paragraphs = Subtitles.paragraphs([section(0, 5, "一つ目。"), section(5.2, 9, "続き。"), section(12, 14, "別の話。")])
         #expect(paragraphs == [TranscriptParagraph(start: 0, text: "一つ目。続き。"), TranscriptParagraph(start: 12, text: "別の話。")])
