@@ -58,8 +58,13 @@ struct AnswerCardPlacementTests {
             c.answer = AnswerCardContent(question: "2 番目は", answer: Self.long + "\n\n以上です。", previous: Self.short.turns)
             c.setPreviewState(.idle, mode: .ask)
         }
-        try await Task.sleep(for: .milliseconds(900))
-        let size = try #require(panel.contentView).fittingSize
+        // Mac が混んでいると動きも遅れるので、落ち着くまで待ち、その後も動かないことを確かめる
+        let content = try #require(panel.contentView), limit = Date() + 20
+        while Date() < limit, panel.frame.minY - bottom != 84 || panel.frame.height == before || panel.frame.size != content.fittingSize {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        try await Task.sleep(for: .milliseconds(400))
+        let size = content.fittingSize
         print("カードの位置（\(scene.rawValue)、動きを減らす: \(reducesMotion)）: 高さ \(before) → \(panel.frame.height)、下の端 \(panel.frame.minY - bottom)、途中の一番低い位置 \(lowest)")
         #expect(panel.frame.minY - bottom == 84)
         #expect(panel.frame.size == size && panel.frame.height > before)
