@@ -21,11 +21,18 @@ struct StreamedAskJSON {
     /// JSON でない文は、これより長くなるまで回答とみなさない。「次の JSON です:」のような前置きを出さないため
     static let plainThreshold = 60
 
+    /// 応答の JSON に使うキー
+    static let keys = ["action", "text", "url"]
+
     private var raw: [UInt8] = []
     /// 次に読む位置
     private var position = 0
     private var shape = Shape.undecided
     private var plainStart = 0
+    /// </think> を探し終えた位置
+    private var searched = 0
+    /// action・text・url のどれかがあったか
+    private var hasKnownKey = false
 
     private var step = Step.beforeKey
     private var name = ""
@@ -54,31 +61,18 @@ struct StreamedAskJSON {
         }
     }
 
-    /// 途中で終わった応答から読めたもの
-    enum Unfinished: Equatable {
-        /// 回答の文。isWhole は、文が最後まで届いているか（閉じる } だけがないなど）
-        case answer(String, isWhole: Bool)
-        /// 置き換え・挿入など、回答ではない動作
-        case otherAction
-        /// 読める文がない
-        case nothing
-    }
-
-    /// 応答がここで終わったときに、読めたもの
-    var unfinished: Unfinished {
+    /// 応答がここで終わったときに、回答として読めた文。isWhole は、文が最後まで届いているか（閉じる } だけがないなど）。
+    /// 閉じないまま action が届いていなければ、置き換えに使う文かもしれないので nil
+    var unfinished: (text: String, isWhole: Bool)? {
         switch shape {
         case .undecided:
-            return .nothing
+            return nil
         case .plain:
-            return .answer(String(decoding: raw[plainStart...], as: UTF8.self), isWhole: false)
+            return (String(decoding: raw[plainStart...], as: UTF8.self), false)
         case .object:
-            // action の途中で切れていたら、届いた分で "answer" になり得るかを見る
-            let isAnswer = if let action { action.isEmpty || action.lowercased() == "answer" }
-                else if step == .string, name == "action" { "answer".hasPrefix(String(decoding: value, as: UTF8.self).lowercased()) }
-                else { true }
-            guard isAnswer else { return .otherAction }
-            guard !currentText.isEmpty else { return .nothing }
-            return .answer(String(decoding: currentText, as: UTF8.self), isWhole: !isReadingText)
+            let isAnswer = if let action { action.isEmpty || action.lowercased() == "answer" } else { step == .done }
+            guard isAnswer, !currentText.isEmpty else { return nil }
+            return (String(decoding: currentText, as: UTF8.self), !isReadingText)
         }
     }
 
@@ -90,12 +84,16 @@ struct StreamedAskJSON {
     mutating func append(_ chunk: String) {
         raw.append(contentsOf: chunk.utf8)
         if shape == .undecided { decideShape() }
-        if shape == .plain { readPlain() }
-        if shape == .object {
-            while position < raw.count, step != .done {
-                read(raw[position])
-                position += 1
+        while position < raw.count {
+            if shape == .plain {
+                readPlain()
+                if shape == .plain { return }
             }
+            guard shape == .object, step != .done else { return }
+            read(raw[position])
+            position += 1
+            // 動作を表すキーが 1 つもない JSON は、文の中の例とみなし、前後の文ごと回答として読む
+            if step == .done, !hasKnownKey { shape = .plain }
         }
     }
 
@@ -108,6 +106,7 @@ struct StreamedAskJSON {
             let start = skipSpaces(from: position)
             let rest = raw[start...]
             guard let first = rest.first else { return }
+            plainStart = start
             if first == UInt8(ascii: "{") {
                 position = start + 1
                 shape = .object
@@ -115,7 +114,11 @@ struct StreamedAskJSON {
             }
             if first == UInt8(ascii: "<"), Self.thinkOpen.starts(with: rest) || rest.starts(with: Self.thinkOpen) {
                 // ローカルの推論モデルの考えている部分は飛ばす
-                guard let end = find(Self.thinkClose, from: start) else { return }
+                guard let end = find(Self.thinkClose, from: max(start, searched)) else {
+                    // タグが断片の境目で分かれていても見つかるよう、タグの長さより 1 字少なく戻る
+                    searched = max(start, raw.count - Self.thinkClose.count + 1)
+                    return
+                }
                 position = end + Self.thinkClose.count
                 continue
             }
@@ -131,7 +134,6 @@ struct StreamedAskJSON {
                 }
             }
             position = start
-            plainStart = start
             shape = .plain
             return
         }
@@ -147,6 +149,7 @@ struct StreamedAskJSON {
                 case true?:
                     position += 1
                     shape = .object
+                    step = .beforeKey
                     return
                 case false?:
                     break
@@ -160,7 +163,7 @@ struct StreamedAskJSON {
     private func startsObject(at index: Int) -> Bool? {
         let start = skipSpaces(from: index + 1)
         let rest = raw[start...]
-        for key in ["\"action\"", "\"text\"", "\"url\""].map({ Array($0.utf8) }) {
+        for key in Self.keys.map({ Array("\"\($0)\"".utf8) }) {
             if rest.starts(with: key) { return true }
             if key.starts(with: rest) { return nil }
         }
@@ -189,6 +192,7 @@ struct StreamedAskJSON {
         case .key:
             if readString(byte) {
                 name = String(decoding: value, as: UTF8.self)
+                if Self.keys.contains(name) { hasKnownKey = true }
                 step = .colon
             }
         case .colon:

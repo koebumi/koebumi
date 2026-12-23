@@ -89,7 +89,7 @@ private func isRefused(_ error: Error) -> Bool { if case LLMError.refused = erro
         return (Result { try Prompts.outcome(json: json, request: AskRequest(query: "q", selection: "x", selectionEditable: true, hasFocusedTextField: false, appName: "", vocabulary: []), onAnswer: progress.report) }, progress.all)
     }
 
-    @Test(arguments: [#"{"action":"answer","text":"書きかけ"#, #"{"text":"書きかけ"#, #"{"action":"Answer","text":"書きかけ\u30"#])
+    @Test(arguments: [#"{"action":"answer","text":"書きかけ"#, #"{"action":"Answer","text":"書きかけ\u30"#])
     func aCutAnswerIsShownAsCut(json: String) {
         let (result, shown) = read(json)
         #expect { try result.get() } throws: { isInterrupted($0) }
@@ -101,6 +101,8 @@ private func isRefused(_ error: Error) -> Bool { if case LLMError.refused = erro
         // text が閉じていても、置き換えに使う文を回答として出さない
         #"{"action":"replace","text":"全部ある""#, #"{"text":"全部ある","action":"replace""#, #"{"text":"全部ある","action":"repl"#,
         #"{"action":"repl"#, #"{"action":"answer""#,
+        // action が届く前に切れた。置き換えに使う文かもしれない
+        #"{"text":"書きかけ"#, #"{"text":"全部ある""#, #"{"text":"全部ある","url":"htt"#, #"{"text":"全部ある","action":"ans"#,
     ])
     func otherActionsFailWithoutShowingTheText(json: String) {
         let (result, shown) = read(json)
@@ -108,9 +110,29 @@ private func isRefused(_ error: Error) -> Bool { if case LLMError.refused = erro
         #expect(shown.isEmpty)
     }
 
-    @Test(arguments: [#"{"action":"answer","text":"全部ある""#, #"{"text":"全部ある","url":"htt"#, #"{"text":"全部ある","action":"ans"#])
+    @Test(arguments: [#"{"action":"answer","text":"全部ある""#, #"{"text":"全部ある","action":"answer""#, #"{"text":"全部ある"}"#, #"{"text":"全部ある"} 以上 }"#])
     func aFinishedTextIsUsedEvenIfTheObjectIsNotClosed(json: String) throws {
         #expect(try read(json).0.get() == .answer("全部ある"))
+    }
+
+    /// 動作を表すキーのない JSON は、回答の文の一部として読む。まとめて届いても、少しずつ届いても同じ
+    @Test(arguments: [
+        #"例えば {"name": "太郎"} のように書きます。"#, #"{"name": "太郎"}"#, #"{"name": "太郎"} のように、"# + String(repeating: "文字列を囲みます。", count: 12),
+        #"{"name": {"text": "太郎"}} と {"age": 3} のように、"# + String(repeating: "文字列を囲みます。", count: 12),
+        "```json\n{\"name\": \"太郎\"}\n```\n" + String(repeating: "このように書きます。", count: 12),
+    ])
+    func anExampleIsPartOfTheAnswer(text: String) throws {
+        let (result, shown) = read(text)
+        #expect(try result.get() == .answer(text))
+        #expect(shown.isEmpty)
+        #expect(StreamedAskJSON(text).answer == (text.count >= StreamedAskJSON.plainThreshold ? text : nil))
+        #expect { try Prompts.outcome(json: text, isCut: true, request: request()) } throws: { isInterrupted($0) }
+    }
+
+    @Test(arguments: [#"JSON です: {"action":"answer","text":"本文"}"#, "```json\n{\"text\": \"本文\"}\n```", #"<think>{"a":1}</think>{"n":1,"action":"answer","text":"本文"}"#,
+                      #"{"name":"例"} {"action":"answer","text":"本文"}"#])
+    func theAnswerAfterAPreambleIsStillRead(json: String) throws {
+        #expect(try read(json).0.get() == .answer("本文"))
     }
 }
 

@@ -143,7 +143,7 @@ private func question(_ query: String = "一番高い山は") -> AskRequest {
 @Suite(.serialized) struct LongAnswerTests {
     private static let count = 20_000
 
-    private func seconds(_ body: () async throws -> Void) async rethrows -> Double {
+    fileprivate func seconds(_ body: () async throws -> Void) async rethrows -> Double {
         let start = clock()
         try await body()
         return Double(clock() - start) / Double(CLOCKS_PER_SEC)
@@ -201,6 +201,20 @@ private func question(_ query: String = "一番高い山は") -> AskRequest {
             #expect(reader.last == answer)
             #expect(time < 5)
         }
+    }
+}
+
+extension LongAnswerTests {
+    /// 長く考えるローカルの推論モデル。閉じるタグを、届くたびに最初から探し直さない
+    @Test func aLongThoughtStaysCheapToRead() async {
+        var reader = StreamedAskJSON("<think>")
+        let time = await seconds {
+            for _ in 0..<20_000 { reader.append("考えて ") }
+            for piece in ["</thi", "nk", #">{"action":"answer","text":"x"}"#] { reader.append(piece) }
+        }
+        print("考えている部分を 2 万回に分けて読む: \(Int(time * 1000)) ms")
+        #expect(reader.answer == "x")
+        #expect(time < 3)
     }
 }
 
