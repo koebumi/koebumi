@@ -728,7 +728,7 @@ struct EngineSettingsPage: View {
                     Group {
                         if let account = p.keyAccount {
                             SettingRow(title: t("API キー", "API key") + (p == .custom ? t("（任意）", " (optional)") : ""),
-                                       subtitle: p == .elevenLabs ? t("辞書に語があると音声と一緒に送り、ElevenLabs の料金が 20% 増えます", "Words in your dictionary are sent with the audio, which adds 20% to the ElevenLabs price") : nil) {
+                                       subtitle: p == .elevenLabs ? keytermsNote : nil) {
                                 APIKeyField(account: account, placeholder: p == .elevenLabs ? "sk_…" : "sk-…")
                             }
                         }
@@ -826,9 +826,19 @@ struct EngineSettingsPage: View {
         }
     }
 
+    /// ElevenLabs に語（keyterms）を送る条件と料金。画面の語も送る設定なら、辞書が空でも送ることがある
+    private var keytermsNote: String {
+        s.shareSurroundingWithSTT
+            ? t("辞書の語と、画面から拾った人名・用語を音声と一緒に送ります。1 語でも送ると、ElevenLabs の料金が 20% 増えます",
+                "Words in your dictionary and names and terms found on screen are sent with the audio. Sending any adds 20% to the ElevenLabs price")
+            : t("辞書に語があると音声と一緒に送り、ElevenLabs の料金が 20% 増えます",
+                "Words in your dictionary are sent with the audio, which adds 20% to the ElevenLabs price")
+    }
+
     private var fillerToggle: some View {
-        ToggleRow(title: t("フィラーを除いて書き起こす", "Leave out fillers"),
-                  subtitle: t("「えーと」「あのー」などを書き起こしに入れません", "Words like \"um\" and \"uh\" are not written"),
+        ToggleRow(title: t("フィラーと言い直しを除いて書き起こす", "Leave out fillers and false starts"),
+                  subtitle: t("「えーと」「あのー」などと、言い直す前の言葉を除きます。言い直しは残ることもあります",
+                              "Leaves out words like \"um\" and \"uh\" and what you said before correcting yourself. Some corrections may remain"),
                   isOn: $settingsStore.settings.removeFillersInTranscript)
     }
 

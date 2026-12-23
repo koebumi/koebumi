@@ -89,19 +89,29 @@ enum Snapshot {
         /// AI エンジンの画面を、話す言語・選んだエンジン・ダウンロードの状態を変えて描く
         func renderEngines() async {
             typealias Models = [LocalSpeechModel: LocalModelStore.State]
+            var verbatim = AppSettings()
+            verbatim.removeFillersInTranscript = false
+            verbatim.contextAwareness = .always
             let states: [(String, [String], SpeechEngineChoice, Models)] = [
                 ("engines-japanese", ["ja-JP"], .apple, [:]),
-                ("engines-downloading", ["ja-JP"], .local(.haas15), [.haas15: .downloading(0.42), .kanaria: .downloading(0)]),
+                // 今のエンジンのまま、ダウンロードが終わるのを待っているところ
+                ("engines-downloading", ["ja-JP"], .apple, [.haas15: .downloading(0.42), .kanaria: .downloading(0)]),
                 // 前の版の Haas を使っている人
                 ("engines-old-haas", ["ja-JP"], .local(.haas), [.haas: .ready, .haas15: .ready]),
                 ("engines-haas-in-use", ["ja-JP"], .local(.haas15), [.haas15: .ready]),
+                // 途中まで取ってきたファイルが残っている行と、失敗した行
+                ("engines-partial", ["ja-JP"], .apple, [.kanaria: .failed(t("通信できませんでした", "Could not connect"))]),
+                // フィラーを残し、画面の語をクラウドにも送る設定
+                ("engines-verbatim", ["ja-JP"], .cloud(.elevenLabs), [:]),
                 ("engines-multilingual", ["ja-JP", "en-US"], .cloud(.elevenLabs), [.qwen3Small: .ready]),
             ]
             for (name, languages, choice, models) in states {
-                var settings = AppSettings()
+                var settings = name == "engines-verbatim" ? verbatim : AppSettings()
                 settings.dictationLanguages = languages
                 choice.apply(to: &settings)
-                let view = EngineSettingsPage(models: LocalModelStore(preview: models))
+                let store = LocalModelStore(preview: models, partial: name == "engines-partial" ? [.haas15, .kanaria, .moss] : [],
+                                            waiting: name == "engines-downloading" ? .haas15 : nil)
+                let view = EngineSettingsPage(models: store)
                     .environmentObject(SettingsStore(preview: settings))
                     .background(Palette.panel)
                 // 音声認識の一覧は長いので、最後の行まで入る高さで描く

@@ -53,8 +53,11 @@ struct SpeechEngineList<Detail: View>: View {
     }
 
     private func row(_ choice: SpeechEngineChoice, prominent: Bool) -> some View {
-        SpeechEngineRow(choice: choice, isSelected: choice == selected, state: state(choice), prominent: prominent,
-                        select: { select(choice) },
+        SpeechEngineRow(info: SpeechEngineInfo(choice, removesFillers: settingsStore.settings.removeFillersInTranscript),
+                        isSelected: choice == selected, state: state(choice), prominent: prominent,
+                        isWaiting: model(choice).map { models.waiting == $0 } ?? false,
+                        hasPartialFiles: model(choice).map(models.partial.contains) ?? false,
+                        select: { models.select(choice, in: settingsStore) },
                         download: { if case .local(let m) = choice { models.download(m) } },
                         cancel: { if case .local(let m) = choice { models.cancelDownload(m) } },
                         delete: { if case .local(let m) = choice { models.delete(m) } },
@@ -62,31 +65,31 @@ struct SpeechEngineList<Detail: View>: View {
     }
 
     private func state(_ choice: SpeechEngineChoice) -> LocalModelStore.State? {
-        if case .local(let m) = choice { return models.state(m) }
-        return nil
+        model(choice).map(models.state)
     }
 
-    /// 選んだモデルがまだ無ければ、ダウンロードも始める
-    private func select(_ choice: SpeechEngineChoice) {
-        choice.apply(to: &settingsStore.settings)
-        if case .local(let m) = choice, models.state(m) == .notDownloaded { models.download(m) }
+    private func model(_ choice: SpeechEngineChoice) -> LocalSpeechModel? {
+        if case .local(let m) = choice { return m }
+        return nil
     }
 }
 
 private struct SpeechEngineRow: View {
-    let choice: SpeechEngineChoice
+    let info: SpeechEngineInfo
     let isSelected: Bool
     let state: LocalModelStore.State?
     /// おすすめの行。文字とボタンを大きくする
     let prominent: Bool
+    /// ダウンロードが終わったら、このエンジンに切り替える
+    let isWaiting: Bool
+    /// 途中まで取ってきたファイルが残っている
+    let hasPartialFiles: Bool
     let select: () -> Void
     let download: () -> Void
     let cancel: () -> Void
     let delete: () -> Void
     let reveal: () -> Void
     @State private var hovering = false
-
-    private var info: SpeechEngineInfo { SpeechEngineInfo(choice) }
 
     var body: some View {
         HStack(alignment: .center, spacing: 14) {
@@ -121,6 +124,22 @@ private struct SpeechEngineRow: View {
                         }
                     }
                     .font(.ui(11.5))
+                }
+                if isWaiting {
+                    Text(state == .ready ? t("録音が終わったら切り替えます", "Switches when you finish dictating")
+                                         : t("ダウンロードが終わったら切り替えます", "Switches when the download finishes"))
+                        .font(.ui(11.5, .medium))
+                        .foregroundStyle(Palette.text)
+                } else if canDeletePartialFiles {
+                    Button(action: delete) {
+                        Text(t("途中のファイルを削除", "Delete partial download"))
+                            .font(.ui(11.5))
+                            .underline()
+                            .foregroundStyle(Palette.textSecondary)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(t("\(info.title) の途中のファイルを削除", "Delete the partial download of \(info.title)"))
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -158,17 +177,25 @@ private struct SpeechEngineRow: View {
         .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
     }
 
+    private var canDeletePartialFiles: Bool {
+        guard hasPartialFiles else { return false }
+        if case .downloading = state { return false }
+        return true
+    }
+
     @ViewBuilder
     private var trailing: some View {
         switch state {
         case .none:
             if isSelected { Badge(text: t("使用中", "In use"), tone: .neutral, symbol: "checkmark") }
         case .notDownloaded:
-            Button(t("ダウンロード", "Download"), action: prominent ? select : download)
+            // 途中のファイルがあれば、続きから取ってくる
+            Button(hasPartialFiles ? t("再開", "Resume") : t("ダウンロード", "Download"), action: prominent ? select : download)
                 .buttonStyle(.aside(prominent ? .primary : .secondary, compact: true))
-                .accessibilityLabel(t("\(info.title) をダウンロード", "Download \(info.title)"))
+                .accessibilityLabel(hasPartialFiles ? t("\(info.title) のダウンロードを再開", "Resume downloading \(info.title)")
+                                                    : t("\(info.title) をダウンロード", "Download \(info.title)"))
         case .failed:
-            Button(t("再試行", "Retry"), action: download)
+            Button(t("再試行", "Retry"), action: prominent ? select : download)
                 .buttonStyle(.aside(compact: true))
         case .downloading(let progress):
             VStack(alignment: .trailing, spacing: 5) {
@@ -263,7 +290,7 @@ private struct SpeechEngineInfo {
         return detectsLanguage ? t("言語を自動判定", "Detects language") : t("言語は音声バーで選ぶ", "Language set on the voice bar")
     }
 
-    init(_ choice: SpeechEngineChoice) {
+    init(_ choice: SpeechEngineChoice, removesFillers: Bool) {
         switch choice {
         case .apple:
             title = t("Apple の音声認識", "Apple speech recognition")
@@ -274,7 +301,7 @@ private struct SpeechEngineInfo {
             accuracy = 3
         case .local(let m):
             title = m.title
-            summary = m.summary
+            summary = m.summary(removesFillers: removesFillers)
             details = [m.maker, m.sizeText,
                        m.languageCount == 1 ? t("日本語のみ", "Japanese only") : t("\(m.languageCount) 言語", "\(m.languageCount) languages")]
             speed = m.speed
@@ -289,8 +316,11 @@ private struct SpeechEngineInfo {
                 summary = t("OpenAI の gpt-transcribe で認識します。辞書に登録した語も聞き取りやすくします。", "Transcribes with OpenAI's gpt-transcribe and listens for the words in your dictionary.")
                 details = ["OpenAI", t("API キーが必要", "API key required")]
             case .elevenLabs:
-                summary = t("ElevenLabs の Scribe v3 で認識します。「えーと」を除き、辞書に登録した語も聞き取りやすくします。",
-                            "Transcribes with ElevenLabs Scribe v3. Leaves out fillers and listens for the words in your dictionary.")
+                summary = removesFillers
+                    ? t("ElevenLabs の Scribe v3 で認識します。「えーと」や言い直しをなるべく除き、辞書に登録した語も聞き取りやすくします。",
+                        "Transcribes with ElevenLabs Scribe v3. Leaves out most fillers and false starts, and listens for the words in your dictionary.")
+                    : t("ElevenLabs の Scribe v3 で認識します。「えーと」や言い直しも残し、辞書に登録した語を聞き取りやすくします。",
+                        "Transcribes with ElevenLabs Scribe v3. Keeps fillers and false starts, and listens for the words in your dictionary.")
                 details = ["ElevenLabs", t("API キーが必要", "API key required")]
             case .groq:
                 summary = t("Groq の上で Whisper Large v3 Turbo を動かします。", "Runs Whisper Large v3 Turbo on Groq.")

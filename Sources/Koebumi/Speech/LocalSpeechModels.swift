@@ -134,7 +134,7 @@ enum LocalSpeechModel: String, Codable, CaseIterable, Identifiable {
         }
     }
 
-    /// 「えーと」などを除いて書き起こす設定（transcript_mode）を受け取るか。受け取らないモデルに渡すとエラーになる
+    /// 「えーと」などのフィラーと言い直しを除いて書き起こす設定（transcript_mode）を受け取るか。受け取らないモデルに渡すとエラーになる
     var canRemoveFillers: Bool { self == .haas15 }
 
     /// speech.cpp の依頼に添える設定
@@ -143,12 +143,13 @@ enum LocalSpeechModel: String, Codable, CaseIterable, Identifiable {
     }
 
     /// speech.cpp の語彙に渡す辞書の行。
-    /// Haas v1.5 には読みを添えて渡す。v1.0 は、辞書に「ChatGPT」があるだけで「コエブミの辞書に」を「ChatGPTに」と書いたので渡さない。Kanaria は語彙を受け取らない
+    /// Haas v1.5 には、辞書に登録した語だけを読みを添えて渡す。画面から拾った語は、結果への影響を測っていないので渡さない。v1.0 は、辞書に「ChatGPT」があるだけで「コエブミの辞書に」を「ChatGPTに」と書いたので渡さない。Kanaria は語彙を受け取らない
     func speechCppKeywords(_ request: TranscriptionRequest) -> [String] {
-        self == .haas15 ? SpeechCppModel.keywordLines(request.dictionaryFirst) : []
+        self == .haas15 ? SpeechCppModel.keywordLines(request.dictionary) : []
     }
 
-    var summary: String {
+    /// 一覧に出す説明。removesFillers は「フィラーと言い直しを除いて書き起こす」の設定
+    func summary(removesFillers: Bool) -> String {
         switch self {
         case .qwen3Small:
             return t("話した言語を自動で判定します。速く、話し終えてすぐ文字になります。",
@@ -169,14 +170,17 @@ enum LocalSpeechModel: String, Codable, CaseIterable, Identifiable {
             return t("話している途中から、0.32 秒ごとに文字が出ます。日本語の正確さは Qwen3-ASR より少し劣ります。",
                      "Text appears while you speak, every 0.32 s. Japanese is a little less accurate than Qwen3-ASR.")
         case .haas15:
-            return t("日本語を一番正確に書き起こします。「えーと」を除き、辞書の語も聞き取りやすくします。",
-                     "The most accurate for Japanese. Leaves out fillers and listens for the words in your dictionary.")
+            return removesFillers
+                ? t("日本語を一番正確に書き起こします。「えーと」や言い直しをなるべく除き、辞書の語も聞き取りやすくします。",
+                    "The most accurate for Japanese. Leaves out most fillers and false starts, and listens for the words in your dictionary.")
+                : t("日本語を一番正確に書き起こします。「えーと」や言い直しも残し、辞書の語を聞き取りやすくします。",
+                    "The most accurate for Japanese. Keeps fillers and false starts, and listens for the words in your dictionary.")
         case .kanaria:
             return t("一番小さいモデルです。Haas とほぼ同じ正確さで、大きさは半分以下です。辞書は認識に使いません。",
                      "The smallest model. About as accurate as Haas at less than half the size. Does not use your dictionary while listening.")
         case .haas:
-            return t("前の版です。今までどおり使えます。v1.5 のほうが正確で、「えーと」を除けます。",
-                     "The previous version. It still works. v1.5 is more accurate and can leave out fillers.")
+            return t("前の版です。今までどおり使えます。v1.5 のほうが正確で、「えーと」や言い直しを除く設定があります。",
+                     "The previous version. It still works. v1.5 is more accurate and has a setting to leave out fillers and false starts.")
         case .granite:
             return t("日本語・英語など 7 言語に対応します。音声全体を一度に認識するので速いモデルです。日本語には句読点がほとんど付かないので、AI の整形で補います。",
                      "Supports 7 languages, including Japanese and English. Fast, since it reads the whole audio at once. Japanese comes with little punctuation, which AI cleanup adds.")
@@ -265,7 +269,7 @@ struct SpeechEngineSections: Equatable {
     var multilingual: [SpeechEngineChoice]
     var cloud: [SpeechEngineChoice]
 
-    /// downloaded はダウンロード済み（かダウンロード中）のモデル。前の版のモデルは、これに入っているか選んでいるときだけ並べる
+    /// downloaded はダウンロード済み（かダウンロード中か、途中のファイルがある）モデル。前の版のモデルは、これに入っているか選んでいるときだけ並べる
     init(languages: [String], selected: SpeechEngineChoice, downloaded: Set<LocalSpeechModel>) {
         let best = LocalSpeechModel.recommended(for: languages)
         let models = LocalSpeechModel.allCases.filter {

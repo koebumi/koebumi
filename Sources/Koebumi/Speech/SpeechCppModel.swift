@@ -121,7 +121,7 @@ final class SpeechCppModel: SpeechRecognitionModel, ModelMemoryManageable, @unch
             case "fatal":
                 throw SpeechCppError.workerFailed(Self.message(of: ready))
             default:
-                throw SpeechCppError.workerFailed("unexpected message: \(ready)")
+                throw SpeechCppError.workerFailed("unexpected message: \(ready["type"] as? String ?? "?")")
             }
         } catch {
             stop()
@@ -163,7 +163,7 @@ final class SpeechCppModel: SpeechRecognitionModel, ModelMemoryManageable, @unch
             return try request(audio, sampleRate: sampleRate, keywords: keywords, options: options)
         } catch SpeechCppError.workerFailed(let message) where !keywords.isEmpty && message.contains("keywords") {
             // 語彙を受け付けなかったときは、語彙なしで認識し直す（辞書の語のせいで書き起こせなくしない）
-            NSLog("Koebumi: speech.cpp refused the keywords: \(message)")
+            NSLog("Koebumi: speech.cpp refused the keywords; retrying without them")
             return try request(audio, sampleRate: sampleRate, keywords: [], options: options)
         }
     }
@@ -188,12 +188,12 @@ final class SpeechCppModel: SpeechRecognitionModel, ModelMemoryManageable, @unch
                 if type == "progress" { continue }
                 // 依頼の id がない error は、こちらの書いた行が読めなかったということ
                 guard let replyID = message["id"] as? String else {
-                    throw SpeechCppError.workerFailed(Self.message(of: message))
+                    throw SpeechCppError.workerFailed(Self.reason(of: message))
                 }
                 guard replyID == id else { continue }
                 switch type {
                 case "end": return message["text"] as? String ?? ""
-                case "error": throw SpeechCppError.workerFailed(Self.message(of: message))
+                case "error": throw SpeechCppError.workerFailed(Self.reason(of: message))
                 default: throw SpeechCppError.workerFailed("unexpected message: \(type ?? "?")")
                 }
             }
@@ -213,7 +213,7 @@ final class SpeechCppModel: SpeechRecognitionModel, ModelMemoryManageable, @unch
     private func readMessage() throws -> [String: Any] {
         guard let line = output.next() else { throw SpeechCppError.workerExited(log.text) }
         guard let object = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any] else {
-            throw SpeechCppError.workerFailed("not a JSON object: \(line.prefix(200))")
+            throw SpeechCppError.workerFailed("a reply is not a JSON object")
         }
         return object
     }
@@ -240,10 +240,17 @@ final class SpeechCppModel: SpeechRecognitionModel, ModelMemoryManageable, @unch
         }
     }
 
+    /// モデルを読み込めなかった理由（まだ音声も辞書の語も渡していないので、文をそのまま使う）
     private static func message(of reply: [String: Any]) -> String {
-        guard let error = reply["error"] as? [String: Any] else { return "\(reply)" }
-        let option = (error["option"] as? String).map { " (\($0))" } ?? ""
-        return (error["message"] as? String ?? error["code"] as? String ?? "error") + option
+        let error = reply["error"] as? [String: Any]
+        return error?["message"] as? String ?? reason(of: reply)
+    }
+
+    /// 依頼を断られた理由。message には辞書の語がそのまま入ることがあり、エラーはログにも出るので、種類と項目の名前だけを使う
+    static func reason(of reply: [String: Any]) -> String {
+        let error = reply["error"] as? [String: Any]
+        let option = (error?["option"] as? String).map { " (\($0))" } ?? ""
+        return (error?["code"] as? String ?? "error") + option
     }
 }
 

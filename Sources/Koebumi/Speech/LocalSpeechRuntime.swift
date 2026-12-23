@@ -1,6 +1,7 @@
 // モデルは Sendable ではないが、認識は専用のキューの上でしか呼ばないので、キューに渡すときの警告は出さない
 @preconcurrency import AudioCommon
 import AVFoundation
+import Combine
 import CohereTranscribeASR
 import Foundation
 import MLX
@@ -34,6 +35,20 @@ extension LocalSpeechModel {
     func markReady() {
         guard let marker = readyMarker else { return }
         FileManager.default.createFile(atPath: marker.path, contents: nil)
+    }
+
+    /// 途中まで取ってきたファイルが残っているか。フォルダは置き場所を調べるだけでも作られるので、中のファイルを見る
+    var hasPartialFiles: Bool {
+        guard !isDownloaded, let dir = cacheDirectory else { return false }
+        return Self.containsFile(dir)
+    }
+
+    static func containsFile(_ dir: URL) -> Bool {
+        guard let files = FileManager.default.enumerator(at: dir, includingPropertiesForKeys: [.isRegularFileKey]) else { return false }
+        return files.contains { file in
+            guard let url = file as? URL, url.lastPathComponent != ".DS_Store" else { return false }
+            return (try? url.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true
+        }
     }
 
     func deleteFiles() throws {
@@ -71,16 +86,21 @@ extension LocalSpeechModel {
 /// モデルのファイルの扱い。テストでは本物のファイルに触らないものに差し替える。
 struct LocalModelFiles: Sendable {
     var isDownloaded: @Sendable (LocalSpeechModel) -> Bool
+    /// 途中まで取ってきたファイルが残っているか
+    var hasPartialFiles: @Sendable (LocalSpeechModel) -> Bool
     /// offline が false なら、無いファイルを Hugging Face から取ってくる
     var load: @Sendable (LocalSpeechModel, _ offline: Bool, _ progress: @escaping @Sendable (Double) -> Void) async throws -> SpeechRecognitionModel
     var markReady: @Sendable (LocalSpeechModel) -> Void
+    var delete: @Sendable (LocalSpeechModel) throws -> Void
     /// 読み込んだモデルを手放して、メモリを OS に返す
     var unload: @Sendable (SpeechRecognitionModel) -> Void
 
     static let live = LocalModelFiles(
         isDownloaded: { $0.isDownloaded },
+        hasPartialFiles: { $0.hasPartialFiles },
         load: { try await $0.load(offline: $1, progress: $2) },
         markReady: { $0.markReady() },
+        delete: { try $0.deleteFiles() },
         unload: { LocalSpeechRuntime.unload($0) }
     )
 }
@@ -199,7 +219,7 @@ actor LocalSpeechRuntime {
         let language = id.languageHint(for: languages)
         // 辞書の単語を渡すと、その表記で書き起こしやすくなる。Qwen3-ASR は文脈として、MOSS は指示文の末尾のホットワードとして渡す。
         // Nemotron は、デコードのときにその語を出やすくする（語彙のブースト）。
-        // Haas v1.5 には、辞書に登録した語を読みと一緒に 20 語まで渡す（speechCppKeywords）。60 語渡すと、言っていない語を書くことがあった
+        // Haas v1.5 には、辞書に登録した語だけを読みと一緒に 20 語まで渡す（speechCppKeywords）。60 語渡すと、言っていない語を書くことがあった
         let terms = Array(request.vocabulary.prefix(60))
         let keywords = id.speechCppKeywords(request)
         let options = id.speechCppOptions(removeFillers: removeFillers)
@@ -384,7 +404,7 @@ extension LocalSpeechRuntime {
 
 struct LocalModelTranscriber: Transcriber {
     let model: LocalSpeechModel
-    /// 「えーと」などを除いて書き起こす（Haas v1.5 だけ）
+    /// 「えーと」などのフィラーと言い直しを除いて書き起こす（Haas v1.5 だけ）
     var removeFillers = true
 
     /// Qwen3-ASR・Haas・Kanaria・Granite は録音しながら書き起こし直し、Nemotron は録音の音声をそのまま流して書き起こす。
@@ -665,35 +685,62 @@ final class LocalModelStore: ObservableObject {
     }
 
     @Published private(set) var states: [LocalSpeechModel: State] = [:]
-    private let runtime: LocalSpeechRuntime
-    private let isDownloaded: @Sendable (LocalSpeechModel) -> Bool
-    /// 進んでいるダウンロード。token は、取り消した後に届く前のダウンロードの進み具合や結果を見分けるのに使う
-    private var downloads: [LocalSpeechModel: (token: UUID, task: Task<Void, Never>)] = [:]
+    /// 途中まで取ってきたファイルが残っているモデル
+    @Published private(set) var partial: Set<LocalSpeechModel> = []
+    /// ダウンロードが終わったら切り替えるモデル。それまでは今のエンジンのまま録音できる
+    @Published private(set) var waiting: LocalSpeechModel?
+    /// 録音と、その後の処理の間は切り替えない（話した言語を、切り替えた先のモデルが認識できるとは限らない）
+    var isDictating = false {
+        didSet { if !isDictating { switchIfReady() } }
+    }
 
-    init(runtime: LocalSpeechRuntime = .shared, isDownloaded: @escaping @Sendable (LocalSpeechModel) -> Bool = { $0.isDownloaded }) {
+    private let files: LocalModelFiles
+    private let runtime: LocalSpeechRuntime
+    /// 進んでいるダウンロードか削除。token は、取り消した後に届く前のダウンロードの進み具合や結果を見分けるのに使う
+    private var jobs: [LocalSpeechModel: (token: UUID, task: Task<Void, Never>)] = [:]
+    /// 切り替える先の設定と、待っている間に別のエンジンが選ばれたことの監視
+    private var switchTarget: SettingsStore?
+    private var engineChange: AnyCancellable?
+    private var isPreview = false
+
+    init(files: LocalModelFiles = .live, runtime: LocalSpeechRuntime = .shared) {
+        self.files = files
         self.runtime = runtime
-        self.isDownloaded = isDownloaded
         refresh()
     }
 
     /// `--snapshot` で決まった状態の画面を描くためのもの。本物のファイルは見ない
-    init(preview states: [LocalSpeechModel: State]) {
+    init(preview states: [LocalSpeechModel: State], partial: Set<LocalSpeechModel> = [], waiting: LocalSpeechModel? = nil) {
+        files = LocalModelFiles(isDownloaded: { states[$0] == .ready }, hasPartialFiles: { partial.contains($0) },
+                                load: { id, _, _ in throw TranscriptionError.modelNotDownloaded(id.title) },
+                                markReady: { _ in }, delete: { _ in }, unload: { _ in })
         runtime = .shared
-        isDownloaded = { states[$0] == .ready }
+        isPreview = true
         self.states = states
+        self.partial = partial
+        self.waiting = waiting
     }
 
     func state(_ id: LocalSpeechModel) -> State { states[id] ?? .notDownloaded }
 
     /// ファイルがあるか、取ってきている途中のモデル
     var present: Set<LocalSpeechModel> {
-        Set(LocalSpeechModel.allCases.filter { state($0) != .notDownloaded })
+        partial.union(LocalSpeechModel.allCases.filter { state($0) != .notDownloaded })
     }
 
     func refresh() {
-        for id in LocalSpeechModel.allCases where !isBusy(id) {
-            states[id] = isDownloaded(id) ? .ready : .notDownloaded
-        }
+        guard !isPreview else { return }
+        for id in LocalSpeechModel.allCases where !isBusy(id) { settle(id) }
+    }
+
+    /// ファイルを見て、状態を決め直す
+    private func settle(_ id: LocalSpeechModel) {
+        states[id] = files.isDownloaded(id) ? .ready : .notDownloaded
+        updatePartial(id)
+    }
+
+    private func updatePartial(_ id: LocalSpeechModel) {
+        if files.hasPartialFiles(id) { partial.insert(id) } else { partial.remove(id) }
     }
 
     private func isBusy(_ id: LocalSpeechModel) -> Bool {
@@ -701,54 +748,107 @@ final class LocalModelStore: ObservableObject {
         return false
     }
 
+    // MARK: 選ぶ
+
+    /// エンジンを選ぶ。まだ手元にないモデルなら、ダウンロードして、読み込めることを確かめてから切り替える
+    func select(_ choice: SpeechEngineChoice, in settings: SettingsStore) {
+        stopWaiting()
+        guard case .local(let id) = choice, state(id) != .ready else {
+            choice.apply(to: &settings.settings)
+            return
+        }
+        // 使っているモデルを消した後に、もう一度取ってくるときは、切り替えることがない
+        if SpeechEngineChoice(settings.settings) != choice {
+            waiting = id
+            switchTarget = settings
+            engineChange = settings.$settings.map(SpeechEngineChoice.init).removeDuplicates().dropFirst()
+                .sink { [weak self] _ in self?.stopWaiting() }
+        }
+        download(id)
+    }
+
+    private func stopWaiting() {
+        waiting = nil
+        switchTarget = nil
+        engineChange = nil
+    }
+
+    private func switchIfReady() {
+        guard !isDictating, let id = waiting, state(id) == .ready, let settings = switchTarget else { return }
+        stopWaiting()
+        SpeechEngineChoice.local(id).apply(to: &settings.settings)
+    }
+
+    // MARK: ダウンロード
+
     /// ダウンロードして、読み込めることを確かめる
     func download(_ id: LocalSpeechModel) {
         guard !isBusy(id) else { return }
         states[id] = .downloading(0)
-        let token = UUID()
-        // 取り消したばかりのダウンロードがまだ片付いていなければ、終わるのを待ってから続きを始める
-        let previous = downloads[id]?.task
-        let task = Task {
-            await previous?.value
-            let result: State
+        start(id) { [self] token in
             do {
                 try Task.checkCancellation()
                 try await runtime.download(id) { p in
                     Task { @MainActor [weak self] in self?.advance(id, to: p, token: token) }
                 }
-                result = .ready
+                return .ready
             } catch {
                 // 取り消しは、通信のエラーとして届くこともある
-                result = Task.isCancelled ? (isDownloaded(id) ? .ready : .notDownloaded) : .failed(error.localizedDescription)
+                return Task.isCancelled ? nil : .failed(error.localizedDescription)
             }
-            guard downloads[id]?.token == token else { return }
-            downloads[id] = nil
-            states[id] = result
         }
-        downloads[id] = (token, task)
+    }
+
+    /// 同じモデルのファイルに触る仕事を 1 つずつ行う。取り消したばかりのダウンロードや削除が片付いていなければ、終わるのを待ってから始める。
+    /// work が nil を返したら、残っているファイルから状態を決める
+    private func start(_ id: LocalSpeechModel, _ work: @escaping @MainActor (UUID) async -> State?) {
+        let token = UUID()
+        let previous = jobs[id]?.task
+        let task = Task {
+            await previous?.value
+            let result = await work(token)
+            guard jobs[id]?.token == token else { return }
+            jobs[id] = nil
+            settle(id)
+            if let result { states[id] = result }
+            if waiting == id, state(id) != .ready { stopWaiting() }
+            switchIfReady()
+        }
+        jobs[id] = (token, task)
+    }
+
+    /// 進んでいるダウンロードと削除が終わるのを待つ（テスト用）
+    func finishJobs() async {
+        while let job = jobs.values.first { await job.task.value }
     }
 
     /// 読み込みの最後に 0 から数え直すことがあるので、進み具合は戻さない
     private func advance(_ id: LocalSpeechModel, to progress: Double, token: UUID) {
-        guard downloads[id]?.token == token, case .downloading(let old) = states[id], progress > old else { return }
+        guard jobs[id]?.token == token, case .downloading(let old) = states[id], progress > old else { return }
         states[id] = .downloading(min(progress, 1))
     }
 
     /// ダウンロードを取り消す。途中まで取ってきたファイルは残し、次は続きから始める
     func cancelDownload(_ id: LocalSpeechModel) {
-        guard isBusy(id), let download = downloads[id] else { return }
-        download.task.cancel()
+        guard isBusy(id), let job = jobs[id] else { return }
+        if waiting == id { stopWaiting() }
+        job.task.cancel()
         states[id] = .notDownloaded
+        updatePartial(id)
     }
 
+    /// ダウンロードしたファイルか、途中まで取ってきたファイルを消す
     func delete(_ id: LocalSpeechModel) {
-        Task {
+        guard !isBusy(id) else { return }
+        if waiting == id { stopWaiting() }
+        partial.remove(id)
+        start(id) { [self] _ in
             await runtime.release(id)
             do {
-                try id.deleteFiles()
-                states[id] = .notDownloaded
+                try files.delete(id)
+                return nil
             } catch {
-                states[id] = .failed(error.localizedDescription)
+                return .failed(error.localizedDescription)
             }
         }
     }

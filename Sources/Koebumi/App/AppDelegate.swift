@@ -39,7 +39,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         controller.$phase
             .receive(on: RunLoop.main)
-            .sink { [weak self] phase in self?.updateStatusIcon(phase) }
+            .sink { [weak self] phase in
+                self?.updateStatusIcon(phase)
+                LocalModelStore.shared.isDictating = phase == .recording || phase == .processing
+            }
             .store(in: &cancellables)
 
         startHotkeys()

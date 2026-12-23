@@ -79,12 +79,12 @@ Koebumi の各機能が、どう動くかの詳しい説明です。使い方の
 
 **音声認識**
 
-一覧から選びます。各モデルに速さと正確さの 5 段階評価、サイズ、言語を自動判定するかどうかを表示し、その場でダウンロード・削除できます（`UI/SpeechEngineList.swift`）。
+一覧から選びます。各モデルに速さと正確さの 5 段階評価、サイズ、言語を自動判定するかどうかを表示し、その場でダウンロード・削除できます（`UI/SpeechEngineList.swift`）。まだ手元にないモデルを選ぶと、ダウンロードして読み込めることを確かめてから切り替えます。それまでは今のエンジンのまま録音できます。待っている間に別のエンジンを選ぶか、ダウンロードを取り消すか、失敗したときは切り替えません。取り消したダウンロードは続きから再開でき、途中のファイルは一覧から消せます。
 
 - Apple オンデバイス（既定・キー不要・オフライン）。録音しながら逐次認識するので、話し終えてから約 0.5 秒で結果が出る
 - この Mac で動かすモデル（キー不要・オフライン）。多くは [speech-swift](https://github.com/soniqo/speech-swift) で Koebumi の中で直接動かす。Haas と Kanaria は [speech.cpp](https://github.com/nyosegawa/speech.cpp) の `speech worker` を子プロセスとして動かし（`Speech/SpeechCppModel.swift`。アプリの `Contents/Helpers/speech` に同梱）、Granite は Koebumi の中に移植した MLX のコードで動かす（`Speech/Granite/`）。重みは初回に Hugging Face から `~/Library/Application Support/Koebumi/qwen3-speech/models/` にダウンロードする（`Speech/LocalSpeechModels.swift`・`Speech/LocalSpeechRuntime.swift`）。speech-swift の既定の置き場所は `~/Library/Caches` だが、Caches は macOS やお掃除アプリに消されることがあるので、起動したときに環境変数 `QWEN3_CACHE_DIR` で置き場所を変える。v0.4.0 までの版が Caches に置いたモデルは、起動したときに移す。Time Machine のバックアップには入れない（`Speech/LocalModelLocation.swift`）
-- OpenAI（`gpt-transcribe`）。辞書の語を `keywords[]`、話す言語を `languages[]` で送る。`gpt-transcribe` 以外のモデルと、ほかの互換サーバーには `prompt` と `language` で送る
-- ElevenLabs（`scribe_v3`）。辞書の語を `keyterms`（100 語まで。料金が 20% 増える）、話す言語を `language_code` と `secondary_language_codes`、フィラーを除く設定を `no_verbatim` で送る
+- OpenAI（`gpt-transcribe`）。辞書の語を `keywords[]`、話す言語を `languages[]` で送る。2 文字のコード（ISO 639-1）に直せず、OpenAI の説明にも名前がない言語が混ざっていたら、`languages[]` は送らず自動判定に任せる。`gpt-transcribe` 以外のモデルと、接続先を変えたとき、ほかの互換サーバーには `prompt` と `language` で送る
+- ElevenLabs（`scribe_v3`）。辞書の語と、「画面の文脈」が「クラウドの AI にも送る」のときは画面から拾った語を `keyterms`（合わせて 100 語まで。1 語でも送ると料金が 20% 増える）、話す言語を `language_code` と `secondary_language_codes`、フィラーと言い直しを除く設定を `no_verbatim` で送る。`scribe_v3` 以外のモデルで話す言語が複数なら、言語は送らず自動判定に任せる
 - Groq（`whisper-large-v3-turbo`）
 - カスタム（OpenAI 互換の `/audio/transcriptions`。ローカルの Whisper サーバーなど）
 
@@ -102,8 +102,8 @@ Koebumi の各機能が、どう動くかの詳しい説明です。使い方の
 
 | モデル | サイズ | 話し終えてから結果まで | 録音の後にまとめて認識 | 言語の自動判定 | 気づいた点 |
 |---|---|---|---|---|---|
-| Haas ja v1.5（speech.cpp） | 684 MB | — | 平均 4.5 秒の音声で約 0.05 秒 | 日本語だけ | 日本語で一番正確（読みの誤り率 0.70%。[測定](research/2026-12-models/README.md)）。フィラーを除いて書き起こせる（`transcript_mode: intended`、既定でオン）。日本語だけを話す人へのおすすめ |
-| Kanaria v1.0（speech.cpp） | 282 MB | — | 平均 4.5 秒の音声で約 0.05 秒 | 日本語だけ | 一番小さい。読みの誤り率 0.90%。辞書とフィラーを除く設定は受け取らない |
+| Haas ja v1.5（speech.cpp） | 684 MB | — | 平均 4.5 秒の音声で約 0.05 秒 | 日本語だけ | 日本語で一番正確（読みの誤り率 0.70%。[測定](research/2026-12-models/README.md)）。フィラーと言い直しを除いて書き起こせる（`transcript_mode: intended`、既定でオン。「火曜日、じゃなくて水曜日」のような言い直しは残ることがある）。辞書に登録した語だけを、新しい順に 20 語まで読みと一緒に渡す。日本語だけを話す人へのおすすめ |
+| Kanaria v1.0（speech.cpp） | 282 MB | — | 平均 4.5 秒の音声で約 0.05 秒 | 日本語だけ | 一番小さい。読みの誤り率 0.90%。辞書と、フィラーと言い直しを除く設定は受け取らない |
 | Haas ja v1.0（speech.cpp） | 656 MB | 0.01〜0.12 秒 | 0.08〜0.48 秒 | 日本語だけ | 前の版（読みの誤り率 1.04%）。ダウンロード済みか、選んでいる人の一覧にだけ出す。句読点が付き、この音声では言いよどみ（えーと）も書いた。speech.cpp のワーカーを別のプロセスで動かす |
 | Granite Speech 5.0 TurboCTC | 948 MB | 0.00〜0.31 秒 | 0.10〜0.84 秒 | する（7 言語） | 語はほぼ正確だが、日本語の句読点がほとんど付かない。読み込みは約 1 秒。認識中のメモリは、10 秒の音声で約 1.2 GB |
 | Nemotron 3.5 ASR Streaming | 642 MB | 0.07〜0.12 秒 | 1.01〜8.43 秒 | する（75 言語） | 録音しながら 0.32 秒ごとに字が足される。日本語の誤りが多い（懇親会 → 今進会、来週 → 最終）。数は漢数字で、日本語の句読点が抜けやすい |

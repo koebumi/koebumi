@@ -22,9 +22,20 @@ import Testing
         #expect(lines == ["ChatGPT=チャットジーピーティー,ちゃっとじーぴーてぃー", "渡邊"])
     }
 
-    @Test func onlyTheNewestTwentyWordsAreGiven() {
-        let terms = (0..<30).map { DictionaryTerm(term: "語\($0)") }
-        #expect(SpeechCppModel.keywordLines(terms) == (0..<20).map { "語\($0)" })
+    @MainActor @Test func onlyTheNewestTwentyWordsAreGiven() {
+        let store = DictionaryStore(file: nil)
+        for i in 0..<30 { store.register("語\(i)", heard: []) }
+        let request = TranscriptionRequest(languages: ["ja-JP"], vocabulary: store.terms, dictionary: store.entries.map(DictionaryTerm.init))
+        // 最後に足した語から 20 語
+        #expect(LocalSpeechModel.haas15.speechCppKeywords(request) == (10..<30).reversed().map { "語\($0)" })
+    }
+
+    @Test func reasonsForRefusalLeaveOutTheWords() {
+        // speech.cpp 0.20.0 の返事。message には渡した語がそのまま入る
+        let reply: [String: Any] = ["type": "error", "id": "4", "error": [
+            "code": "invalid_argument", "option": "keywords", "message": "the vocabulary entry \"=ひみつ\" has no written form"]]
+        #expect(SpeechCppModel.reason(of: reply) == "invalid_argument (keywords)")
+        #expect(SpeechCppModel.reason(of: ["type": "error", "text": "ひみつ"]) == "error")
     }
 
     @Test func eachModelGetsOnlyTheOptionsItTakes() {
@@ -32,8 +43,8 @@ import Testing
                                            dictionary: [DictionaryTerm(term: "GitHub", heard: ["ギットハブ"])])
         #expect(LocalSpeechModel.haas15.speechCppOptions(removeFillers: true) == ["transcript_mode": "intended"])
         #expect(LocalSpeechModel.haas15.speechCppOptions(removeFillers: false) == ["transcript_mode": "verbatim"])
-        // 辞書に登録した語が、画面から拾った語より先
-        #expect(LocalSpeechModel.haas15.speechCppKeywords(request) == ["GitHub=ギットハブ", "画面の語"])
+        // 画面から拾った語は渡さない
+        #expect(LocalSpeechModel.haas15.speechCppKeywords(request) == ["GitHub=ギットハブ"])
         for model in [LocalSpeechModel.haas, .kanaria] {
             #expect(model.speechCppOptions(removeFillers: true).isEmpty)
             #expect(model.speechCppKeywords(request).isEmpty)
