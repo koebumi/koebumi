@@ -128,6 +128,13 @@ private func wav(_ samples: [Float], _ name: String = "\(UUID().uuidString).wav"
     }
 }
 
+/// 時間のかかる計算を、並行処理用のスレッドの外で行う。同じスレッドを使う、時間を測るほかのテストを待たせない
+private func compute<T: Sendable>(_ work: @escaping @Sendable () -> T) async -> T {
+    await withCheckedContinuation { continuation in
+        DispatchQueue.global().async { continuation.resume(returning: work()) }
+    }
+}
+
 @Suite struct AudioSectionerTests {
     private func sections(_ samples: [Float], chunk: Int = 1000, max: Double = 20) -> [AudioSection] {
         var sectioner = AudioSectioner(maxDuration: max)
@@ -145,9 +152,15 @@ private func wav(_ samples: [Float], _ name: String = "\(UUID().uuidString).wav"
         for section in found { #expect(Double(section.samples.count) / Double(rate) < 3.5) }
     }
 
-    @Test func chunkSizeDoesNotChangeTheSections() {
+    @Test func chunkSizeDoesNotChangeTheSections() async {
         let audio = tone(3) + silence(0.5) + tone(4) + silence(2) + tone(1.234)
         #expect(sections(audio, chunk: 777) == sections(audio, chunk: 50_000))
+        // 雑音が止むところと、揺れる雑音でも
+        let isSame = await compute {
+            let noisy = mix(noise(11, -32) + speech(2, 0.03) + silence(2) + swaying(12, -45, depth: 6, period: 15), noise(27, -70, seed: 2))
+            return sections(noisy, chunk: 777) == sections(noisy, chunk: 2_000_000)
+        }
+        #expect(isSame)
     }
 
     @Test func continuousSpeechIsCutAtTheQuietPlaceWithinTheLimit() {
@@ -191,6 +204,52 @@ private func wav(_ samples: [Float], _ name: String = "\(UUID().uuidString).wav"
         #expect(sections(noise(40, level)).isEmpty)
         // 途中で雑音が大きくなっても、小さくなっても
         #expect(sections(noise(20, level) + noise(20, min(level + 15, -32), seed: 2) + noise(20, level, seed: 3)).isEmpty)
+    }
+
+    /// 大きさが period 秒の周期で、上下に depth（dB）ずつ揺れる雑音
+    private func swaying(_ seconds: Double, _ level: Double, depth: Double, period: Double) -> [Float] {
+        noise(seconds, level, seed: 4).enumerated().map { $1 * Float(pow(10, depth * sin(2 * .pi * Double($0) / Double(rate) / period) / 20)) }
+    }
+
+    @Test(.serialized, arguments: [(3.0, 4.0), (6, 4), (6, 15)]) func mostSwayingNoiseIsNotRecognized(depth: Double, period: Double) async {
+        // 声を落とさないことを優先するので、少しは残る。見分けないと、30 秒のうち 6 秒以上が声とみなされる
+        let voiced = await compute { sections(swaying(30, -45, depth: depth, period: period)) }.flatMap(\.speech).map(\.count).reduce(0, +)
+        #expect(Double(voiced) / Double(rate) < 3)
+    }
+
+    /// 揺れる雑音の中でも、声は落とさない。長く続く雑音に、短い声が 1 つだけあるときも
+    @Test func aVoiceInSwayingNoiseIsKept() async {
+        for start in [11.0, 13] {
+            let found = await compute { voices(mix(silence(start) + speech(0.6, 0.06) + silence(16 - start), swaying(16.6, -45, depth: 6, period: 15))) }
+            #expect(found.contains { $0.contains(start + 0.3) }, "\(start) 秒")
+        }
+    }
+
+    /// 大きさがほとんど動かない声が、揺れる雑音に埋もれているとき。波形の繰り返しで、雑音と見分ける
+    @Test(.serialized, arguments: [-42.0, -45]) func aSteadyVoiceBuriedInSwayingNoiseIsKept(level: Double) async {
+        let voice = silence(19) + tone(2, Float(pow(10, level / 20) * 2.0.squareRoot())) + silence(3)
+        let found = await compute { voices(mix(voice, swaying(24, -45, depth: 6, period: 15))) }
+        #expect(found.contains { $0.contains(20) }, "\(found)")
+    }
+
+    /// 大きい雑音が止んだ直後の、それより小さい声。頭を落とさず、雑音には文を付けない
+    @Test(.serialized, arguments: [(-32.0, 0.03), (-30, 0.035)], [0.0, 0.4]) func aVoiceRightAfterLoudNoiseIsKept(noise loud: (level: Double, voice: Float), gap: Double) async throws {
+        let start = 12 + gap
+        let found = await compute {
+            voices(mix(noise(12, loud.level) + silence(gap) + speech(3, loud.voice) + silence(2), noise(start + 5, -75, seed: 2)))
+        }
+        try #require(found.count == 1)
+        #expect(near(found[0].lowerBound, start, 0.1) && near(found[0].upperBound, start + 3, 0.1), "\(found)、声は \(start)")
+    }
+
+    /// だんだん小さくなって消える雑音
+    @Test(.serialized, arguments: [0.3, 1]) func noiseThatFadesOutIsNotRecognized(fade: Double) async {
+        let found = await compute {
+            let steady = noise(10, -32), n = Int(fade * Double(rate))
+            let tail = noise(fade, -32, seed: 5).enumerated().map { $1 * Float(pow(10, -45 * Double($0) / Double(n) / 20)) }
+            return sections(mix(steady + tail + silence(2), noise(12 + fade, -77, seed: 6)))
+        }
+        #expect(found.isEmpty)
     }
 
     @Test func aQuietVoiceInNoiseIsKept() throws {

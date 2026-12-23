@@ -1,3 +1,4 @@
+import Accelerate
 import Foundation
 
 /// 届いた音声の 10 ミリ秒ごとに、声があるかを見分ける。マイクの雑音があっても間を見つけられるように、
@@ -11,6 +12,14 @@ import Foundation
 /// 決まった大きさだったときと今の、Haas の字幕の始まりのずれ（中央値 / 最大、秒）:
 ///   白色雑音 -52 dBFS 2.05 / 6.14 → 0.02 / 0.27、ピンク雑音 -45 dBFS 1.84 / 6.74 → 0.03 / 0.67、キー音 0.73 / 5.33 → 0.05 / 0.25
 /// 30 dB 小さい声の、読みの誤りは 49.5% → 0.88%。雑音だけの音声に付いていた「うん。」などの文は、出なくなった。
+///
+/// 雑音が止んだところ: 前 10 秒の見積もりをそこから始め直す。引きずっていたときは、-32 dBFS の雑音の直後の -40 dBFS の声で、4 か所のうち 3 か所の文の頭が消え、
+/// Haas の読みの誤りが 16.13% だった（今は 0%。-30 dBFS の直後の -35 dBFS の声も 9.22% → 0%）。
+/// 大きさがゆっくり揺れる雑音: 大きさの動き方と波形の繰り返しの、両方が声らしくないときだけ除く。約 -45 dBFS の雑音だけの 60 秒に Kanaria が付ける文は、
+///   ±3 dB・4 秒周期 8 → 3 枚、±6 dB・4 秒周期 4 → 1 枚、±6 dB・15 秒周期 1 → 0 枚
+/// 0 にはしていない。voicePitch を 0.33 に上げると合わせて 1 枚まで減るが、雑音に埋もれた「はい、わかりました。」の字幕が消えた。
+/// 揺れる雑音に Common Voice の声を混ぜた音声（声と雑音の差 0〜6 dB）で比べると、0.29 は、声のある 440 か所を 1 つも落とさず、雑音の 86% を除ける値だった（0.33 では 7 か所を落とす）
+///
 /// 鳴り続ける BGM は雑音と見分けられず、時刻はほとんど良くならない（-32 dBFS で 1.30 / 7.04 → 0.79 / 6.91）
 struct VoiceDetector {
     enum Sound {
@@ -42,12 +51,27 @@ struct VoiceDetector {
     static let attack = 2, release = 3
     /// 雑音の大きさを見積もり直す間隔（枠の数）
     private static let block = 10
+    /// 雑音の大きさを margin より大きく下回る枠が、続く 0.5 秒のうち 0.2 秒以上あれば、雑音はそこで止んだとみなす（枠の数）
+    private static let stopSpan = 50, stopCount = 20
+    /// 揺れる雑音かを調べる音のかたまり。間が splitGap 以上あけば別のかたまりとし、longestHeld ごとに決める。
+    /// shortestNoise より短いものは、短い返事などを落とさないように調べない（枠の数）
+    private static let splitGap = 30, longestHeld = 500, shortestNoise = 75
+    /// 揺れ方を測る長さ、ずらす間隔、比べる枠の間隔（枠の数）と、これより大きければ声とみなす比
+    private static let swaySpan = 75, swayStep = 10, swayLag = 10
+    private static let voiceSway: Float = 1.4
+    /// 声の高さを調べる波形は、4 サンプルを 1 つにまとめて持つ（4 kHz）。1 枠の数、比べる長さ、ずらす幅（63〜400 Hz の周期）
+    private static let coarseFrame = frame / 4, pitchSpan = 128, pitchLags = 10..<64
+    /// 続く 6 枠で平均した繰り返しの強さ（0〜1）が、これより大きければ声とみなす
+    private static let pitchRun = 6
+    private static let voicePitch: Float = 0.29
 
     private var rest: [Float] = []
     /// 低い音を弱めるフィルターの、前の入力と、1 段目と 2 段目の出力
     private var filter: (input: Float, once: Float, twice: Float) = (0, 0, 0)
     /// 枠ごとの大きさ（dB）と、その先頭の枠の番号
     private var levels: [Float] = []
+    /// 低い音を弱めて粗くした波形。levels と同じ枠から始まる
+    private var coarse: [Float] = []
     private var first = 0
     /// 大きさだけで決めた結果（まだ短い音を除いていない）と、その先頭の枠の番号
     private var past = LevelWindow(), ahead = LevelWindow()
@@ -55,6 +79,13 @@ struct VoiceDetector {
     private var loudFirst = 0
     private var compared = 0
     private var decided = 0
+    /// 雑音が最後に止んだ枠。これより前は、雑音の見積もりに使わない
+    private var noiseStart = 0
+    /// 揺れる雑音かがまだ決まらない枠の結果と、その次の枠の番号、いまのかたまりの始まりと、最後に音があった枠
+    private var held: [Sound] = []
+    private var heldEnd = 0
+    private var burst: Int?
+    private var lastSound = 0
 
     /// 音声を足して、決まった枠の結果を順に返す
     mutating func append(_ samples: [Float]) -> [Sound] {
@@ -63,7 +94,7 @@ struct VoiceDetector {
         while compared + Self.block + Self.lookahead + 2 <= first + levels.count {
             compare(to: compared + Self.block, isEnd: false)
         }
-        return settle(isEnd: false)
+        return sift(settle(isEnd: false), isEnd: false)
     }
 
     /// 音声の終わり。残りの枠の結果を返す。1 枠に満たない残りも 1 枠と数える
@@ -71,7 +102,7 @@ struct VoiceDetector {
         if !rest.isEmpty { measure([Float](repeating: 0, count: Self.frame - rest.count)) }
         let end = first + levels.count
         while compared < end { compare(to: min(compared + Self.block, end), isEnd: true) }
-        return settle(isEnd: true)
+        return sift(settle(isEnd: true), isEnd: true)
     }
 
     /// 低いうなりを除いてから、枠ごとの大きさを測る
@@ -81,7 +112,7 @@ struct VoiceDetector {
         let keep: Float = 0.9615
         var start = 0
         while start + Self.frame <= rest.count {
-            var sum: Float = 0
+            var sum: Float = 0, group: Float = 0
             var (input, once, twice) = filter
             for i in start..<start + Self.frame {
                 let x = rest[i]
@@ -89,6 +120,11 @@ struct VoiceDetector {
                 twice = keep * (twice + y - once)
                 (input, once) = (x, y)
                 sum += twice * twice
+                group += twice
+                if (i - start) % 4 == 3 {
+                    coarse.append(group)
+                    group = 0
+                }
             }
             filter = (input, once, twice)
             levels.append(10 * log10(sum / Float(Self.frame) + 1e-8))
@@ -97,27 +133,56 @@ struct VoiceDetector {
         rest.removeFirst(start)
     }
 
+    /// 前後 2 枠との中央値。キーを打つような一瞬の音を除く
+    private func smooth(_ i: Int) -> Float {
+        (i - 2...i + 2).map { levels[min(max($0, first), first + levels.count - 1) - first] }.sorted()[2]
+    }
+
     /// end の手前までの枠が、雑音より大きいかを決める
     private mutating func compare(to end: Int, isEnd: Bool) {
         let count = first + levels.count
         // 雑音の大きさが途中で変わっても取り違えないよう、前と先を別々に見積もって、大きいほうを使う。
         // ファイルの始まりと終わりの近くでは、足りない分だけ範囲を広げる（声だけの範囲から見積もらない）
-        past.move(to: max(0, compared - Self.history)..<min(count, max(end, Self.lookahead)), levels, first)
         ahead.move(to: max(0, isEnd ? min(compared, count - Self.lookahead) : compared)..<min(count, end + Self.lookahead), levels, first)
-        let noise = min(max(past.level(at: Self.quietShare), ahead.level(at: Self.quietShare)), Self.loudestNoise)
-        let threshold = max(noise + Self.margin, Self.quietestVoice)
-        for i in compared..<end {
-            // 前後 2 枠との中央値。キーを打つような一瞬の音を除く
-            let near = (i - 2...i + 2).map { levels[min(max($0, first), count - 1) - first] }.sorted()
-            loud.append(near[2] > threshold)
+        func past() -> Float {
+            self.past.move(to: max(noiseStart, compared - Self.history)..<min(count, max(end, noiseStart + Self.lookahead)), levels, first)
+            return self.past.level(at: Self.quietShare)
+        }
+        func judge(_ frames: Range<Int>, _ past: Float) {
+            let noise = min(max(past, ahead.level(at: Self.quietShare)), Self.loudestNoise)
+            let threshold = max(noise + Self.margin, Self.quietestVoice)
+            for i in frames { loud.append(smooth(i) > threshold) }
+        }
+        let before = past()
+        // 雑音が続いていれば、それを大きく下回る枠は続かない。止んだら、ファイルの始まりと同じように見積もり直す。
+        // 前の大きい雑音を引きずると、直後の声の頭を落とす
+        if let stop = (compared..<end).first(where: { stops(at: $0, before) }) {
+            judge(compared..<stop, before)
+            noiseStart = stop
+            judge(stop..<end, past())
+        } else {
+            judge(compared..<end, before)
         }
         compared = end
-        let unused = max(0, compared - Self.history - Self.block) - first
+        let unused = min(compared - Self.history - Self.block, heldEnd - held.count - Self.swaySpan) - first
         // 毎回詰め直さず、まとめて手放す
         if unused >= 1000 {
             levels.removeFirst(unused)
+            coarse.removeFirst(unused * Self.coarseFrame)
             first += unused
         }
+    }
+
+    /// noise の大きさで続いていた雑音が、i で止んだか
+    private func stops(at i: Int, _ noise: Float) -> Bool {
+        let quiet = noise - Self.margin
+        guard noise > Self.quietestVoice, smooth(i) < quiet else { return false }
+        let next = i - first..<min(i - first + Self.stopSpan, levels.count)
+        guard next.count(where: { smooth($0 + first) < quiet }) >= Self.stopCount else { return false }
+        // 小さくなっていく途中なら、止むまで待つ
+        func mean(_ frames: ArraySlice<Float>) -> Float { frames.reduce(0, +) / Float(frames.count) }
+        let now = levels[next].prefix(Self.block), later = levels[next].dropFirst(Self.block).prefix(Self.block)
+        return mean(now) - mean(later) < 1
     }
 
     /// 短い音を除き、声の前後を足して、もう変わらない枠の結果を返す
@@ -149,6 +214,88 @@ struct VoiceDetector {
             loudFirst += unused
         }
         return result
+    }
+
+    /// 大きさがゆっくり揺れる雑音を除く。音のかたまりが終わるか、longestHeld だけたまるまで、結果を返さずに待つ
+    private mutating func sift(_ sounds: [Sound], isEnd: Bool) -> [Sound] {
+        var result: [Sound] = []
+        func release(isCut: Bool = false) {
+            if let burst, isNoise(from: burst, isCut: isCut) { held = held.map { _ in .none } }
+            result += held
+            held = []
+        }
+        for sound in sounds {
+            held.append(sound)
+            if sound != .none {
+                if burst == nil { burst = heldEnd }
+                lastSound = heldEnd
+            }
+            heldEnd += 1
+            if burst == nil {
+                release()
+            } else if heldEnd - lastSound > Self.splitGap {
+                release()
+                burst = nil
+            } else if held.count == Self.longestHeld {
+                release()
+            }
+        }
+        if isEnd { release(isCut: heldEnd == lastSound + 1) }
+        return result
+    }
+
+    /// 待っている枠の音が、burst から続く雑音か。
+    /// 雑音は、隣の枠との差と、10 枠離れた枠との差がほぼ同じ大きさになる。声は音節ごとに大きさが動くので、離れた枠との差のほうが大きい。
+    /// 一部でも声らしければ、全体を声とみなす。
+    /// ファイルの終わりで途切れたかたまり（isCut）は、短くても、その前の静かなところを含めて調べる
+    private func isNoise(from burst: Int, isCut: Bool) -> Bool {
+        // 前後に足した枠を除く。雑音が急に始まったり止んだりしたところを、声の動きと取り違えない
+        let burst = burst + Self.attack, start = heldEnd - held.count, end = lastSound + 1 - Self.release
+        guard end > start, end - burst >= Self.shortestNoise || (isCut && end - first >= Self.swaySpan) else { return false }
+        // 前に決めた分と続いているなら、つなぎ目も調べる
+        let from = min(max(burst, start - Self.swaySpan + Self.swayStep), end - Self.swaySpan)
+        let sound = levels[from - first..<end - first]
+        guard sound.reduce(0, +) / Float(sound.count) < Self.loudestNoise else { return false }
+        var starts = Array(stride(from: sound.startIndex, through: sound.endIndex - Self.swaySpan, by: Self.swayStep))
+        starts.append(sound.endIndex - Self.swaySpan)
+        return starts.allSatisfy { Self.sway(sound[$0..<$0 + Self.swaySpan]) < Self.voiceSway } && !hasPitch(from..<end)
+    }
+
+    /// 声のように、波形が一定の周期で繰り返すところがあるか。雑音に埋もれて大きさの動きが見えない声を、雑音と取り違えない
+    private func hasPitch(_ frames: Range<Int>) -> Bool {
+        let lags = Self.pitchLags.count, span = Self.pitchSpan
+        var recent: [[Float]] = []
+        return coarse.withUnsafeBufferPointer { wave in
+            let last = min((frames.upperBound - first) * Self.coarseFrame, wave.count) - span - Self.pitchLags.upperBound
+            for at in stride(from: (frames.lowerBound - first) * Self.coarseFrame, through: last, by: Self.coarseFrame) {
+                let base = wave.baseAddress! + at, moved = base + Self.pitchLags.lowerBound
+                var match = [Float](repeating: 0, count: lags), power: Float = 0, movedPower: Float = 0
+                vDSP_conv(moved, 1, base, 1, &match, 1, vDSP_Length(lags), vDSP_Length(span))
+                vDSP_svesq(base, 1, &power, vDSP_Length(span))
+                vDSP_svesq(moved, 1, &movedPower, vDSP_Length(span))
+                for lag in 0..<lags {
+                    match[lag] /= (power * max(movedPower, 0) + 1e-12).squareRoot()
+                    movedPower += moved[lag + span] * moved[lag + span] - moved[lag] * moved[lag]
+                }
+                recent.append(match)
+                if recent.count > Self.pitchRun { recent.removeFirst() }
+                guard recent.count == Self.pitchRun else { continue }
+                if (0..<lags).contains(where: { lag in recent.reduce(0) { $0 + $1[lag] } > Self.voicePitch * Float(Self.pitchRun) }) { return true }
+            }
+            return false
+        }
+    }
+
+    /// swayLag だけ離れた枠との差のばらつきが、隣の枠との差のばらつきの何倍か
+    private static func sway(_ levels: ArraySlice<Float>) -> Float {
+        func spread(_ lag: Int) -> Float {
+            let steps = zip(levels.dropFirst(lag), levels).map { $0 - $1 }
+            let mean = steps.reduce(0, +) / Float(steps.count)
+            return (steps.map { ($0 - mean) * ($0 - mean) }.reduce(0, +) / Float(steps.count)).squareRoot()
+        }
+        let near = spread(1)
+        // 大きさがほとんど変わらない音は、雑音とは言い切れない
+        return near > 0.1 ? spread(swayLag) / near : .infinity
     }
 }
 
