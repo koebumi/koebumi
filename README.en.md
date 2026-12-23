@@ -57,7 +57,9 @@ If you speak in Finder (the desktop) with no text field focused, the result is c
 | Dictionary | Add words and how speech recognition tends to hear them. Words you fix within a minute after dictating are added automatically. You can also ask Claude Code to add a repository's terms in one go |
 | Style learning | Every six dictations, learns your formality and phrasing habits. What you said is never stored |
 | Translate and Ask | Types a translation of what you said. Also rewrites selected text and answers questions |
-| History and stats | Search and reprocess your history and download recordings. Also tracks words spoken and time saved |
+| History and stats | Search and reprocess your history, and play or download recordings. Also tracks words spoken and time saved |
+| Voice bar | Shows what you are saying and the elapsed time while you record. Point at it to get cancel and confirm buttons |
+| ⌘K search | Finds screens, settings, actions, history and dictionary words in one window |
 
 The detailed documentation is in [docs/features.md](docs/features.md) (Japanese).
 
@@ -67,7 +69,7 @@ Choose them in Settings > AI engines. Without an API key, Koebumi works with App
 
 | Used for | Options |
 |---|---|
-| Speech recognition | Apple (default), models that run on your Mac (eight, including Qwen3-ASR, Whisper, and the Japanese-only Haas), OpenAI, Groq, OpenAI-compatible servers |
+| Speech recognition | Apple (default), models that run on your Mac (nine, including the Japanese-only Haas and Kanaria, and the multilingual Qwen3-ASR and Whisper), OpenAI, ElevenLabs, Groq, OpenAI-compatible servers |
 | Cleanup, translation, Ask | Apple (default), Claude, Claude subscription (through Claude Code), ChatGPT subscription (through Codex), OpenAI-compatible services (OpenAI, Groq, OpenRouter, Gemini, Ollama and more) |
 
 ## Privacy
