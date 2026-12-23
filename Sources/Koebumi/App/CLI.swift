@@ -95,6 +95,22 @@ enum CLI {
         return settings
     }
 
+    /// 知らない名前の `--stt`・`--stt-model` は、始める前に知らせる。そのまま進むと、別のモデルで動いた結果を、頼んだモデルの結果と取り違える。
+    /// クラウドのモデルの名前は、サービスの側で増えるので確かめない
+    static func speechArgumentProblem(_ args: [String]) -> String? {
+        func value(_ flag: String) -> String? {
+            guard let i = args.firstIndex(of: flag), i + 1 < args.count else { return nil }
+            return args[i + 1]
+        }
+        if let name = value("--stt"), STTProvider(rawValue: name) == nil {
+            return "unknown --stt \(name): " + STTProvider.allCases.map(\.rawValue).joined(separator: "|")
+        }
+        if let name = value("--stt-model"), speechSettings(args).sttProvider == .local, LocalSpeechModel(rawValue: name) == nil {
+            return "unknown --stt-model \(name): " + LocalSpeechModel.allCases.map(\.rawValue).joined(separator: "|")
+        }
+        return nil
+    }
+
     /// `--vocab` の語。なければ保存してある辞書
     private static func words(_ args: [String]) -> (vocabulary: [String], aliases: [String: String], hints: [String: String], dictionary: [DictionaryTerm]) {
         guard let i = args.firstIndex(of: "--vocab"), i + 1 < args.count else {
@@ -116,6 +132,10 @@ enum CLI {
         }
         guard let path = value("--transcribe-file") else {
             print(usage)
+            return 2
+        }
+        if let problem = speechArgumentProblem(args) {
+            print("ERROR: \(problem)")
             return 2
         }
         // 長い書き起こしが終わってから保存に失敗しないように、先に確かめる
@@ -218,6 +238,10 @@ enum CLI {
         let text = value("--polish")
         guard path != nil || text != nil else {
             print(usage)
+            return 2
+        }
+        if let problem = speechArgumentProblem(args) {
+            print("ERROR: \(problem)")
             return 2
         }
         var settings = speechSettings(args)
