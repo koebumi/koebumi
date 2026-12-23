@@ -22,24 +22,25 @@ struct AudioSectioner {
     /// JSUT の文をつないだ 18 分と 7.5 分の音声を読みに直して比べると、誤りはどの長さでもほぼ同じだった。
     ///   Haas v1.5: 10 秒 0.70%・0.81%、20 秒 0.72%・0.90%、30 秒 0.87%・0.93%
     ///   Kanaria:   10 秒 0.70%・0.95%、20 秒 0.69%・0.70%、30 秒 0.66%・0.76%
-    ///   Apple:     10 秒 0.97%、20 秒 1.51%、30 秒 1.25%（7.5 分だけ）
     /// 短いほど、時刻を返さないエンジンの字幕がずれず、音声入力を待たせる時間も短い。10 秒にすると Haas と Kanaria の所要時間が 20 秒の約 2 倍になるので、20 秒にした
     static let defaultMaxDuration: TimeInterval = 20
+    /// Apple の音声認識での上限（秒）。短いほうが誤りが少なく、所要時間もあまり変わらない。
+    ///   10 秒 1.07%・1.00%（18 分に 26.7 秒）、20 秒 1.23%・1.36%（24.5 秒）
+    static let appleMaxDuration: TimeInterval = 10
     static let longPause: TimeInterval = 1.5
-    /// 声の前後に残す無音（秒）。語の頭と終わりの小さな音を落とさない
-    static let padding: TimeInterval = 0.2
-    /// 声とみなす音の長さの合計の下限（10 ミリ秒の枠の数）。マイクに触れた音のような、一瞬の音だけの区間は認識しない
-    static let minVoicedFrames = 5
+    /// 声の前後に残す無音（秒）。雑音に埋もれた語の頭と終わりを落とさないように、長めに残す
+    static let padding: TimeInterval = 0.7
     /// これより短い無音は、話の途中とみなす（秒）
     static let shortPause: TimeInterval = 0.2
-    private static let frame = 160
+    private static let frame = VoiceDetector.frame
 
     let maxDuration: TimeInterval
     /// まだ区切っていない音声と、その先頭の位置
     private var buffer: [Float] = []
     private(set) var position: Int
-    /// 10 ミリ秒ごとの、声があるか（調べ終えた分）
-    private var voiced: [Bool] = []
+    private var detector = VoiceDetector()
+    /// 10 ミリ秒ごとの音の種類（決まった分。buffer より短い）
+    private var voiced: [VoiceDetector.Sound] = []
     private var firstVoiced: Int?
     private var lastVoiced = 0
 
@@ -53,18 +54,23 @@ struct AudioSectioner {
     /// 音声を足して、区切れた区間を返す
     mutating func append(_ samples: [Float]) -> [AudioSection] {
         buffer += samples
+        return add(detector.append(samples))
+    }
+
+    /// 声があるかが決まった枠を足す
+    private mutating func add(_ decided: [VoiceDetector.Sound]) -> [AudioSection] {
         var sections: [AudioSection] = []
-        while (voiced.count + 1) * Self.frame <= buffer.count {
+        for sound in decided {
             let i = voiced.count
-            let isVoiced = buffer[i * Self.frame..<(i + 1) * Self.frame].contains { abs($0) >= RecordedAudio.silentPeak }
-            voiced.append(isVoiced)
+            voiced.append(sound)
+            let isVoiced = sound != .none
             if isVoiced {
                 if firstVoiced == nil { firstVoiced = i }
                 lastVoiced = i
             }
             if let firstVoiced {
                 if i - lastVoiced >= Self.frames(Self.longPause) {
-                    // 次の声の前に付ける無音だけ残す
+                    // 次の声の前に付ける分だけ残す
                     if let section = cut(at: i + 1 - Self.frames(Self.padding)) { sections.append(section) }
                 } else if i + 1 - max(0, firstVoiced - Self.frames(Self.padding)) > Self.frames(maxDuration) {
                     let from = max(0, firstVoiced - Self.frames(Self.padding)) * Self.frame
@@ -78,18 +84,11 @@ struct AudioSectioner {
         return sections
     }
 
-    /// 音声の終わり。残りを最後の区間にする
-    mutating func finish() -> AudioSection? {
-        if buffer.count > voiced.count * Self.frame {
-            // 10 ミリ秒に満たない残りも調べる
-            let rest = buffer[(voiced.count * Self.frame)...].contains { abs($0) >= RecordedAudio.silentPeak }
-            if rest {
-                if firstVoiced == nil { firstVoiced = voiced.count }
-                lastVoiced = voiced.count
-            }
-            voiced.append(rest)
-        }
-        return cut(at: voiced.count)
+    /// 音声の終わり。まだ区切っていない残りの区間を返す
+    mutating func finish() -> [AudioSection] {
+        var sections = add(detector.finish())
+        if let last = cut(at: voiced.count) { sections.append(last) }
+        return sections
     }
 
     /// 先頭から end 枠までを 1 区間にして、残りを次の区間の始まりにする。声がなければ nil
@@ -97,30 +96,31 @@ struct AudioSectioner {
         let start = position
         let heard = voiced[..<min(end, voiced.count)]
         var section: AudioSection?
-        if let first = heard.firstIndex(of: true), let last = heard.lastIndex(of: true), heard.count(where: { $0 }) >= Self.minVoicedFrames {
+        let speech = Self.speech(heard)
+        // 音声は、一瞬の音も含めて端まで渡す。字幕の時刻には、声の続いたところだけを使う
+        if let first = heard.firstIndex(where: { $0 != .none }), let last = heard.lastIndex(where: { $0 != .none }), let voiceStart = speech.first, let voiceEnd = speech.last {
             let from = max(0, first - Self.frames(Self.padding)) * Self.frame
             let to = min(min(end, last + 1 + Self.frames(Self.padding)) * Self.frame, buffer.count)
+            func place(_ span: Range<Int>) -> Range<Int> { start + span.lowerBound * Self.frame..<start + min(span.upperBound * Self.frame, buffer.count) }
             section = AudioSection(samples: Array(buffer[from..<to]), offset: start + from,
-                                   voice: start + first * Self.frame..<start + min((last + 1) * Self.frame, buffer.count),
-                                   speech: Self.speech(heard).map { start + $0.lowerBound * Self.frame..<start + min($0.upperBound * Self.frame, buffer.count) },
-                                   resume: 0)
+                                   voice: place(voiceStart).lowerBound..<place(voiceEnd).upperBound, speech: speech.map(place), resume: 0)
         }
         drop(end)
         section?.resume = position
         return section
     }
 
-    /// 声が続いているところ（枠の番号）
-    private static func speech(_ voiced: ArraySlice<Bool>) -> [Range<Int>] {
+    /// 声が続いているところ（枠の番号）。一瞬の音は除く
+    private static func speech(_ voiced: ArraySlice<VoiceDetector.Sound>) -> [Range<Int>] {
         var spans: [Range<Int>] = []
-        for i in voiced.indices where voiced[i] {
+        for i in voiced.indices where voiced[i] != .none {
             if let last = spans.last, i - last.upperBound < frames(shortPause) {
                 spans[spans.count - 1] = last.lowerBound..<i + 1
             } else {
                 spans.append(i..<i + 1)
             }
         }
-        return spans
+        return spans.filter { voiced[$0].contains(.voice) }
     }
 
     private mutating func drop(_ frames: Int) {
@@ -128,7 +128,7 @@ struct AudioSectioner {
         buffer.removeFirst(count)
         position += count
         voiced.removeFirst(min(frames, voiced.count))
-        firstVoiced = voiced.firstIndex(of: true)
-        lastVoiced = voiced.lastIndex(of: true) ?? 0
+        firstVoiced = voiced.firstIndex { $0 != .none }
+        lastVoiced = voiced.lastIndex { $0 != .none } ?? 0
     }
 }

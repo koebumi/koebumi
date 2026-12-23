@@ -13,6 +13,28 @@ private func silence(_ seconds: Double) -> [Float] { [Float](repeating: 0, count
 
 private func near(_ a: Double, _ b: Double, _ tolerance: Double = 0.05) -> Bool { abs(a - b) <= tolerance }
 
+/// 種を固定した白色雑音。level は実効値（dBFS）
+private func noise(_ seconds: Double, _ level: Double, seed: UInt64 = 1) -> [Float] {
+    var state = seed
+    func uniform() -> Double {
+        // SplitMix64
+        state &+= 0x9E37_79B9_7F4A_7C15
+        var z = state
+        z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+        z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+        return (Double((z ^ (z >> 31)) >> 11) + 0.5) / Double(1 << 53)
+    }
+    let scale = pow(10, level / 20)
+    return (0..<Int(seconds * Double(rate))).map { _ in Float(scale * (-2 * log(uniform())).squareRoot() * cos(2 * .pi * uniform())) }
+}
+
+/// 話し声のように、1 秒に 4 回大きさが変わる音
+private func speech(_ seconds: Double, _ level: Float = 0.3) -> [Float] {
+    tone(seconds, level).enumerated().map { $1 * abs(sin(Float($0) / Float(rate) * 4 * .pi)) }
+}
+
+private func mix(_ a: [Float], _ b: [Float]) -> [Float] { zip(a, b).map(+) }
+
 /// 一時フォルダに wav を書く
 private func wav(_ samples: [Float], _ name: String = "\(UUID().uuidString).wav") throws -> URL {
     let url = FileManager.default.temporaryDirectory.appendingPathComponent(name)
@@ -103,7 +125,7 @@ private func wav(_ samples: [Float], _ name: String = "\(UUID().uuidString).wav"
         var sectioner = AudioSectioner(maxDuration: max)
         var result: [AudioSection] = []
         for i in stride(from: 0, to: samples.count, by: chunk) { result += sectioner.append(Array(samples[i..<min(i + chunk, samples.count)])) }
-        if let last = sectioner.finish() { result.append(last) }
+        result += sectioner.finish()
         return result
     }
 
@@ -112,7 +134,7 @@ private func wav(_ samples: [Float], _ name: String = "\(UUID().uuidString).wav"
         #expect(found.count == 2)
         #expect(near(Double(found[0].voice.lowerBound) / Double(rate), 3) && near(Double(found[0].voice.upperBound) / Double(rate), 5))
         #expect(near(Double(found[1].voice.lowerBound) / Double(rate), 9))
-        for section in found { #expect(Double(section.samples.count) / Double(rate) < 2.5) }
+        for section in found { #expect(Double(section.samples.count) / Double(rate) < 3.5) }
     }
 
     @Test func chunkSizeDoesNotChangeTheSections() {
@@ -133,6 +155,45 @@ private func wav(_ samples: [Float], _ name: String = "\(UUID().uuidString).wav"
         #expect(sections(tone(30, 0.005)).isEmpty)
         #expect(sections(silence(2) + tone(0.02) + silence(3)).isEmpty)
         #expect(sections([]).isEmpty)
+    }
+
+    /// 区間の声の範囲（秒）
+    private func voices(_ samples: [Float]) -> [ClosedRange<Double>] {
+        sections(samples).map { Double($0.voice.lowerBound) / Double(rate)...Double($0.voice.upperBound) / Double(rate) }
+    }
+
+    @Test(arguments: [-60.0, -52, -45, -38]) func pausesAreFoundInNoise(level: Double) throws {
+        let audio = silence(8) + speech(3) + silence(8) + speech(2) + silence(5)
+        let found = voices(mix(audio, noise(26, level)))
+        try #require(found.count == 2)
+        #expect(near(found[0].lowerBound, 8, 0.1) && near(found[0].upperBound, 11, 0.1))
+        #expect(near(found[1].lowerBound, 19, 0.1) && near(found[1].upperBound, 21, 0.1))
+    }
+
+    @Test(arguments: [-60.0, -52, -45, -38]) func noiseAloneIsNotRecognized(level: Double) {
+        #expect(sections(noise(40, level)).isEmpty)
+        // 途中で雑音が大きくなっても、小さくなっても
+        #expect(sections(noise(20, level) + noise(20, min(level + 15, -32), seed: 2) + noise(20, level, seed: 3)).isEmpty)
+    }
+
+    @Test func aQuietVoiceInNoiseIsKept() throws {
+        // 声のピークが 0.006 しかない録音
+        let found = voices(mix(silence(5) + speech(3, 0.006) + silence(5), noise(13, -62)))
+        try #require(found.count == 1)
+        #expect(near(found[0].lowerBound, 5, 0.1) && near(found[0].upperBound, 8, 0.1))
+    }
+
+    @Test func aVoiceFromTheFirstSampleToTheLastIsKept() throws {
+        // 間がなく、声だけのところから雑音の大きさを見積もっても、声を落とさない
+        let voice = (0..<30).flatMap { _ in tone(0.4) + tone(0.1, 0.02) }
+        let kept = sections(voice).map(\.voice.count).reduce(0, +)
+        #expect(Double(kept) > Double(voice.count) * 0.98)
+    }
+
+    @Test func typingIsNotSpeech() {
+        // キーを打つ音のような 20 ミリ秒の音が続く
+        let typing = (0..<60).flatMap { _ in tone(0.02) + silence(0.23) }
+        #expect(sections(mix(typing, noise(15, -58))).isEmpty)
     }
 
     @Test func speechSpansSkipThePausesInside() {

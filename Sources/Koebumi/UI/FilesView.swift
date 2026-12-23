@@ -324,8 +324,8 @@ private struct FilesPage: View {
             Footnote(text: t("書き起こしは、Koebumi を終了すると消えます。残すには保存してください。履歴には入りません。",
                              "The transcript is gone when you quit Koebumi, so save it to keep it. It isn’t added to your history."))
             if store.hasEstimatedTimes {
-                Footnote(text: t("このエンジンは時刻を返さないので、字幕の時刻は文の長さから求めた目安です。1〜2 秒ずれることがあります。",
-                                 "This engine doesn’t return timings, so subtitle times are estimated from the text and can be off by a second or two."))
+                Footnote(text: t("このエンジンは時刻を返さないので、字幕の時刻は声の切れ目と文の長さから求めた目安です。多くは 1 秒以内のずれですが、間を空けずに話すところや、BGM が流れるところでは、数秒ずれることがあります。",
+                                 "This engine doesn’t return timings, so subtitle times are estimated from pauses and text length. Most are within a second, but they can be off by a few seconds where speech has no pauses or music is playing."))
             }
         }
         .padding(.top, 4)

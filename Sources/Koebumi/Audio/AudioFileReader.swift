@@ -13,6 +13,8 @@ enum AudioFileError: LocalizedError, Equatable {
     case empty
     /// 途中まで読めたが、その先が壊れている
     case brokenAfter(TimeInterval)
+    /// 途中で読めなくなった。ディスクが外れたときのように、やり直すと読めることがある
+    case readFailed(TimeInterval)
 
     var errorDescription: String? {
         switch self {
@@ -34,6 +36,9 @@ enum AudioFileError: LocalizedError, Equatable {
             return t("音声の長さが 0 秒です。", "The audio is 0 seconds long.")
         case .brokenAfter(let time):
             return t("ファイルが途中で壊れているため、\(playbackTime(time)) より後を読めません。", "The file is damaged, so nothing after \(playbackTime(time)) can be read.")
+        case .readFailed(let time):
+            return t("\(playbackTime(time)) から先を読めませんでした。ファイルのあるディスクが外れたか、ファイルが壊れているかもしれません。確かめてから「続きから」を押してください。",
+                     "The file couldn’t be read past \(playbackTime(time)). Its disk may have been disconnected, or the file may be damaged. Check it, then press “Resume”.")
         }
     }
 }
@@ -44,8 +49,17 @@ func playbackTime(_ seconds: TimeInterval) -> String {
     return s >= 3600 ? String(format: "%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60) : String(format: "%d:%02d", s / 60, s % 60)
 }
 
+/// 16 kHz モノラルの音声を、少しずつ読める元
+protocol AudioSource: AnyObject {
+    var duration: TimeInterval { get }
+    /// 次に返す音声の、ファイルの先頭からの位置（サンプル数）
+    var position: Int { get }
+    /// 続きの音声。終わりまで読んだら nil
+    func next() throws -> [Float]?
+}
+
 /// 音声・動画ファイルの音声を、16 kHz モノラルにしながら少しずつ読む。長いファイルでも全部はメモリに載せない
-final class AudioFileReader {
+final class AudioFileReader: AudioSource {
     static let sampleRate = 16000
 
     /// 読める音声が入っているかを確かめて、長さを返す

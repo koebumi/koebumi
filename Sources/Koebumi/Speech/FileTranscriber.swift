@@ -40,11 +40,17 @@ struct FileTranscriber: Sendable {
     var maxDuration = AudioSectioner.defaultMaxDuration
     /// 区間を認識する前に毎回待つ。音声入力をしている間は、ここで順番を譲る
     var waitForTurn: @Sendable () async throws -> Void = {}
+    /// ファイルを、指定した位置（秒）から読む
+    var open: @Sendable (URL, TimeInterval) async throws -> any AudioSource = { try await AudioFileReader($0, from: $1) }
+
+    /// これより小さい音しかない区間は、認識に渡す前に大きくする（ピーク）
+    private static let quietPeak: Float = 0.05
 
     /// start 秒の位置から終わりまで書き起こす。
     /// onAdvance には、済んだ位置（次に続きから始めるならここ）と、書き起こせた区間を渡す。声のない所を読み飛ばしたときは、区間が nil になる
     func run(_ url: URL, from start: TimeInterval = 0, onAdvance: @Sendable (TimeInterval, TranscribedSection?) async -> Void) async throws {
-        let reader = try await AudioFileReader(url, from: start)
+        let reader = try await open(url, start)
+        let queue = DispatchQueue(label: "io.github.koebumi.file-reading", qos: .userInitiated)
         var sectioner = AudioSectioner(from: reader.position, maxDuration: maxDuration)
         var reported = start
         var broken: AudioFileError?
@@ -52,8 +58,7 @@ struct FileTranscriber: Sendable {
             try Task.checkCancellation()
             let samples: [Float]?
             do {
-                // 読んだ音声は、このくり返しのたびに手放す
-                samples = try autoreleasepool { try reader.next() }
+                samples = try await Self.read(reader, on: queue)
             } catch let error as AudioFileError {
                 // 壊れたところの手前まで読めた分は、書き起こしてから知らせる
                 broken = error
@@ -70,15 +75,29 @@ struct FileTranscriber: Sendable {
                 await onAdvance(position, nil)
             }
         }
-        if let section = sectioner.finish() { try await transcribe(section, onAdvance) }
+        for section in sectioner.finish() { try await transcribe(section, onAdvance) }
         if let broken { throw broken }
         await onAdvance(reader.duration, nil)
+    }
+
+    /// 続きの音声を読む。読み終わるまでスレッドを止めるので、並行処理用のスレッドは使わない（いくつも同時に止めると、AVFoundation も進めなくなる）
+    private static func read(_ source: any AudioSource, on queue: DispatchQueue) async throws -> [Float]? {
+        let source = UncheckedBox(source)
+        return try await withCheckedThrowingContinuation { continuation in
+            queue.async {
+                // 読んだ音声の元のバッファは、読むたびに手放す
+                continuation.resume(with: Result { try autoreleasepool { try source.value.next() } })
+            }
+        }
     }
 
     private func transcribe(_ section: AudioSection, _ onAdvance: (TimeInterval, TranscribedSection?) async -> Void) async throws {
         try await waitForTurn()
         try Task.checkCancellation()
-        let recognized = try await recognize(RecordedAudio(samples: section.samples))
+        var audio = RecordedAudio(samples: section.samples)
+        // 声だけ小さい録音は、認識する前に無音とみなされないように持ち上げる
+        if audio.peak < Self.quietPeak { audio = audio.normalized() }
+        let recognized = try await recognize(audio)
         // 取り消した後に届いた結果は使わない
         try Task.checkCancellation()
         await onAdvance(Self.seconds(section.resume), Self.section(section, recognized, aliases: aliases))
@@ -117,6 +136,7 @@ extension FileTranscriber {
         let transcriber = TranscriberFactory.make(settings: settings, language: language)
         if let apple = transcriber as? AppleTranscriber {
             recognize = { .timed(try await apple.transcribeTimed($0, request)) }
+            maxDuration = AudioSectioner.appleMaxDuration
         } else {
             recognize = { .text(try await transcriber.transcribe($0, request)) }
         }
