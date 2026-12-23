@@ -68,6 +68,9 @@ struct AppSettings: Codable, Equatable {
     /// 呼び出す言葉だけを話すと入力する定型文（署名・挨拶など）
     var snippets: [Snippet] = []
 
+    /// 既定のモデル名を替えた回数（ModelDefaults）。保存した設定がこれより古ければ、前の既定値のままのモデル名を今の既定値に移す
+    var modelDefaultsGeneration = ModelDefaults.generation
+
     init() {}
 
     func shortcuts(for mode: Mode) -> [Shortcut] {
@@ -210,6 +213,8 @@ struct AppSettings: Codable, Equatable {
         contextAwareness = v(.contextAwareness, d.contextAwareness)
         mailReplyStyle = v(.mailReplyStyle, d.mailReplyStyle)
         snippets = v(.snippets, d.snippets)
+        modelDefaultsGeneration = v(.modelDefaultsGeneration, 0)
+        ModelDefaults.migrate(&self)
     }
 
     /// チャットの句読点は、以前は日本語の表記ルールの中にあった。その前は「チャットでは文末の「。」を付けない」のオン・オフだった
