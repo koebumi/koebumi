@@ -5,223 +5,252 @@ extension String {
     func reaches(_ count: Int) -> Bool { index(startIndex, offsetBy: count, limitedBy: endIndex) != nil }
 }
 
-/// JSON で返すエンジンの、届いている途中の応答（{"action": …, "text": …, "url": …}）から、回答の文を取り出す。
-/// action が "answer" だと分かるまでは何も出さないので、書きかけの JSON や、置き換え・挿入に使う文は表に出ない。
+/// JSON で返すエンジンの応答（{"action": …, "text": …, "url": …}）を読む。応答の JSON か、ただの文か、途中で切れた応答かは、ここだけで決める。
+/// 届いている間に出す文と最後の結果が食い違うと、出した回答が消えたり、文の中の例を実行したりするため。
 /// 届いた分だけを読み進めるので、長い応答でも最初から読み直さない
 struct StreamedAskJSON {
-    private enum Shape { case undecided, plain, object }
-
-    private enum Step: Equatable {
-        case beforeKey, key, colon, beforeValue, string
-        /// 使わない値（数・配列など）。depth は入れ子の深さ
-        case skip(depth: Int, inString: Bool, escaped: Bool)
-        case done
+    enum Reply: Equatable {
+        /// 応答の JSON
+        case json(action: String, text: String, url: String)
+        /// ただの文。JSON の例が入っていても、全文が回答
+        case plain(String)
+        /// 途中で切れた応答と、回答として出せる分
+        case cut(String?)
     }
+
+    private enum Phase {
+        /// 先頭の空白・<think>・開きの ``` を読んでいて、まだ形が決まらない
+        case lead
+        case plain, object
+        /// 閉じた JSON の後ろに、何もないかを確かめている
+        case tail
+        /// 先頭の JSON を応答に決めた。後ろの文は捨てる
+        case settled
+        /// 先頭の JSON の書式が崩れた。action は分かっているので、途中で切れたとみなす
+        case broken
+    }
+
+    private enum Step { case keyOrEnd, key, colon, value, string, bare, afterValue }
+    private enum Progress { case more, closed, broken }
 
     /// JSON でない文は、これより長くなるまで回答とみなさない。「次の JSON です:」のような前置きを出さないため
     static let plainThreshold = 60
 
-    /// 応答の JSON に使うキー
-    static let keys = ["action", "text", "url"]
+    /// 応答の JSON に使うキーと、action の値
+    private static let keys = ["action", "text", "url"]
+    private static let actions = ["answer", "replace", "insert", "open_url"]
 
     private var raw: [UInt8] = []
     /// 次に読む位置
     private var position = 0
-    private var shape = Shape.undecided
+    private var phase = Phase.lead
     private var plainStart = 0
-    /// </think> を探し終えた位置
+    /// </think> か、開きの ``` の行の終わりと次の字を、探し終えた位置
     private var searched = 0
-    /// action・text・url のどれかがあったか
-    private var hasKnownKey = false
-    /// 読んでいる JSON が文の途中から始まったときの、その位置。先頭から始まっていれば nil
-    private var embeddedStart: Int?
+    /// 開きの ``` の行の終わり
+    private var fenceEnd: Int?
+    private var isThinking = false
 
-    /// 文の中の、応答ではない { } の入れ子の深さ
-    private var nesting = 0
-    /// その { } の中の文字列を読んでいるか
-    private var isQuoted = false, isEscaped = false
-
-    private var step = Step.beforeKey
+    // 読んでいる JSON（またはその候補）
+    private var objectStart = 0
+    /// 文の後に出てきたか。例かもしれないので、最後に応答と決まるまで中身を出さない
+    private var isEmbedded = false
+    /// 開いている { と [
+    private var containers: [UInt8] = []
+    private var step = Step.keyOrEnd
     private var name = ""
+    /// 出てきた、決めたキー。同じキーが 2 度あれば、出した文が変わらないよう、先のものを使う
+    private var seen: Set<String> = []
+    private var isRepeated = false
+    private var hasUnknownKey = false
+    private var action: String?
+    /// 閉じた text の値
+    private var text: [UInt8]?
+    private var url = ""
+    /// JSON の後ろの ` の数
+    private var ticks = 0
+
     /// 読んでいる途中の文字列
     private var value: [UInt8] = []
     /// \ の後ろの、まだそろっていない部分（"\"、"\u30" など）
     private var escape: [UInt8] = []
     /// 2 つで 1 字になる \uXXXX の、前の半分
     private var highSurrogate: UInt32?
-    private(set) var action: String?
-    private var text: [UInt8] = []
 
     init(_ text: String = "") { append(text) }
 
+    // MARK: - 結果
+
     /// ここまでに届いた回答。回答だと分かっていなければ nil
     var answer: String? {
-        switch shape {
-        case .undecided:
-            return nil
-        case .plain:
-            return plainText(until: position)
-        case .object:
-            if let preamble { return preamble }
-            guard action?.lowercased() == "answer", !currentText.isEmpty else { return nil }
+        switch phase {
+        case .lead: return nil
+        case .plain: return shownPlain(until: position)
+        case .object, .tail, .settled, .broken:
+            if isEmbedded { return shownPlain(until: objectStart) }
+            guard action == "answer", !currentText.isEmpty else { return nil }
             return String(decoding: currentText, as: UTF8.self)
         }
     }
 
-    /// 応答がここで終わったときに、回答として読めた文。isWhole は、文が最後まで届いているか（閉じる } だけがないなど）。
-    /// 閉じないまま action が届いていなければ、置き換えに使う文かもしれないので nil
-    var unfinished: (text: String, isWhole: Bool)? {
-        switch shape {
-        case .undecided:
-            return nil
+    /// 応答がここで終わったときの結果。isCut は、途中で切れたと分かっているか
+    func finished(isCut: Bool = false) -> Reply {
+        let whole = Self.trimmed(raw[plainStart...])
+        let plain = isCut ? Reply.cut(whole.isEmpty ? nil : whole) : .plain(whole)
+        let json = Reply.json(action: action.flatMap { Self.actions.contains($0) ? $0 : nil } ?? "answer", text: Self.trimmed(text ?? []), url: url)
+        switch phase {
+        case .lead:
+            // 考えている部分や、``` だけの書きかけは、回答として出さない
+            return isCut || isThinking ? .cut(nil) : plain
         case .plain:
-            return (String(decoding: raw[plainStart...], as: UTF8.self), false)
+            return plain
+        case .settled:
+            return json
+        case .broken:
+            return .cut(partialAnswer)
+        case .tail:
+            return (ticks == 0 || ticks == 3) && !(isEmbedded && isCut) ? json : plain
         case .object:
-            if let preamble { return (preamble, false) }
-            let isAnswer = if let action { action.isEmpty || action.lowercased() == "answer" } else { step == .done }
-            guard isAnswer, !currentText.isEmpty else { return nil }
-            return (String(decoding: currentText, as: UTF8.self), !isReadingText)
+            if hasAction {
+                guard text != nil, !isCut else { return .cut(partialAnswer) }
+                return isEmbedded && !isUsable ? plain : json
+            }
+            // 最初のキーまで届いていなければ、まだ例とも応答とも言えない
+            guard !seen.isEmpty else { return plain }
+            if isEmbedded { return isCut ? .cut(Self.trimmed(raw[plainStart..<objectStart])) : plain }
+            // action が届く前に切れていたら、置き換えに使う文かもしれないので出さない
+            return !isCut && !hasUnknownKey && hasText ? json : .cut(nil)
         }
     }
 
-    var isObject: Bool { shape == .object }
+    private var hasAction: Bool { action.map(Self.actions.contains) ?? false }
+    private var hasText: Bool { !Self.trimmed(text ?? []).isEmpty }
+    /// 実行できる中身があるか。「{"action": "answer"} を返します」のような文の終わりの例で、文を消さない
+    private var isUsable: Bool { hasText || action == "open_url" && Prompts.webURL(url) != nil }
+    private var isReadingText: Bool { step == .string && containers.count == 1 && name == "text" && !isRepeated }
+    private var currentText: [UInt8] { isReadingText ? value : text ?? [] }
 
-    private func plainText(until end: Int) -> String? {
+    private var partialAnswer: String? {
+        let text = Self.trimmed(currentText)
+        return action == "answer" && !text.isEmpty ? text : nil
+    }
+
+    private func shownPlain(until end: Int) -> String? {
         let text = String(decoding: raw[plainStart..<end], as: UTF8.self)
         return text.reaches(Self.plainThreshold) ? text : nil
     }
 
-    /// 文の途中の JSON の前の文。応答か、文の中の例かが action で決まるまでは、出していた文を引っ込めない
-    private var preamble: String? {
-        guard let embeddedStart, action == nil else { return nil }
-        return plainText(until: embeddedStart)
-    }
-
-    private var isReadingText: Bool { step == .string && name == "text" }
-    private var currentText: [UInt8] { isReadingText ? value : text }
-
-    mutating func append(_ chunk: String) {
-        raw.append(contentsOf: chunk.utf8)
-        if shape == .undecided { decideShape() }
-        while position < raw.count {
-            if shape == .plain {
-                readPlain()
-                if shape == .plain { return }
-            }
-            guard shape == .object, step != .done else { return }
-            let byte = raw[position]
-            // {"りんご", "みかん"} のように、キーの次が : でなければ JSON ではない
-            if step == .colon, !hasKnownKey, byte != UInt8(ascii: ":"), !Self.isSpace(byte) {
-                shape = .plain
-                position = plainStart
-                continue
-            }
-            read(byte)
-            position += 1
-            // 動作を表すキーが 1 つもない JSON と、文の途中の、action のない JSON は、文の中の例とみなし、前後の文ごと回答として読む
-            if step == .done, embeddedStart != nil ? action == nil : !hasKnownKey {
-                shape = .plain
-                hasKnownKey = false
-                text = []
-            }
-        }
+    private static func trimmed(_ bytes: some Collection<UInt8>) -> String {
+        String(decoding: bytes, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     // MARK: - 応答の形
 
-    private static let thinkOpen = Array("<think>".utf8), thinkClose = Array("</think>".utf8), fence = Array("```".utf8)
-
-    private mutating func decideShape() {
-        while true {
-            let start = skipSpaces(from: position)
-            let rest = raw[start...]
-            guard let first = rest.first else { return }
-            plainStart = start
-            if first == UInt8(ascii: "{") {
-                position = start + 1
-                shape = .object
-                return
-            }
-            if first == UInt8(ascii: "<"), Self.thinkOpen.starts(with: rest) || rest.starts(with: Self.thinkOpen) {
-                // ローカルの推論モデルの考えている部分は飛ばす
-                guard let end = find(Self.thinkClose, from: max(start, searched)) else {
-                    // タグが断片の境目で分かれていても見つかるよう、タグの長さより 1 字少なく戻る
-                    searched = max(start, raw.count - Self.thinkClose.count + 1)
-                    return
-                }
-                position = end + Self.thinkClose.count
-                continue
-            }
-            if first == UInt8(ascii: "`"), Self.fence.starts(with: rest) { return }
-            if rest.starts(with: Self.fence) {
-                guard let newline = rest.firstIndex(of: 0x0A) else { return }
-                let inside = skipSpaces(from: newline + 1)
-                guard inside < raw.count else { return }
-                if raw[inside] == UInt8(ascii: "{") {
-                    position = inside + 1
-                    shape = .object
-                    return
-                }
-            }
-            position = start
-            shape = .plain
-            return
-        }
-    }
-
-    /// 文の途中から JSON が始まったら、前置きを捨てて JSON として読む。
-    /// ほかの { } の中にあるものは例の一部なので、応答とみなさない。ただし、前置きの { が閉じていないこともあるので、行の先頭の { は確かめる
-    private mutating func readPlain() {
+    mutating func append(_ chunk: String) {
+        raw.append(contentsOf: chunk.utf8)
         while position < raw.count {
             let byte = raw[position]
-            if byte == UInt8(ascii: "{"), nesting == 0 || raw[position - 1] == 0x0A {
-                switch startsObject(at: position) {
-                case nil:
-                    return  // 続きが届くまで決められない
-                case true?:
-                    embeddedStart = position
-                    position += 1
-                    shape = .object
-                    step = .beforeKey
-                    (nesting, isQuoted, isEscaped) = (0, false, false)
-                    return
-                case false?:
-                    break
+            switch phase {
+            case .lead:
+                guard readLead() else { return }
+            case .plain:
+                if byte == UInt8(ascii: "{") { beginObject(at: position, isEmbedded: true) } else { position += 1 }
+            case .object:
+                position += 1
+                switch read(byte) {
+                case .more: break
+                case .broken: if !isEmbedded, hasAction { phase = .broken } else { treatAsExample() }
+                case .closed: closeObject()
+                }
+            case .tail:
+                position += 1
+                if byte == UInt8(ascii: "`"), ticks < 3 {
+                    ticks += 1
+                } else if !Self.isSpace(byte) || ticks == 1 || ticks == 2 {
+                    treatAsExample()
+                }
+            case .settled, .broken:
+                return
+            }
+        }
+    }
+
+    private static let thinkOpen = Array("<think>".utf8), thinkClose = Array("</think>".utf8), fence = Array("```".utf8)
+
+    /// 先頭の、JSON か文が始まるまでを読む。続きが届くまで決められなければ false
+    private mutating func readLead() -> Bool {
+        let start = skipSpaces(from: position)
+        position = start
+        plainStart = start
+        let rest = raw[start...]
+        guard let first = rest.first else { return false }
+        if first == UInt8(ascii: "{") {
+            beginObject(at: start, isEmbedded: false)
+            return true
+        }
+        if rest.starts(with: Self.thinkOpen) {
+            // ローカルの推論モデルの考えている部分は飛ばす
+            guard let end = find(Self.thinkClose, from: max(start, searched)) else {
+                // タグが断片の境目で分かれていても見つかるよう、タグの長さより 1 字少なく戻る
+                searched = max(start, raw.count - Self.thinkClose.count + 1)
+                isThinking = true
+                return false
+            }
+            position = end + Self.thinkClose.count
+            plainStart = position
+            isThinking = false
+            return true
+        }
+        if Self.thinkOpen.starts(with: rest) || rest.count < Self.fence.count && Self.fence.starts(with: rest) { return false }
+        if rest.starts(with: Self.fence) {
+            if fenceEnd == nil {
+                // 同じ行にまた ` か { があれば、コードブロックの開きではない
+                fenceEnd = raw[max(start + Self.fence.count, searched)...].firstIndex { $0 == 0x0A || $0 == UInt8(ascii: "`") || $0 == UInt8(ascii: "{") }
+                searched = fenceEnd ?? raw.count
+            }
+            guard let fenceEnd else { return false }
+            if raw[fenceEnd] == 0x0A {
+                searched = skipSpaces(from: max(fenceEnd + 1, searched))
+                guard searched < raw.count else { return false }
+                if raw[searched] == UInt8(ascii: "{") {
+                    beginObject(at: searched, isEmbedded: false)
+                    return true
                 }
             }
-            if nesting > 0 || byte == UInt8(ascii: "{") { readNested(byte) }
-            position += 1
         }
+        phase = .plain
+        return true
     }
 
-    private mutating func readNested(_ byte: UInt8) {
-        if byte == 0x0A {
-            // JSON の文字列は行をまたがない。閉じていない " があっても、次の行からは読み直す
-            (isQuoted, isEscaped) = (false, false)
-        } else if isEscaped {
-            isEscaped = false
-        } else if isQuoted {
-            isEscaped = byte == UInt8(ascii: "\\")
-            isQuoted = byte != UInt8(ascii: "\"")
+    private mutating func beginObject(at index: Int, isEmbedded: Bool) {
+        self.isEmbedded = isEmbedded
+        objectStart = index
+        position = index + 1
+        phase = .object
+        containers = [UInt8(ascii: "{")]
+        step = .keyOrEnd
+        seen = []
+        hasUnknownKey = false
+        action = nil
+        text = nil
+        url = ""
+        ticks = 0
+    }
+
+    private mutating func closeObject() {
+        if !isEmbedded, hasAction {
+            phase = .settled
+        } else if isEmbedded ? hasAction && isUsable : !hasUnknownKey && hasText {
+            phase = .tail
         } else {
-            switch byte {
-            case UInt8(ascii: "\""): isQuoted = true
-            case UInt8(ascii: "{"): nesting += 1
-            case UInt8(ascii: "}"): nesting -= 1
-            default: break
-            }
+            treatAsExample()
         }
     }
 
-    /// `{` の次が、決めたキーのどれかか
-    private func startsObject(at index: Int) -> Bool? {
-        let start = skipSpaces(from: index + 1)
-        let rest = raw[start...]
-        for key in Self.keys.map({ Array("\"\($0)\"".utf8) }) {
-            if rest.starts(with: key) { return true }
-            if key.starts(with: rest) { return nil }
-        }
-        return false
+    /// 文の中の例だった。中に応答の JSON があるかもしれないので、{ の次から探し直す
+    private mutating func treatAsExample() {
+        phase = .plain
+        position = objectStart + 1
     }
 
     private func skipSpaces(from index: Int) -> Int {
@@ -239,48 +268,78 @@ struct StreamedAskJSON {
 
     // MARK: - JSON
 
-    private mutating func read(_ byte: UInt8) {
+    private mutating func read(_ byte: UInt8) -> Progress {
         switch step {
-        case .beforeKey:
-            if byte == UInt8(ascii: "\"") { begin(.key) }
-            if byte == UInt8(ascii: "}") { step = .done }
         case .key:
-            if readString(byte) {
-                name = String(decoding: value, as: UTF8.self)
-                if Self.keys.contains(name) { hasKnownKey = true }
-                step = .colon
-            }
-        case .colon:
-            if byte == UInt8(ascii: ":") { step = .beforeValue }
-        case .beforeValue:
-            if Self.isSpace(byte) { return }
-            if byte == UInt8(ascii: "\"") {
-                begin(.string)
-            } else {
-                step = .skip(depth: 0, inString: false, escaped: false)
-                read(byte)
-            }
+            let isClosed = readString(byte)
+            // 文の中の { は、決めたキーで始まらないと分かったらすぐ文に戻す（続きを出すのを待たせない）
+            if isEmbedded, !escape.isEmpty || !Self.keys.contains(where: { isClosed ? $0.utf8.elementsEqual(value) : $0.utf8.starts(with: value) }) { return .broken }
+            guard isClosed else { return .more }
+            step = .colon
+            guard containers.count == 1 else { return .more }
+            name = String(decoding: value, as: UTF8.self)
+            if Self.keys.contains(name) { isRepeated = !seen.insert(name).inserted } else { hasUnknownKey = true }
+            return .more
         case .string:
-            guard readString(byte) else { return }
-            if name == "action" { action = String(decoding: value, as: UTF8.self) }
-            if name == "text" { text = value }
-            step = .beforeKey
-        case .skip(let depth, let inString, let escaped):
-            if inString {
-                step = .skip(depth: depth, inString: escaped || byte != UInt8(ascii: "\""), escaped: !escaped && byte == UInt8(ascii: "\\"))
-                return
+            guard readString(byte) else { return .more }
+            if containers.count == 1, !isRepeated {
+                switch name {
+                case "action": action = String(decoding: value, as: UTF8.self).lowercased()
+                case "text": text = value
+                case "url": url = String(decoding: value, as: UTF8.self)
+                default: break
+                }
             }
-            switch byte {
-            case UInt8(ascii: "\""): step = .skip(depth: depth, inString: true, escaped: false)
-            case UInt8(ascii: "{"), UInt8(ascii: "["): step = .skip(depth: depth + 1, inString: false, escaped: false)
-            case UInt8(ascii: "}") where depth == 0: step = .done
-            case UInt8(ascii: "}"), UInt8(ascii: "]"): step = .skip(depth: max(0, depth - 1), inString: false, escaped: false)
-            case UInt8(ascii: ",") where depth == 0: step = .beforeKey
-            default: break
+            step = .afterValue
+            return .more
+        case .bare:
+            if byte != UInt8(ascii: ","), byte != UInt8(ascii: "}"), byte != UInt8(ascii: "]"), !Self.isSpace(byte) {
+                value.append(byte)
+                return .more
             }
-        case .done:
-            break
+            guard Self.isLiteral(value) else { return .broken }
+            step = .afterValue
+            return read(byte)
+        case .keyOrEnd, .colon, .value, .afterValue:
+            return Self.isSpace(byte) ? .more : readMark(byte)
         }
+    }
+
+    /// 区切りの記号か、値の始まりを読む。最後の , は、小さいモデルが付けることがあるので許す
+    private mutating func readMark(_ byte: UInt8) -> Progress {
+        let isObject = containers.last == UInt8(ascii: "{")
+        switch (step, byte) {
+        case (.keyOrEnd, UInt8(ascii: "\"")):
+            begin(.key)
+        case (.colon, UInt8(ascii: ":")):
+            step = .value
+        case (.afterValue, UInt8(ascii: ",")):
+            step = isObject ? .keyOrEnd : .value
+        case (.keyOrEnd, UInt8(ascii: "}")),
+             (.afterValue, UInt8(ascii: "}")) where isObject,
+             (.value, UInt8(ascii: "]")) where !isObject, (.afterValue, UInt8(ascii: "]")) where !isObject:
+            containers.removeLast()
+            step = .afterValue
+            if containers.isEmpty { return .closed }
+        case (.value, UInt8(ascii: "\"")):
+            begin(.string)
+        case (.value, UInt8(ascii: "{")), (.value, UInt8(ascii: "[")):
+            // 応答の JSON の値は入れ子にならない
+            if isEmbedded { return .broken }
+            containers.append(byte)
+            step = byte == UInt8(ascii: "{") ? .keyOrEnd : .value
+        case (.value, UInt8(ascii: "-")), (.value, UInt8(ascii: "0")...UInt8(ascii: "9")), (.value, UInt8(ascii: "a")...UInt8(ascii: "z")):
+            begin(.bare)
+            value = [byte]
+        default:
+            return .broken
+        }
+        return .more
+    }
+
+    private static func isLiteral(_ bytes: [UInt8]) -> Bool {
+        let text = String(decoding: bytes, as: UTF8.self)
+        return ["true", "false", "null"].contains(text) || text.allSatisfy { "0123456789+-.eE".contains($0) } && Double(text) != nil
     }
 
     private mutating func begin(_ next: Step) {
@@ -302,6 +361,13 @@ struct StreamedAskJSON {
             if byte == UInt8(ascii: "\"") { return true }
             value.append(byte)
             return false
+        }
+        if escape.count >= 2, !Character(Unicode.Scalar(byte)).isHexDigit {
+            // \u の後ろが 4 けたそろわない。読めない字にして、この字は普通に読む
+            escape = []
+            dropLoneSurrogate()
+            append(0xFFFD)
+            return readString(byte)
         }
         escape.append(byte)
         if escape[1] != UInt8(ascii: "u") {

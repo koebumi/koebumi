@@ -369,27 +369,18 @@ enum Prompts {
         return lines.joined(separator: "\n")
     }
 
-    /// JSON で返すエンジン（OpenAI 互換・Claude Code・Codex）の応答を AskOutcome に変換する。JSON でなければ回答として扱う。
+    /// JSON で返すエンジン（OpenAI 互換・Claude Code・Codex）の応答を AskOutcome に変換する。JSON か文かは StreamedAskJSON が決める。
     /// isCut は、応答が途中で切れたと分かっているか。回答が途中で切れていたら、届いた分を onAnswer に渡してから失敗にする
     static func outcome(json raw: String, isCut: Bool = false, request: AskRequest, onAnswer: AskProgress? = nil) throws -> AskOutcome {
-        let reader = StreamedAskJSON(raw)
-        // 動作を表すキーのない JSON と、文の途中の、action のない JSON は、回答の文の中の例とみなす（StreamedAskJSON と同じ）
-        guard let obj = try? JSONSerialization.jsonObject(with: Data(extractJSON(raw).utf8)) as? [String: Any],
-              obj["action"] != nil || reader.isObject && StreamedAskJSON.keys.contains(where: { obj[$0] != nil }) else {
-            guard isCut || reader.isObject else { return .answer(stripThinking(raw)) }
-            // 途中で切れたり書式が崩れたりした JSON をそのまま見せない。置き換えなどに使う文も、回答として出さない
-            guard let (written, isWhole) = reader.unfinished else { throw LLMError.interrupted }
-            let text = written.trimmingCharacters(in: .whitespacesAndNewlines)
-            if isWhole { return .answer(text) }
-            onAnswer? { text }
+        switch StreamedAskJSON(raw).finished(isCut: isCut) {
+        case .json(let action, let text, let url):
+            return outcome(action: action, text: text, url: url, request: request)
+        case .plain(let text):
+            return .answer(text)
+        case .cut(let text):
+            if let text { onAnswer? { text } }
             throw LLMError.interrupted
         }
-        return outcome(
-            action: obj["action"] as? String ?? "answer",
-            text: obj["text"] as? String ?? "",
-            url: obj["url"] as? String ?? "",
-            request: request
-        )
     }
 
     /// JSON で返すエンジン（Apple / OpenAI 互換）の結果を AskOutcome に変換する
@@ -401,7 +392,7 @@ enum Prompts {
         case "insert":
             if !text.isEmpty { return .insert(text) }
         case "open_url":
-            if let u = URL(string: url.trimmingCharacters(in: .whitespacesAndNewlines)), u.scheme?.hasPrefix("http") == true {
+            if let u = webURL(url) {
                 // 説明の代わりに URL を書いてくることがあるので、そのときは説明なしにする
                 return .openURL(u, text.lowercased().hasPrefix("http") ? "" : text)
             }
@@ -409,6 +400,10 @@ enum Prompts {
             break
         }
         return .answer(text)
+    }
+
+    static func webURL(_ text: String) -> URL? {
+        URL(string: text.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.scheme?.hasPrefix("http") == true ? $0 : nil }
     }
 
     // MARK: - パーソナライズ（文体の学習）
