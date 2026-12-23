@@ -67,16 +67,18 @@ struct StyleView: View {
                     }
                     .padding(.horizontal, 16)
                     .padding(.vertical, 10)
+                    .settingAnchor(category.title)
                 }
             }
+            .environment(\.settingScope, .tone)
 
             ChatPunctuationSection()
 
-            if writesJapanese { MailSection() }
+            if settingsStore.settings.writesJapanese { MailSection() }
 
             SnippetSection()
 
-            if writesJapanese { JapaneseNotationSection() }
+            if settingsStore.settings.writesJapanese { JapaneseNotationSection() }
 
             AppAssignmentSection()
         }
@@ -84,11 +86,6 @@ struct StyleView: View {
         .confirmationDialog(t("学習した文体をリセットしますか？", "Reset learned style?"), isPresented: $confirmReset) {
             Button(t("リセット", "Reset"), role: .destructive) { personalization.reset() }
         }
-    }
-
-    private var writesJapanese: Bool {
-        let s = settingsStore.settings
-        return (s.dictationLanguages + s.translationTargets).contains { $0.hasPrefix("ja") }
     }
 
     private func presetBinding(_ category: AppCategory) -> Binding<StylePreset> {
@@ -128,6 +125,7 @@ struct JapaneseNotationSection: View {
                       isOn: $settingsStore.settings.japaneseNotation.questionMark)
             ExampleRow(label: t("例", "Example"), text: JapaneseFormatter.apply(Self.sample, notation: notation))
         }
+        .environment(\.settingScope, .notation)
     }
 }
 
@@ -163,6 +161,7 @@ struct ChatPunctuationSection: View {
                 }
             }
         }
+        .environment(\.settingScope, .chat)
     }
 
     private func examples(_ s: AppSettings) -> [(language: String, text: String)] {

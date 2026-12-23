@@ -1,63 +1,205 @@
 import AppKit
 import SwiftUI
 
+/// 同じ見出しの行が 2 つある画面で、どのまとまりの行かを見分ける
+enum SettingScope: String {
+    case speech, cleanup, tone, chat, notation
+
+    var title: String {
+        switch self {
+        case .speech: return t("音声認識", "Speech recognition")
+        case .cleanup: return t("文章の整形", "Cleanup")
+        case .tone: return t("アプリごとのトーン", "Tone per app")
+        case .chat: return t("チャット", "Chat")
+        case .notation: return t("日本語の表記", "Japanese notation")
+        }
+    }
+
+    /// 行の目印。まとまりを付けていない行は、見出しの文字がそのまま目印になる
+    static func anchor(_ title: String, in scope: SettingScope?) -> String {
+        scope.map { "\($0.rawValue)/\(title)" } ?? title
+    }
+}
+
+/// 設定の画面にどの行が出るかを決めるもの。画面と ⌘K の窓の候補が、同じ条件を使う
+struct SettingsScreenState {
+    var settings = AppSettings()
+    /// 配布用に作ったアプリだけが、アップデートを確かめられる
+    var updaterAvailable = false
+    var usesClaudeCode = false
+    /// ダウンロード済みか、途中のファイルがある音声認識モデル（LocalModelStore.present）
+    var presentModels: Set<LocalSpeechModel> = []
+
+    @MainActor static func current(_ settings: AppSettings) -> SettingsScreenState {
+        SettingsScreenState(settings: settings, updaterAvailable: Updater.shared.isAvailable,
+                            usesClaudeCode: DictionarySkill.claudeCodeUsed, presentModels: LocalModelStore.shared.present)
+    }
+
+    var engines: SpeechEngineSections {
+        SpeechEngineSections(languages: settings.dictationLanguages, selected: SpeechEngineChoice(settings), downloaded: presentModels)
+    }
+}
+
 /// ⌘K の窓から開ける設定の行。ja・en は画面の見出しと同じ文字にする（その文字で行を探して色を付ける）。
-/// 見出しを変えてここを直し忘れると CommandCatalogTests が落ちる
+/// 画面の行と食い違うと CommandCatalogTests が落ちる
 struct SettingEntry {
     var page: SidebarItem
     var ja: String
     var en: String
+    var scope: SettingScope? = nil
+    /// 前に選んだものを覚えておくための名前。書かなければ en を使う
+    var key: String? = nil
     var keywords: [String] = []
+    /// いまの設定で画面に出ているか
+    var isShown = true
+    /// ja・en がコードに書いてある見出しか（モード名・エンジン名などは違う）
+    var isLiteral = true
 
     var title: String { t(ja, en) }
-    var id: String { "setting:\(page.rawValue):\(en)" }
+    var id: String { "setting:\(page.rawValue):\(key ?? SettingScope.anchor(en, in: scope))" }
+    var anchor: String { SettingScope.anchor(title, in: scope) }
 
-    static let all: [SettingEntry] = [
-        // 一般
-        .init(page: .general, ja: "テーマ", en: "Theme", keywords: ["外観", "ダークモード", "ライト", "dark mode", "light", "appearance"]),
-        .init(page: .general, ja: "サイドバー", en: "Sidebar", keywords: ["透明", "背景", "transparent"]),
-        .init(page: .general, ja: "音声バー", en: "Voice bar", keywords: ["色", "color"]),
-        .init(page: .general, ja: "話している内容を音声バーの上に出す", en: "Show live transcript above the voice bar", keywords: ["リアルタイム", "字幕", "live"]),
-        .init(page: .general, ja: "表示言語", en: "Interface language", keywords: ["日本語", "英語", "English", "Japanese"]),
-        .init(page: .general, ja: "ログイン時に起動", en: "Launch at login", keywords: ["自動起動", "startup"]),
-        .init(page: .general, ja: "Dock にアイコンを表示", en: "Show app in Dock", keywords: ["メニューバー", "menu bar"]),
-        .init(page: .general, ja: "入力した結果をクリップボードにも残す", en: "Keep results in the clipboard", keywords: ["コピー", "copy"]),
-        .init(page: .general, ja: "自動でアップデートを確認", en: "Check for updates automatically", keywords: ["更新", "バージョン", "version"]),
-        // ショートカット
-        .init(page: .shortcuts, ja: "最後の結果を貼り付け", en: "Paste last result", keywords: ["ペースト", "ショートカット"]),
-        .init(page: .shortcuts, ja: "AI の整形を元に戻す", en: "Revert AI cleanup", keywords: ["取り消し", "undo", "ショートカット"]),
-        .init(page: .shortcuts, ja: "Fn（🌐）キー", en: "Fn (🌐) key", keywords: ["地球儀", "キーボード", "globe", "keyboard"]),
-        .init(page: .shortcuts, ja: "ハンズフリーとプッシュトゥトーク", en: "Hands-free and push-to-talk", keywords: ["長押し", "hold"]),
-        // オーディオ
+    static func shown(_ state: SettingsScreenState) -> [SettingEntry] { all(state).filter(\.isShown) }
+
+    static func all(_ state: SettingsScreenState) -> [SettingEntry] {
+        general(state) + shortcuts + audio + language + engines(state) + privacy + style(state) + dictionary(state)
+    }
+
+    private static func general(_ state: SettingsScreenState) -> [SettingEntry] {
+        [
+            .init(page: .general, ja: "テーマ", en: "Theme", keywords: ["外観", "ダークモード", "ライト", "dark mode", "light", "appearance"]),
+            .init(page: .general, ja: "サイドバー", en: "Sidebar", keywords: ["透明", "背景", "transparent"]),
+            .init(page: .general, ja: "音声バー", en: "Voice bar", keywords: ["色", "color"]),
+            .init(page: .general, ja: "話している内容を音声バーの上に出す", en: "Show live transcript above the voice bar", keywords: ["リアルタイム", "字幕", "live"]),
+            .init(page: .general, ja: "表示言語", en: "Interface language", keywords: ["日本語", "英語", "English", "Japanese"]),
+            .init(page: .general, ja: "ログイン時に起動", en: "Launch at login", keywords: ["自動起動", "startup"]),
+            .init(page: .general, ja: "Dock にアイコンを表示", en: "Show app in Dock", keywords: ["メニューバー", "menu bar"]),
+            .init(page: .general, ja: "入力した結果をクリップボードにも残す", en: "Keep results in the clipboard", keywords: ["コピー", "copy"]),
+            .init(page: .general, ja: "自動でアップデートを確認", en: "Check for updates automatically", keywords: ["更新"], isShown: state.updaterAvailable),
+            .init(page: .general, ja: "バージョン", en: "Version", keywords: ["更新", "アップデート", "update"], isShown: state.updaterAvailable),
+        ]
+    }
+
+    private static var shortcuts: [SettingEntry] {
+        let words: [Mode: [String]] = [.dictate: ["音声入力", "録音", "dictation"], .translate: ["通訳", "translation"], .ask: ["質問", "書き換え", "question"]]
+        return Mode.allCases.map {
+            .init(page: .shortcuts, ja: $0.title, en: $0.title, key: "mode.\($0.rawValue)",
+                  keywords: ["ショートカット", "キー", "ホットキー", "shortcut", "hotkey"] + (words[$0] ?? []), isLiteral: false)
+        } + [
+            .init(page: .shortcuts, ja: "最後の結果を貼り付け", en: "Paste last result", keywords: ["ペースト", "ショートカット", "shortcut"]),
+            .init(page: .shortcuts, ja: "AI の整形を元に戻す", en: "Revert AI cleanup", keywords: ["取り消し", "undo", "ショートカット", "shortcut"]),
+            .init(page: .shortcuts, ja: "キャンセル", en: "Cancel", keywords: ["Esc", "中止", "ショートカット", "stop"]),
+            .init(page: .shortcuts, ja: "Fn（🌐）キー", en: "Fn (🌐) key", keywords: ["地球儀", "キーボード", "globe", "keyboard"]),
+            .init(page: .shortcuts, ja: "「🌐キーを押して」を「何もしない」に", en: "Set “Press 🌐 key to” to “Do Nothing”", keywords: ["Fn", "地球儀", "絵文字", "globe", "emoji"]),
+            .init(page: .shortcuts, ja: "ハンズフリーとプッシュトゥトーク", en: "Hands-free and push-to-talk", keywords: ["長押し", "hold"]),
+        ]
+    }
+
+    private static let audio: [SettingEntry] = [
         .init(page: .audio, ja: "マイク", en: "Microphone", keywords: ["入力デバイス", "input"]),
         .init(page: .audio, ja: "マイクのテスト", en: "Test microphone", keywords: ["音量", "レベル", "level"]),
         .init(page: .audio, ja: "インタラクションサウンド", en: "Interaction sounds", keywords: ["効果音", "音", "sound"]),
         .init(page: .audio, ja: "音声入力中は他の音声をミュート", en: "Mute other audio while dictating", keywords: ["消音", "音楽", "music"]),
-        // 言語
+    ]
+
+    private static let language: [SettingEntry] = [
         .init(page: .language, ja: "話す言語", en: "Languages you speak", keywords: ["音声認識", "speech"]),
         .init(page: .language, ja: "翻訳先", en: "Translation targets", keywords: ["translate"]),
-        // AI エンジン
-        .init(page: .engines, ja: "音声認識", en: "Speech recognition", keywords: ["モデル", "Whisper", "Qwen", "Haas", "ダウンロード", "model", "STT"]),
-        .init(page: .engines, ja: "文章の整形・翻訳・Ask anything", en: "Cleanup, translation & Ask anything",
-              keywords: ["モデル", "API キー", "Claude", "ChatGPT", "OpenAI", "Gemini", "Groq", "Ollama", "Codex", "API key", "model"]),
-        .init(page: .engines, ja: "接続をテスト", en: "Test connection", keywords: ["確認", "check"]),
-        // プライバシー
+    ]
+
+    private static func engines(_ state: SettingsScreenState) -> [SettingEntry] {
+        let s = state.settings
+        let choice = SpeechEngineChoice(s)
+        var cloud: STTProvider?
+        if case .cloud(let p) = choice { cloud = p }
+        let compat = s.llmProvider == .openAICompatible
+        let subscription = s.llmProvider == .claudeCode || s.llmProvider == .codex
+
+        func speech(_ ja: String, _ en: String, _ keywords: [String] = [], _ shown: Bool) -> SettingEntry {
+            .init(page: .engines, ja: ja, en: en, scope: .speech, keywords: ["音声認識", "speech"] + keywords, isShown: shown)
+        }
+        func cleanup(_ ja: String, _ en: String, _ keywords: [String] = [], _ shown: Bool = true) -> SettingEntry {
+            .init(page: .engines, ja: ja, en: en, scope: .cleanup, keywords: ["整形", "翻訳", "cleanup"] + keywords, isShown: shown)
+        }
+        return [
+            .init(page: .engines, ja: "音声認識のおすすめ", en: "Recommended speech recognition", keywords: ["モデル", "Whisper", "model", "STT"]),
+            .init(page: .engines, ja: "日本語専用", en: "Japanese only", keywords: ["音声認識", "モデル", "ダウンロード", "model"]),
+            .init(page: .engines, ja: "多言語", en: "Multilingual", keywords: ["音声認識", "モデル", "ダウンロード", "model"]),
+            .init(page: .engines, ja: "クラウド", en: "Cloud", keywords: ["音声認識", "API", "speech"]),
+        ] + state.engines.all.map { engine in
+            let title = SpeechEngineInfo.title(engine)
+            return .init(page: .engines, ja: title, en: title, scope: .speech, key: "engine.\(engine.id)",
+                         keywords: ["音声認識", "モデル", "speech", "model"], isLiteral: false)
+        } + [
+            speech("音声モデル", "Speech model", ["ダウンロード", "Apple", "download"], choice == .apple),
+            speech("フィラーと言い直しを除いて書き起こす", "Leave out fillers and false starts", ["えーと", "あのー", "um"], choice.canRemoveFillers),
+            speech("API キー", "API key", [], cloud?.keyAccount != nil && cloud != .custom),
+            speech("API キー（任意）", "API key (optional)", [], cloud == .custom),
+            speech("モデル", "Model", [], cloud != nil),
+            speech("ベース URL", "Base URL", ["接続先", "endpoint"], cloud != nil),
+
+            .init(page: .engines, ja: "文章の整形・翻訳・Ask anything", en: "Cleanup, translation & Ask anything",
+                  keywords: ["モデル", "API キー", "Claude", "ChatGPT", "OpenAI", "Gemini", "Groq", "Ollama", "Codex", "API key", "model"]),
+            cleanup("エンジン", "Engine", ["Claude", "ChatGPT", "OpenAI", "Gemini", "Groq", "Ollama", "Codex", "Apple Intelligence"]),
+            cleanup("状態", "Status", ["ログイン", "Apple Intelligence", "login"], s.llmProvider == .appleOnDevice || subscription),
+            cleanup("Anthropic API key", "Anthropic API key", ["Claude", "API キー"], s.llmProvider == .claude),
+            cleanup("サービス", "Service", ["OpenAI", "Gemini", "Groq", "Ollama"], compat),
+            cleanup("API キー", "API key", [], compat && s.compatService.requiresKey),
+            cleanup("API キー（任意）", "API key (optional)", [], compat && !s.compatService.requiresKey),
+            cleanup("モデル", "Model", [], s.llmProvider == .claude || subscription || compat),
+            cleanup("ベース URL", "Base URL", ["接続先", "endpoint"], compat),
+            cleanup("Ask anything で Web 検索を使う", "Use web search in Ask anything", ["インターネット", "ウェブ", "internet"], s.llmProvider == .claude),
+            cleanup("簡易整形のみ", "Basic cleanup only", [], s.llmProvider == .none),
+            cleanup("接続をテスト", "Test connection", ["確認", "check"]),
+        ]
+    }
+
+    private static let privacy: [SettingEntry] = [
         .init(page: .privacy, ja: "履歴の保存期間", en: "Keep history", keywords: ["削除", "無期限", "retention"]),
         .init(page: .privacy, ja: "音声を保存する", en: "Save audio", keywords: ["録音", "recording"]),
         .init(page: .privacy, ja: "入力欄と画面の文章を読む", en: "Read the text field and window", keywords: ["画面の文脈", "人名", "context"]),
         .init(page: .privacy, ja: "データフォルダ", en: "Data folder", keywords: ["保存場所", "Finder"]),
         .init(page: .privacy, ja: "すべてのデータを削除", en: "Delete all data", keywords: ["リセット", "初期化", "reset"]),
-        // スタイル
-        .init(page: .style, ja: "パーソナライズ", en: "Personalization", keywords: ["学習", "文体", "learn"]),
-        .init(page: .style, ja: "アプリごとのトーン", en: "Tone per app", keywords: ["敬語", "丁寧", "formal"]),
-        .init(page: .style, ja: "日本語の表記", en: "Japanese notation", keywords: ["句読点", "空白", "ひらがな", "punctuation"]),
-        .init(page: .style, ja: "チャット", en: "Chat", keywords: ["句読点", "Slack", "LINE", "punctuation"]),
-        .init(page: .style, ja: "メール", en: "Email", keywords: ["挨拶", "敬称", "返信", "reply"]),
-        .init(page: .style, ja: "定型文", en: "Snippets", keywords: ["署名", "テンプレート", "signature", "template"]),
-        .init(page: .style, ja: "アプリの種類", en: "App categories", keywords: ["分類", "Claude Code", "category"]),
-        // 辞書
-        .init(page: .dictionary, ja: "直した単語を自動で追加", en: "Add corrected words automatically", keywords: ["自動学習", "learn"]),
     ]
+
+    private static func style(_ state: SettingsScreenState) -> [SettingEntry] {
+        let japanese = state.settings.writesJapanese
+        func notation(_ ja: String, _ en: String, _ keywords: [String]) -> SettingEntry {
+            .init(page: .style, ja: ja, en: en, scope: .notation, keywords: keywords, isShown: japanese)
+        }
+        return [
+            .init(page: .style, ja: "パーソナライズ", en: "Personalization", keywords: ["学習", "文体", "learn"]),
+            .init(page: .style, ja: "アプリごとのトーン", en: "Tone per app", keywords: ["敬語", "丁寧", "formal"]),
+        ] + AppCategory.allCases.map {
+            .init(page: .style, ja: $0.title, en: $0.title, scope: .tone, key: "tone.\($0.rawValue)",
+                  keywords: ["トーン", "敬語", "丁寧", "tone", "formal"], isLiteral: false)
+        } + [
+            .init(page: .style, ja: "チャット", en: "Chat", keywords: ["句読点", "Slack", "LINE", "punctuation"]),
+            .init(page: .style, ja: "句読点", en: "Punctuation", scope: .chat, keywords: ["Slack", "LINE", "句点", "period"]),
+            .init(page: .style, ja: "メール", en: "Email", keywords: ["挨拶", "敬称", "返信", "reply"], isShown: japanese),
+            .init(page: .style, ja: "返信先に合わせて、挨拶と敬称を直す", en: "Match greetings and honorifics to the email you reply to",
+                  keywords: ["メール", "お世話になっております", "様"], isShown: japanese),
+            .init(page: .style, ja: "定型文", en: "Snippets", keywords: ["署名", "テンプレート", "signature", "template"]),
+            .init(page: .style, ja: "日本語の表記", en: "Japanese notation", keywords: ["句読点", "空白", "ひらがな", "punctuation"], isShown: japanese),
+            notation("句読点", "Punctuation", ["、。", "，．", "句点"]),
+            notation("英単語の前後の空白", "Spaces around English words", ["スペース", "半角"]),
+            notation("補助動詞・形式名詞をひらがなで書く", "Write auxiliary verbs and formal nouns in hiragana", ["ください", "漢字", "kanji"]),
+            notation("疑問文の文末を「？」にする", "End questions with ？", ["はてな", "疑問符", "question mark"]),
+            .init(page: .style, ja: "アプリの種類", en: "App categories", keywords: ["分類", "category"]),
+            .init(page: .style, ja: "端末の Claude Code・Codex を見分ける", en: "Detect Claude Code and Codex in terminals",
+                  keywords: ["ターミナル", "エージェント", "terminal", "agent"]),
+            .init(page: .style, ja: "「送信」・スラッシュコマンド・許可の確認", en: "“Send”, slash commands and permission prompts",
+                  keywords: ["Claude Code", "Codex", "Enter", "ターミナル", "terminal"], isShown: state.settings.detectCodingAgents),
+        ]
+    }
+
+    private static func dictionary(_ state: SettingsScreenState) -> [SettingEntry] {
+        [
+            .init(page: .dictionary, ja: "直した単語を自動で追加", en: "Add corrected words automatically", keywords: ["自動学習", "learn"]),
+            .init(page: .dictionary, ja: "読みを足すと、正しい表記で入力されます", en: "Add how a word is heard to get the right spelling", keywords: ["置き換え", "聞き取られ方", "replace"]),
+            .init(page: .dictionary, ja: "Claude Code から単語を追加", en: "Add words from Claude Code", keywords: ["スキル", "skill"], isShown: state.usesClaudeCode),
+        ]
+    }
 }
 
 /// ⌘K の窓から実行できる操作
@@ -113,12 +255,13 @@ enum CommandAction: String, CaseIterable {
 /// 候補を集め、選ばれたものを実行する
 @MainActor
 enum CommandCatalog {
-    /// 履歴のほかの候補。数が少ないので、窓を開くたびに作り直す
-    static func fixedItems(settings: AppSettings, dictionary: [DictionaryEntry], lastOutput: String?, updaterAvailable: Bool) -> [CommandItem] {
+    /// 操作・画面・設定の候補。いま使えるものと、いま画面に出ている設定だけを並べる。数が少ないので、窓を開くたびに作り直す
+    static func fixedItems(_ state: SettingsScreenState, lastOutput: String?) -> [CommandItem] {
+        let settings = state.settings
         var items: [CommandItem] = []
         for action in CommandAction.allCases {
             switch action {
-            case .checkUpdates where !updaterAvailable, .copyLast where lastOutput == nil: continue
+            case .checkUpdates where !state.updaterAvailable, .copyLast where lastOutput == nil: continue
             case .themeLight where settings.appearance == .light, .themeDark where settings.appearance == .dark,
                  .themeSystem where settings.appearance == .system: continue
             default: break
@@ -130,15 +273,20 @@ enum CommandCatalog {
         items += SidebarItem.allCases.map {
             CommandItem(id: "page:\($0.rawValue)", kind: .page, title: $0.title, symbol: $0.symbol, keywords: $0.keywords)
         }
-        items += SettingEntry.all.filter { updaterAvailable || $0.en != "Check for updates automatically" }.map {
-            CommandItem(id: $0.id, kind: .setting, title: $0.title, subtitle: $0.page.title, symbol: $0.page.symbol, keywords: $0.keywords)
+        items += SettingEntry.shown(state).map {
+            CommandItem(id: $0.id, kind: .setting, title: $0.title,
+                        subtitle: [$0.page.title, $0.scope?.title].compactMap { $0 }.joined(separator: " · "),
+                        symbol: $0.page.symbol, keywords: $0.keywords)
         }
-        items += dictionary.map {
+        return items
+    }
+
+    nonisolated static func dictionaryItems(_ dictionary: [DictionaryEntry]) -> [CommandItem] {
+        dictionary.map {
             CommandItem(id: "word:\($0.id.uuidString)", kind: .dictionary, title: $0.term,
                         subtitle: $0.aliases.isEmpty ? nil : $0.aliases.joined(separator: "、"),
                         symbol: SidebarItem.dictionary.symbol, keywords: $0.aliases)
         }
-        return items
     }
 
     nonisolated static func historyItems(_ history: [HistoryItem]) -> [CommandItem] {
@@ -162,8 +310,8 @@ enum CommandCatalog {
     static func perform(_ id: String) -> Outcome {
         let navigation = Navigation.shared
         if let action = CommandAction.allCases.first(where: { $0.id == id }) { return perform(action) }
-        if let entry = SettingEntry.all.first(where: { $0.id == id }) {
-            navigation.go(entry.page, to: .setting(entry.title))
+        if let entry = SettingEntry.all(.current(SettingsStore.shared.settings)).first(where: { $0.id == id }) {
+            navigation.go(entry.page, to: .setting(entry.anchor))
             return .done
         }
         let parts = id.split(separator: ":", maxSplits: 1).map(String.init)

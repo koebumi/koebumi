@@ -7,7 +7,12 @@ final class CommandPaletteModel: ObservableObject {
     private static let recentFile = "recent-commands.json"
 
     @Published var query = "" {
-        didSet { if query != oldValue { search() } }
+        didSet {
+            guard query != oldValue else { return }
+            // Enter の後に文字を足したら、まだ選び直している
+            submitWhenReady = false
+            search()
+        }
     }
     @Published private(set) var groups: [CommandGroup] = []
     @Published private(set) var selection = 0
@@ -22,59 +27,80 @@ final class CommandPaletteModel: ObservableObject {
     private var fixed: [CommandItem] = []
     private var recent: [String] = []
     private var searching: Task<Void, Never>?
-    private var loading: Task<Void, Never>?
+    private var closing: Task<Void, Never>?
+    private var isClosed = false
     /// 結果が出る前に Enter が押された
-    private var submitWhenReady = false
+    private(set) var submitWhenReady = false
+    private let index: CommandIndex
+    /// 選んだ候補を実行する（テストで差し替える）
+    var perform: (String) -> Void = { _ = CommandCatalog.perform($0) }
+
+    init(index: CommandIndex = .shared) { self.index = index }
 
     var items: [CommandItem] { groups.flatMap(\.items) }
     var selected: CommandItem? { items.indices.contains(selection) ? items[selection] : nil }
 
-    func open(settings: AppSettings, dictionary: [DictionaryEntry], history: HistoryStore) {
+    func open(state: SettingsScreenState, dictionary: [DictionaryEntry], history: HistoryStore) {
         recent = Storage.load([String].self, from: Self.recentFile) ?? []
-        load(fixed: CommandCatalog.fixedItems(settings: settings, dictionary: dictionary, lastOutput: history.lastOutput,
-                                              updaterAvailable: Updater.shared.isAvailable),
-             history: history.items)
+        load(fixed: CommandCatalog.fixedItems(state, lastOutput: history.lastOutput), dictionary: dictionary, history: history.items)
     }
 
-    private func load(fixed: [CommandItem], history: [HistoryItem]) {
+    /// 画面・設定・操作、辞書、履歴の順に、用意ができた分から探せるようにする。読みはその後で足す。
+    /// 途中で閉じても、索引は次に開いたときのために最後まで作る
+    func load(fixed: [CommandItem], dictionary: [DictionaryEntry], history: [HistoryItem]) {
         self.fixed = fixed
         restingPointer = NSEvent.mouseLocation
         groups = CommandSearch.suggestions(fixed, recent: recent)
-        loading = Task { [weak self] in
-            await CommandIndex.shared.load(fixed)
-            await Task.detached(priority: .userInitiated) {
-                await CommandIndex.shared.loadHistory(CommandCatalog.historyItems(history))
-            }.value
-            // 履歴の読みがそろったので、いまの検索語で探し直す
-            if !Task.isCancelled { self?.search(keepingSelection: true) }
+        let index = index
+        Task.detached(priority: .userInitiated) { [weak self] in
+            await index.load(fixed, as: .fixed)
+            await self?.refresh()
+            await index.load(CommandCatalog.dictionaryItems(dictionary), as: .dictionary)
+            await self?.refresh()
+            await index.load(CommandCatalog.historyItems(history), as: .history)
+            await self?.refresh()
+            for part in CommandIndex.Part.allCases {
+                await index.addReadings(to: part)
+                await self?.refresh()
+            }
         }
     }
 
+    /// 候補が増えたので、いまの検索語で探し直す
+    private func refresh() {
+        if !isClosed, !searched.isEmpty || !query.isEmpty { search(keepingSelection: true) }
+    }
+
     func close() {
+        guard !isClosed else { return }
+        isClosed = true
         searching?.cancel()
-        loading?.cancel()
+        closing?.cancel()
         onClose()
     }
 
     private func search(keepingSelection: Bool = false) {
         searching?.cancel()
-        let query = query, recent = recent
+        let query = query, recent = recent, index = index
         guard query.contains(where: { !$0.isWhitespace }) else {
             show(CommandSearch.suggestions(fixed, recent: recent), for: query, keepingSelection: keepingSelection)
             return
         }
+        // 前の検索語の結果に付いていた選択は、新しい検索語には引き継がない
+        let keeps = keepingSelection && searched == query
         searching = Task { [weak self] in
-            let result = await CommandIndex.shared.search(query, recent: recent)
+            let result = await index.search(query, recent: recent)
             guard !Task.isCancelled else { return }
-            self?.show(result, for: query, keepingSelection: keepingSelection)
+            self?.show(result, for: query, keepingSelection: keeps)
         }
     }
 
     private func show(_ result: [CommandGroup], for query: String, keepingSelection: Bool) {
-        let old = selected?.id
+        let old = keepingSelection && selection > 0 ? selected?.id : nil
         groups = result
         searched = query
-        selection = keepingSelection ? (items.firstIndex { $0.id == old } ?? 0) : 0
+        // 自分で動かしていなければ、後から足された候補の方がよく合うことがあるので、いつも先頭を選んでおく
+        selection = old.flatMap { id in items.firstIndex { $0.id == id } } ?? 0
         restingPointer = NSEvent.mouseLocation
         if submitWhenReady {
             submitWhenReady = false
@@ -90,6 +116,7 @@ final class CommandPaletteModel: ObservableObject {
         case .down: move(1)
         case .submit: submit()
         case .close: close()
+        case .ignore: break
         }
     }
 
@@ -120,26 +147,28 @@ final class CommandPaletteModel: ObservableObject {
             Storage.save(recent, to: Self.recentFile)
         }
         if item.id == CommandAction.copyLast.id {
-            _ = CommandCatalog.perform(item.id)
+            perform(item.id)
             withMotion(.reveal) { copiedID = item.id }
             AccessibilityNotification.Announcement(t("コピーしました", "Copied")).post()
-            Task {
+            closing = Task { [weak self] in
                 try? await Task.sleep(for: .milliseconds(700))
-                close()
+                if !Task.isCancelled { self?.close() }
             }
             return
         }
         // 先に閉じる。セットアップなどのシートを、窓の後ろに出さない
         close()
-        _ = CommandCatalog.perform(item.id)
+        perform(item.id)
     }
 
     /// `--snapshot` 用
-    func setPreview(fixed: [CommandItem], recent: [String], history: [HistoryItem], query: String) async {
+    func setPreview(fixed: [CommandItem], dictionary: [DictionaryEntry], recent: [String], history: [HistoryItem], query: String) async {
         self.recent = recent
         self.fixed = fixed
-        await CommandIndex.shared.load(fixed)
-        await CommandIndex.shared.loadHistory(CommandCatalog.historyItems(history))
+        await index.load(fixed, as: .fixed)
+        await index.load(CommandCatalog.dictionaryItems(dictionary), as: .dictionary)
+        await index.load(CommandCatalog.historyItems(history), as: .history)
+        for part in CommandIndex.Part.allCases { await index.addReadings(to: part) }
         self.query = query
         search()
         await searching?.value
@@ -149,7 +178,6 @@ final class CommandPaletteModel: ObservableObject {
 /// メインの画面の上に重ねる検索の窓。↑↓ で選び、Enter で開き、Esc で閉じる
 struct CommandPalette: View {
     @ObservedObject var model: CommandPaletteModel
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         ZStack(alignment: .top) {
@@ -160,7 +188,6 @@ struct CommandPalette: View {
             panel
                 .padding(.top, 84)
                 .padding(.horizontal, 24)
-                .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.98, anchor: .top)))
         }
         .accessibilityElement(children: .contain)
         .accessibilityAddTraits(.isModal)
@@ -278,6 +305,8 @@ private struct PaletteRow: View {
     var query: String
     var selected: Bool
     var copied: Bool
+    /// 履歴の文を出せる幅
+    @State private var titleWidth: CGFloat = 320
 
     var body: some View {
         HStack(spacing: 11) {
@@ -285,12 +314,15 @@ private struct PaletteRow: View {
                 .font(.system(size: 13, weight: copied ? .semibold : .regular))
                 .foregroundStyle(selected ? Palette.text : Palette.textSecondary)
                 .frame(width: 18)
-            Text(copied ? t("コピーしました", "Copied") : CommandSearch.excerpt(item.title, around: query))
+            Text(copied ? t("コピーしました", "Copied") : title)
                 .font(.ui(13.5))
                 .foregroundStyle(Palette.text)
                 .lineLimit(1)
+                .frame(maxWidth: item.kind == .history ? .infinity : nil, alignment: .leading)
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { if item.kind == .history { titleWidth = $0 } }
                 .layoutPriority(1)
-            Spacer(minLength: 12)
+            // 履歴の文は幅いっぱいに広げるので、間の空きは要らない
+            if item.kind != .history { Spacer(minLength: 12) }
             if let detail {
                 Text(detail)
                     .font(.ui(12))
@@ -307,6 +339,14 @@ private struct PaletteRow: View {
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
+    }
+
+    private var title: String {
+        guard item.kind == .history else { return item.title }
+        let font = NSFont.systemFont(ofSize: 13.5)
+        return CommandSearch.excerpt(item.title, around: query) {
+            ($0 as NSString).size(withAttributes: [.font: font]).width <= titleWidth - 1
+        }
     }
 
     private var detail: String? {
@@ -332,6 +372,14 @@ private struct PaletteField: NSViewRepresentable {
         }
     }
 
+    /// 後ろの画面が何かの拍子に入力を受け取っても、窓が開いている間は入力欄へ戻す
+    @MainActor static func keepFocus(_ field: Field) {
+        DispatchQueue.main.async { [weak field] in
+            guard let field, Navigation.shared.showPalette, let window = field.window, field.currentEditor() == nil else { return }
+            window.makeFirstResponder(field)
+        }
+    }
+
     final class Coordinator: NSObject, NSTextFieldDelegate {
         var parent: PaletteField
         init(_ parent: PaletteField) { self.parent = parent }
@@ -339,6 +387,10 @@ private struct PaletteField: NSViewRepresentable {
         func controlTextDidChange(_ notification: Notification) {
             guard let field = notification.object as? NSTextField else { return }
             parent.text = field.stringValue
+        }
+
+        func controlTextDidEndEditing(_ notification: Notification) {
+            if let field = notification.object as? Field { PaletteField.keepFocus(field) }
         }
 
         func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
@@ -375,5 +427,35 @@ private struct PaletteField: NSViewRepresentable {
         // 変換中の文字を書き戻すと、未確定の文字が消える
         let composing = (field.currentEditor() as? NSTextView)?.hasMarkedText() ?? false
         if !composing, field.stringValue != text { field.stringValue = text }
+    }
+}
+
+/// 窓を開く前にフォーカスがあった所を覚えておき、閉じたら戻す
+@MainActor
+final class PaletteFocus {
+    private weak var window: NSWindow?
+    private weak var view: NSResponder?
+    private var selection: NSRange?
+
+    func remember(in window: NSWindow?) {
+        self.window = window
+        view = window?.firstResponder
+        selection = nil
+        // 入力欄を編集しているときの firstResponder は、入力欄どうしで使い回す編集用のビューなので、その持ち主を覚える
+        if let editor = window?.firstResponder as? NSTextView, editor.isFieldEditor {
+            selection = editor.selectedRange()
+            view = editor.delegate as? NSView
+        }
+    }
+
+    func restore() {
+        defer { view = nil }
+        guard let window, let view else { return }
+        // 画面を移って、なくなっていることがある
+        if let view = view as? NSView, view.window !== window { return }
+        window.makeFirstResponder(view)
+        if let selection, let editor = (view as? NSTextField)?.currentEditor(), NSMaxRange(selection) <= editor.string.utf16.count {
+            editor.selectedRange = selection
+        }
     }
 }

@@ -14,6 +14,8 @@ struct AppSettings: Codable, Equatable {
     var onboardingCompleted = false
     /// セットアップの Fn キーの段階で「できた」を押した
     var fnKeyConfirmed = false
+    /// セットアップの Fn キーの段階を、設定を変えずに飛ばした
+    var fnKeySkipped = false
 
     // ショートカット（各操作に複数登録できる）
     var dictateShortcuts: [Shortcut] = [.fn]
@@ -76,6 +78,9 @@ struct AppSettings: Codable, Equatable {
     var modelDefaultsGeneration = ModelDefaults.generation
 
     init() {}
+
+    /// 日本語を話すか、日本語に翻訳する。日本語だけの設定（メール・表記）を出すかどうかを決める
+    var writesJapanese: Bool { (dictationLanguages + translationTargets).contains { $0.hasPrefix("ja") } }
 
     func shortcuts(for mode: Mode) -> [Shortcut] {
         switch mode {
@@ -192,6 +197,7 @@ struct AppSettings: Codable, Equatable {
         showInDock = v(.showInDock, d.showInDock)
         onboardingCompleted = v(.onboardingCompleted, d.onboardingCompleted)
         fnKeyConfirmed = v(.fnKeyConfirmed, d.fnKeyConfirmed)
+        fnKeySkipped = v(.fnKeySkipped, d.fnKeySkipped)
         dictateShortcuts = v(.dictateShortcuts, d.dictateShortcuts)
         translateShortcuts = v(.translateShortcuts, d.translateShortcuts)
         askShortcuts = v(.askShortcuts, d.askShortcuts)

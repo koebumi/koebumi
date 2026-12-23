@@ -81,7 +81,8 @@ extension EnvironmentValues {
 // MARK: - 動き
 
 /// 画面の動きの種類。時間と緩急はここだけで決め、各画面では名前で選ぶ。
-/// 「視差効果を減らす」がオンのときは、動く種類を短いフェードに変える（位置の移動は motionReduced を見て外す）
+/// 「視差効果を減らす」がオンのときは、位置と大きさはすぐに変え、色と不透明度だけをなめらかに変える。
+/// 出てくるもの・消えるものは `.transition(.entrance(…))` を使う（動きを減らしても、フェードだけは残る）
 enum Motion {
     /// ボタンや行にポインタを載せたときの色
     case hover
@@ -97,6 +98,8 @@ enum Motion {
     case confirm
     /// グラフの棒が伸びるとき
     case grow
+    /// 不透明度だけを変えるとき。位置や大きさを変えるものには使わない
+    case fade
 
     var animation: Animation {
         switch self {
@@ -107,19 +110,20 @@ enum Motion {
         case .slide: return .spring(response: 0.32, dampingFraction: 0.82)
         case .confirm: return .spring(response: 0.35, dampingFraction: 0.7)
         case .grow: return .spring(response: 0.55, dampingFraction: 0.85)
+        case .fade: return .easeOut(duration: 0.15)
         }
     }
 
-    /// 「視差効果を減らす」がオンのときの代わり
-    var reduced: Animation? {
+    /// 色と不透明度だけを変える種類か。ほかの種類は、行の高さや位置も一緒に変わる
+    var changesOnlyColor: Bool {
         switch self {
-        case .hover, .press: return animation
-        case .reveal, .page, .confirm: return .easeOut(duration: 0.15)
-        case .slide, .grow: return nil
+        case .hover, .fade: return true
+        case .press, .reveal, .page, .slide, .confirm, .grow: return false
         }
     }
 
-    func resolved(reduceMotion: Bool) -> Animation? { reduceMotion ? reduced : animation }
+    /// 「視差効果を減らす」がオンのときは、位置や大きさが変わる種類を動かさない（すぐに変わる）
+    func resolved(reduceMotion: Bool) -> Animation? { reduceMotion && !changesOnlyColor ? nil : animation }
 
     /// システムの「視差効果を減らす」
     @MainActor static var isReduced: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
@@ -138,6 +142,34 @@ private struct MotionModifier<Value: Equatable>: ViewModifier {
 
     func body(content: Content) -> some View {
         content.animation(motion.resolved(reduceMotion: reduceMotion), value: value)
+    }
+}
+
+/// 出てくるときと消えるときの変わり方
+struct Entrance: Equatable {
+    var x: CGFloat = 0
+    var y: CGFloat = 0
+    var scale: CGFloat = 1
+    /// 自分でフェードするか。オンでなければ、変えた側の withMotion に合わせて動く
+    var fadesAlone = false
+
+    /// 「視差効果を減らす」がオンなら、動かさずにフェードだけにする。
+    /// 変えた側は動きを付けないので（Motion.resolved）、フェードはここで付ける
+    func resolved(reduceMotion: Bool) -> Entrance { reduceMotion ? Entrance(fadesAlone: true) : self }
+
+    @MainActor var transition: AnyTransition {
+        if fadesAlone { return .opacity.animation(Motion.fade.animation) }
+        var result = AnyTransition.opacity
+        if x != 0 || y != 0 { result = result.combined(with: .offset(x: x, y: y)) }
+        if scale != 1 { result = result.combined(with: .scale(scale: scale)) }
+        return result
+    }
+}
+
+extension AnyTransition {
+    /// フェードしながら出す。x・y・scale を渡すと、その位置や大きさから動いて出る（動きを減らす設定ではフェードだけ）
+    @MainActor static func entrance(x: CGFloat = 0, y: CGFloat = 0, scale: CGFloat = 1) -> AnyTransition {
+        Entrance(x: x, y: y, scale: scale).resolved(reduceMotion: Motion.isReduced).transition
     }
 }
 
@@ -419,7 +451,7 @@ struct CopyButton: View {
                     .font(.ui(11.5, .medium))
                     .foregroundStyle(Palette.textSecondary)
                     .fixedSize()
-                    .transition(.opacity)
+                    .transition(.entrance())
             }
             IconButton(symbol: copied ? "checkmark" : "doc.on.doc", help: copied ? t("コピーしました", "Copied") : t("コピー", "Copy"), action: copy)
         }
@@ -875,7 +907,7 @@ struct Page<Content: View>: View {
         // 画面を切り替えた直後は、まだ行が並んでいない
         try? await Task.sleep(for: .milliseconds(80))
         guard !Task.isCancelled else { return }
-        withMotion(.reveal) { highlighted = anchor }
+        highlighted = anchor
         if inLongList {
             // 離れた行は位置を見積もって進むので、1 回では行き過ぎたり届かなかったりする。
             // 動かさずに飛び、周りの行が並ぶたびに合わせ直す
@@ -888,7 +920,7 @@ struct Page<Content: View>: View {
             withMotion(.page) { proxy.scrollTo(anchor, anchor: .center) }
         }
         try? await Task.sleep(for: .milliseconds(1500))
-        if highlighted == anchor { withMotion(.page) { highlighted = nil } }
+        if highlighted == anchor { highlighted = nil }
     }
 }
 
@@ -903,22 +935,56 @@ private struct PageAnchorModifier: ViewModifier {
     var anchor: AnyHashable
     /// 行の外に広げる幅（カードの外に置く見出し用）
     var outset: CGFloat
+    var corners = RectangleCornerRadii()
     @Environment(\.highlightedAnchor) private var highlighted
 
     func body(content: Content) -> some View {
         // id を外に出すと、SettingsGroup が行を並べるときの id と混ざる。入れ物で包んで中に留める
         ZStack { content.id(anchor) }
             .background {
-                RoundedRectangle(cornerRadius: outset > 0 ? 8 : 0, style: .continuous)
+                UnevenRoundedRectangle(cornerRadii: outset > 0 ? .init(topLeading: 8, bottomLeading: 8, bottomTrailing: 8, topTrailing: 8) : corners, style: .continuous)
                     .fill(Palette.selection)
                     .padding(-outset)
                     .opacity(highlighted == anchor ? 1 : 0)
+                    .motion(.fade, value: highlighted == anchor)
             }
     }
 }
 
+/// 画面に出ている設定の行（true）と小見出し（false）。候補と食い違っていないかをテストで確かめる
+struct SettingAnchorsKey: PreferenceKey {
+    static let defaultValue: [String: Bool] = [:]
+    static func reduce(value: inout [String: Bool], nextValue: () -> [String: Bool]) {
+        value.merge(nextValue()) { $0 || $1 }
+    }
+}
+
+private struct SettingAnchorModifier: ViewModifier {
+    var title: String
+    var isRow: Bool
+    var outset: CGFloat
+    @Environment(\.settingScope) private var scope
+
+    func body(content: Content) -> some View {
+        let anchor = SettingScope.anchor(title, in: scope)
+        content
+            .pageAnchor(anchor, outset: outset)
+            .transformPreference(SettingAnchorsKey.self) { $0[anchor] = isRow }
+    }
+}
+
+extension EnvironmentValues {
+    /// 同じ見出しの行を見分けるための、まとまりの名前
+    @Entry var settingScope: SettingScope? = nil
+}
+
 extension View {
-    /// ⌘K の窓から移ってこられる場所にする。設定の行は見出しの文字をそのまま渡す
+    /// ⌘K の窓から移ってこられる設定の行（isRow が false なら小見出し）にする
+    func settingAnchor(_ title: String, isRow: Bool = true, outset: CGFloat = 0) -> some View {
+        modifier(SettingAnchorModifier(title: title, isRow: isRow, outset: outset))
+    }
+
+    /// ⌘K の窓から移ってこられる場所にする
     func pageAnchor(_ anchor: some Hashable, outset: CGFloat = 0) -> some View {
         modifier(PageAnchorModifier(anchor: AnyHashable(anchor), outset: outset))
     }
@@ -926,21 +992,31 @@ extension View {
 
 /// 数の多い一覧で、行を 1 つずつ描きながら角丸のカードに見せる背景（SettingsGroup は全部の行を一度に作る）
 private struct CardRowModifier: ViewModifier {
+    var anchor: AnyHashable
     var first: Bool
     var last: Bool
+    @State private var hovering = false
 
     func body(content: Content) -> some View {
         let top = first ? Metrics.cardRadius : 0, bottom = last ? Metrics.cardRadius : 0
-        let shape = UnevenRoundedRectangle(topLeadingRadius: top, bottomLeadingRadius: bottom, bottomTrailingRadius: bottom, topTrailingRadius: top, style: .continuous)
+        let corners = RectangleCornerRadii(topLeading: top, bottomLeading: bottom, bottomTrailing: bottom, topTrailing: top)
+        let shape = UnevenRoundedRectangle(cornerRadii: corners, style: .continuous)
         content
+            .modifier(PageAnchorModifier(anchor: anchor, outset: 0, corners: corners))
             .overlay(alignment: .top) { if !first { Rectangle().fill(Palette.divider).frame(height: 1) } }
-            .background(Palette.card)
-            .clipShape(shape)
+            // clipShape で切り抜かない。上下で丸みが違う形だと、中の層のある記号（sparkles など）が白く描かれることがある
+            .background(shape.fill(Palette.hover.opacity(hovering ? 0.6 : 0)))
+            .background(shape.fill(Palette.card))
+            .onHover { hovering = $0 }
+            .motion(.hover, value: hovering)
     }
 }
 
 extension View {
-    func cardRow(first: Bool, last: Bool) -> some View { modifier(CardRowModifier(first: first, last: last)) }
+    /// anchor は ⌘K の窓から移ってくるときの目印
+    func cardRow(_ anchor: some Hashable, first: Bool, last: Bool) -> some View {
+        modifier(CardRowModifier(anchor: AnyHashable(anchor), first: first, last: last))
+    }
 }
 
 /// 左から並べ、入りきらなければ次の行に送る
@@ -1060,7 +1136,7 @@ struct SectionLabel<Trailing: View>: View {
             Spacer(minLength: 0)
             trailing
         }
-        .pageAnchor(title, outset: 6)
+        .settingAnchor(title, isRow: false, outset: 6)
         .padding(.leading, 16)
         .padding(.trailing, 4)
         .padding(.top, 10)
@@ -1127,7 +1203,7 @@ struct SettingRow<Trailing: View>: View {
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
         .frame(minHeight: 56)
-        .pageAnchor(title)
+        .settingAnchor(title)
     }
 }
 
@@ -1309,12 +1385,28 @@ struct AppIcon: View {
     }
 }
 
-/// 時間の表記（ホーム・履歴で使う）
-func relativeDate(_ date: Date) -> String {
+/// 日付の書き方（ホーム・履歴・⌘K の窓で共通）。今日・昨日か、「12月22日(火)」「Tue, Dec 22」。今年でなければ年を付ける
+func dayText(_ date: Date, english: Bool = L10n.current == .en, now: Date = Date(), calendar: Calendar = .current) -> String {
+    if calendar.isDate(date, inSameDayAs: now) { return english ? "Today" : "今日" }
+    if let yesterday = calendar.date(byAdding: .day, value: -1, to: now), calendar.isDate(date, inSameDayAs: yesterday) {
+        return english ? "Yesterday" : "昨日"
+    }
     let f = DateFormatter()
-    f.locale = Locale(identifier: L10n.current == .en ? "en_US" : "ja_JP")
-    f.doesRelativeDateFormatting = true
-    f.dateStyle = .short
-    f.timeStyle = .short
+    f.locale = Locale(identifier: english ? "en_US" : "ja_JP")
+    f.calendar = calendar
+    f.timeZone = calendar.timeZone
+    let sameYear = calendar.component(.year, from: date) == calendar.component(.year, from: now)
+    f.setLocalizedDateFormatFromTemplate(sameYear ? "MMMdEEE" : "yMMMdEEE")
     return f.string(from: date)
+}
+
+/// 時刻の書き方。どの画面でも 24 時間で「23:30」と書く
+func clockTime(_ date: Date, calendar: Calendar = .current) -> String {
+    let c = calendar.dateComponents([.hour, .minute], from: date)
+    return String(format: "%02d:%02d", c.hour ?? 0, c.minute ?? 0)
+}
+
+/// 日付と時刻（ホーム・⌘K の窓・レポート）
+func relativeDate(_ date: Date, english: Bool = L10n.current == .en, now: Date = Date(), calendar: Calendar = .current) -> String {
+    dayText(date, english: english, now: now, calendar: calendar) + (english ? ", " : " ") + clockTime(date, calendar: calendar)
 }

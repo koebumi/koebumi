@@ -119,6 +119,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             w.center()
             w.setFrameAutosaveName("KoebumiMainWindow")
             w.isReleasedWhenClosed = false
+            // 閉じてもウィンドウは使い回すので、⌘K の窓を開いたままにしない
+            NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: w, queue: .main) { _ in
+                MainActor.assumeIsolated { Navigation.shared.showPalette = false }
+            }
             window = w
         }
         window?.makeKeyAndOrderFront(nil)
@@ -159,7 +163,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func show(_ item: SidebarItem) {
-        Navigation.shared.selection = item
+        Navigation.shared.go(item)
         showMainWindow()
     }
 

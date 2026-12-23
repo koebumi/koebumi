@@ -114,14 +114,26 @@ final class Navigation: ObservableObject {
     static let shared = Navigation()
     @Published var selection: SidebarItem = .home
     @Published var showOnboarding = false
-    @Published var showPalette = false
+    @Published var showPalette = false {
+        didSet { if showPalette, !oldValue { paletteOpening += 1 } }
+    }
+    /// ⌘K の窓を開いた回数。前に開いた窓の後始末が、いまの窓を閉じないように見分ける
+    private(set) var paletteOpening = 0
     @Published private(set) var target: PageTarget?
 
+    /// 画面を移る。同じ画面を選んだときも、⌘K の窓は閉じる
     func go(_ item: SidebarItem, to place: PageTarget.Place? = nil) {
         withMotion(.page) {
+            showPalette = false
             selection = item
             target = place.map { PageTarget(page: item, place: $0) }
         }
+    }
+
+    /// opening 回目に開いた ⌘K の窓を閉じる。もう開き直されていれば何もしない
+    func closePalette(opening: Int) {
+        guard opening == paletteOpening, showPalette else { return }
+        withMotion(.reveal) { showPalette = false }
     }
 
     /// 見せ終わったら消す。後で同じ画面を開いたときに、また動かないように
@@ -172,6 +184,7 @@ private struct MainLayout: View {
     @EnvironmentObject var settingsStore: SettingsStore
     @EnvironmentObject var navigation: Navigation
     @StateObject private var status: SystemStatus
+    @State private var paletteFocus = PaletteFocus()
 
     init(controller: DictationController) {
         _status = StateObject(wrappedValue: SystemStatus(controller: controller))
@@ -192,7 +205,9 @@ private struct MainLayout: View {
         .accessibilityHidden(navigation.showPalette)
         .overlay {
             if navigation.showPalette {
-                PaletteHost().transition(.opacity)
+                PaletteHost(opening: navigation.paletteOpening)
+                    .id(navigation.paletteOpening)
+                    .transition(.entrance())
             }
         }
         .background {
@@ -201,7 +216,9 @@ private struct MainLayout: View {
                 .opacity(0)
                 .accessibilityHidden(true)
         }
-        .onChange(of: navigation.selection) { navigation.showPalette = false }
+        .onChange(of: navigation.showPalette) {
+            if navigation.showPalette { paletteFocus.remember(in: NSApp.keyWindow) } else { paletteFocus.restore() }
+        }
         .background(ShellBackground(material: settingsStore.settings.sidebarMaterial))
         .ignoresSafeArea()
         .environmentObject(status)
@@ -211,6 +228,7 @@ private struct MainLayout: View {
 
 /// 開くたびに、候補を新しく集めた窓を出す
 private struct PaletteHost: View {
+    var opening: Int
     @EnvironmentObject var settingsStore: SettingsStore
     @EnvironmentObject var history: HistoryStore
     @EnvironmentObject var dictionary: DictionaryStore
@@ -222,8 +240,8 @@ private struct PaletteHost: View {
         CommandPalette(model: preview ?? model)
             .onAppear {
                 guard preview == nil else { return }
-                model.onClose = { withMotion(.reveal) { navigation.showPalette = false } }
-                model.open(settings: settingsStore.settings, dictionary: dictionary.entries, history: history)
+                model.onClose = { [navigation] in navigation.closePalette(opening: opening) }
+                model.open(state: .current(settingsStore.settings), dictionary: dictionary.entries, history: history)
             }
     }
 }
@@ -521,7 +539,6 @@ struct StatusDot: View {
 
 private struct ContentPanel: View {
     @EnvironmentObject var navigation: Navigation
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: Metrics.panelRadius, style: .continuous)
@@ -529,7 +546,7 @@ private struct ContentPanel: View {
             page
                 .id(navigation.selection)
                 .environment(\.pageTarget, navigation.target?.page == navigation.selection ? navigation.target : nil)
-                .transition(reduceMotion ? .opacity : .asymmetric(insertion: .opacity.combined(with: .offset(y: 6)), removal: .opacity))
+                .transition(.asymmetric(insertion: .entrance(y: 6), removal: .entrance()))
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Palette.panel)
