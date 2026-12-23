@@ -131,7 +131,7 @@ final class SpeechCppModel: SpeechRecognitionModel, ModelMemoryManageable, @unch
 
     deinit { stop() }
 
-    var isLoaded: Bool { lock.withLock { loaded } }
+    var isLoaded: Bool { lock.withLock { loaded } && process.isRunning }
 
     var memoryFootprint: Int {
         guard isLoaded else { return 0 }

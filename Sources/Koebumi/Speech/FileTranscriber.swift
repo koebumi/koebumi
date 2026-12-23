@@ -1,0 +1,125 @@
+import Foundation
+
+/// 認識の結果。時刻は、渡した音声の先頭からの秒数
+enum RecognizedSpeech: Equatable, Sendable {
+    /// 時刻を返さないエンジン
+    case text(String)
+    /// 語ごとの時刻が付くエンジン（Apple の音声認識）
+    case timed([TimedText])
+
+    var text: String {
+        switch self {
+        case .text(let text): return text
+        case .timed(let words): return words.map(\.text).joined()
+        }
+    }
+}
+
+/// 書き起こした 1 区間。時刻は、ファイルの先頭からの秒数
+struct TranscribedSection: Equatable, Identifiable, Sendable {
+    /// 声が出ている範囲
+    var start: TimeInterval
+    var end: TimeInterval
+    /// 表記と辞書の語をそろえた文
+    var text: String
+    /// 認識したままの語と時刻。空なら、時刻を返さないエンジンの結果
+    var words: [TimedText] = []
+    /// 声が続いているところ。空なら、start から end まで続いているとみなす
+    var speech: [ClosedRange<TimeInterval>] = []
+
+    var id: TimeInterval { start }
+}
+
+/// 音声・動画ファイルを、少しずつ読みながら書き起こす。画面（FileTranscriptionStore）と CLI（--transcribe-file）で同じ処理を使う
+struct FileTranscriber: Sendable {
+    /// 1 区間を認識する
+    var recognize: @Sendable (RecordedAudio) async throws -> RecognizedSpeech
+    /// 聞き取られ方 → 正しい表記
+    var aliases: [String: String] = [:]
+    /// 区間の長さの上限（秒）
+    var maxDuration = AudioSectioner.defaultMaxDuration
+    /// 区間を認識する前に毎回待つ。音声入力をしている間は、ここで順番を譲る
+    var waitForTurn: @Sendable () async throws -> Void = {}
+
+    /// start 秒の位置から終わりまで書き起こす。
+    /// onAdvance には、済んだ位置（次に続きから始めるならここ）と、書き起こせた区間を渡す。声のない所を読み飛ばしたときは、区間が nil になる
+    func run(_ url: URL, from start: TimeInterval = 0, onAdvance: @Sendable (TimeInterval, TranscribedSection?) async -> Void) async throws {
+        let reader = try await AudioFileReader(url, from: start)
+        var sectioner = AudioSectioner(from: reader.position, maxDuration: maxDuration)
+        var reported = start
+        var broken: AudioFileError?
+        while true {
+            try Task.checkCancellation()
+            let samples: [Float]?
+            do {
+                // 読んだ音声は、このくり返しのたびに手放す
+                samples = try autoreleasepool { try reader.next() }
+            } catch let error as AudioFileError {
+                // 壊れたところの手前まで読めた分は、書き起こしてから知らせる
+                broken = error
+                break
+            }
+            guard let samples else { break }
+            for section in sectioner.append(samples) {
+                try await transcribe(section, onAdvance)
+                reported = Self.seconds(section.resume)
+            }
+            let position = Self.seconds(sectioner.position)
+            if position - reported >= 5 {
+                reported = position
+                await onAdvance(position, nil)
+            }
+        }
+        if let section = sectioner.finish() { try await transcribe(section, onAdvance) }
+        if let broken { throw broken }
+        await onAdvance(reader.duration, nil)
+    }
+
+    private func transcribe(_ section: AudioSection, _ onAdvance: (TimeInterval, TranscribedSection?) async -> Void) async throws {
+        try await waitForTurn()
+        try Task.checkCancellation()
+        let recognized = try await recognize(RecordedAudio(samples: section.samples))
+        // 取り消した後に届いた結果は使わない
+        try Task.checkCancellation()
+        await onAdvance(Self.seconds(section.resume), Self.section(section, recognized, aliases: aliases))
+    }
+
+    private static func seconds(_ samples: Int) -> TimeInterval { Double(samples) / Double(AudioFileReader.sampleRate) }
+
+    /// 認識の結果に、ファイルの中での時刻を付ける。何も聞き取れなければ nil
+    static func section(_ section: AudioSection, _ recognized: RecognizedSpeech, aliases: [String: String]) -> TranscribedSection? {
+        let text = tidy(recognized.text, aliases: aliases)
+        guard text.contains(where: { $0.isLetter || $0.isNumber }) else { return nil }
+        let start = seconds(section.voice.lowerBound), end = seconds(section.voice.upperBound)
+        let speech = section.speech.map { seconds($0.lowerBound)...seconds($0.upperBound) }
+        guard case .timed(let words) = recognized else { return TranscribedSection(start: start, end: end, text: text, speech: speech) }
+        let offset = seconds(section.offset)
+        // 語の時刻が声の範囲の外に出ることがあるので、範囲の中に収める
+        let shifted = words.map {
+            let from = min(max($0.start + offset, start), end)
+            return TimedText(text: $0.text, start: from, end: min(max($0.end + offset, from), end))
+        }
+        return TranscribedSection(start: start, end: end, text: text, words: shifted, speech: speech)
+    }
+
+    /// 音声入力と同じく、表記をそろえて、辞書の聞き取られ方を正しい表記に直す。
+    /// 「改行」などの音声コマンドは、ファイルの中では話の中身なので、そのまま残す
+    static func tidy(_ text: String, aliases: [String: String]) -> String {
+        VocabularyReplacer.apply(TextNormalizer.normalize(text), aliases: aliases)
+    }
+}
+
+extension FileTranscriber {
+    /// 設定で選んでいるエンジンで書き起こす。使う設定と辞書は、始めたときのもの
+    @MainActor
+    init(settings: AppSettings, language: String, vocabulary: [String], dictionary: [DictionaryTerm], aliases: [String: String]) {
+        let request = TranscriptionRequest(languages: settings.sttLanguages(current: language), vocabulary: vocabulary, dictionary: dictionary)
+        let transcriber = TranscriberFactory.make(settings: settings, language: language)
+        if let apple = transcriber as? AppleTranscriber {
+            recognize = { .timed(try await apple.transcribeTimed($0, request)) }
+        } else {
+            recognize = { .text(try await transcriber.transcribe($0, request)) }
+        }
+        self.aliases = aliases
+    }
+}

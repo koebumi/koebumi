@@ -32,6 +32,7 @@ enum TranscriptionError: LocalizedError {
     case modelNotDownloaded(String)
     case modelDownloading(String)
     case modelFailed(String, String)
+    case modelUnloaded(String)
     case missingKey(String)
     case http(Int, String)
     case empty
@@ -50,6 +51,8 @@ enum TranscriptionError: LocalizedError {
             return t("\(model) をダウンロードしています。終わってからもう一度話してください", "\(model) is still downloading. Try again when it finishes")
         case .modelFailed(let model, let detail):
             return t("\(model) で認識できませんでした: ", "\(model) could not transcribe: ") + detail.prefix(200)
+        case .modelUnloaded(let model):
+            return t("\(model) が削除されたか、ほかのエンジンに切り替わったので、認識を止めました", "Stopped because \(model) was deleted or another engine was selected")
         case .missingKey(let name):
             return t("\(name) の API キーが未設定です（設定 > AI エンジン）", "\(name) API key is not set (Settings > AI engines)")
         case .http(let code, let body):
@@ -110,6 +113,18 @@ struct AppleTranscriber: Transcriber {
 
     func transcribe(_ audio: RecordedAudio, _ request: TranscriptionRequest) async throws -> String {
         let session = try await AppleSpeechSession.make(locale: locale, vocabulary: request.vocabulary)
+        Self.feed(audio, to: session)
+        return try await session.finish()
+    }
+
+    /// 語ごとの時刻を付けて書き起こす（ファイルの書き起こし）。話した「改行」は改行にしない
+    func transcribeTimed(_ audio: RecordedAudio, _ request: TranscriptionRequest) async throws -> [TimedText] {
+        let session = try await AppleSpeechSession.make(locale: locale, vocabulary: request.vocabulary, detectsLineBreaks: false)
+        Self.feed(audio, to: session)
+        return try await session.finishTimed()
+    }
+
+    private static func feed(_ audio: RecordedAudio, to session: AppleSpeechSession) {
         let chunk = 16000  // 1 秒ずつ流す
         var i = 0
         while i < audio.samples.count {
@@ -119,7 +134,6 @@ struct AppleTranscriber: Transcriber {
             }
             i = end
         }
-        return try await session.finish()
     }
 
     /// 言語の音声モデルがなければダウンロードする（設定画面から呼ぶ）
@@ -178,7 +192,7 @@ final class AppleSpeechSession: TranscriptionSession, @unchecked Sendable {
     }
 
     /// onLive を渡すと、話している内容を録音中に知らせる（AppleLivePreview）。finish が返す文の認識は、渡しても渡さなくても変わらない
-    static func make(locale identifier: String, vocabulary: [String],
+    static func make(locale identifier: String, vocabulary: [String], detectsLineBreaks: Bool = true,
                      onLive: (@Sendable (LiveTranscriptEvent) -> Void)? = nil) async throws -> AppleSpeechSession {
         guard let locale = await SpeechTranscriber.supportedLocale(equivalentTo: Locale(identifier: identifier)) else {
             throw TranscriptionError.unsupportedLocale(identifier)
@@ -189,7 +203,7 @@ final class AppleSpeechSession: TranscriptionSession, @unchecked Sendable {
             try await request.downloadAndInstall()
         }
         var modules: [any SpeechModule] = [transcriber]
-        let lineBreakDetector = await makeLineBreakDetector(locale: locale, identifier: identifier)
+        let lineBreakDetector = detectsLineBreaks ? await makeLineBreakDetector(locale: locale, identifier: identifier) : nil
         if let lineBreakDetector { modules.append(lineBreakDetector) }
 
         let analyzer = SpeechAnalyzer(
@@ -368,6 +382,26 @@ final class AppleSpeechSession: TranscriptionSession, @unchecked Sendable {
     static let trailingSilence: TimeInterval = 0.5
 
     func finish() async throws -> String {
+        let segments = try await finishSegments()
+        let lineBreaks = await lineBreakTask?.value ?? []
+        let text = Self.compose(segments, lineBreaks: lineBreaks, unspaced: unspaced).trimmingCharacters(in: .whitespacesAndNewlines)
+        // AI で整えている間、音声バーに最後まで書き起こした文を出す
+        onLive?(.final(text))
+        return text
+    }
+
+    /// finish と同じ認識の結果を、語ごとの時刻を付けたまま返す
+    func finishTimed() async throws -> [TimedText] {
+        let segments = try await finishSegments()
+        guard !unspaced else { return segments.flatMap { $0 } }
+        // 空白で区切る言語では、確定した部分どうしの間に空白を入れる
+        return segments.enumerated().flatMap { i, segment in
+            i > 0 && segment.first?.text.first?.isWhitespace == false
+                ? [TimedText(text: " " + segment[0].text, start: segment[0].start, end: segment[0].end)] + segment.dropFirst() : segment
+        }
+    }
+
+    private func finishSegments() async throws -> [[TimedText]] {
         lock.withLock {
             guard !finished else { return }
             finished = true
@@ -379,12 +413,7 @@ final class AppleSpeechSession: TranscriptionSession, @unchecked Sendable {
         preview.stop()
         continuation.finish()
         try await analyzer.finalizeAndFinishThroughEndOfInput()
-        let segments = try await resultTask.value
-        let lineBreaks = await lineBreakTask?.value ?? []
-        let text = Self.compose(segments, lineBreaks: lineBreaks, unspaced: unspaced).trimmingCharacters(in: .whitespacesAndNewlines)
-        // AI で整えている間、音声バーに最後まで書き起こした文を出す
-        onLive?(.final(text))
-        return text
+        return try await resultTask.value
     }
 
     func cancel() {

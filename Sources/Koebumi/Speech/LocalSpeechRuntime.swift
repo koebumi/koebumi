@@ -126,7 +126,11 @@ actor LocalSpeechRuntime {
 
     /// ダウンロード済みのモデルを読み込む
     func model(_ id: LocalSpeechModel) async throws -> SpeechRecognitionModel {
-        if let loaded, loaded.id == id { return loaded.model }
+        if let loaded, loaded.id == id {
+            if Self.isUsable(loaded.model) { return loaded.model }
+            // 認識のプロセスが止まっていたら読み込み直す
+            unloadCurrent()
+        }
         // ダウンロードが終わるまで録音の結果を待たせない
         if downloading.contains(id) { throw TranscriptionError.modelDownloading(id.title) }
         if let loading, loading.id == id { return try await loading.task.value }
@@ -136,6 +140,11 @@ actor LocalSpeechRuntime {
         loading = (id, task)
         defer { if loading?.id == id { loading = nil } }
         let model = try await task.value
+        // 読み込んでいる間に削除されていたら、使わずに手放す
+        guard files.isDownloaded(id) else {
+            files.unload(model)
+            throw TranscriptionError.modelNotDownloaded(id.title)
+        }
         loaded = (id, model)
         return model
     }
@@ -171,6 +180,12 @@ actor LocalSpeechRuntime {
     /// 削除したモデルを手放す
     func release(_ id: LocalSpeechModel) {
         if loaded?.id == id { unloadCurrent() }
+    }
+
+    /// モデルを手放してファイルを消す。途中でほかの処理に移らないので、手放してから消すまでの間に、ファイルの書き起こしが読み込み直すことはない
+    func delete(_ id: LocalSpeechModel) throws {
+        release(id)
+        try files.delete(id)
     }
 
     /// 読み込んだモデルを手放す
@@ -240,6 +255,8 @@ actor LocalSpeechRuntime {
         return try await withCheckedThrowingContinuation { continuation in
             Self.inferenceQueue.async {
                 do {
+                    // 順番を待っている間に手放されたモデルでは認識しない（Qwen3-ASR は、エラーではなく空の文を返す）
+                    guard Self.isUsable(model) else { throw TranscriptionError.modelUnloaded(id.title) }
                     let text: String
                     if let qwen = model as? Qwen3ASRModel {
                         // ライブラリは録音全体を一度に書き起こし、448 トークンで切る。15 秒を超えると同じ 3 トークンの並びも禁じるので、
@@ -278,6 +295,8 @@ actor LocalSpeechRuntime {
                         text = model.transcribe(audio: samples, sampleRate: sampleRate, language: language)
                     }
                     continuation.resume(returning: text.trimmingCharacters(in: .whitespacesAndNewlines))
+                } catch let error as TranscriptionError {
+                    continuation.resume(throwing: error)
                 } catch {
                     continuation.resume(throwing: TranscriptionError.modelFailed(id.title, error.localizedDescription))
                 }
@@ -287,6 +306,11 @@ actor LocalSpeechRuntime {
 }
 
 extension LocalSpeechRuntime {
+    /// 手放したモデルや、認識のプロセスが止まったモデルではないか
+    static func isUsable(_ model: SpeechRecognitionModel) -> Bool {
+        (model as? ModelMemoryManageable)?.isLoaded ?? true
+    }
+
     /// 認識結果が、文脈として渡した語の並び（"語1, 語2, …"）の書き出しで始まっているか。
     /// 先頭の語の直後が "," "." "。" か文の終わりのときだけ数え、「Claudeに聞いて」のように語から話し始めた文は数えない。
     /// 途中の語から書き出すこともある（画面の語を飛ばして、辞書の語から「新版, 音声入力時, …」）ので、
@@ -859,9 +883,8 @@ final class LocalModelStore: ObservableObject {
         if waiting == id { stopWaiting() }
         partial.remove(id)
         start(id) { [self] _ in
-            await runtime.release(id)
             do {
-                try files.delete(id)
+                try await runtime.delete(id)
                 return nil
             } catch {
                 return .failed(error.localizedDescription)

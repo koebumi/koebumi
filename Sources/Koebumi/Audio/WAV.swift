@@ -15,8 +15,11 @@ struct RecordedAudio {
         return (sum / Float(samples.count)).squareRoot()
     }
 
+    /// これより小さい音しかなければ、声が入っていないとみなす
+    static let silentPeak: Float = 0.008
+
     /// 声が入っていないとみなす（無音・極端に短い録音）
-    var isSilent: Bool { duration < 0.3 || peak < 0.008 }
+    var isSilent: Bool { duration < 0.3 || peak < Self.silentPeak }
 
     /// ささやき声でも認識しやすいよう、ピークを -1 dBFS 付近まで持ち上げる（最大 +24 dB）。
     func normalized() -> RecordedAudio {
