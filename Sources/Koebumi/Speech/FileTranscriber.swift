@@ -47,8 +47,10 @@ struct FileTranscriber: Sendable {
     private static let quietPeak: Float = 0.05
 
     /// start 秒の位置から終わりまで書き起こす。
-    /// onAdvance には、済んだ位置（次に続きから始めるならここ）と、書き起こせた区間を渡す。声のない所を読み飛ばしたときは、区間が nil になる
-    func run(_ url: URL, from start: TimeInterval = 0, onAdvance: @Sendable (TimeInterval, TranscribedSection?) async -> Void) async throws {
+    /// onAdvance には、済んだ位置（次に続きから始めるならここ）と、書き起こせた区間を渡す。声のない所を読み飛ばしたときは、区間が nil になる。
+    /// 途中で読めなくなったら AudioFileError.readFailed を投げる。続きからやり直すときに、その位置を lastFailure に渡すと、
+    /// 同じところでまた読めなければ壊れているとみなし、読めた分を最後まで書き起こす
+    func run(_ url: URL, from start: TimeInterval = 0, lastFailure: TimeInterval? = nil, onAdvance: @Sendable (TimeInterval, TranscribedSection?) async -> Void) async throws {
         let reader = try await open(url, start)
         let queue = DispatchQueue(label: "io.github.koebumi.file-reading", qos: .userInitiated)
         var sectioner = AudioSectioner(from: reader.position, maxDuration: maxDuration)
@@ -59,9 +61,14 @@ struct FileTranscriber: Sendable {
             let samples: [Float]?
             do {
                 samples = try await Self.read(reader, on: queue)
-            } catch let error as AudioFileError {
+            } catch AudioFileError.brokenAfter(let time) {
                 // 壊れたところの手前まで読めた分は、書き起こしてから知らせる
-                broken = error
+                broken = .brokenAfter(time)
+                break
+            } catch AudioFileError.readFailed(let time) {
+                // 読み始める位置で、届く音声の切れ目が少し変わるので、近ければ同じところとみなす
+                guard let lastFailure, abs(time - lastFailure) <= 1 else { throw AudioFileError.readFailed(time) }
+                broken = .brokenAfter(time)
                 break
             }
             guard let samples else { break }

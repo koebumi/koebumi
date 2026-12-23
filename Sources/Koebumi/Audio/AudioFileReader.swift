@@ -15,6 +15,8 @@ enum AudioFileError: LocalizedError, Equatable {
     case brokenAfter(TimeInterval)
     /// 途中で読めなくなった。ディスクが外れたときのように、やり直すと読めることがある
     case readFailed(TimeInterval)
+    /// 書き起こしを止めている間に、同じ場所のファイルが別のものになった
+    case changed
 
     var errorDescription: String? {
         switch self {
@@ -39,6 +41,8 @@ enum AudioFileError: LocalizedError, Equatable {
         case .readFailed(let time):
             return t("\(playbackTime(time)) から先を読めませんでした。ファイルのあるディスクが外れたか、ファイルが壊れているかもしれません。確かめてから「続きから」を押してください。",
                      "The file couldn’t be read past \(playbackTime(time)). Its disk may have been disconnected, or the file may be damaged. Check it, then press “Resume”.")
+        case .changed:
+            return t("ファイルが変わったので、最初からやり直してください。", "The file has changed, so start again from the beginning.")
         }
     }
 }
@@ -109,6 +113,8 @@ final class AudioFileReader: AudioSource {
     private let asset: AVURLAsset
     private let reader: AVAssetReader
     private let output: AVAssetReaderAudioMixOutput
+    /// 読み出すチャンネルの数。元がモノラルなら 1、それより多ければ 2 で読んで自分で混ぜる
+    private let channels: Int
     /// 次に返す音声の、ファイルの先頭からの位置（サンプル数）
     private(set) var position: Int
     /// 音声が途切れているところを埋める無音の残り
@@ -117,23 +123,44 @@ final class AudioFileReader: AudioSource {
 
     /// start 秒の位置から読む
     init(_ url: URL, from start: TimeInterval = 0) async throws {
-        let (asset, tracks, duration) = try await Self.open(url)
+        let (asset, tracks, duration): (AVURLAsset, [AVAssetTrack], TimeInterval)
+        do {
+            (asset, tracks, duration) = try await Self.open(url)
+        } catch AudioFileError.damaged where start > 0 {
+            // 前は途中まで読めたので、壊れているとは限らない
+            throw AudioFileError.readFailed(start)
+        }
         self.asset = asset
         self.duration = duration
         position = Int(start * Double(Self.sampleRate))
-        do { reader = try AVAssetReader(asset: asset) } catch { throw AudioFileError.damaged }
+        do { reader = try AVAssetReader(asset: asset) } catch { throw Self.failure(error, at: start) }
         reader.timeRange = CMTimeRange(start: CMTime(value: CMTimeValue(position), timescale: CMTimeScale(Self.sampleRate)), duration: .positiveInfinity)
+        var channels = 1
+        for track in tracks {
+            for format in try await track.load(.formatDescriptions) {
+                if let count = format.audioStreamBasicDescription?.mChannelsPerFrame, count > 1 { channels = 2 }
+            }
+        }
+        self.channels = channels
         output = AVAssetReaderAudioMixOutput(audioTracks: tracks, audioSettings: [
-            AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: Self.sampleRate, AVNumberOfChannelsKey: 1,
+            AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: Self.sampleRate, AVNumberOfChannelsKey: channels,
             AVLinearPCMBitDepthKey: 32, AVLinearPCMIsFloatKey: true, AVLinearPCMIsBigEndianKey: false, AVLinearPCMIsNonInterleaved: false,
         ])
         output.alwaysCopiesSampleData = false
         guard reader.canAdd(output) else { throw AudioFileError.damaged }
         reader.add(output)
-        guard reader.startReading() else { throw AudioFileError.damaged }
+        guard reader.startReading() else { throw Self.failure(reader.error, at: start) }
     }
 
     deinit { reader.cancelReading() }
+
+    /// 読み取りの失敗。理由は種類と番号だけをログに残す（ファイル名は書かない）
+    private static func failure(_ error: Error?, at time: TimeInterval) -> AudioFileError {
+        let error = error as NSError?
+        let cause = error?.userInfo[NSUnderlyingErrorKey] as? NSError
+        NSLog("Koebumi: reading the audio file failed: \(error?.domain ?? "unknown") \(error?.code ?? 0) (\(cause?.domain ?? "-") \(cause?.code ?? 0))")
+        return .readFailed(time)
+    }
 
     /// 続きの音声。終わりまで読んだら nil。間が空いているところは無音で埋め、返した長さと時刻をそろえる
     func next() throws -> [Float]? {
@@ -152,10 +179,11 @@ final class AudioFileReader: AudioSource {
             guard let buffer = output.copyNextSampleBuffer() else {
                 let end = Double(position) / Double(Self.sampleRate)
                 // 書き出しが途中で切れたファイルは、失敗にならずに早く終わることがある
-                guard reader.status == .completed, end > duration - 2 else { throw AudioFileError.brokenAfter(end) }
+                guard reader.status == .completed else { throw Self.failure(reader.error, at: end) }
+                guard end > duration - 2 else { throw AudioFileError.brokenAfter(end) }
                 return nil
             }
-            guard var samples = Self.samples(buffer), !samples.isEmpty else { continue }
+            guard var samples = Self.samples(buffer).map({ channels == 2 ? Self.mono($0) : $0 }), !samples.isEmpty else { continue }
             let time = CMSampleBufferGetPresentationTimeStamp(buffer)
             let start = time.isNumeric ? Int((time.seconds * Double(Self.sampleRate)).rounded()) : position
             // 端数の違いは無視する
@@ -166,6 +194,22 @@ final class AudioFileReader: AudioSource {
             }
             waiting = samples
         }
+    }
+
+    /// 左右を平均して 1 つにする。左右が逆位相で打ち消し合うところは、大きいほうだけを使う
+    static func mono(_ stereo: [Float]) -> [Float] {
+        let count = stereo.count / 2
+        var mixed = [Float](repeating: 0, count: count)
+        var energy: (left: Float, right: Float, mixed: Float) = (0, 0, 0)
+        for i in 0..<count {
+            let left = stereo[2 * i], right = stereo[2 * i + 1], both = (left + right) / 2
+            mixed[i] = both
+            energy = (energy.left + left * left, energy.right + right * right, energy.mixed + both * both)
+        }
+        // 片方だけに声があるときは 1/4、左右に関係のない音なら 1/2 になる。それより小さければ打ち消し合っている
+        guard energy.mixed < max(energy.left, energy.right) / 8 else { return mixed }
+        let louder = energy.left >= energy.right ? 0 : 1
+        return (0..<count).map { stereo[2 * $0 + louder] }
     }
 
     private static func samples(_ buffer: CMSampleBuffer) -> [Float]? {
