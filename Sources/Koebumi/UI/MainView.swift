@@ -289,7 +289,47 @@ private struct PaletteOpener: View {
     }
 }
 
+/// 「ファイルの書き起こし」の行の印。ほかの画面にいても、進み具合と、終わったことが分かるようにする
+private struct FilesMark: View {
+    @ObservedObject var store: FileTranscriptionStore
+
+    var body: some View {
+        ZStack {
+            if store.phase == .running {
+                ZStack {
+                    Circle().stroke(Palette.inverse.opacity(0.18), lineWidth: 2)
+                    Circle().trim(from: 0, to: max(0.04, store.progress))
+                        .stroke(Palette.inverse, style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
+                }
+                .frame(width: 12, height: 12)
+                .motion(.grow, value: store.progress)
+                .help(label)
+                .transition(.entrance())
+            } else if store.isUnseen {
+                Circle().fill(Palette.inverse).frame(width: 6, height: 6).help(label).transition(.entrance())
+            }
+        }
+        .frame(width: 14, height: 14)
+        .motion(.reveal, value: store.phase)
+        .motion(.reveal, value: store.isUnseen)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(label)
+        .accessibilityHidden(label.isEmpty)
+    }
+
+    private var label: String {
+        if store.phase == .running {
+            let percent = Int(store.progress * 100)
+            return t("書き起こしています、\(percent)%", "Transcribing, \(percent)%")
+        }
+        guard store.isUnseen else { return "" }
+        return store.phase == .finished ? t("書き起こしが終わりました", "Transcription finished") : t("書き起こしが止まっています", "Transcription stopped")
+    }
+}
+
 private struct Sidebar: View {
+    @Environment(\.filesPreview) private var filesPreview
     @EnvironmentObject var navigation: Navigation
     @EnvironmentObject var settingsStore: SettingsStore
     @EnvironmentObject var status: SystemStatus
@@ -316,6 +356,8 @@ private struct Sidebar: View {
                             SidebarRow(title: item.title, symbol: item.symbol,
                                        selected: navigation.selection == item, namespace: namespace) {
                                 navigation.go(item)
+                            } trailing: {
+                                if item == .files { FilesMark(store: filesPreview?.store ?? .shared) }
                             }
                         }
                     }

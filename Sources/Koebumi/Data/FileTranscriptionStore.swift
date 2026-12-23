@@ -22,7 +22,27 @@ final class FileTranscriptionStore: ObservableObject {
     struct Source: Equatable {
         var url: URL
         var duration: TimeInterval
+        /// 選んだときのファイルの印。続きから始める前に、同じファイルかを確かめる
+        var stamp: FileStamp?
         var name: String { url.lastPathComponent }
+    }
+
+    /// ファイルが差し替わったり、書き換わったりしたことを見分ける印
+    struct FileStamp: Equatable {
+        var size: Int?
+        var modified: Date?
+        /// 番号が変わらないディスクでだけ使う（外付けやネットワークのディスクでは、つなぎ直すと変わることがある）
+        var number: Int?
+
+        /// ファイルがなければ nil
+        init?(_ url: URL) {
+            let url = url.resolvingSymlinksInPath()
+            guard let attributes = try? FileManager.default.attributesOfItem(atPath: url.path) else { return nil }
+            size = attributes[.size] as? Int
+            modified = attributes[.modificationDate] as? Date
+            let volume = try? url.resourceValues(forKeys: [.volumeSupportsPersistentIDsKey])
+            if volume?.volumeSupportsPersistentIDs == true { number = attributes[.systemFileNumber] as? Int }
+        }
     }
 
     /// 始める前に直してもらうこと
@@ -72,8 +92,16 @@ final class FileTranscriptionStore: ObservableObject {
     @Published private(set) var problem: String?
     /// 音声入力が終わるのを待っている
     @Published private(set) var isYielding = false
-    /// 始めたときのエンジンの名前
-    @Published private(set) var engineName = ""
+    /// サービスの回数制限か混雑で待っている
+    @Published private(set) var isPausedByService = false
+    /// ファイルが変わったので、続きからは始められない
+    @Published private(set) var needsRestart = false
+    /// 終わったが、まだこの画面を見ていない
+    @Published private(set) var isUnseen = false
+    /// 書き起こした区間があるエンジン。途中で変えたら、使った順に並ぶ
+    @Published private(set) var usedEngines: [String] = []
+    /// 今の（最後に始めた）仕事のエンジン
+    private var currentEngine = ""
     /// 選んだ言語。nil なら音声バーと同じ言語
     @Published var language: String?
     /// 結果をコピーか保存したか。していなければ、捨てる前に確かめる
@@ -81,6 +109,10 @@ final class FileTranscriptionStore: ObservableObject {
 
     private let dependencies: Dependencies
     private var task: Task<Void, Never>?
+    /// 最後に始めた書き起こし。取り消しても進んでいる認識は途中で止まらないので、次はこれが終わってから始める
+    private var transcription: Task<Void, Never>?
+    /// 最後に読めなくなった位置（秒）
+    private var lastFailure: TimeInterval?
     /// 今の仕事。取り消した後に届く前の結果を見分ける
     private var token = UUID()
     private var activity: NSObjectProtocol?
@@ -91,7 +123,8 @@ final class FileTranscriptionStore: ObservableObject {
 
     /// `--snapshot` で決まった状態の画面を描くためのもの
     init(preview phase: Phase, source: Source? = nil, sections: [TranscribedSection] = [], position: TimeInterval = 0,
-         problem: String? = nil, isYielding: Bool = false, engineName: String = "", hasKey: Bool = true) {
+         problem: String? = nil, isYielding: Bool = false, isPausedByService: Bool = false, needsRestart: Bool = false, isUnseen: Bool = false,
+         engines: [String] = [], hasKey: Bool = true) {
         dependencies = Dependencies(hasKey: { _ in hasKey })
         self.phase = phase
         self.source = source
@@ -99,7 +132,10 @@ final class FileTranscriptionStore: ObservableObject {
         self.position = position
         self.problem = problem
         self.isYielding = isYielding
-        self.engineName = engineName
+        self.isPausedByService = isPausedByService
+        self.needsRestart = needsRestart
+        self.isUnseen = isUnseen
+        usedEngines = engines
         paragraphs = Subtitles.paragraphs(sections)
     }
 
@@ -114,6 +150,14 @@ final class FileTranscriptionStore: ObservableObject {
     var hasEstimatedTimes: Bool { sections.contains { $0.words.isEmpty } }
     /// 捨てる前に確かめる結果があるか
     var hasUnkeptResult: Bool { !sections.isEmpty && !isKept }
+    /// アプリを終了すると失うものがあるか。書き起こしている途中か、保存もコピーもしていない結果があるとき
+    var losesWorkOnQuit: Bool { phase == .running || hasUnkeptResult }
+    /// 使ったエンジンの名前。書き起こしている間は、今のエンジンも含める
+    var engineName: String {
+        let names = (phase == .running || usedEngines.isEmpty) && !currentEngine.isEmpty && !usedEngines.contains(currentEngine)
+            ? usedEngines + [currentEngine] : usedEngines
+        return names.joined(separator: t("、", ", "))
+    }
 
     // MARK: - ファイルを選ぶ
 
@@ -122,11 +166,13 @@ final class FileTranscriptionStore: ObservableObject {
         reset()
         phase = .checking
         let token = token
+        // 長さを調べている間に差し替わっても気付けるように、先に取る
+        let stamp = FileStamp(url)
         task = Task {
             do {
                 let duration = try await dependencies.duration(url)
                 guard self.token == token else { return }
-                source = Source(url: url, duration: duration)
+                source = Source(url: url, duration: duration, stamp: stamp)
                 phase = .ready
             } catch {
                 guard self.token == token else { return }
@@ -147,9 +193,18 @@ final class FileTranscriptionStore: ObservableObject {
         problem = nil
         language = nil
         isKept = false
+        needsRestart = false
+        isUnseen = false
+        usedEngines = []
+        currentEngine = ""
+        lastFailure = nil
     }
 
     func markKept() { isKept = true }
+
+    func markSeen() {
+        if isUnseen { isUnseen = false }
+    }
 
     // MARK: - 言語とエンジン
 
@@ -179,8 +234,7 @@ final class FileTranscriptionStore: ObservableObject {
             let model = settings.localSpeechModel
             if case .downloading = models.state(model) { return .downloading(model.title) }
             guard models.state(model) == .ready else { return .notDownloaded(model.title) }
-            let language = language(settings)
-            guard !settings.sttNeedsFixedLanguage || model.supports(language) else {
+            if let language = model.unsupportedLanguage(in: settings.sttLanguages(current: language(settings))) {
                 return .unsupportedLanguage(engine: model.title, language: Languages.name(language))
             }
             return nil
@@ -195,33 +249,50 @@ final class FileTranscriptionStore: ObservableObject {
 
     /// 書き起こしを始める。止まっていたら続きから始める。クラウドのエンジンでは、ここで初めて音声を送る
     func start(_ settings: SettingsStore) {
-        guard let source, phase == .ready || phase == .stopped else { return }
+        guard let source, phase == .ready || phase == .stopped, !needsRestart else { return }
         stopWork()
+        // 別のファイルの続きを足さない。見つからないときは、読むときにそう伝える
+        if let stamp = source.stamp, let now = FileStamp(source.url), now != stamp {
+            needsRestart = true
+            problem = AudioFileError.changed.localizedDescription
+            phase = .stopped
+            return
+        }
         let token = token
         let choice = SpeechEngineChoice(settings.settings)
         var transcriber = dependencies.transcriber(settings.settings, language(settings.settings))
         transcriber.waitForTurn = { [weak self, weak settings] in
             try await self?.waitForTurn(token, choice, settings)
         }
-        engineName = settings.settings.sttName
+        transcriber.onPause = { [weak self] in await self?.setPaused(token, $0) }
+        currentEngine = settings.settings.sttName
         problem = nil
         isKept = false
+        isUnseen = false
         phase = .running
         // 画面が隠れている間に、アプリの動きを遅くされないようにする
         activity = ProcessInfo.processInfo.beginActivity(options: .userInitiated, reason: "Transcribing a file")
-        task = Task { [transcriber, position] in
+        let previous = transcription
+        let running = Task { [transcriber, position, lastFailure] in
+            await previous?.value
+            guard token == self.token else { return }
             do {
-                try await transcriber.run(source.url, from: position) { [weak self] position, section in
+                try await transcriber.run(source.url, from: position, lastFailure: lastFailure) { [weak self] position, section in
                     await self?.advance(token, position, section)
                 }
                 end(token, .finished, nil)
             } catch AudioFileError.brokenAfter(let time) {
                 // その先は読めないので、続きから始めても同じところで止まる。読めた分で終わりにする
                 end(token, sections.isEmpty ? .stopped : .finished, AudioFileError.brokenAfter(time).localizedDescription)
+            } catch AudioFileError.readFailed(let time) {
+                if token == self.token { self.lastFailure = time }
+                end(token, .stopped, AudioFileError.readFailed(time).localizedDescription)
             } catch {
                 end(token, .stopped, error.localizedDescription)
             }
         }
+        transcription = running
+        task = running
     }
 
     /// 取り消す。できた分は残す。進んでいる認識の結果は、届いても使わない
@@ -238,6 +309,7 @@ final class FileTranscriptionStore: ObservableObject {
         task?.cancel()
         token = UUID()
         isYielding = false
+        isPausedByService = false
         if let activity { ProcessInfo.processInfo.endActivity(activity) }
         activity = nil
     }
@@ -246,6 +318,7 @@ final class FileTranscriptionStore: ObservableObject {
         guard token == self.token else { return }
         self.position = max(self.position, position)
         guard let section else { return }
+        if !usedEngines.contains(currentEngine) { usedEngines.append(currentEngine) }
         sections.append(section)
         paragraphs = Subtitles.paragraphs(sections)
     }
@@ -255,6 +328,11 @@ final class FileTranscriptionStore: ObservableObject {
         stopWork()
         self.phase = phase
         self.problem = problem
+        isUnseen = true
+    }
+
+    private func setPaused(_ token: UUID, _ paused: Bool) {
+        if token == self.token { isPausedByService = paused }
     }
 
     /// 区間を認識する前に呼ばれる。録音とその後の処理の間は、同じ認識のプロセスを使わずに待つ

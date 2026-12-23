@@ -298,6 +298,8 @@ enum Snapshot {
         /// ファイルの書き起こしの各状態
         func renderFiles() async {
             let source = FileTranscriptionStore.Source(url: URL(fileURLWithPath: t("/tmp/定例会議 12月10日.mp4", "/tmp/Weekly meeting Dec 10.mp4")), duration: 2530)
+            var long = source
+            long.url = URL(fileURLWithPath: "/tmp/" + String(repeating: t("2026年度_第3四半期_全社定例会議_", "2026_Q3_company_all_hands_"), count: 5) + t("録画_最終版(2).mp4", "recording_final(2).mp4"))
             let timed = SnapshotSamples.transcript(timed: true), estimated = SnapshotSamples.transcript(timed: false)
             var haas = AppSettings(), cloud = AppSettings(), bilingual = AppSettings()
             haas.dictationLanguages = ["ja-JP"]
@@ -312,17 +314,32 @@ enum Snapshot {
                 ("files-ready-cloud", cloud, Store(preview: .ready, source: source), none),
                 ("files-ready-no-key", cloud, Store(preview: .ready, source: source, hasKey: false), none),
                 ("files-ready-no-model", haas, Store(preview: .ready, source: source), none),
-                ("files-running", haas, Store(preview: .running, source: source, sections: estimated, position: 62, engineName: haas.sttName), ready),
-                ("files-yielding", haas, Store(preview: .running, source: source, sections: estimated, position: 62, isYielding: true, engineName: haas.sttName), ready),
-                ("files-canceled", haas, Store(preview: .stopped, source: source, sections: estimated, position: 62, engineName: haas.sttName), ready),
+                ("files-running", haas, Store(preview: .running, source: source, sections: estimated, position: 62, engines: [haas.sttName]), ready),
+                ("files-yielding", haas, Store(preview: .running, source: source, sections: estimated, position: 62, isYielding: true, engines: [haas.sttName]), ready),
+                ("files-waiting-service", cloud, Store(preview: .running, source: source, sections: estimated, position: 62, isPausedByService: true, engines: [cloud.sttName]), none),
+                ("files-changed", haas, Store(preview: .stopped, source: source, sections: estimated, position: 62, problem: AudioFileError.changed.errorDescription,
+                                              needsRestart: true, engines: [haas.sttName]), ready),
+                ("files-read-failed", haas, Store(preview: .stopped, source: source, sections: estimated, position: 62, problem: AudioFileError.readFailed(75).errorDescription,
+                                                  engines: [haas.sttName]), ready),
+                // 長い名前のファイルと、途中で変えたエンジン
+                ("files-long-name", haas, Store(preview: .running, source: long, sections: estimated, position: 1200, engines: [haas.sttName, bilingual.sttName]), ready),
+                ("files-long-name-ready", haas, Store(preview: .ready, source: long), ready),
+                ("files-long-name-finished", haas, Store(preview: .finished, source: long, sections: estimated, position: 2530, engines: [haas.sttName, bilingual.sttName]), ready),
+                ("files-canceled", haas, Store(preview: .stopped, source: source, sections: estimated, position: 62, engines: [haas.sttName]), ready),
                 ("files-failed-cloud", cloud, Store(preview: .stopped, source: source, sections: estimated, position: 62,
-                                                    problem: t("通信できませんでした。インターネットの接続を確かめてください。", "Could not connect. Check your internet connection."), engineName: cloud.sttName), none),
-                ("files-finished", bilingual, Store(preview: .finished, source: source, sections: timed, position: 2530, engineName: bilingual.sttName), ready),
-                ("files-finished-estimated", haas, Store(preview: .finished, source: source, sections: estimated, position: 2530, engineName: haas.sttName), ready),
-                ("files-no-speech", haas, Store(preview: .finished, source: source, position: 2530, engineName: haas.sttName), ready),
+                                                    problem: t("通信できませんでした。インターネットの接続を確かめてください。", "Could not connect. Check your internet connection."), engines: [cloud.sttName]), none),
+                ("files-finished", bilingual, Store(preview: .finished, source: source, sections: timed, position: 2530, engines: [bilingual.sttName]), ready),
+                ("files-finished-estimated", haas, Store(preview: .finished, source: source, sections: estimated, position: 2530, engines: [haas.sttName]), ready),
+                ("files-no-speech", haas, Store(preview: .finished, source: source, position: 2530, engines: [haas.sttName]), ready),
             ]
             for (name, settings, store, models) in states {
                 await renderMain(name, settings: settings, files: FilesPreview(store: store, models: models))
+            }
+            // ほかの画面にいるときの、サイドバーの印
+            Navigation.shared.go(.home)
+            for (name, store) in [("sidebar-files-running", Store(preview: .running, source: source, position: 1500)),
+                                  ("sidebar-files-finished", Store(preview: .finished, source: source, sections: timed, position: 2530, isUnseen: true))] {
+                await renderMain(name, files: FilesPreview(store: store, models: ready))
             }
         }
 

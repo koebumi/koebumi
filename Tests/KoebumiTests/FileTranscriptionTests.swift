@@ -260,22 +260,48 @@ private func wav(_ samples: [Float], _ name: String = "\(UUID().uuidString).wav"
     }
 }
 
+/// audio を返し終えると、読めなくなる
+private final class FailingSource: AudioSource {
+    let duration: TimeInterval
+    private(set) var position: Int
+    private let audio: [Float]
+
+    init(audio: [Float], duration: TimeInterval, from start: TimeInterval) {
+        self.audio = audio
+        self.duration = duration
+        position = Int(start * Double(rate))
+    }
+
+    func next() throws -> [Float]? {
+        guard position < audio.count else { throw AudioFileError.readFailed(Double(position) / Double(rate)) }
+        defer { position = min(audio.count, position + 4000) }
+        return Array(audio[position..<min(audio.count, position + 4000)])
+    }
+}
+
 /// 録音しているかと、認識の呼び出しを、テストから動かす
 @MainActor private final class Stage {
     var isDictating = false
     var calls = 0
     /// n 回目の認識で起こすこと
     var onCall: (Int) throws -> Void = { _ in }
+    /// ファイルの代わりに読むもの。渡すのは始める位置（秒）
+    var source: ((TimeInterval) -> any AudioSource)?
     var dependencies: FileTranscriptionStore.Dependencies {
         FileTranscriptionStore.Dependencies(
             transcriber: { _, _ in
-                FileTranscriber(recognize: { audio in
+                var transcriber = FileTranscriber(recognize: { audio in
                     try await MainActor.run {
                         self.calls += 1
                         try self.onCall(self.calls)
                         return .text("文\(self.calls)。")
                     }
                 })
+                if let source = self.source {
+                    let box = UncheckedBox(source)
+                    transcriber.open = { box.value($1) }
+                }
+                return transcriber
             },
             isDictating: { self.isDictating }, hasKey: { _ in false }, turnInterval: .milliseconds(5))
     }
@@ -329,6 +355,143 @@ private func wav(_ samples: [Float], _ name: String = "\(UUID().uuidString).wav"
         #expect(store.problem == nil)
         #expect(store.sections.count == 3, "済んだ区間をくり返さず、抜けもない")
         #expect(zip(store.sections, [0.0, 3, 6]).allSatisfy { near($0.start, $1, 0.1) })
+    }
+
+    @Test func aReplacedFileIsNotMixedIn() async throws {
+        let url = try threeParts(), stage = Stage()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let store = await opened(stage, url)
+        stage.onCall = { if $0 == 2 { throw TranscriptionError.http(500, "down") } }
+        store.start(SettingsStore(preview: AppSettings()))
+        await store.finishWork()
+        // 止まっている間に、同じ場所に別の録音を置く
+        let other = try wav(tone(5) + silence(3) + tone(4))
+        try FileManager.default.removeItem(at: url)
+        try FileManager.default.moveItem(at: other, to: url)
+        store.start(SettingsStore(preview: AppSettings()))
+        await store.finishWork()
+        #expect(store.phase == .stopped && store.sections.count == 1 && stage.calls == 2, "別のファイルの続きを足さない")
+        #expect(store.hasUnkeptResult, "できた分は、保存できるように残す")
+        #expect(store.needsRestart && store.problem == AudioFileError.changed.localizedDescription)
+        store.open(url)
+        await store.finishWork()
+        store.start(SettingsStore(preview: AppSettings()))
+        await store.finishWork()
+        #expect(store.phase == .finished && store.sections.count == 2 && !store.needsRestart, "最初からなら始められる")
+    }
+
+    @Test func aMissingFileIsNotCalledChanged() async throws {
+        let url = try threeParts(), stage = Stage()
+        let store = await opened(stage, url)
+        try FileManager.default.removeItem(at: url)
+        store.start(SettingsStore(preview: AppSettings()))
+        await store.finishWork()
+        #expect(store.phase == .stopped && !store.needsRestart && store.problem == AudioFileError.notFound.localizedDescription)
+    }
+
+    @Test func resumingWithAnotherEngineNamesBoth() async throws {
+        let url = try threeParts(), stage = Stage()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let store = await opened(stage, url)
+        var settings = AppSettings()
+        SpeechEngineChoice.local(.haas15).apply(to: &settings)
+        let haas = settings.sttName
+        stage.onCall = { if $0 == 2 { throw TranscriptionError.http(500, "down") } }
+        store.start(SettingsStore(preview: settings))
+        await store.finishWork()
+        #expect(store.engineName == haas)
+        SpeechEngineChoice.apple.apply(to: &settings)
+        let apple = settings.sttName
+        store.start(SettingsStore(preview: settings))
+        #expect(store.engineName == haas + t("、", ", ") + apple)
+        await store.finishWork()
+        #expect(store.phase == .finished && store.sections.count == 3)
+        #expect(store.engineName == haas + t("、", ", ") + apple)
+        #expect(zip(store.sections, [0.0, 3, 6]).allSatisfy { near($0.start, $1, 0.1) })
+    }
+
+    @Test func quittingAsksOnlyWhenSomethingWouldBeLost() async throws {
+        let url = try threeParts(), stage = Stage()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let store = await opened(stage, url)
+        #expect(!store.losesWorkOnQuit)
+        store.start(SettingsStore(preview: AppSettings()))
+        #expect(store.losesWorkOnQuit && !store.isUnseen)
+        await store.finishWork()
+        #expect(store.losesWorkOnQuit && store.isUnseen)
+        store.markSeen()
+        store.markKept()
+        #expect(!store.losesWorkOnQuit && !store.isUnseen)
+    }
+
+    @Test func aReadFailureCanBeResumedOnceAndThenCountsAsDamage() async throws {
+        let url = try threeParts(), stage = Stage()
+        defer { try? FileManager.default.removeItem(at: url) }
+        // 8 秒目までで読めなくなる
+        stage.source = { FailingSource(audio: tone(1) + silence(6) + tone(1), duration: 12, from: $0) }
+        let store = await opened(stage, url)
+        store.start(SettingsStore(preview: AppSettings()))
+        await store.finishWork()
+        #expect(store.phase == .stopped)
+        #expect(store.problem == AudioFileError.readFailed(8).localizedDescription)
+        #expect(store.sections.count == 1, "読めなくなったところに掛かる区間は、やり直しに回す")
+        store.start(SettingsStore(preview: AppSettings()))
+        await store.finishWork()
+        #expect(store.phase == .finished)
+        #expect(store.problem == AudioFileError.brokenAfter(8).localizedDescription)
+        #expect(store.sections.count == 2, "同じところで続けて読めなければ、読めた分で終わりにする")
+    }
+
+    @Test func resumingAfterAPassingReadFailureGetsEverything() async throws {
+        let url = try threeParts(), stage = Stage()
+        defer { try? FileManager.default.removeItem(at: url) }
+        stage.source = { FailingSource(audio: tone(1) + silence(2) + tone(0.5), duration: 8, from: $0) }
+        let store = await opened(stage, url)
+        store.start(SettingsStore(preview: AppSettings()))
+        await store.finishWork()
+        stage.source = nil
+        store.start(SettingsStore(preview: AppSettings()))
+        await store.finishWork()
+        #expect(store.phase == .finished && store.problem == nil)
+        #expect(zip(store.sections, [0.0, 3, 6]).allSatisfy { near($0.start, $1, 0.1) } && store.sections.count == 3)
+    }
+
+    @Test func cancelingAndResumingNeverRunsTwoAtOnce() async throws {
+        let url = try threeParts()
+        defer { try? FileManager.default.removeItem(at: url) }
+        final class Counter: @unchecked Sendable {
+            let lock = NSLock()
+            var active = 0, most = 0, started = 0
+        }
+        let counter = Counter()
+        var dependencies = Stage().dependencies
+        dependencies.transcriber = { _, _ in
+            FileTranscriber(recognize: { _ in
+                counter.lock.withLock {
+                    counter.active += 1
+                    counter.started += 1
+                    counter.most = max(counter.most, counter.active)
+                }
+                // この Mac のモデルの認識は、取り消しても途中で止まらない
+                await withCheckedContinuation { c in DispatchQueue.global().asyncAfter(deadline: .now() + 0.3) { c.resume() } }
+                counter.lock.withLock { counter.active -= 1 }
+                return .text("文。")
+            })
+        }
+        let store = FileTranscriptionStore(dependencies)
+        store.open(url)
+        await store.finishWork()
+        let settings = SettingsStore(preview: AppSettings())
+        store.start(settings)
+        await wait { counter.lock.withLock { counter.started > 0 } }
+        for _ in 0..<5 {
+            store.cancel()
+            store.start(settings)
+            try await Task.sleep(for: .milliseconds(80))
+        }
+        await store.finishWork()
+        #expect(store.phase == .finished && store.sections.count == 3)
+        #expect(counter.lock.withLock { counter.most } == 1)
     }
 
     @Test func dictationGoesFirst() async throws {
@@ -402,6 +565,13 @@ private func wav(_ samples: [Float], _ name: String = "\(UUID().uuidString).wav"
         #expect(store.obstacle(s, models: LocalModelStore(preview: [.haas15: .downloading(0.2)])) == .downloading(LocalSpeechModel.haas15.title))
         #expect(store.obstacle(s, models: LocalModelStore(preview: [.haas15: .ready]))
             == .unsupportedLanguage(engine: LocalSpeechModel.haas15.title, language: Languages.name("en-US")))
+        // 言語を自動で判定するモデルでも、先頭の言語に対応していなければ、認識は始められない
+        SpeechEngineChoice.local(.granite).apply(to: &s)
+        s.dictationLanguages = ["ko-KR", "ja-JP"]
+        #expect(store.obstacle(s, models: LocalModelStore(preview: [.granite: .ready]))
+            == .unsupportedLanguage(engine: LocalSpeechModel.granite.title, language: Languages.name("ko-KR")))
+        s.dictationLanguages = ["ja-JP", "ko-KR"]
+        #expect(store.obstacle(s, models: LocalModelStore(preview: [.granite: .ready])) == nil)
         SpeechEngineChoice.cloud(.groq).apply(to: &s)
         #expect(store.obstacle(s, models: LocalModelStore(preview: [:])) == .missingKey("Groq"))
     }

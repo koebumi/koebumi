@@ -73,11 +73,14 @@ private struct FilesPage: View {
         .onAppear {
             models.refresh()
             updateObstacle()
+            store.markSeen()
         }
+        .onChange(of: store.isUnseen) { store.markSeen() }
         .onChange(of: settings) { updateObstacle() }
         .onChange(of: models.states) { updateObstacle() }
         .onChange(of: store.language) { updateObstacle() }
         .onChange(of: store.phase) { announce() }
+        .onChange(of: store.needsRestart) { if store.needsRestart { announce() } }
         // API キーを入れて戻ってきたとき
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in updateObstacle() }
         .confirmationDialog(t("保存していない書き起こしを捨てますか？", "Discard the unsaved transcript?"),
@@ -219,6 +222,7 @@ private struct FilesPage: View {
 
     // MARK: - 途中と、終わった後
 
+    @ViewBuilder
     private var running: some View {
         CardBox {
             HStack(alignment: .center, spacing: 12) {
@@ -233,9 +237,16 @@ private struct FilesPage: View {
                     .font(.ui(12.5))
                     .foregroundStyle(Palette.text)
                     .transition(.entrance())
+            } else if store.isPausedByService {
+                Text(t("サービスの回数制限か混雑で待っています。空くと続けます。", "Waiting because the service is limiting requests or busy. Continues when it allows."))
+                    .font(.ui(12.5))
+                    .foregroundStyle(Palette.text)
+                    .transition(.entrance())
             }
         }
         .motion(.reveal, value: store.isYielding)
+        .motion(.reveal, value: store.isPausedByService)
+        Footnote(text: t("途中で Koebumi を終了すると、ここまでの書き起こしは消えます。", "If you quit Koebumi now, the transcript so far is lost."))
     }
 
     private var progress: some View {
@@ -259,13 +270,22 @@ private struct FilesPage: View {
                                              : t("ここまでの書き起こしは残っています", "The transcript so far is kept"))
             progress
         }
-        SettingsGroup {
-            engineRow
-            languageRow
+        if !store.needsRestart {
+            SettingsGroup {
+                engineRow
+                languageRow
+            }
+            notices
         }
-        notices
         HStack(spacing: 8) {
-            startButton(t("続きから", "Resume"))
+            if store.needsRestart {
+                Button(t("最初から", "Start over")) {
+                    if let url = store.source?.url { request(.open(url)) }
+                }
+                .buttonStyle(.aside(.primary))
+            } else {
+                startButton(t("続きから", "Resume"))
+            }
             if !store.sections.isEmpty { saveButtons }
             Spacer(minLength: 0)
             otherFile
@@ -324,8 +344,8 @@ private struct FilesPage: View {
             Footnote(text: t("書き起こしは、Koebumi を終了すると消えます。残すには保存してください。履歴には入りません。",
                              "The transcript is gone when you quit Koebumi, so save it to keep it. It isn’t added to your history."))
             if store.hasEstimatedTimes {
-                Footnote(text: t("このエンジンは時刻を返さないので、字幕の時刻は声の切れ目と文の長さから求めた目安です。多くは 1 秒以内のずれですが、間を空けずに話すところや、BGM が流れるところでは、数秒ずれることがあります。",
-                                 "This engine doesn’t return timings, so subtitle times are estimated from pauses and text length. Most are within a second, but they can be off by a few seconds where speech has no pauses or music is playing."))
+                Footnote(text: t("このエンジンは時刻を返さないので、字幕の時刻は声の切れ目と文の長さから求めた目安です。多くは 1 秒以内のずれですが、間を空けずに話すところでは 1〜2 秒、BGM が流れるところでは数秒ずれることがあります。",
+                                 "This engine doesn’t return timings, so subtitle times are estimated from pauses and text length. Most are within a second, but they can be off by a second or two where speech has no pauses, and by several seconds over music."))
             }
         }
         .padding(.top, 4)
