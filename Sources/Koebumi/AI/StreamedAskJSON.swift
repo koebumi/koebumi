@@ -52,7 +52,7 @@ struct StreamedAskJSON {
     private var isThinking = false
     /// 文が、カードに出す長さになったか。その後の { は、例として文のまま扱う
     private var isPlainShown = false
-    /// 考えている部分が終わったか。この後の </think> は、文の一部
+    /// 考えている部分が終わったか、文の中に <think> が出てきたか。この後の </think> は、文の一部
     private var isThoughtOver = false
     /// 開きの <think> がないまま出てきた、最初の </think> の次の位置
     private var thinkEnd: Int?
@@ -72,6 +72,8 @@ struct StreamedAskJSON {
     private var seen: Set<String> = []
     private var isRepeated = false
     private var hasUnknownKey = false
+    /// \d のような、JSON にないエスケープがあるか。text の \ がエスケープされていないので、\n なども元の字とは限らない
+    private var hasBadEscape = false
     private var action: String?
     /// 閉じた text の値
     private var text: [UInt8]?
@@ -115,7 +117,9 @@ struct StreamedAskJSON {
 
     /// 今の JSON が例だったと分かったときは nil。{ の次から探し直す
     private func reply(isCut: Bool) -> Reply? {
-        let json = Reply.json(action: hasAction ? action ?? "" : "answer", text: Self.trimmed(text ?? []), url: url)
+        let action = hasAction ? action ?? "" : "answer"
+        // 正しく読めたとは言えない文で、文書や画面を変えない
+        let json = action != "answer" && hasBadEscape ? Reply.cut(nil) : .json(action: action, text: Self.trimmed(text ?? []), url: url)
         switch phase {
         case .lead:
             // 考えている部分や、``` だけの書きかけは、回答として出さない
@@ -132,10 +136,11 @@ struct StreamedAskJSON {
             // 開きの <think> がないので、引用した </think> と例の JSON かもしれない。JSON だけで終わらなければ、実行しない
             if thoughtStart != nil, action != "answer", rest != nil || hasUnknownKey || isCut { return nil }
             guard let rest else { return json }
-            // text の中の " がエスケープされず、早く閉じた
-            if rest.endsWithBrace { return .cut(partialAnswer) }
-            if action == "answer" || rest.startsOnNewLine && !hasUnknownKey { return json }
-            return isCut ? .cut(nil) : nil
+            if rest.closesObject { return .cut(partialAnswer) }
+            if action == "answer" { return json }
+            // 切れているなら、後ろの文は、早く閉じた JSON の続きかもしれない
+            if isCut { return .cut(nil) }
+            return rest.startsOnNewLine && !hasUnknownKey ? json : nil
         case .object:
             return unclosedReply(json: json, isCut: isCut)
         }
@@ -162,8 +167,9 @@ struct StreamedAskJSON {
         return isCut ? .cut(whole.isEmpty ? nil : whole) : .plain(whole)
     }
 
-    /// 閉じた JSON の後ろの文の、始まり方と終わり方。空白と閉じの ``` しかなければ nil
-    private var textAfterObject: (startsOnNewLine: Bool, endsWithBrace: Bool)? {
+    /// 閉じた JSON の後ろの文。空白と閉じの ``` しかなければ nil。
+    /// closesObject は、文字列か null の後の } があるか。あれば、text の中の " がエスケープされず、JSON が早く閉じたとみなす
+    private var textAfterObject: (startsOnNewLine: Bool, closesObject: Bool)? {
         var end = objectEnd
         var start = skipSpaces(from: end)
         let next = start + Self.fence.count
@@ -173,9 +179,15 @@ struct StreamedAskJSON {
             start = skipSpaces(from: end)
         }
         guard start < raw.count else { return nil }
-        var rest = Self.droppingLastSpaces(raw[start...])
-        if rest.suffix(Self.fence.count).elementsEqual(Self.fence) { rest = Self.droppingLastSpaces(rest.dropLast(Self.fence.count)) }
-        return (raw[end..<start].contains(0x0A), rest.last == UInt8(ascii: "}"))
+        let startsOnNewLine = raw[end..<start].contains(0x0A)
+        /// 空白を除いた、1 つ前の字の次
+        var last = start
+        for i in start..<raw.count where !Self.isSpace(raw[i]) {
+            let before = raw[start..<last]
+            if raw[i] == UInt8(ascii: "}"), before.last == UInt8(ascii: "\"") || before.suffix(4).elementsEqual("null".utf8) { return (startsOnNewLine, true) }
+            last = i + 1
+        }
+        return (startsOnNewLine, false)
     }
 
     private var hasAction: Bool { action.map(Self.actions.contains) ?? false }
@@ -199,10 +211,6 @@ struct StreamedAskJSON {
     private func shownPlain(until end: Int) -> String? {
         let text = String(decoding: raw[plainStart..<end], as: UTF8.self)
         return text.reaches(Self.plainThreshold) ? text : nil
-    }
-
-    private static func droppingLastSpaces(_ bytes: ArraySlice<UInt8>) -> ArraySlice<UInt8> {
-        bytes.prefix(through: (bytes.lastIndex { !isSpace($0) } ?? bytes.startIndex - 1))
     }
 
     private static func trimmed(_ bytes: some Collection<UInt8>) -> String {
@@ -274,8 +282,7 @@ struct StreamedAskJSON {
         if Self.thinkOpen.starts(with: rest) || rest.count < Self.fence.count && Self.fence.starts(with: rest) { return false }
         if rest.starts(with: Self.fence) {
             if fenceEnd == nil {
-                // 同じ行にまた ` か { があれば、コードブロックの開きではない
-                fenceEnd = raw[max(start + Self.fence.count, searched)...].firstIndex { $0 == 0x0A || $0 == UInt8(ascii: "`") || $0 == UInt8(ascii: "{") }
+                fenceEnd = raw[max(start + Self.fence.count, searched)...].firstIndex(where: Self.endsFenceLine)
                 searched = fenceEnd ?? raw.count
             }
             guard let fenceEnd else { return false }
@@ -307,10 +314,10 @@ struct StreamedAskJSON {
             if !isPlainShown { return beginObject(at: position, isEmbedded: true) }
         }
         position += 1
-        if !isThoughtOver, byte == UInt8(ascii: ">"), raw[plainStart..<position].suffix(Self.thinkClose.count).elementsEqual(Self.thinkClose) {
-            thinkEnd = position
-            isThoughtOver = true
-        }
+        guard !isThoughtOver, byte == UInt8(ascii: ">") else { return }
+        let text = raw[plainStart..<position]
+        if text.suffix(Self.thinkClose.count).elementsEqual(Self.thinkClose) { thinkEnd = position }
+        isThoughtOver = thinkEnd != nil || text.suffix(Self.thinkOpen.count).elementsEqual(Self.thinkOpen)
     }
 
     /// start から今の { までに、空白と、開きの ``` の行しかないか
@@ -318,7 +325,7 @@ struct StreamedAskJSON {
         let start = skipSpaces(from: start)
         if start == position { return true }
         guard raw[start..<position].starts(with: Self.fence),
-              let end = raw[(start + Self.fence.count)..<position].firstIndex(where: { $0 == 0x0A || $0 == UInt8(ascii: "`") }) else { return false }
+              let end = raw[(start + Self.fence.count)..<position].firstIndex(where: Self.endsFenceLine) else { return false }
         return raw[end] == 0x0A && skipSpaces(from: end) == position
     }
 
@@ -331,6 +338,7 @@ struct StreamedAskJSON {
         step = .keyOrEnd
         seen = []
         hasUnknownKey = false
+        hasBadEscape = false
         action = nil
         text = nil
         url = ""
@@ -360,6 +368,9 @@ struct StreamedAskJSON {
         while i < raw.count, Self.isSpace(raw[i]) { i += 1 }
         return i
     }
+
+    /// 開きの ``` の行の終わりか。改行より先に ` か { か < があれば、コードブロックの開きではない
+    private static func endsFenceLine(_ byte: UInt8) -> Bool { byte == 0x0A || byte == UInt8(ascii: "`") || byte == UInt8(ascii: "{") || byte == UInt8(ascii: "<") }
 
     private static func isSpace(_ byte: UInt8) -> Bool { byte == 0x20 || byte == 0x0A || byte == 0x0D || byte == 0x09 }
 
@@ -465,10 +476,9 @@ struct StreamedAskJSON {
             return false
         }
         if escape.count >= 2, !Character(Unicode.Scalar(byte)).isHexDigit {
-            // \u の後ろが 4 けたそろわない。読めない字にして、この字は普通に読む
-            escape = []
+            // \u の後ろが 4 けたそろわない
             dropLoneSurrogate()
-            append(0xFFFD)
+            keepBadEscape()
             return readString(byte)
         }
         escape.append(byte)
@@ -480,7 +490,8 @@ struct StreamedAskJSON {
             case UInt8(ascii: "r"): value.append(0x0D)
             case UInt8(ascii: "b"): value.append(0x08)
             case UInt8(ascii: "f"): value.append(0x0C)
-            default: value.append(byte)  // \" \\ \/
+            case UInt8(ascii: "\""), UInt8(ascii: "\\"), UInt8(ascii: "/"): value.append(byte)
+            default: keepBadEscape()
             }
             escape = []
         } else if escape.count == 6 {
@@ -495,6 +506,13 @@ struct StreamedAskJSON {
             if (0xD800...0xDBFF).contains(code) { highSurrogate = code } else { append(code) }
         }
         return false
+    }
+
+    /// JSON にないエスケープは、\ も残してそのまま読む
+    private mutating func keepBadEscape() {
+        value += escape
+        escape = []
+        hasBadEscape = true
     }
 
     /// 後ろの半分が来なかった字は、読めない字（�）にする

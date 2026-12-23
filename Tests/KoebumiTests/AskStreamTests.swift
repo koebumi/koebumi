@@ -58,7 +58,7 @@ private func isRefused(_ error: Error) -> Bool { if case LLMError.refused = erro
         #expect(StreamedAskJSON(#"{"action":"answer","text":"あ\ud83d\ude"#).answer == "あ")
         #expect(StreamedAskJSON(#"{"action":"answer","text":"あ\ud83d\ude00"#).answer == "あ😀")
         // 4 けたそろわない \u が、閉じる " を飲み込まない
-        #expect(StreamedAskJSON(#"{"action":"answer","text":"あ\u30"}"#).finished() == .json(action: "answer", text: "あ\u{FFFD}", url: ""))
+        #expect(StreamedAskJSON(#"{"action":"answer","text":"あ\u30"}"#).finished() == .json(action: "answer", text: #"あ\u30"#, url: ""))
     }
 
     @Test(arguments: ["replace", "insert", "open_url"])
@@ -497,13 +497,13 @@ private func stream(_ text: String, isCut: Bool = false) -> (shown: [String?], r
         ("```json\n{\"action\":\"answer\",\"text\":\"本文\"}\n```\n説明です。", answer("本文")),
         (" \n<think>{\"action\":\"insert\"}</think>\n```\n{\"action\":\"answer\",\"text\":\"本文\"}", answer("本文")),
         (#"{"action":"answer","text":"本文",}"#, answer("本文")),
-        (#"{"action":"answer","text":null}"#, answer("")),
+        (#"{"action":"answer","text":null}"#, answer("")), (#"{"action":"answer","text":"あ\ud83dい"}"#, answer("あ\u{FFFD}い")),
         (#"{"action":"answer","text":"先","text":"後"}"#, answer("先")),
         // 正しい action がない
-        (#"{"text":"本文"}"#, answer("本文")), (#"{"action":"","text":"本文","url":""}"#, answer("本文")), (#"{"action":"click","text":"本文"}"#, answer("本文")),
+        (#"{"text":"本文"}"#, answer("本文")), (#"{"action":"","text":"本文","url":""}"#, answer("本文")), (#"{"action":"click","text":"本文"}"#, answer("本文")), (#"{"action":{"x":"insert"},"text":"本文"}"#, answer("本文")),
         ("```json\n{\"text\":\"本文\"}\n``` \n", answer("本文")),
         (#"{"text":"本文"} 以上 }"#, .plain(#"{"text":"本文"} 以上 }"#)),
-        (#"{"text":"本文"} ````"#, .plain(#"{"text":"本文"} ````"#)),
+        (#"{"text":"本文"} ````"#, .plain(#"{"text":"本文"} ````"#)), (#"{"text":"本文"} ``"#, .plain(#"{"text":"本文"} ``"#)),
         (#"{"text":"本文","n":1}"#, .plain(#"{"text":"本文","n":1}"#)),
         (#"{"text":""}"#, .plain(#"{"text":""}"#)), (#"{"text":1}"#, .plain(#"{"text":1}"#)), (#"{"name":"太郎"}"#, .plain(#"{"name":"太郎"}"#)), ("{}", .plain("{}")),
     ]
@@ -534,13 +534,24 @@ private func stream(_ text: String, isCut: Bool = false) -> (shown: [String?], r
     private static let brokenObjectsTable: [(String, AskReply?)] = [
         (#"{"action":"answer","text":"例: {"name": "太郎"} のように書きます。","url":""}"#, .cut("例: {")),
         (#"{"action":"insert","text":"例: {"name": "太郎"}"}"#, .cut(nil)),
-        (#"{"action":"answer" "text":"本文"}"#, .cut(nil)),
+        (#"{"action":"answer" "text":"本文"}"#, .cut(nil)), (#"{"action":"insert","text":"本文","url":nul}"#, .cut(nil)),
         ("{\"action\":\"answer\",\"text\":\"一行目\n二行目\"}", answer("一行目\n二行目")),
         (#"{"text":"例: {"name": "太郎"}","action":"answer"}"#, nil), (#"{"action" "answer"}"#, nil), (#"{"りんご", "みかん"}"#, nil), (#"{"n":あ,"action":"answer"}"#, nil), (#"{"n":[1 2]}"#, nil),
         (#"JSON です: {"action":"answer","text":"例: {"name": "太郎"}"}"#, nil), (#"JSON です: {"action":"insert","text":"本文" です}"#, nil),
     ]
 
     @Test(arguments: brokenObjectsTable) func brokenObjects(text: String, expected: AskReply?) { check(text, expected ?? .plain(text)) }
+
+    /// JSON にないエスケープは、\ を残して読む。\n なども元の字とは限らないので、回答のほかの動作は実行しない
+    private static let badEscapesTable: [(String, AskReply)] = [
+        (#"{"action":"answer","text":"\d+ と \(x\) と C:\Users\あ"}"#, answer(#"\d+ と \(x\) と C:\Users\あ"#)), (#"{"action":"answer","text":"\ud83d\d"}"#, answer("\u{FFFD}\\d")),
+        (#"{"action":"insert","text":"\d+"}"#, .cut(nil)), (#"{"action":"replace","text":"C:\new\users"}"#, .cut(nil)), (#"{"action":"open_url","text":"\d","url":"https://example.com"}"#, .cut(nil)),
+        ("{\"action\":\"insert\",\"text\":\"\\d+\"}\n以上です", .cut(nil)), (#"JSON です: {"action":"insert","text":"\d+"}"#, .cut(nil)),
+        (#"{"action":"insert","text":"\\d+ \" \/ \b\f\n\r\t\u3042"}"#, insert("\\d+ \" / \u{8}\u{C}\n\r\tあ")),
+        (#"{"text":"\d"} {"action":"insert","text":"本文"}"#, insert("本文")),
+    ]
+
+    @Test(arguments: badEscapesTable) func badEscapes(text: String, expected: AskReply) { check(text, expected) }
 
     /// 決まり 4。expected は、切れたと分かっていないとき。cut は、分かっているとき
     private static let unfinishedObjectsTable: [(String, AskReply, AskReply)] = [
@@ -553,6 +564,7 @@ private func stream(_ text: String, isCut: Bool = false) -> (shown: [String?], r
         (#"{"name":"太郎""#, .cut(#"{"name":"太郎""#), .cut(#"{"name":"太郎""#)),
         (#"{"a":{"action":"insert","text":"本文"}"#, .cut(#"{"a":{"action":"insert","text":"本文"}"#), .cut(#"{"a":{"action":"insert","text":"本文"}"#)),
         (#"例: {"text":"本文""#, .plain(#"例: {"text":"本文""#), .cut("例:")), (#"例: {"te"#, .plain(#"例: {"te"#), .cut(#"例: {"te"#)),
+        (#"例: {"action":"answer","text":"""#, .plain(#"例: {"action":"answer","text":"""#), .cut(nil)),
         (#"例: {"action":"insert","text":"本文","na"#, .plain(#"例: {"action":"insert","text":"本文","na"#), .cut(#"例: {"action":"insert","text":"本文","na"#)),
     ]
 
@@ -594,19 +606,22 @@ private func stream(_ text: String, isCut: Bool = false) -> (shown: [String?], r
         ("{\"action\":\"open_url\",\"url\":\"開く URL\"}\n以上です。", nil, nil),
         (#"{"action":"answer","text":""} ``"#, nil, nil),
         (#"{"action":"answer"} {"action":"insert","text":"本文"}"#, insert("本文"), nil),
-        ("{\"action\":\"open_url\",\"text\":\"説明\",\"url\":\"開く URL\"}\n以上です。", openURL("説明", "開く URL"), openURL("説明", "開く URL")),
-        ("{\"action\":\"open_url\",\"url\":\"https://example.com\"}\n以上です。", openURL(""), openURL("")),
-        // 3. 早く閉じた
+        ("{\"action\":\"open_url\",\"text\":\"説明\",\"url\":\"開く URL\"}\n以上です。", openURL("説明", "開く URL"), .cut(nil)),
+        ("{\"action\":\"open_url\",\"url\":\"https://example.com\"}\n以上です。", openURL(""), .cut(nil)),
+        // 3. 後ろに、文字列か null の後の } がある。早く閉じた
         (#"{"action":"replace","text":"let s = "}" + name","url":""}"#, .cut(nil), .cut(nil)),
         (#"{"action":"answer","text":"let s = "}" + name","url":""}"#, .cut("let s ="), .cut("let s =")),
         ("{\"action\":\"insert\",\"text\":\"a = \"}\n b\"}", .cut(nil), .cut(nil)),
         ("```json\n{\"action\":\"insert\",\"text\":\"a = \"}\n b\"}\n```\n", .cut(nil), .cut(nil)),
+        ("{\"action\":\"insert\",\"text\":\"a = \"}\n b\"\n}\n以上です", .cut(nil), .cut(nil)), ("{\"action\":\"insert\",\"text\":\"a = \"}\n b\",\"url\":null }", .cut(nil), .cut(nil)),
         // 4. 回答は、後ろの文を捨てる
         (#"{"type":"button","action":"answer","text":"本文"} のように"#, answer("本文"), answer("本文")),
-        // 5. ほかの動作は、改行の後から始まり、知らないキーがないときだけ
-        ("```json\n{\"action\":\"replace\",\"text\":\"本文\"}\n```\n変更点: 語尾を直しました", replace("本文"), replace("本文")),
-        ("{\"action\":\"insert\",\"text\":\"本文\"}\n\n  以上です", insert("本文"), insert("本文")),
-        ("{\"action\":\"insert\",\"text\":\"本文\"}\n```swift\nfoo()\n```", insert("本文"), insert("本文")),
+        (#"{"action":"answer","text":"本文"}}"#, answer("本文"), answer("本文")),
+        // 5. ほかの動作は、改行の後から始まり、知らないキーがないときだけ。切れたと分かっていれば、早く閉じた JSON の続きかもしれないので実行しない
+        ("```json\n{\"action\":\"replace\",\"text\":\"本文\"}\n```\n変更点: 語尾を直しました", replace("本文"), .cut(nil)),
+        ("{\"action\":\"insert\",\"text\":\"本文\"}\n\n  以上です", insert("本文"), .cut(nil)),
+        ("{\"action\":\"insert\",\"text\":\"本文\"}\n```swift\nfoo()\n```", insert("本文"), .cut(nil)),
+        ("{\"action\":\"insert\",\"text\":\"本文\"}\n```swift\nfunc f() { nil }\n```", insert("本文"), .cut(nil)), (#"{"action":"insert","text":"本文"}}"#, nil, .cut(nil)),
         (#"{"type":"button","action":"insert","text":"foo"} のように書きます。"#, nil, .cut(nil)),
         (#"{"action":"insert","text":"foo"} のように書きます。"#, nil, .cut(nil)),
         ("{\"type\":\"button\",\"action\":\"insert\",\"text\":\"foo\"}\nのように書きます。", nil, .cut(nil)),
@@ -663,6 +678,9 @@ private func stream(_ text: String, isCut: Bool = false) -> (shown: [String?], r
             check(thought + rest, .plain(thought + rest))
             check(thought + rest, .cut(thought + rest), isCut: true)
         }
+        check("```\n" + thought + "</think>\n```json\n{\"action\":\"insert\",\"text\":\"本文\"}", insert("本文"))
+        // 文の中の <think>…</think> は引用
+        for tag in ["<think>考え</think>", "<think>考え</think>\n```json\n"] { check(long + thought + tag + url, .plain(long + thought + tag + url)) }
         // 考えている部分がもう終わっていれば、その後の </think> は引用
         check("<think>考え</think>" + long + thought + "</think>" + url, .plain(long + thought + "</think>" + url))
     }
@@ -738,6 +756,8 @@ private struct ReferenceReader {
         var openKey: String?
         /// 値が { か [ で始まるものがあるか
         var isNested = false
+        /// 入れ子の中も含めて、JSON にないエスケープがあるか
+        var hasBadEscape = false
         /// 値がまだ届いていないものも含む
         var keys: [String] = []
         var end = End.open
@@ -748,7 +768,7 @@ private struct ReferenceReader {
         var hasOnlyKnownKeys: Bool { keys.allSatisfy { ["action", "text", "url"].contains($0) } }
         var hasText: Bool { string("text")?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false }
         var hasURL: Bool { string("url").flatMap(Prompts.webURL) != nil }
-        var json: AskReply { .json(action: action ?? "answer", text: (string("text") ?? "").trimmingCharacters(in: .whitespacesAndNewlines), url: string("url") ?? "") }
+        var json: AskReply { hasBadEscape && action ?? "answer" != "answer" ? .cut(nil) : .json(action: action ?? "answer", text: (string("text") ?? "").trimmingCharacters(in: .whitespacesAndNewlines), url: string("url") ?? "") }
         var partial: AskReply {
             let text = (string("text") ?? openText ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             return .cut(action == "answer" && !text.isEmpty ? text : nil)
@@ -764,12 +784,19 @@ private struct ReferenceReader {
     /// 開きのない </think> の直後に JSON があったか。出していた文を引っ込めてよいのは、このときだけ
     private(set) var dropsThought = false
     private var isThoughtOver = false
+    private var hasBadEscape = false
 
     init(_ text: String) { s = Array(text.unicodeScalars) }
 
     private func text(_ range: Range<Int>) -> String {
         var t = String.UnicodeScalarView()
         t.append(contentsOf: s[range])
+        return String(t)
+    }
+    /// 正規表現で調べる文。\r\n は 1 字とみなされて \n にも \r にも一致しないので、\r を空白にする
+    private func spaced(_ range: Range<Int>) -> String {
+        var t = String.UnicodeScalarView()
+        t.append(contentsOf: s[range].map { $0 == "\r" ? " " : $0 })
         return String(t)
     }
     private func has(_ word: String, at i: Int) -> Bool { s[i...].starts(with: word.unicodeScalars) }
@@ -796,7 +823,7 @@ private struct ReferenceReader {
         }
         var start = i
         if has("```", at: i) {
-            let line = s[(i + 3)...].firstIndex { $0 == "\n" || $0 == "`" || $0 == "{" }
+            let line = s[(i + 3)...].firstIndex { "\n`{<".unicodeScalars.contains($0) }
             if let line, s[line] == "\n" {
                 i = line + 1
                 spaces()
@@ -829,9 +856,9 @@ private struct ReferenceReader {
             if thought != nil, action != "answer", isCut || !object.hasOnlyKnownKeys || after(end) != nil { return prose(from: at + 1, startingAt: start) }
             guard let rest = after(end) else { return object.json }
             if !object.hasText, action != "open_url" || !object.hasURL { return prose(from: at + 1, startingAt: start) }
-            if rest.text.range(of: #"\}[ \n\r\t]*(```)?[ \n\r\t]*\z"#, options: .regularExpression) != nil { return object.partial }
-            if action == "answer" || rest.isOnNewLine && object.hasOnlyKnownKeys { return object.json }
-            return isCut ? .cut(nil) : prose(from: at + 1, startingAt: start)
+            if rest.text.range(of: #"("|null)[ \n\r\t]*\}"#, options: .regularExpression) != nil { return object.partial }
+            if isCut, action != "answer" { return .cut(nil) }
+            return action == "answer" || rest.isOnNewLine && object.hasOnlyKnownKeys ? object.json : prose(from: at + 1, startingAt: start)
         }
     }
 
@@ -843,12 +870,12 @@ private struct ReferenceReader {
     /// 文の中の JSON を、index から順に探す。文は start から始まる
     private mutating func prose(from index: Int, startingAt start: Int) -> AskReply {
         for at in index..<max(index, s.count) where s[at] == "{" {
-            let before = text(start..<at)
-            if !isThoughtOver, let think = before.range(of: "</think>"),
-               before[think.upperBound...].range(of: #"\A[ \n\r\t]*(```[^\n`{]*\n[ \n\r\t]*)?\z"#, options: .regularExpression) != nil {
+            let before = text(start..<at), lead = spaced(start..<at)
+            if !isThoughtOver, let think = lead.range(of: "</think>"), !lead[..<think.lowerBound].contains("<think>"),
+               lead[think.upperBound...].range(of: #"\A[ \n\r\t]*(```[^\n`{<]*\n[ \n\r\t]*)?\z"#, options: .regularExpression) != nil {
                 dropsThought = true
                 isThoughtOver = true
-                return leading(from: start + before[..<think.upperBound].unicodeScalars.count, thought: start)
+                return leading(from: start + lead[..<think.upperBound].unicodeScalars.count, thought: start)
             }
             // B-1
             if before.count >= 60 { continue }
@@ -873,7 +900,7 @@ private struct ReferenceReader {
 
     /// 後ろの文と、それが改行の後から始まるか。空白と閉じの ``` だけなら nil
     private func after(_ end: Int) -> (text: String, isOnNewLine: Bool)? {
-        var rest = text(end..<s.count)
+        var rest = spaced(end..<s.count)
         if let fence = rest.range(of: #"^[ \n\r\t]*```(?=[ \n\r\t]|\z)"#, options: .regularExpression) { rest = String(rest[fence.upperBound...]) }
         guard let first = rest.range(of: #"[^ \n\r\t]"#, options: .regularExpression) else { return nil }
         return (String(rest[first.lowerBound...]), rest[..<first.lowerBound].unicodeScalars.contains("\n"))
@@ -881,6 +908,7 @@ private struct ReferenceReader {
 
     private mutating func object(at start: Int) -> Object {
         i = start + 1
+        hasBadEscape = false
         var object = Object()
         do {
             try members(into: &object)
@@ -888,6 +916,7 @@ private struct ReferenceReader {
         } catch {
             object.end = error as? Stop == .broken ? .broken : .open
         }
+        object.hasBadEscape = hasBadEscape
         return object
     }
 
@@ -913,7 +942,7 @@ private struct ReferenceReader {
             if try next() == "\"" {
                 let from = i
                 do { object.pairs.append((key, .string(try string()))) } catch {
-                    if key == "text", object.first("text") == nil { object.openText = Self.decode(text((from + 1)..<s.count)) }
+                    if key == "text", object.first("text") == nil { object.openText = decode((from + 1)..<s.count, isOpen: true) }
                     throw error
                 }
             } else {
@@ -961,17 +990,36 @@ private struct ReferenceReader {
         while i < s.count, s[i] != "\"" { i += s[i] == "\\" ? 2 : 1 }
         guard i < s.count else { throw Stop.open }
         i += 1
-        return Self.decode(text(from..<(i - 1)))
+        return decode(from..<(i - 1))
     }
 
-    /// 書きかけのエスケープは除く
-    private static func decode(_ raw: String) -> String {
-        var raw = raw.replacingOccurrences(of: "\n", with: "\\n")
-        for _ in 0..<6 {
-            if let value = try? JSONSerialization.jsonObject(with: Data("\"\(raw)\"".utf8), options: .fragmentsAllowed) as? String { return value }
-            raw = String(raw.dropLast())
+    /// 文字列の中身。JSON にないエスケープは元の字のまま残す。閉じていない文字列なら、書きかけのエスケープは除く
+    private mutating func decode(_ range: Range<Int>, isOpen: Bool = false) -> String {
+        let marks: [Unicode.Scalar: Unicode.Scalar] = ["\"": "\"", "\\": "\\", "/": "/", "b": "\u{8}", "f": "\u{C}", "n": "\n", "r": "\r", "t": "\t"]
+        var units: [UInt16] = []
+        var rest = s[range]
+        while let c = rest.popFirst() {
+            guard c == "\\" else {
+                units += Array(String(c).utf16)
+                continue
+            }
+            let digits = rest.dropFirst().prefix(4).prefix { $0.properties.isASCIIHexDigit }
+            if let mark = rest.first.flatMap({ marks[$0] }) {
+                units += Array(String(mark).utf16)
+                rest = rest.dropFirst()
+            } else if rest.first == "u", digits.count == 4, let unit = UInt16(text(digits.indices), radix: 16) {
+                units.append(unit)
+                rest = rest.dropFirst(5)
+            } else if isOpen, rest.isEmpty || rest.first == "u" && digits.endIndex == s.count {
+                break
+            } else {
+                units.append(0x5C)
+                hasBadEscape = true
+            }
         }
-        return "読めない文字列"
+        if isOpen, let last = units.last, UTF16.isLeadSurrogate(last) { units.removeLast() }
+        // 対にならない半分は � になる
+        return String(decoding: units, as: UTF16.self)
     }
 }
 
@@ -986,6 +1034,7 @@ private struct ReferenceReader {
         "{", "}", "[", "]", "\"", ":", ",", "1", "nul",
         String(repeating: "短い説明。", count: 6), "考え</think>", "</think>\n", "\n変更点: 語尾", #"{"type":"button","action":"insert","text":"foo"}"#, #"{"action":"answer","text":"","url":""}"#,
         #"{"action":"replace","text":"let s = "}"#, #"" + name","url":""}"#, #"{"action":"open_url","text":"説明","url":"開く URL"}"#, #"{"action":"open_url","text":"説明","url":"https://www.app"#, #"{"reason":"理由","#,
+        "\r\n", "```json\r\n", #"{"action":"insert","text":"\d+\n"}"#, #""text":"C:\users\ud83d"#, #"\d"#, #" b"}"#, #"b","url":null }"#, "{\r\n\"action\":\"insert\",\"text\":\"a = \"}\r\n",
     ]
 
     private struct Random {
