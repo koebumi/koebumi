@@ -6,6 +6,10 @@ struct SSEParser {
     private var line: [UInt8] = []
     private var data: [String] = []
     private var skipsLineFeed = false
+    private var isFirstLine = true
+
+    /// 先頭に付くことがある印（BOM）。中身ではないので読み飛ばす
+    static let mark: [UInt8] = [0xEF, 0xBB, 0xBF]
 
     /// 終わったイベントの data を返す（コメントや event だけのものは返さない）
     mutating func append(_ bytes: some Sequence<UInt8>) -> [String] {
@@ -33,6 +37,8 @@ struct SSEParser {
 
     private mutating func endLine() -> String? {
         defer { line = [] }
+        if isFirstLine, line.starts(with: Self.mark) { line.removeFirst(Self.mark.count) }
+        isFirstLine = false
         if line.isEmpty {
             defer { data = [] }
             return data.isEmpty ? nil : data.joined(separator: "\n")
@@ -85,9 +91,10 @@ struct StreamedResponse: Sendable {
 
     /// 最初の空でない行が SSE の行か。まだ決められなければ nil
     private static func startsWithEvent(_ body: Data) -> Bool? {
-        let line = body.drop { [0x20, 0x09, 0x0A, 0x0D].contains($0) }
+        if body.count < SSEParser.mark.count, SSEParser.mark.starts(with: body) { return nil }
+        let line = body.dropFirst(body.starts(with: SSEParser.mark) ? SSEParser.mark.count : 0).drop { [0x20, 0x09, 0x0A, 0x0D].contains($0) }
         guard !line.isEmpty else { return nil }
-        let fields = ["data:", "event:", ":"].map { Array($0.utf8) }
+        let fields = ["data:", "event:", "id:", "retry:", ":"].map { Array($0.utf8) }
         if fields.contains(where: { line.starts(with: $0) }) { return true }
         return fields.contains { $0.starts(with: line) } ? nil : false
     }

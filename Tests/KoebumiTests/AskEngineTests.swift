@@ -96,11 +96,40 @@ private func question(_ query: String = "一番高い山は") -> AskRequest {
         #expect(shown == ["富士", "富士山です"] && server.requests.value == ["stream+json", "stream"])
     }
 
-    @Test(arguments: ["", "\n", ": ok\n\n", "event: message\n"]) func eventsAreReadWithoutTheContentType(lead: String) async throws {
+    @Test(arguments: ["", "\n", ": ok\n\n", "event: message\n", "id: 1\n", "retry: 3000\n\n", "\u{FEFF}", "\u{FEFF}id: 1\n"]) func eventsAreReadWithoutTheContentType(lead: String) async throws {
         let server = Server { _ in Self.response(200, [lead + "da", "ta: \(Self.events[0])\n\n", "data: \(Self.events[1])\n\n"]) }
         let (result, shown) = await ask(server)
         #expect(try result.get() == .answer("富士山です"))
         #expect(shown == ["富士", "富士山です"] && server.requests.value == ["stream+json"])
+    }
+
+    @Test(arguments: [1, 2, 3, 4, 5]) func theFirstLineCanArriveInPieces(split: Int) async throws {
+        let bytes = Array("\u{FEFF}id: 1\ndata: \(Self.events[0])\n\ndata: \(Self.events[1])\n\n".utf8)
+        for isEvents in [true, false] {
+            let server = Server { _ in
+                StreamedResponse(status: 200, isEventStream: isEvents, chunks: AsyncThrowingStream { c in
+                    c.yield(Data(bytes[..<split]))
+                    c.yield(Data(bytes[split...]))
+                    c.finish()
+                })
+            }
+            #expect(try await ask(server).0.get() == .answer("富士山です"))
+        }
+    }
+
+    /// JSON の指示に従わず、JSON の例を含む文で答えるモデル。途中で出した文が、最後に消えない
+    @Test(arguments: [true, false]) func anExampleInThePlainAnswerDoesNotEraseIt(streams: Bool) async throws {
+        let text = #"JSON は、キーと値を波かっこで囲んで書く形式です。設定ファイルや通信でよく使われていて、人にも読みやすいのが特徴です。例えば {"name": "太郎"} のように書きます。"#
+        let quoted = String(decoding: try JSONEncoder().encode(text), as: UTF8.self)
+        for reason in ["stop", "length"] {
+            let server = Server { _ in
+                streams ? Self.response(200, [#"data: {"choices":[{"delta":{"content":\#(quoted)},"finish_reason":"\#(reason)"}]}"# + "\n\n"], events: true)
+                    : Self.response(200, [#"{"choices":[{"message":{"content":\#(quoted)},"finish_reason":"\#(reason)"}]}"#])
+            }
+            let (result, shown) = await ask(server)
+            #expect(shown == (streams || reason == "length" ? [text] : []))
+            if reason == "stop" { #expect(try result.get() == .answer(text)) } else { #expect { try result.get() } throws: { isInterrupted($0) } }
+        }
     }
 
     @Test func aServerThatIgnoresStreamingIsUnderstood() async throws {
@@ -305,6 +334,15 @@ extension LongAnswerTests {
     @Test func silenceStopsIt() async throws {
         let (out, time) = try await run("echo 1; exec sleep 15", silence: { 0.6 })
         #expect(out.timedOut && time < 8 && out.stdout == Data("1\n".utf8))
+    }
+
+    /// 書き始めると待つ時間が短くなる。長いほうの時間が過ぎるまで待ち続けない
+    @Test func aShorterLimitAppliesFromThatOutput() async throws {
+        let wrote = Locked(false), start = Date()
+        let out = try await CommandLineTool.run(URL(fileURLWithPath: "/bin/bash"), arguments: ["-c", "sleep 0.5; echo a; exec sleep 15"], timeout: 20,
+                                                silence: { wrote.value ? 0.6 : 5 }, onOutput: { _ in wrote.value = true })
+        let time = Date().timeIntervalSince(start)
+        #expect(out.timedOut && time > 1 && time < 4, "\(time)")
     }
 
     @Test func theWholeTimeIsLimitedToo() async throws {

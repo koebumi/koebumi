@@ -83,16 +83,23 @@ enum CommandLineTool {
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Output, Error>) in
                 // 出力が多くてもパイプが詰まらないよう、終わるのを待たずに読み続ける
                 let out = Locked(Data()), err = Locked(Data())
-                let lastOutput = Locked(SuspendingClock.now)
+                // 出力が届くたびに、その時点の silence で打ち切りの時刻を決め直す（書き始めて短くなった秒数も、そこから効く）
+                let silenceTimer = DispatchSource.makeTimerSource(queue: .global())
+                silenceTimer.setEventHandler { handle.stop(timedOut: true) }
+                let restartSilence = { @Sendable in
+                    if let silence, onOutput != nil { silenceTimer.schedule(deadline: .now() + silence()) }
+                }
+                restartSilence()
+                silenceTimer.activate()
                 let reading = DispatchGroup()
                 for (pipe, box) in [(stdout, out), (stderr, err)] {
                     reading.enter()
                     DispatchQueue.global().async {
                         if let onOutput, pipe === stdout {
                             while case let data = pipe.fileHandleForReading.availableData, !data.isEmpty {
-                                lastOutput.value = .now
                                 box.withLock { $0.append(data) }
                                 onOutput(data)
+                                restartSilence()
                             }
                         } else {
                             box.value = pipe.fileHandleForReading.readDataToEndOfFile()
@@ -101,6 +108,7 @@ enum CommandLineTool {
                     }
                 }
                 process.terminationHandler = { p in
+                    silenceTimer.cancel()
                     reading.notify(queue: .global()) {
                         continuation.resume(returning: Output(status: p.terminationStatus, stdout: out.value, stderr: err.value, timedOut: handle.timedOut))
                     }
@@ -109,6 +117,7 @@ enum CommandLineTool {
                     try process.run()
                 } catch {
                     process.terminationHandler = nil
+                    silenceTimer.cancel()
                     try? stdout.fileHandleForWriting.close()
                     try? stderr.fileHandleForWriting.close()
                     continuation.resume(throwing: error)
@@ -126,21 +135,9 @@ enum CommandLineTool {
                     }
                 }
                 DispatchQueue.global().asyncAfter(deadline: .now() + timeout) { handle.stop(timedOut: true) }
-                if let silence, onOutput != nil { stopWhenSilent(handle, since: lastOutput, limit: silence) }
             }
         } onCancel: {
             handle.stop(timedOut: false)
-        }
-    }
-}
-
-extension CommandLineTool {
-    /// 最後の出力から limit 秒たったら止める。その間に届いていたら、残りの時間だけ待ち直す
-    private static func stopWhenSilent(_ handle: ProcessHandle, since last: Locked<SuspendingClock.Instant>, limit: @escaping @Sendable () -> TimeInterval) {
-        let left = Duration.seconds(limit()) - (.now - last.value)
-        guard left > .zero else { return handle.stop(timedOut: true) }
-        DispatchQueue.global().asyncAfter(deadline: .now() + left / .seconds(1)) {
-            if handle.isRunning { stopWhenSilent(handle, since: last, limit: limit) }
         }
     }
 }
@@ -154,7 +151,6 @@ final class ProcessHandle: @unchecked Sendable {
     init(_ process: Process) { self.process = process }
 
     var timedOut: Bool { lock.withLock { didTimeOut } }
-    var isRunning: Bool { lock.withLock { process.isRunning } }
 
     func stop(timedOut: Bool) {
         lock.withLock {
