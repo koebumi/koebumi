@@ -340,9 +340,54 @@ private func isRefused(_ error: Error) -> Bool { if case LLMError.refused = erro
         #expect(echoed?.count == 2 && (echoed?[1]["input"] as? [String: String]) == ["query": "x"])
     }
 
+    private func resume(after first: String, _ events: [String]) async -> (Result<AskOutcome, Error>, [String?], Server) {
+        await ask([[Self.start, Self.block(0, Self.textBlock), Self.text(0, first), Self.stop(0)] + Self.end("pause_turn"),
+                   [Self.start, Self.block(0, Self.textBlock)] + events])
+    }
+
+    /// 再開した応答がまだ短くても、止まる前に出していた文を消さない
+    @Test func thePausedTextStaysWhileTheAnswerResumes() async throws {
+        let (result, shown, _) = await resume(after: Self.a, [Self.text(0, "続き。"), Self.text(0, Self.b), Self.stop(0)] + Self.end("end_turn"))
+        #expect(try result.get() == .answer(Self.a + "続き。" + Self.b))
+        #expect(shown == [Self.a, Self.a + "続き。", Self.a + "続き。" + Self.b])
+    }
+
+    @Test func aToolAfterResumingTakesThePausedTextBack() async throws {
+        let (result, shown, _) = await resume(after: Self.a, [Self.text(0, "開きます。"), Self.stop(0), Self.block(1, Self.opening),
+                                                              Self.input(1, #"{"url":"https://example.com","description":"例"}"#), Self.stop(1)] + Self.end("tool_use"))
+        #expect(try result.get() == .openURL(URL(string: "https://example.com")!, "例"))
+        #expect(shown == [Self.a, Self.a + "開きます。", nil])
+    }
+
+    @Test func aCutAfterResumingKeepsThePausedText() async {
+        for (events, last) in [([], Self.a), ([Self.text(0, "続き")], Self.a + "続き")] {
+            let (result, shown, _) = await resume(after: Self.a, events)
+            #expect { try result.get() } throws: { isInterrupted($0) }
+            #expect(shown.last == last && !shown.contains(nil))
+        }
+    }
+
+    /// 止まる前の文が短ければ、合わせた長さで回答かどうかを決める
+    @Test func theLengthIsCountedAcrossThePause() async throws {
+        let half = String(Self.a.prefix(50))
+        let (result, shown, _) = await resume(after: half, [Self.text(0, "短い"), Self.text(0, half), Self.stop(0)] + Self.end("end_turn"))
+        #expect(try result.get() == .answer(half + "短い" + half))
+        #expect(shown == [half + "短い" + half])
+    }
+
+    /// 形の合わない応答を捨てるのは、再開した分だけ
+    @Test func aBrokenSchemaAfterResumingKeepsThePausedText() async throws {
+        let part = [Self.start, Self.block(0, Self.textBlock)]
+        let (result, shown, _) = await ask([part + [Self.text(0, Self.a), Self.stop(0)] + Self.end("pause_turn"),
+                                            part + [Self.text(0, "捨てる"), Self.stop(0)] + Self.end("schema_enforcement_failed"),
+                                            part + [Self.text(0, "続き"), Self.stop(0)] + Self.end("end_turn")])
+        #expect(try result.get() == .answer(Self.a + "続き"))
+        #expect(shown == [Self.a, Self.a + "捨てる", Self.a, Self.a + "続き"])
+    }
+
     @Test func aCutConnectionAndTheLengthLimitAreInterruptions() async {
         let part = [Self.start, Self.block(0, Self.textBlock), Self.text(0, Self.a)]
-        for reply in [part, part + [Self.stop(0)] + Self.end("max_tokens")] {
+        for reply in [part, part + [Self.stop(0)] + Self.end("max_tokens"), part + [Self.stop(0)] + Self.end("model_context_window_exceeded")] {
             let (result, shown, _) = await ask([reply])
             #expect { try result.get() } throws: { isInterrupted($0) }
             #expect(shown.last == Self.a)

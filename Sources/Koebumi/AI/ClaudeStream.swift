@@ -18,8 +18,11 @@ struct ClaudeStream {
     /// message_stop まで届いたか。届かずに終わったら、途中で切れている
     private(set) var isFinished = false
 
-    /// 回答として出してよい、ここまでの文。別の動作をしようとしているか、まだ分からなければ nil
-    var answer: String? { !callsTool && text.reaches(Self.answerThreshold) ? text : nil }
+    /// 回答として出してよい、ここまでの文。別の動作をしようとしているか、まだ分からなければ nil。
+    /// written は、サーバー側のツールで止まる前の応答に書いてあった文
+    func answer(after written: String) -> String? { callsTool ? nil : Self.shown(written + text) }
+
+    static func shown(_ text: String) -> String? { text.reaches(answerThreshold) ? text : nil }
 
     /// ストリーミングしないときの応答と同じ形
     var response: [String: Any] {

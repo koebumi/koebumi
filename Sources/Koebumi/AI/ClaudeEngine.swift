@@ -68,7 +68,7 @@ struct ClaudeEngine: LLMEngine {
         var container: String?
         for _ in 0..<4 {
             let response = try await send(system: Prompts.askSystemTools, messages: messages, outputConfig: ["effort": "medium"], tools: tools,
-                                          container: container, onAnswer: onAnswer.map { show in { @Sendable [written] read in show { read().map { written + $0 } } } })
+                                          container: container, written: written, onAnswer: onAnswer)
             let content = response["content"] as? [[String: Any]] ?? []
             if response["stop_reason"] as? String == "pause_turn" {
                 // サーバー側のツール実行が途中で止まった。応答をそのまま返すと続きから再開する。
@@ -96,10 +96,10 @@ struct ClaudeEngine: LLMEngine {
                 }
             }
             let answer = (written + Self.text(of: response, trimmed: false)).trimmingCharacters(in: .whitespacesAndNewlines)
-            // 届いた分を見せているときは、長さの上限で切れた回答を、最後まで書けた回答として扱わない
-            if let onAnswer, response["stop_reason"] as? String == "max_tokens" {
+            // 長さの上限で切れた回答を、最後まで書けた回答として扱わない
+            if ["max_tokens", "model_context_window_exceeded"].contains(response["stop_reason"] as? String) {
                 guard !answer.isEmpty else { throw LLMError.badResponse }
-                onAnswer { answer }
+                onAnswer? { answer }
                 throw LLMError.interrupted
             }
             return .answer(answer)
@@ -158,20 +158,21 @@ struct ClaudeEngine: LLMEngine {
     }
 
     /// 決めた形（strict のツール・JSON スキーマ）に合わない応答は、stop_reason が schema_enforcement_failed になる（HTTP は 200）。
-    /// 中身は使えないので捨てて、1 回だけ送り直す
+    /// 中身は使えないので捨てて、1 回だけ送り直す。
+    /// written は、続きを頼むときの、止まる前に書いてあった文（onAnswer には、これとつないで渡す）
     private func send(system: String, messages: [[String: Any]], outputConfig: [String: Any], tools: [[String: Any]] = [],
-                      container: String? = nil, onAnswer: AskProgress? = nil) async throws -> [String: Any] {
+                      container: String? = nil, written: String = "", onAnswer: AskProgress? = nil) async throws -> [String: Any] {
         for _ in 0..<2 {
             let response = try await sendOnce(system: system, messages: messages, outputConfig: outputConfig, tools: tools,
-                                              container: container, onAnswer: onAnswer)
+                                              container: container, written: written, onAnswer: onAnswer)
             if response["stop_reason"] as? String != "schema_enforcement_failed" { return response }
-            onAnswer? { nil }
+            onAnswer? { ClaudeStream.shown(written) }
         }
         throw LLMError.badResponse
     }
 
     private func sendOnce(system: String, messages: [[String: Any]], outputConfig: [String: Any], tools: [[String: Any]],
-                          container: String?, onAnswer: AskProgress?) async throws -> [String: Any] {
+                          container: String?, written: String, onAnswer: AskProgress?) async throws -> [String: Any] {
         guard !apiKey.isEmpty else { throw LLMError.missingKey("Anthropic") }
         var body: [String: Any] = [
             "model": model,
@@ -193,7 +194,7 @@ struct ClaudeEngine: LLMEngine {
         let json: [String: Any]
         if let onAnswer {
             body["stream"] = true
-            json = try await receive(try await stream(headers, body), onAnswer: onAnswer)
+            json = try await receive(try await stream(headers, body), written: written, onAnswer: onAnswer)
         } else {
             let (status, data) = try await post(headers, body)
             json = try Self.decode(status, data)
@@ -208,7 +209,7 @@ struct ClaudeEngine: LLMEngine {
         return json
     }
 
-    private func receive(_ response: StreamedResponse, onAnswer: AskProgress) async throws -> [String: Any] {
+    private func receive(_ response: StreamedResponse, written: String, onAnswer: AskProgress) async throws -> [String: Any] {
         guard response.status == 200 else { return try Self.decode(response.status, try await response.data()) }
         let message = Locked(ClaudeStream())
         let whole = try await response.events { data in
@@ -217,7 +218,7 @@ struct ClaudeEngine: LLMEngine {
                 try $0.receive(event)
                 return $0.isFinished
             }
-            onAnswer { message.withLock { $0.answer } }
+            onAnswer { message.withLock { $0.answer(after: written) } }
             return !isFinished
         }
         // ストリーミングに対応しない中継サーバーの応答は、まとめて届く

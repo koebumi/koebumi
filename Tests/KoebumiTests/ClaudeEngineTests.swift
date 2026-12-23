@@ -56,6 +56,12 @@ import Testing
         await #expect { _ = try await server.engine().ask(question) } throws: { isBadResponse($0) }
     }
 
+    /// 再処理のように、届いた分を見せない呼び出しでも、切れた回答を成功にしない
+    @Test(arguments: ["max_tokens", "model_context_window_exceeded"]) func aCutAnswerIsNotASuccess(reason: String) async {
+        let server = Server([#"{"stop_reason": "\#(reason)", "content": [{"type": "text", "text": "書きかけ"}]}"#])
+        await #expect { _ = try await server.engine().ask(question) } throws: { if case LLMError.interrupted = $0 { true } else { false } }
+    }
+
     @Test(arguments: ClaudeModel.allCases) func everyModelUsesTheSameWebSearch(model: ClaudeModel) async throws {
         let server = Server([#"{"stop_reason": "end_turn", "content": [{"type": "text", "text": "はい"}]}"#])
         guard case .answer("はい") = try await server.engine(model: model.rawValue).ask(question) else {
