@@ -99,8 +99,76 @@ import Testing
         #expect(plain("2**3") == "2**3")
     }
 
+    @Test func boldInsideOtherMarksKeepsThem() {
+        #expect(plain("*重要な **太字** です*") == "重要な 太字 です" && bold("*重要な **太字** です*") == ["太字"])
+        #expect(plain("~~消す **太字** です~~") == "消す 太字 です" && bold("~~消す **太字** です~~") == ["太字"])
+        #expect(plain("*重要な**「太字」**です*") == "重要な「太字」です" && bold("*重要な**「太字」**です*") == ["「太字」"])
+        let runs = MarkdownInline.attributed("*重要な **太字** です*").runs
+        #expect(runs.allSatisfy { $0.inlinePresentationIntent?.contains(.emphasized) == true })
+        #expect(plain("**太字の中の *斜体* です**を") == "太字の中の 斜体 ですを")
+    }
+
+    func links(_ s: String) -> [String] {
+        MarkdownInline.attributed(s).runs.compactMap { $0.link?.absoluteString.removingPercentEncoding }
+    }
+
+    /// [文字](URL) と <URL> は、表示の文字に関係なく、書かれた URL をそのまま開く
+    @Test func writtenLinksAreNotShortened() {
+        #expect(links("[HTTPの仕組み](https://b.example/http)") == ["https://b.example/http"])
+        #expect(links("[https://ja.wikipedia.org/wiki/富士山](https://ja.wikipedia.org/wiki/%E5%AF%8C%E5%A3%AB%E5%B1%B1)") == ["https://ja.wikipedia.org/wiki/富士山"])
+        #expect(links("[https://example.com/aを](https://example.com/aを見る)") == ["https://example.com/aを見る"])
+        #expect(links("[例](https://ja.wikipedia.org/wiki/Foo_(bar))を") == ["https://ja.wikipedia.org/wiki/Foo_(bar)"])
+        #expect(links("<https://example.com/を見る>") == ["https://example.com/を見る"])
+        #expect(links("[[1]](https://example.com/a)") == ["https://example.com/a"])
+    }
+
+    /// そのまま書かれた URL を、どこで切るか（MarkdownInline.bareURLEnd の決まり）
+    @Test(arguments: [
+        // 日本語のパスは URL の一部
+        ("https://ja.wikipedia.org/wiki/富士山 を参照", "https://ja.wikipedia.org/wiki/富士山"),
+        ("https://ja.wikipedia.org/wiki/富士山", "https://ja.wikipedia.org/wiki/富士山"),
+        ("https://ja.wikipedia.org/wiki/レオナルド・ダ・ヴィンチ。", "https://ja.wikipedia.org/wiki/レオナルド・ダ・ヴィンチ"),
+        ("https://example.com/s?q=東京&n=1 です", "https://example.com/s?q=東京&n=1"),
+        ("https://fr.wikipedia.org/wiki/Café", "https://fr.wikipedia.org/wiki/Café"),
+        // かっこや空白で終わりが分かれば、ひらがなも URL の一部
+        ("https://ja.wikipedia.org/wiki/東京_(曖昧さ回避)を", "https://ja.wikipedia.org/wiki/東京_(曖昧さ回避)"),
+        ("https://ja.wikipedia.org/wiki/となりのトトロ を参照", "https://ja.wikipedia.org/wiki/となりのトトロ"),
+        // 文の続きの前で切る
+        ("https://ja.wikipedia.org/wiki/富士山を参照", "https://ja.wikipedia.org/wiki/富士山"),
+        ("https://example.com/aをご覧ください", "https://example.com/a"),
+        ("https://example.com/a参照", "https://example.com/a"),
+        ("https://example.com、https", "https://example.com"),
+        ("https://example.comを", "https://example.com"),
+        // 決められないときは、日本語の前で切る
+        ("https://example.com/を見る", "https://example.com/"),
+        ("https://ja.wikipedia.org/wiki/魔女の宅急便", "https://ja.wikipedia.org/wiki/"),
+        // 対になっていない閉じかっこ、日本語のかっこ、句読点
+        ("(https://example.com/a)を", "https://example.com/a"),
+        ("（https://example.com/a）", "https://example.com/a"),
+        ("「https://ja.wikipedia.org/wiki/富士山」です", "https://ja.wikipedia.org/wiki/富士山"),
+        ("https://ja.wikipedia.org/wiki/Foo_(bar)です", "https://ja.wikipedia.org/wiki/Foo_(bar)"),
+        ("https://example.com/a(参照)", "https://example.com/a"),
+        ("https://example.com/a.", "https://example.com/a"),
+        ("**https://example.com/a**を", "https://example.com/a"),
+        ("*https://example.com/a* です", "https://example.com/a"),
+        ("www.example.com/a_bを", "http://www.example.com/a_b"),
+        ("https://example.com/a_b_c?x=1&amp;y=2", "https://example.com/a_b_c?x=1&y=2"),
+    ])
+    func bareURLs(_ text: String, _ url: String) {
+        #expect(links(text) == [url])
+        // リンクにする範囲を変えても、見える字は変えない
+        #expect(plain(text) == text.replacingOccurrences(of: "**", with: "").replacingOccurrences(of: "&amp;", with: "&")
+            .replacingOccurrences(of: "*https://example.com/a*", with: "https://example.com/a"))
+    }
+
+    @Test func undecidableAddressesAreNotLinks() {
+        #expect(links("https://を見る").isEmpty && plain("https://を見る") == "https://を見る")
+        #expect(links("`https://example.com/a`").isEmpty)
+        // 文字コードの目印と同じ字が本文にあっても残す
+        #expect(plain("**\u{E000}**と") == "\u{E000}と")
+    }
+
     @Test func onlyWebLinksCanBeOpened() {
-        func links(_ s: String) -> [String] { MarkdownInline.attributed(s).runs.compactMap { $0.link?.absoluteString } }
         #expect(links("[a](https://example.com/x) [b](http://example.com)") == ["https://example.com/x", "http://example.com"])
         #expect(links("[a](javascript:alert(1)) [b](file:///etc/passwd) [c](koebumi://x) [d](/etc) [e](mailto:a@b.c)") == [])
         #expect(plain("[a](file:///etc/passwd)") == "a")

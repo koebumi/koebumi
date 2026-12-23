@@ -330,16 +330,13 @@ struct MarkdownParser {
 enum MarkdownInline {
     /// isStreaming なら、末尾の閉じていない ** と ` を閉じたものとして読む（続きが届くまで記号が見えないように）
     static func attributed(_ text: String, isStreaming: Bool = false) -> AttributedString {
-        var result = AttributedString()
-        for piece in pieces(isStreaming ? closing(text) : text) {
-            var part = parse(piece.text)
-            if piece.bold {
-                for run in part.runs {
-                    part[run.range].inlinePresentationIntent = (run.inlinePresentationIntent ?? []).union(.stronglyEmphasized)
-                }
-            }
-            result += part
+        let source = linkingBareURLs(isStreaming ? closing(text) : text)
+        // 本文にない私用領域の文字を目印にする（markingBold）
+        guard let mark = (0xE000...0xE0FF).lazy.compactMap(UnicodeScalar.init).first(where: { !source.unicodeScalars.contains($0) }).map(Character.init) else {
+            return sanitized(parse(source))
         }
+        var result = parse(markingBold(source, with: mark))
+        while let range = result.range(of: String(mark)) { result.removeSubrange(range) }
         return sanitized(result)
     }
 
@@ -360,35 +357,19 @@ enum MarkdownInline {
             // 画像は読み込まず、代わりの文だけを出す
             text[run.range].imageURL = nil
             guard let url = run.link else { continue }
-            let shown = String(text[run.range].characters)
-            if !isAllowed(url) {
-                text[run.range].link = nil
-            } else if shown.lowercased().hasPrefix("http"), let end = shown.firstIndex(where: { !$0.isASCII }) {
-                // そのまま書かれた URL に日本語が続くと、続きまでリンクになる
-                let count = shown.distance(from: shown.startIndex, to: end)
-                text[run.range].link = nil
-                let range = run.range.lowerBound..<text.index(run.range.lowerBound, offsetByCharacters: count)
-                if let trimmed = URL(string: String(shown[..<end])), isAllowed(trimmed) { text[range].link = trimmed }
-            }
+            if !isAllowed(url) { text[run.range].link = nil }
         }
         return text
     }
 
-    struct Piece: Equatable {
-        var text: String
-        var bold: Bool
-    }
-
-    /// ** で囲んだ部分を先に分ける。Markdown の決まりでは「**「強調」**です」のように、かっこと字に挟まれた ** を太字の終わりとみなさず、
-    /// 日本語の文では記号がそのまま見えてしまうため
-    static func pieces(_ text: String) -> [Piece] {
+    /// 対になる ** の内側に、字とみなされる目印を入れる。Markdown の決まりでは「**「強調」**です」のように、かっこと字に挟まれた ** を
+    /// 太字の終わりとみなさず、日本語の文では記号がそのまま見えてしまうため。
+    /// 文を ** で切り分けて読むと、外側の * や ~~ の対が切れて見えてしまうので、1 つの文のまま読ませる
+    private static func markingBold(_ text: String, with mark: Character) -> String {
         let chars = Array(text)
         let marks = boldMarks(chars)
-        var pieces: [Piece] = []
-        var from = 0, m = 0
-        func add(_ range: Range<Int>, bold: Bool) {
-            if !range.isEmpty { pieces.append(Piece(text: String(chars[range]), bold: bold)) }
-        }
+        var inserts: Set<Int> = []
+        var m = 0
         while m + 1 < marks.count {
             let open = marks[m], close = marks[m + 1]
             // 開く側のすぐ後ろと、閉じる側のすぐ前には空白がない（2 ** 3 のような式を太字にしない）
@@ -396,14 +377,148 @@ enum MarkdownInline {
                 m += 1
                 continue
             }
-            add(from..<open, bold: false)
-            add(open + 2..<close, bold: true)
-            from = close + 2
+            inserts.insert(open + 2)
+            inserts.insert(close)
             m += 2
         }
-        add(from..<chars.count, bold: false)
-        return pieces
+        guard !inserts.isEmpty else { return text }
+        var result = ""
+        for (i, c) in chars.enumerated() {
+            if inserts.contains(i) { result.append(mark) }
+            result.append(c)
+        }
+        return result
     }
+
+    // MARK: そのまま書かれた URL
+
+    /// そのまま書かれた URL を <https://…> に直し、リンクにする範囲をここで決める。Markdown の読み取りに任せると、
+    /// 空白までのすべて（続く日本語の文も）がリンクになる。[文字](URL) と <URL> は書いた範囲が決まっているので、手を付けない
+    private static func linkingBareURLs(_ text: String) -> String {
+        guard text.range(of: "https?://|www\\.", options: [.regularExpression, .caseInsensitive]) != nil else { return text }
+        let chars = Array(text)
+        var result = ""
+        var i = 0
+        func copy(to end: Int) {
+            result += String(chars[i..<end])
+            i = end
+        }
+        while i < chars.count {
+            switch chars[i] {
+            case "\\":
+                copy(to: min(chars.count, i + 2))
+            case "`":
+                let n = run(chars, at: i)
+                copy(to: codeEnd(chars, from: i + n, count: n) ?? i + n)
+            case "[":
+                copy(to: linkEnd(chars, from: i) ?? i + 1)
+            case "<":
+                let end = chars[(i + 1)...].firstIndex { $0.isWhitespace || $0 == "<" || $0 == ">" }
+                copy(to: end.map { chars[$0] == ">" ? $0 + 1 : i + 1 } ?? i + 1)
+            case "h", "H", "w", "W":
+                guard i == 0 || !isASCIIWord(chars[i - 1]), let prefix = urlPrefix(chars, at: i) else {
+                    copy(to: i + 1)
+                    continue
+                }
+                let hasScheme = chars[i + prefix - 1] == "/"
+                if !hasScheme, i > 0, "/.:@-_".contains(chars[i - 1]) {
+                    copy(to: i + 1)
+                    continue
+                }
+                let end = bareURLEnd(chars, host: i + prefix)
+                let url = String(chars[i..<end])
+                if end > i + prefix, let parsed = URL(string: hasScheme ? url : "http://" + url), isAllowed(parsed) {
+                    if hasScheme {
+                        result += "<\(url)>"
+                    } else {
+                        let shown = url.map { $0.isASCII && !isASCIIWord($0) ? "\\\($0)" : String($0) }.joined()
+                        result += "[\(shown)](<http://\(url)>)"
+                    }
+                    i = end
+                } else {
+                    // どこまでが URL か決められない。記号を文字参照にして、Markdown の読み取りにもリンクにさせない
+                    result += hasScheme ? String(chars[i..<(i + prefix - 3)]) + "&#58;//" : String(chars[i..<(i + prefix - 1)]) + "&#46;"
+                    i += prefix
+                }
+            default:
+                copy(to: i + 1)
+            }
+        }
+        return result
+    }
+
+    /// https:// か http:// か www. で始まっていれば、その長さ
+    private static func urlPrefix(_ chars: [Character], at i: Int) -> Int? {
+        let head = String(chars[i..<min(chars.count, i + 8)]).lowercased()
+        return ["https://", "http://", "www."].first { head.hasPrefix($0) }?.count
+    }
+
+    /// そのまま書かれた URL の終わり。host は https:// の後ろの位置。
+    ///
+    /// 空白・引用符・句読点・日本語のかっこ・対になっていない閉じかっこで切る。日本語の字は次のように決める:
+    /// 1. パスの区切り（/ や = など）の直後から始まり、ひらがながなければ URL の一部（…/wiki/富士山）
+    /// 2. 「_(曖昧さ回避)」のようにかっこで閉じているか、後ろが空白と「を」なら、ひらがながあっても URL の一部
+    ///    （「…/となりのトトロ を参照」。文の続きなら「を」の前に空白は来ない）
+    /// 3. 最初のひらがなが「を」「です」「でした」なら、その前まで（…/富士山を参照 → …/富士山）
+    /// 4. それ以外は、題名（魔女の宅急便）と文の続き（富士山の説明）を見分けられない。違う項目を開かないよう、その日本語の前で切る
+    /// 5. 半角の英数字の直後に続く日本語は、文の続きとみなしてその前で切る（…/aをご覧ください → …/a）
+    private static func bareURLEnd(_ chars: [Character], host: Int) -> Int {
+        var p = host
+        var inPath = false
+        var brackets: [Character] = []
+        scan: while p < chars.count {
+            let c = chars[p]
+            if c.isWhitespace || "<>\"`".contains(c) { break }
+            if c == "*" || c == "~", p + 1 < chars.count, chars[p + 1] == c { break }
+            if c.isASCII {
+                switch c {
+                case "(": brackets.append(")")
+                case "[": brackets.append("]")
+                case ")", "]":
+                    guard brackets.last == c else { break scan }
+                    brackets.removeLast()
+                case "/", "?", "#": inPath = true
+                default: break
+                }
+                p += 1
+                continue
+            }
+            var end = p
+            while end < chars.count, !chars[end].isASCII, chars[end].isLetter || chars[end].isNumber || chars[end] == "・" { end += 1 }
+            guard end > p else { break }
+            let word = chars[p..<end]
+            let next = end < chars.count ? chars[end] : nil
+            let previous = chars[p - 1]
+            // 日本語のドメイン（例え.jp）は、点で区切られているときだけ
+            guard inPath else {
+                guard p == host || previous == ".", next == "." else { break }
+                p = end
+                continue
+            }
+            // é やキリル文字などは、日本語の文の続きではない
+            if word.allSatisfy({ $0.unicodeScalars.allSatisfy { $0.value < 0x2000 } }) {
+                p = end
+                continue
+            }
+            if isASCIIWord(previous) || previous == "*" || previous == "~" { break }
+            let bracketed = previous == "(" && p >= 2 && chars[p - 2] == "_"
+            if previous == "(", !bracketed { break }
+            let spacedParticle = next?.isWhitespace == true && end + 1 < chars.count && chars[end + 1] == "を"
+            guard let kana = word.firstIndex(where: isHiragana), !(bracketed && next == ")"), !spacedParticle else {
+                p = end
+                continue
+            }
+            let rest = String(chars[kana..<end])
+            if ["を", "です", "でした"].contains(where: rest.hasPrefix) { p = kana }
+            break
+        }
+        // 文の句読点や、中身のない開きかっこは含めない
+        while p > host, "?!.,:;*_~'([".contains(chars[p - 1]) { p -= 1 }
+        return p
+    }
+
+    private static func isASCIIWord(_ c: Character) -> Bool { c.isASCII && (c.isLetter || c.isNumber) }
+    private static func isHiragana(_ c: Character) -> Bool { c.unicodeScalars.first.map { (0x3041...0x309F).contains($0.value) } ?? false }
 
     /// コードとリンク先の外にある ** の位置。*** は太字の斜体なので、Markdown の読み取りに任せる
     private static func boldMarks(_ chars: [Character]) -> [Int] {
@@ -451,9 +566,28 @@ enum MarkdownInline {
     }
 
     private static func linkEnd(_ chars: [Character], from start: Int) -> Int? {
-        guard let close = chars[start...].firstIndex(of: "]"), close + 1 < chars.count, chars[close + 1] == "(",
-              let end = chars[close...].firstIndex(of: ")") else { return nil }
+        guard let close = closingBracket(chars, from: start), close + 1 < chars.count, chars[close + 1] == "(",
+              let end = closingBracket(chars, from: close + 1) else { return nil }
         return end + 1
+    }
+
+    /// start のかっこと対になる閉じかっこ（…/Foo_(bar) のように、中にもかっこがあることがある）
+    private static func closingBracket(_ chars: [Character], from start: Int) -> Int? {
+        let open = chars[start], close: Character = open == "[" ? "]" : ")"
+        var depth = 0, i = start
+        while i < chars.count {
+            if chars[i] == "\\" {
+                i += 2
+                continue
+            }
+            if chars[i] == open { depth += 1 }
+            if chars[i] == close {
+                depth -= 1
+                if depth == 0 { return i }
+            }
+            i += 1
+        }
+        return nil
     }
 
     /// 届いている途中の文の、閉じていない印を閉じる
