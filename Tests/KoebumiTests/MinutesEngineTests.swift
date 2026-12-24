@@ -52,6 +52,14 @@ import Testing
         #expect((body["response_format"] as? [String: Any])?["type"] as? String == "json_schema")
     }
 
+    /// アプリは make を通して作る。モデルの既定だけを変えると、アプリでは前の値のまま送られる
+    @Test func theAppAsksOpenAIToThinkAsMuchAsMeasured() throws {
+        var settings = AppSettings()
+        settings.minutesProvider = .openAICompatible
+        #expect(try #require(MinutesModels.make(settings, key: { _ in "test" }) as? OpenAIMinutesModel).effort == "medium")
+        #expect(try #require(MinutesModels.make(settings, effort: "low", key: { _ in "test" }) as? OpenAIMinutesModel).effort == "low")
+    }
+
     /// 形の指定を受け付けないサービスでは、受け付けるところまで下げる
     @Test func anUnsupportedFormatIsLoweredStepByStep() async throws {
         let refused = #"{"error": {"message": "response_format is not supported"}}"#
