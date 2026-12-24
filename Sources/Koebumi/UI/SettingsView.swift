@@ -336,6 +336,10 @@ struct ShortcutSettingsPage: View {
                           description: t("直前に入力した文を、AI で整える前の文に置き換えます。もう一度押すと、AI で整えた文に戻ります",
                                          "Replace the text you just dictated with the version before AI cleanup. Press again to restore it"),
                           target: .revertLast)
+                actionRow(symbol: "pencil.tip", title: t("画面に描く", "Draw on screen"),
+                          description: t("ディクテーションの録音中に、画面に線を描くペンを出し入れします。描いた所の画像を、話した文の後に貼り付けます",
+                                         "While dictating, take out or put away a pen to draw on screen. What you mark is pasted as an image after your words"),
+                          target: .pen)
                 SettingRow(title: t("キャンセル", "Cancel"), subtitle: t("録音・処理を止め、回答カードを閉じます", "Stops recording or processing and closes the answer card"), symbol: nil) {
                     KeyCap(text: "Esc")
                 }
@@ -383,8 +387,8 @@ struct ShortcutSettingsPage: View {
         let list = shortcuts(target)
         return HStack(spacing: 6) {
             ForEach(Array(list.enumerated()), id: \.offset) { index, shortcut in
-                // 録音の操作は 1 つ残す。貼り付けと取り消しは、すべて消して使わないようにできる
-                ShortcutChip(recording: isRecording(target, index), removable: index > 0 || target == .pasteLast || target == .revertLast) {
+                // 録音の操作は 1 つ残す。貼り付け・取り消し・ペンは、すべて消して使わないようにできる
+                ShortcutChip(recording: isRecording(target, index), removable: index > 0 || target.isOptional) {
                     ShortcutKeys(shortcut: shortcut)
                 } onTap: {
                     startRecording(target, index)
@@ -407,6 +411,7 @@ struct ShortcutSettingsPage: View {
         case .mode(let mode): return settingsStore.settings.shortcuts(for: mode)
         case .pasteLast: return settingsStore.settings.pasteLastShortcuts
         case .revertLast: return settingsStore.settings.revertLastShortcuts
+        case .pen: return settingsStore.settings.penShortcuts
         }
     }
 
@@ -415,6 +420,7 @@ struct ShortcutSettingsPage: View {
         case .mode(let mode): settingsStore.settings.setShortcuts(list, for: mode)
         case .pasteLast: settingsStore.settings.pasteLastShortcuts = list
         case .revertLast: settingsStore.settings.revertLastShortcuts = list
+        case .pen: settingsStore.settings.penShortcuts = list
         }
     }
 
@@ -444,6 +450,13 @@ private enum ShortcutTarget: Equatable {
     case mode(Mode)
     case pasteLast
     case revertLast
+    case pen
+
+    /// すべて消してもよいか
+    var isOptional: Bool {
+        if case .mode = self { return false }
+        return true
+    }
 }
 
 /// 登録済みのショートカット。クリックで録り直し、ホバーで削除ボタンを出す。
@@ -1071,6 +1084,16 @@ struct PrivacySettingsPage: View {
                             .font(.ui(12))
                             .foregroundStyle(Palette.textSecondary)
                     }
+                }
+            }
+
+            SectionLabel(t("ペン", "Pen"))
+            SettingsGroup {
+                SettingRow(title: t("ペンで描いた所の画像", "Images from the pen"),
+                           subtitle: t("画面を撮るのは、ペンで線を描いたときだけです。画像は入力先のアプリに貼り付けるだけで、Koebumi から AI には送らず、履歴にもファイルにも保存しません。貼り付けられなかったときは、クリップボードに残します。",
+                                       "The screen is captured only when you draw a line with the pen. Images are only pasted into the app you’re typing in. Koebumi never sends them to an AI or saves them to History or a file. If one can’t be pasted, it’s left in the clipboard.")) {
+                    Button(t("画面収録の設定", "Screen Recording settings")) { Permissions.openScreenCaptureSettings() }
+                        .buttonStyle(.aside)
                 }
             }
 

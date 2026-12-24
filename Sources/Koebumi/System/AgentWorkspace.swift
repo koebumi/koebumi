@@ -8,6 +8,8 @@ struct AgentTarget: Equatable {
     var directory: String?
     /// SSH 先で動いていれば、そのマシン。この Mac か SSH 先か分からないときは、両方のコマンドを使う
     var hosts: [RemoteHost] = []
+    /// この Mac で動いているか。SSH 先で動いているときだけ false（どちらか分からなければ true）
+    var runsHere = true
     /// 声で入力できるスラッシュコマンド（「/」なし）
     var commands: [String] = []
     /// Claude Code が出している許可の確認。出ている間は、答える言葉だけを受け付ける
@@ -40,6 +42,7 @@ enum AgentWorkspace {
                 target.prompt = permissionPrompt(pid: pid, windowTitle: windowTitle, herdrPane: pane.id)
             }
             if let remote = pane.remote {
+                target.runsHere = false
                 target.hosts = [RemoteHost(arguments: remote, directory: pane.directory)]
                 local = false
             } else if pane.agent != nil {
@@ -60,6 +63,7 @@ enum AgentWorkspace {
                 target.hosts = sessions.map { RemoteHost(arguments: $0) }
                 local = sessions.isEmpty || agentHere
             }
+            target.runsHere = local
             if local { target.directory = localDirectory(of: target.agents[0]) }
         }
         guard target.agents.count == 1 else { return target }
