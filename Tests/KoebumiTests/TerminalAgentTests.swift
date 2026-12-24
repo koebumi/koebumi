@@ -374,13 +374,18 @@ import Testing
 
         /// home は、書き出したパスのホームを置き換えるもの（この Mac にないパスにして、手元のリンクをたどっていないことを確かめる）
         func read(_ agent: CodingAgent, directory: String? = nil, shell: String = "/bin/sh", home: String? = nil) throws -> RemoteFiles {
-            var output = try #require(Subprocess.run("/usr/bin/env", ["-i", "HOME=" + root, "PATH=\(root)/bin:/usr/bin:/bin", shell, "-s"],
-                                                     input: Data(RemoteFiles.script(for: agent, directory: directory).utf8), timeout: 5))
+            var output = try self.output(agent, directory: directory, shell: shell)
             if let home {
                 let text = String(decoding: output, as: UTF8.self)
                 output = Data(text.replacingOccurrences(of: "/private" + root, with: home).replacingOccurrences(of: root, with: home).utf8)
             }
             return try #require(RemoteFiles.parse(output))
+        }
+
+        /// SSH 先から届く、そのままの出力
+        func output(_ agent: CodingAgent, directory: String? = nil, shell: String = "/bin/sh", homeSuffix: String = "") throws -> Data {
+            try #require(Subprocess.run("/usr/bin/env", ["-i", "HOME=" + root + homeSuffix, "PATH=\(root)/bin:/usr/bin:/bin", shell, "-s"],
+                                        input: Data(RemoteFiles.script(for: agent, directory: directory).utf8), timeout: 5))
         }
     }
 
@@ -470,8 +475,8 @@ import Testing
 
     /// 同じフォルダを、この Mac のファイルとして読んでも、SSH 先でスクリプトを流して読んでも、同じ一覧になる。
     /// 違ってよいのは、SSH 先では 10 段より深いフォルダを探さないことだけ（3 秒の時間切れに収めるため）
-    @Test(arguments: ["/bin/sh", "/bin/dash"]) func remoteSkillsMatchLocalOnes(shell: String) throws {
-        let agents: [CodingAgent] = [.codex, .gemini, .openCode, .cursor, .copilot, .pi, .antigravity, .hermes, .kiro]
+    @Test(arguments: ["/bin/sh", "/bin/dash", "/bin/ksh"]) func remoteSkillsMatchLocalOnes(shell: String) throws {
+        let agents: [CodingAgent] = [.codex, .gemini, .openCode, .cursor, .copilot, .pi, .antigravity, .hermes, .kiro, .fx]
         let machine = try Machine(), project = machine.project, plain = machine.root + "/plain"
         func link(_ path: String, _ target: String) throws {
             let path = path.hasPrefix(machine.root) ? path : machine.root + path
@@ -502,10 +507,12 @@ import Testing
             try skill("/.dot/hidden", "hidden")
             try skill("/.dotted", "dotted")
             try skill("/node_modules/dep", "dep")
+            try skill("/node_modules", "modules")
             try skill("/.venv/lib", "venv")
             try skill("/outer", "outer")
             try skill("/outer/inner", "inner")
             try skill("/outer/references/reference", "reference")
+            try skill("/outer/1references/first", "first")
             // 7: 読めない SKILL.md と、その中のフォルダ。SKILL.md という名前のフォルダ
             try skill("/locked", "locked")
             try skill("/locked/below", "below")
@@ -523,6 +530,11 @@ import Testing
             try machine.write(root + "/no-header/SKILL.md", "name: no-header\n")
             try machine.write(root + "/empty/SKILL.md", "")
             try skill("/long", "long", "note: |\n" + String(repeating: "  長い。\n", count: 100))
+            // 長い説明を途中で切っても、閉じる引用符は残す。制御文字があるものは、fx が使わない
+            for (name, quote) in [("double", "\""), ("single", "'")] {
+                try machine.write("\(root)/\(name)/SKILL.md", "---\nname: \(name)-\(id)\ndescription: \(quote)\(String(repeating: "長い", count: 900))\(quote)\n---\n")
+            }
+            try machine.write(root + "/control/SKILL.md", "---\nname: control-\(id)\ndescription: a\u{2}b\n---\n")
             // 引用符のない長い説明の後ろに「: 」があると、Cursor と Pi は読めない
             try machine.write(root + "/colon/SKILL.md", "---\nname: colon-\(id)\ndescription: \(String(repeating: "x", count: 900)) use: this\n---\n")
         }
@@ -576,10 +588,11 @@ import Testing
         func local(_ agent: CodingAgent) -> Set<String> { Set(AgentSkills.names(for: agent, directory: nil, in: Local(home: machine.root))) }
         #expect(local(.gemini).isSuperset(of: ["zeta-a", "twin-a", "crlf-a"]) && local(.gemini).isDisjoint(with: ["locked-a", "unclosed-a", "deep2-a"]))
         #expect(local(.codex).isSuperset(of: ["zeta-a", "twin-a", "acme:plug", "kit:x", "blank:y", "imagegen"]))
-        #expect(local(.codex).isDisjoint(with: ["off-one", "off-two", "plug", "x"]))
+        #expect(local(.codex).isDisjoint(with: ["off-one", "off-two", "plug", "x"]) && local(.codex).contains("modules-a"))
+        #expect(local(.fx).isSuperset(of: ["zeta-a", "double-a", "single-a"]) && local(.fx).isDisjoint(with: ["control-a", "locked-a"]))
         #expect(local(.cursor).isSuperset(of: ["deep10", "hidden", "inner", "outside"]) && local(.cursor).isDisjoint(with: ["skill", "colon", "locked"]))
         #expect(local(.openCode).isSuperset(of: ["deep6", "twin-one"]) && local(.pi).isSuperset(of: ["deep10-a", "outside"]))
-        #expect(local(.hermes).isSuperset(of: ["deep10-h", "hidden-h", "inner-h", "with-space-h"]))
+        #expect(local(.hermes).isSuperset(of: ["deep10-h", "hidden-h", "inner-h", "first-h", "with-space-h"]))
         #expect(local(.hermes).isDisjoint(with: ["venv-h", "reference-h", "dep-h", "locked-h"]))
 
         // 違いが残るもの
@@ -600,6 +613,57 @@ import Testing
         #expect(AgentSkills.names(for: .pi, directory: machine.root + "/work", in: try machine.read(.pi, directory: "~/work", shell: shell)) == ["here"])
     }
 
+    /// 作業フォルダは、よそから取ってきたリポジトリのこともある。中のリンクで、スキルと関係のないファイルの中身を持ち出させない
+    @Test(arguments: ["/bin/sh", "/bin/dash"]) func keepsOtherFilesOnTheRemote(shell: String) throws {
+        let machine = try Machine(), project = machine.project, fm = FileManager.default
+        try machine.write("/secret.txt", "token = SECRET\n")
+        try machine.write("/auth.json", #"{"token": "SECRET", "list": [{"name": "SECRET"}], "name": "acme"}"#)
+        // 出力の区切りを偽る名前のフォルダ
+        for (folder, target) in [(".agents", "/evil\n\u{4}\(machine.root)/secret.txt"), (".gemini", "/evil\n\(machine.root)")] {
+            try fm.createDirectory(atPath: machine.root + target, withIntermediateDirectories: true)
+            try fm.createDirectory(atPath: "\(project)/\(folder)", withIntermediateDirectories: true)
+            try fm.createSymbolicLink(atPath: "\(project)/\(folder)/skills", withDestinationPath: machine.root + target)
+        }
+        // ほかの設定へのリンクになっている plugin.json。名前だけを読む
+        for (name, target) in [("toml", "/secret.txt"), ("json", "/auth.json")] {
+            try machine.skill("/.agents/skills/\(name)", name: "x")
+            try fm.createDirectory(atPath: machine.root + "/.agents/skills/\(name)/.codex-plugin", withIntermediateDirectories: true)
+            try fm.createSymbolicLink(atPath: machine.root + "/.agents/skills/\(name)/.codex-plugin/plugin.json", withDestinationPath: machine.root + target)
+        }
+        for agent in [CodingAgent.codex, .gemini, .pi] {
+            let output = try machine.output(agent, directory: project, shell: shell)
+            #expect(!String(decoding: output, as: UTF8.self).contains("SECRET"), "\(agent)")
+        }
+        #expect(AgentSkills.names(for: .codex, directory: nil, in: try machine.read(.codex, shell: shell)) == ["acme:x", "x"])
+    }
+
+    /// git の index を書き換えない（同時に動いているエージェントの git と、ロックがぶつかる）
+    @Test func leavesTheRemoteRepositoryAlone() throws {
+        let machine = try Machine(), project = machine.project
+        try machine.write(project + "/a.txt", "a")
+        func git(_ arguments: String...) { _ = Subprocess.run("/usr/bin/git", ["-C", project] + arguments, timeout: 10) }
+        git("init", "-q")
+        git("add", "a.txt")
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1_000_000)], ofItemAtPath: project + "/a.txt")
+        let index = URL(fileURLWithPath: project + "/.git/index"), before = try Data(contentsOf: index)
+        #expect(try machine.read(.gemini, directory: project).folders[":git-files"] == ["a.txt"])
+        #expect(try Data(contentsOf: index) == before)
+    }
+
+    /// ログインの設定が改行のない文字（端末の題名など）を出しても、ホームと作業フォルダを取り違えない。HOME の最後に「/」があってもリンクをたどる
+    @Test(arguments: ["/bin/sh", "/bin/dash"]) func readsOutputAfterLoginMessages(shell: String) throws {
+        let machine = try Machine()
+        try machine.skill("/store/linked", name: "linked")
+        try FileManager.default.createDirectory(atPath: machine.root + "/.agents", withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(atPath: machine.root + "/.agents/skills", withDestinationPath: "../store")
+        for agent in [CodingAgent.gemini, .claudeCode] {
+            let output = Data("\u{1B}]0;me@box\u{7}".utf8) + (try machine.output(agent, directory: machine.root + "/store", shell: shell, homeSuffix: "/"))
+            let files = try #require(RemoteFiles.parse(output))
+            #expect(files.home == machine.root + "/" && files.directory == machine.root + "/store", "\(agent)")
+            if agent == .gemini { #expect(AgentSkills.names(for: agent, directory: nil, in: files) == ["linked"]) }
+        }
+    }
+
     /// SSH 先のパスに、この Mac のリンク（/home・/tmp など）を当てはめない
     @Test func resolvesRemoteLinksFromTheListing() throws {
         let output = "\u{2}/home/me\n\u{2}\n\u{5}/home/me/.agents/skills\u{6}/tmp/store\n\u{1}/tmp/store\na/\n\u{5}/tmp/store/a\u{6}/var/x\n\u{4}/var/x/SKILL.md\n---\nname: a\n---\n\u{3}\n"
@@ -610,6 +674,15 @@ import Testing
         #expect(AgentSkills.codex(directory: nil, in: files) == ["a"])
     }
 
+    /// 遅いディスクでは、2 秒たったところまでに見つけたスキルを使う（date を、呼ぶたびに 1 秒進む偽物にする）
+    @Test func returnsWhatItFoundOnSlowDisks() throws {
+        let machine = try Machine()
+        try machine.write("/bin/date", "#!/bin/sh\necho x >> \"$HOME/ticks\"; wc -l < \"$HOME/ticks\"\n")
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: machine.root + "/bin/date")
+        for i in 100..<400 { try machine.skill("/.gemini/skills/s\(i)", name: "s\(i)") }
+        #expect(AgentSkills.names(for: .gemini, directory: nil, in: try machine.read(.gemini)) == (100..<199).map { "s\($0)" })
+    }
+
     /// 1 回に読む量には上限がある
     @Test func limitsHowMuchItReadsOverSSH() throws {
         let machine = try Machine()
@@ -618,5 +691,8 @@ import Testing
                                                  input: Data(RemoteFiles.script(for: .hermes, directory: nil).utf8), timeout: 5))
         #expect(output.count < 400_000)
         #expect(AgentSkills.names(for: .hermes, directory: nil, in: try #require(RemoteFiles.parse(output))).count > 300)
+        // 長い説明を引用符で囲んだスキルが多くても、fx の一覧から消えない
+        for i in 0..<450 { try machine.write("/.fx/skills/f\(i)/SKILL.md", "---\nname: f\(i)\ndescription: \"\(String(repeating: "x", count: 600))\"\n---\n") }
+        #expect(AgentSkills.names(for: .fx, directory: nil, in: try machine.read(.fx)).count == 450)
     }
 }

@@ -109,19 +109,23 @@ struct RemoteFiles: CommandFiles, Equatable {
     /// SSH 先で、そのエージェントのコマンドとスキルを探すフォルダの中身と、作業フォルダのファイルをまとめて書き出す（1 回の接続で済ませる）。
     /// 作業フォルダが分からなければ、自分のそのエージェントのプロセスがみな同じフォルダにいるときだけ、そのフォルダを使う（Linux の /proc で読む）。
     /// /proc/番号/stat の、名前を閉じる「)」から 5 つ目は制御端末の番号で、なければ 0。
-    /// 「/」で始まらない作業フォルダは、どこから見たものか分からないので使わない（「~」はホームに直す）
+    /// 「/」で始まらない作業フォルダは、どこから見たものか分からないので使わない（「~」はホームに直す）。
+    /// 作業フォルダの中は、よそから取ってきたリポジトリのこともあるので、出力の区切りを偽れる、制御文字の入ったパスは使わない。
+    /// 最初の改行は、ログインの設定が改行なしで出した文字と、ホームの行を分けるため
     static func script(for agent: CodingAgent, directory: String?) -> String {
         func quoted(_ s: String) -> String { "'" + s.replacingOccurrences(of: "'", with: #"'\''"#) + "'" }
         let patterns = AgentWorkspace.remotePatterns(for: agent) ?? ("^$", "", false)
         return #"""
+        printf '\n'
         list() { printf '\001%s\n' "$1"; ls -1pL "$1" 2>/dev/null; }
         pids() { pgrep -u "$(id -u)" -f "$1" 2>/dev/null; }
         folders() {
+          close=')'
           other=\#(quoted(patterns.other))
           [ -z "$other" ] || other=" $(pids "$other" | tr '\n' ' ')"
           for p in $(pids \#(quoted(patterns.conversation))); do
             case "$other" in *" $p "*) continue ;; esac
-            \#(patterns.needsTerminal ? #"s=$(cat "/proc/$p/stat" 2>/dev/null); set -- ${s##*) }; [ "${5:-0}" != 0 ] || continue"# : ":")
+            \#(patterns.needsTerminal ? #"s=$(cat "/proc/$p/stat" 2>/dev/null); s=${s##*"$close" }; set -- $s; [ "${5:-0}" != 0 ] || continue"# : ":")
             readlink "/proc/$p/cwd"
           done | sort -u
         }
@@ -132,12 +136,12 @@ struct RemoteFiles: CommandFiles, Equatable {
         '*) d= ;; esac
         fi
         case "$d" in "~") d=$HOME ;; "~/"*) d=$HOME/${d#??} ;; esac
-        case "$d" in /*) p=$(cd "$d" 2>/dev/null && pwd) && d=$p ;; *) d= ;; esac
+        case "$d" in *[[:cntrl:]]*) d= ;; /*) p=$(cd "$d" 2>/dev/null && pwd) && d=$p ;; *) d= ;; esac
         printf '\002%s\n' "$HOME" "$d"
         \#(agent == .claudeCode ? claudeCommands : skills(for: agent))
         if [ -n "$d" ] && command -v git >/dev/null 2>&1; then
           printf '\001%s\n' ':git-files'; git -c core.quotepath=false -C "$d" ls-files --cached --others --exclude-standard 2>/dev/null | head -n \#(ProjectFiles.limit)
-          printf '\001%s\n' ':git-status'; git -c core.quotepath=false -C "$d" status --porcelain 2>/dev/null | head -n 200
+          printf '\001%s\n' ':git-status'; GIT_OPTIONAL_LOCKS=0 git -c core.quotepath=false -C "$d" status --porcelain 2>/dev/null | head -n 200
         fi
         \#(agent == .claudeCode ? claudePlugins : #"printf '\003\n'"#)
         exit 0
@@ -162,7 +166,8 @@ struct RemoteFiles: CommandFiles, Equatable {
     /// ここでは候補を広めに書き出すだけで、どれを使うかは AgentSkills が決める。
     /// スキルの数だけプロセスを起動しないよう、フォルダはシェルだけでたどり（リンクの実体は cd -P で分かる）、中身は awk 1 つで読む。
     /// 浅いフォルダから順に見て、リンクの先は 1 度だけたどる。上限で切れるのは、深いものからになる。
-    /// 上限は、調べるフォルダが 3000、ファイルが 500、SKILL.md は先頭の「---」で挟んだ所の 60 行、全部で約 350 KB
+    /// 上限は、調べるフォルダが 3000、ファイルが 500、SKILL.md は先頭の「---」で挟んだ所の 60 行、全部で約 350 KB。
+    /// 遅いディスクでも時間切れで全部を失わないよう、調べ始めて 2 秒たったら、そこまでに見つけたものにする
     private static func skills(for agent: CodingAgent) -> String {
         guard let rule = AgentSkills.rule(for: agent) else { return ":" }
         let isCodex = agent == .codex
@@ -215,9 +220,10 @@ struct RemoteFiles: CommandFiles, Equatable {
           return 1
         }
         walk() {
-          queue=; seen=$nl; depth=1; count=0; above=
+          queue=; seen=$nl; depth=1; count=0; above=; began=$(date +%s)
           for x; do
             cd -P "$x" 2>/dev/null || continue
+            case "$x$PWD" in *[[:cntrl:]]*) continue ;; esac
             [ "$PWD" = "$x" ] || printf '\005%s\006%s\n' "$x" "$PWD"
             case "$seen" in *"$nl$PWD$nl"*) continue ;; esac
             seen=$seen$PWD$nl; queue=$queue$PWD$nl
@@ -232,9 +238,10 @@ struct RemoteFiles: CommandFiles, Equatable {
               printf '\001%s\n' "$x"
               for y in "$x"/*/\#(rule.hiddenFolders ? #" "$x"/.*/"# : ""); do
                 y=${y%/}; name=${y##*/}
-                case "$name" in '*'|.|..|'.*'|*[[:cntrl:]]*|\#(pattern(rule.ignored))) continue ;; esac
-                \#(rule.ignoredInSkills.isEmpty ? ":" : #"case "$skill$name" in "# + pattern(Set(rule.ignoredInSkills.map { "1" + $0 })) + ") continue ;; esac")
+                case "$name" in '*'|.|..|'.*'|*[[:cntrl:]]*\#(rule.ignored.isEmpty ? "" : "|" + pattern(rule.ignored))) continue ;; esac
+                \#(rule.ignoredInSkills.isEmpty ? ":" : #"case "$skill/$name" in "# + pattern(Set(rule.ignoredInSkills.map { "1/" + $0 })) + ") continue ;; esac")
                 count=$((count + 1)); [ "$count" -le 3000 ] || break 2
+                if [ $((count % 50)) = 0 ] && [ $(($(date +%s) - began)) -ge 2 ]; then count=3000; break 2; fi
                 printf '%s/\n' "$name"
                 real=$y; enter=1
                 if [ -h "$y" ]; then
@@ -264,6 +271,37 @@ struct RemoteFiles: CommandFiles, Equatable {
         }
         { LC_ALL=C; walk "$@"; } 2>/dev/null | LC_ALL=C awk '
           function put(line) { size += length(line) + 1; print line }
+          # 長い行の先頭。引用符で終わる行は、途中で切っても引用符を閉じておく（閉じていないと、読めないスキルとみなされる）
+          function cut(line, width,   end) {
+            if (length(line) <= width) return line
+            end = line; sub(/[ \t]+$/, "", end); end = substr(end, length(end))
+            line = substr(line, 1, width)
+            if (end != "\"" && end != "\047") return line
+            sub(/\\+$/, "", line)
+            return line end
+          }
+          # plugin.json のうち、いちばん外側の name だけ。ほかの設定へのリンクかもしれないので、中身は書き出さない
+          function manifest(f,   line, t, lines, started, depth, key, isValue, name) {
+            while ((getline line < f) > 0) {
+              if (++lines > 1000 || length(line) > 20000) return ""
+              while (match(line, /"([^"\\]|\\.)*"|[][{}:,]|[^][{}:," \t\r]+/)) {
+                t = substr(line, RSTART, RLENGTH); line = substr(line, RSTART + RLENGTH)
+                if (!depth && (started || t != "{")) return ""
+                started = 1
+                if (t == "}" || t == "]") { depth--; continue }
+                if (depth == 1) {
+                  if (t == ",") { key = ""; isValue = 0 }
+                  else if (t == ":") isValue = 1
+                  else if (!isValue) key = t
+                  else if (key == "\"name\"") name = t
+                }
+                if (t == "{" || t == "[") depth++
+              }
+            }
+            if (!started || depth) return ""
+            if (name == "" || name == "null") return "{}"
+            return name ~ /^"/ ? "{\"name\":" name "}" : ""
+          }
           { mark = substr($0, 1, 1) }
           size > 350000 || files >= 500 { exit }
           mark == "\001" { on = !known[$0]++; if (on) put($0); next }
@@ -271,14 +309,15 @@ struct RemoteFiles: CommandFiles, Equatable {
           mark != "\004" { if (on) put($0); next }
           known[$0]++ { next }
           {
-            files++; put($0); f = substr($0, 2); isSkill = f ~ /\/SKILL\.md$/
+            files++; put($0); f = substr($0, 2)
+            if (f !~ /\/SKILL\.md$/) { put(manifest(f)); close(f); next }
             # 長い説明の書き間違いまで見分けられるよう、多すぎないうちは 1 行を長めに読む
             width = size < 200000 ? 1500 : 400
             for (i = 0; (getline line < f) > 0; i++) {
-              sub(/\r$/, "", line); gsub("[\001-\006]", "", line)
-              if (!isSkill) { if (i >= 1000 || length(line) > 20000) break; put(line); continue }
+              # 区切りに使う文字は、ほかの制御文字に変える（消すと、制御文字のあるスキルを使わない fx で結果が変わる）
+              sub(/\r$/, "", line); gsub("[\001-\006]", "\007", line)
               if (i == 0 && line != "---" || i > 20000) break
-              if (i < 60 || line == "---") put(substr(line, 1, width))
+              if (i < 60 || line == "---") put(cut(line, width))
               if (i > 0 && line == "---") break
             }
             close(f)
@@ -300,6 +339,7 @@ struct RemoteFiles: CommandFiles, Equatable {
               targets=$(realpath "$@")$nl
               for x; do
                 real=${targets%%"$nl"*}; targets=${targets#*"$nl"}
+                case "$real" in *[[:cntrl:]]*) continue ;; esac
                 [ -z "$real" ] || { printf '\005%s\006%s\n' "$x" "$real"; plugins "${real%/*}"; }
               done
             fi
@@ -326,7 +366,8 @@ struct RemoteFiles: CommandFiles, Equatable {
                 files.contents[rest] = ""
             case 5:
                 let parts = rest.split(separator: "\u{6}")
-                if parts.count == 2 { files.links[String(parts[0])] = String(parts[1]) }
+                // ホームの最後に「/」があると「//」が混じるので、resolved でたどる形にそろえる
+                if parts.count == 2 { files.links["/" + parts[0].split(separator: "/").joined(separator: "/")] = String(parts[1]) }
             default:
                 if let file {
                     files.contents[file, default: ""] += line + "\n"

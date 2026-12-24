@@ -45,7 +45,7 @@ enum AgentSkills {
         switch agent {
         case .claudeCode: return Rule(user: [".claude/skills"], project: [".claude/skills"])
         case .codex:
-            return Rule(user: [".codex/skills", ".agents/skills"], project: [".agents/skills"], name: .field, reach: .repository)
+            return Rule(user: [".codex/skills", ".agents/skills"], project: [".agents/skills"], name: .field, reach: .repository, ignored: [])
         case .cursor:
             let folders = [".cursor/skills", ".agents/skills", ".codex/skills", ".claude/skills"]
             return Rule(user: folders + [".cursor/skills-cursor"], project: folders, reach: .repository, depth: 10, insideSkills: true,

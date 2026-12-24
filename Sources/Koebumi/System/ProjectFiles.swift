@@ -41,8 +41,8 @@ struct ProjectFiles: Equatable {
         return files
     }
 
-    /// 日本語のパスを「\343\201…」に変えずに書き出す
-    private static func gitArguments(_ directory: String) -> [String] { ["-c", "core.quotepath=false", "-C", directory] }
+    /// 日本語のパスを「\343\201…」に変えずに書き出す。同時に動いているエージェントの git とロックがぶつからないよう、index は書き直さない
+    private static func gitArguments(_ directory: String) -> [String] { ["--no-optional-locks", "-c", "core.quotepath=false", "-C", directory] }
 
     /// /usr/bin/git は、開発ツールが入っていない Mac ではインストールを促す画面を出すので、入っているときだけ使う
     private static var git: String? {
