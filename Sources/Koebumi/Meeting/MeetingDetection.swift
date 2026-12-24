@@ -139,8 +139,9 @@ struct MeetingDetection {
     private(set) var recorded: Set<String> = []
     /// recorded のすべてが音を使わなくなった。どれかがまた使ったら false に戻る
     private var isOver = false
-    /// recorded が静かになる前から音を使っていたアプリと、後からマイクを使ったアプリ。どれかが本当の会議かもしれないので、使っている間は止めない。
-    /// 相手が黙って音が途切れることがあるので、一度静かになっても外さない
+    /// 録音中に音を使ったアプリ。どれかが本当の会議かもしれないので、使っている間は止めない。
+    /// 相手が黙って音が長く途切れることがあるので、録音が終わるまで外さない。
+    /// recorded がすべて静かになった後に、音の出力だけを使ったアプリは、会議の後に流した音楽や動画とみなして入れない
     private var holding: Set<String> = []
     /// isOver で、holding も音を使わなくなった時刻
     private var quietSince: TimeInterval?
@@ -178,13 +179,11 @@ struct MeetingDetection {
         switch event {
         case .use(let uses), .checked(let uses?): apply(uses, now)
         case .checked(nil):
-            // 今の状態が分からないまま止めない。静かかどうかを数え直す
-            restartQuiet(now)
+            // 今の状態が分からないまま止めない。知らせが何度も出直さないように、「続ける」と同じ扱いにする
+            if isChecking { keep(now) }
         case .recording(let new): apply(new)
         case .dictating(let new): isDictating = new
         case .silenced(let new):
-            // 会議とみなしていたアプリなので、「聞かない」にしても、使っている間は止めない
-            holding.formUnion(recorded.intersection(new))
             silenced = new
         case .record:
             if let asking { recorded.insert(asking) }
@@ -195,9 +194,7 @@ struct MeetingDetection {
             for i in calls.indices where calls[i].app.id == asking { calls[i].isSettled = true }
             asking = nil
         case .keepRecording:
-            guard endingAt != nil else { return }
-            (endingAt, isChecking) = (nil, false)
-            keptAt = now
+            if endingAt != nil { keep(now) }
         case .woke:
             // 戻った直後は、アプリが音を使い直すのに時間がかかる
             for i in calls.indices {
@@ -208,6 +205,12 @@ struct MeetingDetection {
             restartQuiet(now)
         case .tick: break
         }
+    }
+
+    /// 改めて会議とみなせるまで、終わりを知らせない
+    private mutating func keep(_ now: TimeInterval) {
+        (endingAt, isChecking) = (nil, false)
+        keptAt = now
     }
 
     private mutating func restartQuiet(_ now: TimeInterval) {
@@ -233,17 +236,14 @@ struct MeetingDetection {
         // 「記録する」で決めたアプリは、準備から録音に移っても引き継ぐ
         if new == .none || new == .inPerson {
             if wasOnline { for i in calls.indices where recorded.contains(calls[i].app.id) { calls[i].isSettled = true } }
-            recorded = []
+            (recorded, holding, isOver) = ([], [], false)
         }
         recording = new
         forgetEnding()
         keptAt = nil
     }
 
-    private mutating func forgetEnding() {
-        (isOver, quietSince, endingAt, isChecking) = (false, nil, nil, false)
-        holding = []
-    }
+    private mutating func forgetEnding() { (quietSince, endingAt, isChecking) = (nil, nil, false) }
 
     private mutating func updateCalls(_ now: TimeInterval) {
         for i in calls.indices {
@@ -273,24 +273,22 @@ struct MeetingDetection {
     }
 
     private mutating func updateEnding(_ now: TimeInterval) {
-        guard recording == .online else { return }
+        guard recording == .online || recording == .preparing else { return }
         // 録音中に別のアプリで会議が始まったら、そちらも終わるまで止めない
-        recorded.formUnion(calls.filter { $0.isMeeting && $0.isActive }.map(\.app.id))
+        if recording == .online { recorded.formUnion(calls.filter { $0.isMeeting && $0.isActive }.map(\.app.id)) }
         // 「聞かない」にしたアプリは会議でないことがあるので、それをきっかけに止めることはしない
         recorded.subtract(silenced)
-        let active = calls.filter(\.isActive)
-        guard !recorded.isEmpty, !active.contains(where: { recorded.contains($0.app.id) }) else { return forgetEnding() }
+        let active = calls.filter(\.isActive), wasOver = isOver
+        isOver = !recorded.isEmpty && !active.contains { recorded.contains($0.app.id) }
         if !isOver {
-            isOver = true
-            // 途切れている間のものも含める（calls には、静かになって 10 秒までのアプリが残っている）
+            holding.formUnion(active.map(\.app.id))
+        } else if !wasOver {
+            // 同時に変わったものや、途切れている間のものも含める（calls には、静かになって 10 秒までのアプリが残っている）
             holding.formUnion(calls.map(\.app.id))
+        } else {
+            holding.formUnion(active.filter(\.input.isOn).map(\.app.id))
         }
-        // 後から音の出力だけを使い始めたアプリは、会議の後に流した音楽や動画とみなして、数えない
-        holding.formUnion(active.filter(\.input.isOn).map(\.app.id))
-        guard !active.contains(where: { holding.contains($0.app.id) }) else {
-            (quietSince, endingAt, isChecking) = (nil, nil, false)
-            return
-        }
+        guard recording == .online, isOver, !active.contains(where: { holding.contains($0.app.id) }) else { return forgetEnding() }
         let since = quietSince ?? now
         quietSince = since
         if keptAt == nil, endingAt == nil, now >= since + Self.endAfter { endingAt = now + Self.countdown }
