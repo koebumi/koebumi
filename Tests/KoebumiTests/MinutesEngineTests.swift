@@ -181,17 +181,32 @@ import Testing
     @Test func theDestinationIsStatedTruthfully() {
         var settings = AppSettings()
         func info(_ provider: LLMProvider) -> MinutesEngineInfo { MinutesEngineInfo(provider, settings) }
-        #expect(info(.openAICompatible).leavesMac && info(.openAICompatible).destination.contains("OpenAI"))
-        #expect(info(.claudeCode).leavesMac && info(.codex).leavesMac && info(.claude).leavesMac && !info(.none).leavesMac)
+        #expect(info(.openAICompatible).leavesMac == true && info(.openAICompatible).destination.contains("OpenAI"))
+        #expect(info(.claudeCode).leavesMac == true && info(.codex).leavesMac == true && info(.claude).leavesMac == true)
+        // 「議事録を作らない」に「Mac の中だけ」と付けると、Mac の中で作るように読める
+        #expect(!info(.none).showsBadge && MinutesEngineInfo.order.filter { info($0).showsBadge }.count == MinutesEngineInfo.order.count - 1)
         settings.minutesCompatService = .openai
         settings.minutesCompatBaseURLs["openai"] = "https://proxy.example.com/v1"
         #expect(info(.openAICompatible).destination.contains("proxy.example.com"))
         settings.minutesCompatService = .ollama
-        #expect(!info(.openAICompatible).leavesMac)
+        #expect(info(.openAICompatible).leavesMac == false)
         settings.minutesModels["ollama"] = "gpt-oss:120b-cloud"
-        #expect(info(.openAICompatible).leavesMac)
+        #expect(info(.openAICompatible).leavesMac == true)
         settings.minutesCompatService = .custom
         settings.minutesCompatBaseURLs["custom"] = "http://127.0.0.1.example.com/v1"
-        #expect(info(.openAICompatible).leavesMac)
+        #expect(info(.openAICompatible).leavesMac == true)
+        // 手元のサーバーは、外のサービスへ中継していることがある
+        settings.minutesCompatBaseURLs["custom"] = "http://localhost:4000/v1"
+        #expect(info(.openAICompatible).leavesMac == nil && info(.openAICompatible).destination.contains("localhost"))
+    }
+
+    /// Codex は、自分のプロバイダーを設定していると OpenAI には送らない
+    @Test func codexNamesTheProviderOnceItIsKnown() {
+        let settings = AppSettings()
+        #expect(MinutesEngineInfo(.codex, settings).destination.contains("OpenAI") && MinutesEngineInfo(.codex, settings).destination.contains(t("プロバイダー", "provider")))
+        #expect(!MinutesEngineInfo(.codex, settings, codexUsesOwnProvider: false).destination.contains(t("プロバイダー", "provider")))
+        #expect(!MinutesEngineInfo(.codex, settings, codexUsesOwnProvider: true).destination.contains("OpenAI"))
+        #expect(CodexAppServer.usesOwnProvider(["requiresOpenaiAuth": false]) && !CodexAppServer.usesOwnProvider(["requiresOpenaiAuth": true]))
+        #expect(!CodexAppServer.usesOwnProvider(["requiresOpenaiAuth": false, "account": ["type": "chatgpt"]]))
     }
 }

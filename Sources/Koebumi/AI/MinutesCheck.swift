@@ -194,26 +194,43 @@ struct MinutesCheck {
         let inside = name.matches(of: #/[（(]([^（）()]*)[）)]/#).map { String($0.output.1) }
         let outside = name.replacing(#/[（(][^（）()]*[）)]/#, with: "").trimmingCharacters(in: .whitespaces)
         if !inside.isEmpty, isKnown(outside), inside.allSatisfy(isKnown) { return name }
-        let parts = outside.split(separator: #/[、,，・\/／&＆]|\s+and\s+/#).flatMap { known($0.trimmingCharacters(in: .whitespaces)) }
+        let parts = outside.split(separator: #/[、,，・\/／&＆]|\s+and\s+/#).flatMap { part -> [String] in
+            var seen: [String: [String]] = [:]
+            return known(part.trimmingCharacters(in: .whitespaces), seen: &seen)
+        }
         return parts.isEmpty ? nil : parts.joined(separator: "、")
     }
 
-    /// 会議に出てくる名前にする。「と」は名前にも入る（いとう、はしもと）ので、分けた両側が知っている名前のときだけ区切りとみなす
-    private func known(_ name: String) -> [String] {
+    /// 会議に出てくる名前にする。「と」は名前にも入る（いとう、はしもと）ので、分けた両側が知っている名前のときだけ区切りとみなす。
+    /// 調べた結果を seen に残す。残さないと、「と」が続く文で、分け方の数だけ（2 の「と」の数乗）調べることになる
+    private func known(_ name: String, seen: inout [String: [String]]) -> [String] {
+        if let found = seen[name] { return found }
+        let found = search(name, seen: &seen)
+        seen[name] = found
+        return found
+    }
+
+    /// これより「と」が多ければ、名前の並びではないので分けない
+    private static let mostJoiners = 20
+
+    private func search(_ name: String, seen: inout [String: [String]]) -> [String] {
         guard !name.isEmpty else { return [] }
         if isKnown(name) { return [name] }
-        for i in name.indices where name[i] == "と" {
+        let joiners = name.indices.filter { name[$0] == "と" }
+        for i in joiners where joiners.count <= Self.mostJoiners {
             let left = String(name[..<i]).trimmingCharacters(in: .whitespaces), right = String(name[name.index(after: i)...]).trimmingCharacters(in: .whitespaces)
             guard isLongEnough(left), isLongEnough(right) else { continue }
-            let (a, b) = (known(left), known(right))
-            if !a.isEmpty, !b.isEmpty { return a + b }
+            let a = known(left, seen: &seen)
+            guard !a.isEmpty else { continue }
+            let b = known(right, seen: &seen)
+            if !b.isEmpty { return a + b }
         }
         // 営業の田中さん → 田中さん、田中部長 → 田中
         if let i = name.lastIndex(of: "の"), case let rest = String(name[name.index(after: i)...]), isLongEnough(rest), isKnown(rest) { return [rest] }
         let bare = Self.withoutTitle(name)
         if bare != name, isKnown(bare) { return [bare] }
         // 田中さんと鈴木さん のうち、鈴木さんが出てこない
-        for i in name.indices where name[i] == "と" {
+        for i in joiners where joiners.count <= Self.mostJoiners {
             let sides = [String(name[..<i]), String(name[name.index(after: i)...])].map { $0.trimmingCharacters(in: .whitespaces) }
             if sides.allSatisfy({ Self.withoutTitle($0) != $0 }), let side = sides.first(where: { isLongEnough($0) && isKnown($0) }) { return [side] }
         }

@@ -96,6 +96,8 @@ actor CodexAppServer {
     private var turns: [String: Turn] = [:]
     /// ログインしているアカウントの説明。ログインしていなければ nil
     private var access: String?
+    /// 自分で設定したプロバイダーを使うか。確かめるまでは nil
+    private(set) var usesOwnProvider: Bool?
     private var models: [Model] = []
     private var idleTask: Task<Void, Never>?
 
@@ -279,7 +281,9 @@ actor CodexAppServer {
     // MARK: - アカウントとモデル
 
     private func readAccount() async throws {
-        access = Self.access(from: try await request("account/read", ["refreshToken": false]))
+        let response = try await request("account/read", ["refreshToken": false])
+        access = Self.access(from: response)
+        usesOwnProvider = Self.usesOwnProvider(response)
     }
 
     private func listModels() async throws -> [Model] {

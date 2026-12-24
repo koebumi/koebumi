@@ -74,6 +74,8 @@ final class MeetingDocument: ObservableObject {
     let title: MeetingTitleDraft
     @Published private(set) var rows: [TranscriptRow] = []
     @Published private(set) var minutes: Minutes?
+    /// 議事録を作った後に、メモか書き起こしが変わった。指紋の計算は 1,000 発言で約 1.4 ミリ秒かかるので、描くたびではなく、中身が変わったときだけ比べる
+    @Published private(set) var isOutdated = false
     /// 根拠の番号から発言を引く
     private(set) var utterances: [Int: Utterance] = [:]
     private let store: MeetingStore
@@ -90,6 +92,10 @@ final class MeetingDocument: ObservableObject {
             guard let self else { return }
             show(self.store.content(id))
         }
+        notes.didSave = { [weak self] in
+            guard let self else { return }
+            compare(self.store.content(id))
+        }
     }
 
     private func show(_ content: MeetingContent) {
@@ -97,6 +103,12 @@ final class MeetingDocument: ObservableObject {
         let new = TranscriptRow.rows(content.utterances)
         if new != rows { rows = new }
         if content.minutes != minutes { minutes = content.minutes }
+        compare(content)
+    }
+
+    private func compare(_ content: MeetingContent) {
+        let new = content.isMinutesOutdated
+        if new != isOutdated { isOutdated = new }
     }
 
     /// 根拠の発言。話した順に並べ、なくなった番号は除く
@@ -120,6 +132,8 @@ final class MeetingNotesDraft: ObservableObject {
     private var saved: String
     private let delay: Duration
     private let save: (String) -> Void
+    /// 保存した後に呼ぶ
+    var didSave: () -> Void = {}
     private var pending: Task<Void, Never>?
     private var quitting: AnyCancellable?
 
@@ -147,6 +161,7 @@ final class MeetingNotesDraft: ObservableObject {
         guard text != saved else { return }
         saved = text
         save(text)
+        didSave()
     }
 
     /// 保存していない分を捨てる。会議を消した後に、メモだけを書き戻さないようにする

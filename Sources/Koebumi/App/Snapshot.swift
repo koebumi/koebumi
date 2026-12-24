@@ -434,11 +434,11 @@ enum Snapshot {
 
             /// 会議を 1 つ開いた画面
             func open(_ name: String, _ meeting: Meeting, _ content: MeetingContent, settings: AppSettings? = nil, controller: MeetingController? = nil,
-                      state: MinutesCoordinator.State? = nil, outdated: Bool = false, tab: MeetingTab = .minutes, line: String? = nil) async {
+                      state: MinutesCoordinator.State? = nil, tab: MeetingTab = .minutes, line: String? = nil, choosingEngine: Bool = false) async {
                 Navigation.shared.open(meeting: meeting.id)
                 await renderMain(name, settings: settings ?? ready, meetings: MeetingsPreview(
                     store: MeetingStore(preview: [(meeting, content)]), controller: controller ?? MeetingController(preview: .idle),
-                    minutes: MinutesCoordinator(preview: state.map { [meeting.id: $0] } ?? [:], outdated: outdated ? [meeting.id] : []), tab: tab, openedLine: line))
+                    minutes: MinutesCoordinator(preview: state.map { [meeting.id: $0] } ?? [:]), tab: tab, openedLine: line, choosingEngine: choosingEngine))
             }
             func recorder(_ meeting: Meeting, since: Date = started, _ warnings: [MeetingController.Warning] = []) -> MeetingController {
                 let controller = MeetingController(preview: .recording, meetingID: meeting.id, startedAt: since, warnings: warnings)
@@ -483,11 +483,16 @@ enum Snapshot {
             await open("meeting-stopped-empty", stopped, MeetingContent(), settings: undecided)
             let done = Samples.meeting(stage: .finished)
             await open("meeting-minutes", done, content)
-            await open("meeting-outdated", done, content, outdated: true)
+            // 議事録を作った後に、メモを書き足した会議
+            var changed = content, joined = content
+            changed.minutes?.material = MeetingContent(utterances: content.utterances).material
+            joined.minutes?.isJoinedOnly = true
+            await open("meeting-outdated", done, changed)
+            await open("meeting-joined-only", done, joined)
             var holes = done
             holes.missed = [.init(speaker: .others, start: 52, end: 60), .init(speaker: .me, start: 1203, end: 1233), .init(speaker: .others, start: 1310, end: 1340), .init(speaker: .others, start: 2000, end: 2030)]
             await open("meeting-missed", holes, content)
-            await open("meeting-missed-retrying", holes, content, controller: MeetingController(preview: .idle, retryingMissed: [holes.id]), outdated: true)
+            await open("meeting-missed-retrying", holes, changed, controller: MeetingController(preview: .idle, retryingMissed: [holes.id]))
             await open("meeting-preparing", live, MeetingContent(), controller: MeetingController(preview: .starting, opening: [live.id]))
             await open("meeting-missed-text", holes, content, tab: .transcript)
             await open("meeting-missed-all", holes, MeetingContent())
@@ -501,6 +506,9 @@ enum Snapshot {
             var off = AppSettings()
             off.minutesProvider = LLMProvider.none
             await open("meeting-minutes-off", done, plain, settings: off)
+            var chosen = AppSettings()
+            chosen.minutesProvider = .openAICompatible
+            await open("meeting-choose-ai-openai", done, plain, settings: chosen, choosingEngine: true)
             await open("meeting-not-written", done, plain)
             await open("meeting-failed", done, plain, state: .failed(Samples.failure))
             await open("meeting-no-speech", done, MeetingContent(), settings: undecided)
@@ -520,6 +528,16 @@ enum Snapshot {
                 store: MeetingStore(preview: [(live, plain)]), controller: recorder(live), minutes: MinutesCoordinator(preview: [:])))
             Navigation.shared.go(.engines, to: .setting(t("議事録を書く AI", "AI for meeting minutes")))
             await renderMain("meeting-engine-settings", settings: ready)
+            await renderMain("meeting-engine-settings-undecided", settings: undecided)
+            var compat = AppSettings()
+            compat.minutesProvider = .openAICompatible
+            await renderMain("meeting-engine-settings-openai", settings: compat)
+            var server = compat
+            server.minutesCompatService = .custom
+            await renderMain("meeting-engine-settings-custom", settings: server)
+            var codex = AppSettings()
+            codex.minutesProvider = .codex
+            await renderMain("meeting-engine-settings-codex", settings: codex)
 
             // 録音中の小さな窓と、メニューバーの印
             func indicator(_ controller: MeetingController, reason: String? = nil) -> some View {

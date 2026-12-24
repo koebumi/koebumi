@@ -153,6 +153,13 @@ import Testing
 
     // MARK: - 速さ
 
+    /// 「と」で分ける方法は、「と」の数で倍々に増える。同じところを 2 度調べない
+    @Test(.timeLimit(.minutes(1)), arguments: [12, 20, 21, 2_000]) func ownersWithManyJoinersAreReadQuickly(count: Int) {
+        for owner in [String(repeating: "山田と", count: count) + "川村", String(repeating: "田中と", count: count) + "川村", String(repeating: "と", count: count)] {
+            #expect(ContinuousClock().measure { _ = check(["田中です", "はい"], action(owner: owner)) } < .seconds(2))
+        }
+    }
+
     @Test(.timeLimit(.minutes(1))) func longLinesAreReadInOnePass() {
         let clock = ContinuousClock()
         for text in [String(repeating: "[12]", count: 5_000) + "x", "決定" + String(repeating: " ", count: 20_000) + "x", String(repeating: "[12]", count: 5_000), String(repeating: "一", count: 20_000)] {

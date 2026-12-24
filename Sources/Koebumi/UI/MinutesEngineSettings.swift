@@ -3,19 +3,23 @@ import SwiftUI
 /// 議事録に使う AI を選ぶ一覧。会議の文がどこへ送られるかを、選ぶ前に読めるようにする。
 /// 議事録の画面と設定の画面の両方に置く
 struct MinutesEngineSettings: View {
+    /// 選んでいないときに「選んでください」の行を出すか。同じことを書いた見出しの下に置くときは false
+    var asksToChoose = true
     @EnvironmentObject var settingsStore: SettingsStore
+    /// Codex に自分のプロバイダーを設定しているか。確かめるまでは nil
+    @State private var codexUsesOwnProvider: Bool?
 
     private var s: AppSettings { settingsStore.settings }
 
     var body: some View {
         SettingsGroup {
-            if s.minutesProvider == nil || s.minutesProvider == .appleOnDevice {
-                SettingRow(title: t("選んでください", "Choose one"),
-                           subtitle: s.minutesProvider == .appleOnDevice ? MinutesCoordinator.appleUnusable
-                               : t("選ぶまで、会議の文はどこにも送りません", "Nothing is sent until you choose")) { EmptyView() }
+            if s.minutesProvider == .appleOnDevice {
+                SettingRow(title: t("今は Apple オンデバイスが選ばれています", "Apple on-device is currently chosen"), subtitle: MinutesCoordinator.appleUnusable) { EmptyView() }
+            } else if s.minutesProvider == nil, asksToChoose {
+                SettingRow(title: t("選んでください", "Choose one"), subtitle: t("選ぶまで、会議の文はどこにも送りません", "Nothing is sent until you choose")) { EmptyView() }
             }
             ForEach(MinutesEngineInfo.order) { provider in
-                MinutesEngineRow(info: MinutesEngineInfo(provider, s), isSelected: s.minutesProvider == provider) {
+                MinutesEngineRow(info: MinutesEngineInfo(provider, s, codexUsesOwnProvider: codexUsesOwnProvider), isSelected: s.minutesProvider == provider) {
                     settingsStore.settings.minutesProvider = provider
                 }
                 if s.minutesProvider == provider {
@@ -37,24 +41,25 @@ struct MinutesEngineSettings: View {
         case .claudeCode:
             MinutesSubscriptionRow { await ClaudeCodeEngine.status() }
             claudeModelRow(provider, note: t("サブスクの利用枠を使います", "Uses your subscription's limits"))
-        case .codex: CodexMinutesRows(model: model(provider))
+        case .codex: CodexMinutesRows(model: model(provider), usesOwnProvider: $codexUsesOwnProvider)
         case .openAICompatible:
-            let service = s.compatService
+            let service = s.minutesService
             SettingRow(title: t("サービス", "Service"),
-                       subtitle: t("サービス・接続先・API キーは「文章の整形」と共通です。ここで変えると、整形にも使われます",
-                                   "The service, its address and its API key are shared with Cleanup. Changing them here changes Cleanup too")) {
-                PopupPicker(selection: $settingsStore.settings.compatService, options: CompatService.allCases, title: \.title, minWidth: 180)
+                       subtitle: t("「文章の整形」とは別に選びます。整形の設定を変えても、議事録の送り先は変わりません",
+                                   "Chosen separately from Cleanup. Changing Cleanup never changes where minutes are sent")) {
+                PopupPicker(selection: Binding { service } set: { settingsStore.settings.minutesCompatService = $0 }, options: CompatService.allCases, title: \.title, minWidth: 180)
+            }
+            // 間違った接続先に気づけるように、既定のままでも出しておく
+            SettingRow(title: t("ベース URL", "Base URL"), subtitle: t("空なら、サービスの既定を使います", "Leave empty for the service's default")) {
+                AsideTextField(placeholder: service.defaultBaseURL, text: baseURL(service)).frame(width: 260)
             }
             MinutesKeyRow(title: service.requiresKey ? t("API キー", "API key") : t("API キー（任意）", "API key (optional)"),
-                          account: service.keyAccount, required: service.requiresKey)
-                .id(service)
+                          account: AppSettings.minutesAccount(service), required: service.requiresKey,
+                          note: t("接続先が同じなら、「文章の整形」や音声認識と共通です", "Shared with Cleanup and speech recognition when they use the same address"))
+                // キーは接続先ごとに別なので、接続先を変えたら読み直す
+                .id(s.minutesKeyAccount(service))
             SettingRow(title: t("モデル", "Model"), subtitle: t("空なら \(MinutesModels.defaultModel(provider, s)) を使います", "Leave empty to use \(MinutesModels.defaultModel(provider, s))")) {
                 AsideTextField(placeholder: MinutesModels.defaultModel(provider, s), text: model(provider)).frame(width: 260)
-            }
-            if service == .custom || !s.usesDefaultBaseURL(service) {
-                SettingRow(title: t("ベース URL", "Base URL")) {
-                    AsideTextField(placeholder: service.defaultBaseURL, text: baseURL(service)).frame(width: 260)
-                }
             }
         case .appleOnDevice, .none: EmptyView()
         }
@@ -73,7 +78,7 @@ struct MinutesEngineSettings: View {
     }
 
     private func baseURL(_ service: CompatService) -> Binding<String> {
-        Binding { settingsStore.settings.compatBaseURLs[service.rawValue] ?? "" } set: { settingsStore.settings.compatBaseURLs[service.rawValue] = $0 }
+        Binding { settingsStore.settings.minutesCompatBaseURLs[service.rawValue] ?? "" } set: { settingsStore.settings.minutesCompatBaseURLs[service.rawValue] = $0 }
     }
 }
 
@@ -84,10 +89,12 @@ struct MinutesEngineInfo {
     let title: String
     /// 会議の文がどこへ送られるか
     let destination: String
-    /// 会議の文が Mac の外に出るか
-    let leavesMac: Bool
+    /// 会議の文が Mac の外に出るか。nil なら、この Mac のサーバーに渡した後のことが分からない
+    let leavesMac: Bool?
+    /// 送り先の印を付けるか。議事録を作らないときに「Mac の中だけ」と付けると、Mac の中で作るように読める
+    var showsBadge = true
 
-    init(_ provider: LLMProvider, _ settings: AppSettings) {
+    init(_ provider: LLMProvider, _ settings: AppSettings, codexUsesOwnProvider: Bool? = nil) {
         func sent(_ to: String) -> String {
             t("書き起こし・メモ・辞書の語を \(to) に送ります。録音は送りません", "Sends the transcript, your notes and dictionary words to \(to). Audio is never sent")
         }
@@ -97,10 +104,15 @@ struct MinutesEngineInfo {
             title = t("OpenAI 互換", "OpenAI-compatible")
             let host = URLComponents(string: url.trimmingCharacters(in: .whitespaces))?.host ?? url
             let engine = OpenAICompatibleEngine(service: service, baseURL: url, model: MinutesModels.model(provider, settings), apiKey: "")
-            leavesMac = !engine.runsOnThisMac
-            if engine.runsOnThisMac {
+            let isLoopback = OpenAICompatibleEngine.isLoopback(url)
+            // 手元のサーバーが外のサービスへ中継していることがある（LiteLLM など）。Ollama だけは、モデルの名前で分かる
+            leavesMac = !isLoopback ? true : service == .ollama ? !engine.runsOnThisMac : nil
+            if isLoopback, service != .ollama {
+                destination = t("書き起こし・メモ・辞書の語を、この Mac の \(host) に送ります。その先で外に出るかは、サーバーの設定によります。録音は送りません",
+                                "Sends the transcript, your notes and dictionary words to \(host) on this Mac. Whether they go further depends on that server. Audio is never sent")
+            } else if engine.runsOnThisMac {
                 destination = t("この Mac の中（\(host)）で処理します。会議の文は外に出ません", "Processed on this Mac (\(host)). Nothing leaves it")
-            } else if OpenAICompatibleEngine.isLoopback(url) {
+            } else if isLoopback {
                 // Ollama のクラウドのモデルは、手元の Ollama を通って外に出る
                 destination = sent("Ollama Cloud")
             } else {
@@ -115,7 +127,13 @@ struct MinutesEngineInfo {
             (destination, leavesMac) = (sent("Anthropic"), true)
         case .codex:
             title = provider.title
-            (destination, leavesMac) = (sent("OpenAI"), true)
+            leavesMac = true
+            switch codexUsesOwnProvider {
+            case true?: destination = sent(t("Codex に設定したプロバイダー", "the provider configured in Codex"))
+            case false?: destination = sent("OpenAI")
+            case nil: destination = sent("OpenAI") + t("。Codex に自分のプロバイダーを設定しているときは、そのプロバイダーに送ります",
+                                                       ". If you configured your own provider in Codex, they go to that provider instead")
+            }
         case .appleOnDevice:
             // 選択肢には出さない
             title = provider.title
@@ -125,6 +143,7 @@ struct MinutesEngineInfo {
             title = t("議事録を作らない（書き起こしだけ）", "No minutes (transcript only)")
             destination = t("会議の文はどこにも送りません", "Nothing is sent anywhere")
             leavesMac = false
+            showsBadge = false
         }
     }
 }
@@ -150,8 +169,13 @@ private struct MinutesEngineRow: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            Badge(text: info.leavesMac ? t("外部に送信", "Sent out") : t("Mac の中だけ", "Stays on Mac"), tone: .neutral,
-                  symbol: info.leavesMac ? "arrow.up.right" : "lock.fill")
+            if info.showsBadge {
+                switch info.leavesMac {
+                case true?: Badge(text: t("外部に送信", "Sent out"), tone: .neutral, symbol: "arrow.up.right")
+                case false?: Badge(text: t("Mac の中だけ", "Stays on Mac"), tone: .neutral, symbol: "lock.fill")
+                case nil: Badge(text: t("サーバーによる", "Depends on server"), tone: .neutral, symbol: "questionmark")
+                }
+            }
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 13)
@@ -171,6 +195,7 @@ private struct MinutesKeyRow: View {
     let title: String
     let account: String
     let required: Bool
+    var note: String?
     @EnvironmentObject private var settingsStore: SettingsStore
     @Environment(\.isSnapshot) private var isSnapshot
     @State private var isMissing = false
@@ -195,7 +220,7 @@ private struct MinutesKeyRow: View {
     }
 
     private var problem: String? {
-        isMissing ? t("キーが入っていません。入れて保存すると、議事録を作れます", "No key yet. Enter and save one to write minutes") : nil
+        isMissing ? t("キーが入っていません。入れて保存すると、議事録を作れます", "No key yet. Enter and save one to write minutes") : note
     }
 
     @ViewBuilder
@@ -243,12 +268,14 @@ private struct MinutesSubscriptionRow: View {
 
 private struct CodexMinutesRows: View {
     @Binding var model: String
+    @Binding var usesOwnProvider: Bool?
     @State private var models: [CodexAppServer.Model] = []
 
     var body: some View {
         MinutesSubscriptionRow {
             let (status, found) = await CodexAppServer.shared.status()
             models = found
+            usesOwnProvider = status.isReady ? await CodexAppServer.shared.usesOwnProvider : nil
             return status
         }
         SettingRow(title: t("モデル", "Model"), subtitle: t("サブスクの利用枠を使います", "Uses your subscription's limits")) {

@@ -45,7 +45,7 @@ struct MeetingPage: View {
                 MeetingRecordingView(meeting: meeting, document: document, controller: controller, title: title)
                     .transition(.entrance())
             } else {
-                FinishedMeetingView(meeting: meeting, status: status, failure: failure, isOutdated: minutes.outdated.contains(meeting.id),
+                FinishedMeetingView(meeting: meeting, status: status, failure: failure, isOutdated: document.isOutdated,
                                     isRetryingMissed: controller.retryingMissed.contains(meeting.id),
                                     store: store, controller: controller, coordinator: minutes, document: document, title: title)
                     .transition(.entrance())
@@ -159,7 +159,7 @@ private struct FinishedMeetingView: View {
             }
             .motion(.fade, value: tab)
         }
-        .onAppear { if !isReady, document.minutes == nil { choosingEngine = true } }
+        .onAppear { if !isReady && document.minutes == nil || preview?.choosingEngine == true { choosingEngine = true } }
         // 書き起こしが終わって、自動で作り始めたとき
         .onChange(of: status) { if status == .writing { choosingEngine = false } }
         .confirmationDialog(t("この会議を削除しますか？", "Delete this meeting?"), isPresented: $confirmDelete) {
@@ -287,6 +287,12 @@ private struct FinishedMeetingView: View {
                 Callout(symbol: "exclamationmark", text: t("この議事録は、後から変わったメモや書き起こしを反映していません。",
                                                            "These minutes don’t include later changes to your notes or the transcript.")) {
                     Button(t("作り直す…", "Write again…"), action: rewrite).buttonStyle(.aside(compact: true))
+                }
+            }
+            if minutes.isJoinedOnly, status != .writing {
+                Callout(symbol: "exclamationmark", text: t("会議が長く、部分ごとに書いた議事録を 1 つにまとめられなかったので、つないだだけの議事録です。途中で変わった決定の、前のほうが残っていることがあります。大事なところは根拠の発言を確かめるか、別の AI で作り直してください。",
+                                                           "This long meeting was written in parts that couldn’t be merged, so these minutes are just joined together. A decision that changed later may still appear in its earlier form. Check what was actually said for anything important, or write them again with another AI.")) {
+                    if !choosingEngine { Button(t("AI を変える", "Change AI"), action: chooseEngine).buttonStyle(.aside(compact: true)).fixedSize() }
                 }
             }
             if choosingEngine { engineChooser }
@@ -438,7 +444,8 @@ private struct FinishedMeetingView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             .padding(.horizontal, 16)
-            MinutesEngineSettings()
+            // 「選んでください」は、すぐ上の見出しに出ている
+            MinutesEngineSettings(asksToChoose: false)
             if status != .transcribing {
                 HStack(spacing: 8) {
                     Button(document.minutes == nil ? writeTitle : t("作り直す", "Write again"), action: write)
