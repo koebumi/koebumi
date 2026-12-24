@@ -5,12 +5,22 @@ import ApplicationServices
 /// 端末の Claude Code・Codex は画面から、T3 Code（Claude Code や Codex を動かすデスクトップアプリ）は bundle ID で見分ける。
 /// herdr や tmux の中、SSH 先で動いていると端末アプリの子プロセスからは見つからないので、画面に出る入力欄や表示で見分ける。
 enum CodingAgent: String, CaseIterable {
-    case claudeCode, codex, t3Code
+    case claudeCode, codex, gemini, openCode, cursor, copilot, pi, antigravity, kiro, muse, fx, hermes, t3Code
 
     var name: String {
         switch self {
         case .claudeCode: return "Claude Code"
         case .codex: return "Codex"
+        case .gemini: return "Gemini CLI"
+        case .openCode: return "OpenCode"
+        case .cursor: return "Cursor CLI"
+        case .copilot: return "GitHub Copilot CLI"
+        case .pi: return "Pi"
+        case .antigravity: return "Antigravity CLI"
+        case .kiro: return "Kiro CLI"
+        case .muse: return "Muse Code"
+        case .fx: return "fx"
+        case .hermes: return "Hermes Agent"
         case .t3Code: return "T3 Code"
         }
     }
@@ -73,6 +83,7 @@ enum CodingAgent: String, CaseIterable {
         switch self {
         case .claudeCode: return Self.hasClaudeInputBox(rows) || Self.showsPermissionPrompt(in: rows)
         case .codex: return Self.hasCodexComposer(rows)
+        case .gemini, .openCode, .cursor, .copilot, .pi, .antigravity, .kiro, .muse, .fx, .hermes: return false
         case .t3Code: return false  // 端末では動かない
         }
     }

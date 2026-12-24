@@ -8,6 +8,15 @@ enum AgentSkills {
         name.range(of: #"^(?=.*[A-Za-z])[A-Za-z0-9][A-Za-z0-9_-]*(:[A-Za-z0-9_-]+)*$"#, options: .regularExpression) != nil
     }
 
+    /// そのエージェントが読むフォルダにあって、利用者が呼べるスキルの名前
+    static func names(for agent: CodingAgent, directory: String?, in files: any CommandFiles) -> [String] {
+        switch agent {
+        case .claudeCode: return claude(directory: directory, in: files)
+        case .codex: return codex(directory: directory, in: files)
+        case .gemini, .openCode, .cursor, .copilot, .pi, .antigravity, .kiro, .muse, .fx, .hermes, .t3Code: return []
+        }
+    }
+
     // MARK: - Claude Code
 
     /// ~/.claude と作業フォルダの .claude にあるスキルとコマンドと、使っているプラグインのもの。名前はフォルダの名前

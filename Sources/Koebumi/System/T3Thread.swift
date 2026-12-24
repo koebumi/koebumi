@@ -332,9 +332,10 @@ extension T3Code {
             target.commands = AgentWorkspace.unique(commands + claudeCommands + AgentSkills.claude(directory: directory, in: files))
         case .codex:
             target.commands.append("feedback")
-            target.dollarSkills = Set(AgentSkills.codex(directory: directory, in: files)).subtracting(target.commands)
-            target.commands += target.dollarSkills.sorted()
-        case .t3Code, nil:
+            let skills = AgentSkills.codex(directory: directory, in: files).filter { !target.commands.contains($0) }
+            target.typedForms = Dictionary(uniqueKeysWithValues: skills.map { ($0, "$" + $0) })
+            target.commands += skills
+        case .gemini, .openCode, .cursor, .copilot, .pi, .antigravity, .kiro, .muse, .fx, .hermes, .t3Code, nil:
             break
         }
         return target

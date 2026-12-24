@@ -172,7 +172,7 @@ private struct FixedTranscriber: Transcriber {
         #expect(await dictateInT3("スラッシュ よみやす", Self.claudeThread).events == ["/yomiyasu "])
         #expect(await dictateInT3("エージェントインプットを直して", Self.claudeThread).events == ["AgentInputを直して"])
         var codex = AgentTarget(agents: [.t3Code], commands: T3Code.commands + ["yomiyasu"])
-        codex.dollarSkills = ["yomiyasu"]
+        codex.typedForms = ["yomiyasu": "$yomiyasu"]
         let r = await dictateInT3("スラッシュ よみやす", codex)
         #expect(r.events == ["$yomiyasu "] && r.c.history.items.first?.output == "$yomiyasu")
         #expect(await dictateInT3("スラッシュ コンパクト", codex).events == ["/compact "])

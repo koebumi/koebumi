@@ -12,8 +12,8 @@ struct AgentTarget: Equatable {
     var runsHere = true
     /// 声で入力できるスラッシュコマンド（「/」なし）
     var commands: [String] = []
-    /// commands のうち、「/」ではなく「$」を付けて入力するもの（T3 Code の Codex のスキル）
-    var dollarSkills: Set<String> = []
+    /// commands のうち、「/名前」とは違う形で入力するもの（yomiyasu → $yomiyasu）
+    var typedForms: [String: String] = [:]
     /// herdr で選んでいる、Claude Code の区画
     var herdrPane: String?
     /// 作業フォルダのファイル。話したファイル名を、この表記に直す
@@ -25,9 +25,7 @@ struct AgentTarget: Equatable {
     }
 
     /// 入力する形にしたコマンド（/yomiyasu。「$」で呼ぶスキルなら $yomiyasu）
-    func typed(_ command: String) -> String {
-        dollarSkills.contains(String(command.dropFirst())) ? "$" + command.dropFirst() : command
-    }
+    func typed(_ command: String) -> String { typedForms[String(command.dropFirst())] ?? command }
 }
 
 /// 前面の端末で、どのエージェントにどのフォルダで話しかけているかを調べる。録音と並行して呼ぶ
@@ -112,6 +110,8 @@ enum AgentWorkspace {
         case .codex:
             return ["approvals", "clear", "compact", "diff", "exit", "feedback", "fork", "init", "logout", "mcp", "mention", "model",
                     "new", "permissions", "plan", "quit", "rename", "resume", "review", "skills", "status", "theme"]
+        case .gemini, .openCode, .cursor, .copilot, .pi, .antigravity, .kiro, .muse, .fx, .hermes:
+            return []
         case .t3Code:
             return T3Code.commands
         }
@@ -129,6 +129,8 @@ enum AgentWorkspace {
             names += pluginCommands(files)
         case .codex:
             names += files.files(in: files.home + "/.codex/prompts", extension: "md").map { "prompts:" + $0 }
+        case .gemini, .openCode, .cursor, .copilot, .pi, .antigravity, .kiro, .muse, .fx, .hermes:
+            break
         case .t3Code:
             break  // 自作のスキルは、開いているスレッドで変わる（T3Thread.swift）
         }
@@ -175,7 +177,7 @@ enum AgentWorkspace {
             return name == "claude" && !["mcp", "doctor", "update", "install"].contains(arguments[safe: 1] ?? "")
         case .codex:
             return name == "codex" && !["app-server", "mcp", "mcp-server", "exec", "login", "logout", "proto"].contains(arguments[safe: 1] ?? "")
-        case .t3Code:
+        case .gemini, .openCode, .cursor, .copilot, .pi, .antigravity, .kiro, .muse, .fx, .hermes, .t3Code:
             return false
         }
     }

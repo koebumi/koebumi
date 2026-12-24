@@ -227,7 +227,7 @@ private struct FakeFiles: CommandFiles {
         for l in [noThread, locator(nil), locator(Data("{}".utf8))] { #expect(l.locate(pid: 1) == T3Code.anyThread) }
         // 接続の種類が分からなくても、ファイル名は直せる
         let named = locator(Self.shown(provider: "codex_2", worktree: "\"\(root)\"")).locate(pid: 1)
-        #expect(named.commands == T3Code.commands && named.dollarSkills.isEmpty && named.directory == root)
+        #expect(named.commands == T3Code.commands && named.typedForms.isEmpty && named.directory == root)
     }
 
     // MARK: - 待たない仕組み
@@ -316,7 +316,7 @@ private struct FakeFiles: CommandFiles {
         #expect(Set(AgentSkills.claude(directory: nil, in: files)) == ["yomiyasu", "off", "ship", "toolbox:draw"])
 
         let target = T3Code.target(for: .claudeCode, directory: "/work", in: files)
-        #expect(target.dollarSkills.isEmpty && Set(T3Code.commands).isSubset(of: target.commands))
+        #expect(target.typedForms.isEmpty && Set(T3Code.commands).isSubset(of: target.commands))
         #expect(AgentInput.slashCommand("スラッシュ よみやす", commands: target.commands).map(target.typed) == "/yomiyasu")
         #expect(AgentInput.slashCommand("スラッシュ コンテキスト", commands: target.commands).map(target.typed) == "/context")
         // 端末でしか働かないものは候補にしない
