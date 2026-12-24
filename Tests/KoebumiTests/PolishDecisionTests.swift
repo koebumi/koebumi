@@ -75,3 +75,68 @@ private func request(_ transcript: String, category: AppCategory = .other, vocab
         #expect(try await Polisher.run(request(Self.spoken, vocabulary: Self.vocabulary), engine: recovering).text == Self.spoken)
     }
 }
+
+@Suite struct PolishSkipTests {
+    private func canSkip(_ request: PolishRequest) -> Bool {
+        var r = request
+        r.transcript = Polisher.prepare(r.transcript, aliases: r.aliases)
+        return PolishSkip.canSkip(r, cleaned: BasicCleaner.clean(r.transcript))
+    }
+
+    @Test(arguments: ["はい。", "了解。", "明日の朝に送ります。", "資料を確認してください。", "会議室はどこですか？", "3時から始めます。",
+                      "テストを直しておいて。", "いい感じですね！", "明日は 9時に来て。"])
+    func skipsShortFinishedSentences(_ text: String) {
+        #expect(canSkip(request(text)))
+    }
+
+    @Test(arguments: [
+        "来週の打ち合わせの資料を、今日中に送ってください。",  // 長い
+        "了解", "今何時", "明日の朝に送ります",  // 句読点がない
+        "えーと、明日送ります。", "あの、明日送ります。", "まあいいと思います。",  // フィラー
+        "3時、いや4時です。", "大阪、違う、名古屋です。", "赤じゃなくて青です。", "3時に4時から始めます。",  // 言い直し
+        "明日、明日送ります。", "わ、わたしが行きます。",  // 繰り返し
+        "1つ目は予算です。", "まず電源を切って。", "資料です。改行。送ります。",  // 列挙と改行
+        "ギットハブを開いて。", "スラックに送って。",  // 英語の名前かもしれないカタカナ
+        "APIを直して。", "Ship it today.", "확인해 주세요.",  // 日本語だけではない
+        "今何時。", "誰が来るの。", "これで合ってるか。",  // 句点で終わる疑問文
+    ])
+    func sendsAnythingDoubtfulToTheAI(_ text: String) {
+        #expect(!canSkip(request(text)))
+    }
+
+    @Test func dependsOnWhereAndHowItIsWritten() {
+        let text = "明日の朝に送ります。"
+        #expect(!canSkip(request(text, category: .email)))
+        var r = request(text)
+        r.allowsRewording = true
+        #expect(!canSkip(r))
+        r = request(text)
+        r.mode = .translate
+        r.targetLanguage = "en-US"
+        #expect(!canSkip(r))
+        r = request("公園の資料です。")
+        #expect(canSkip(r))
+        r.aliasHints = ["公園": "講演"]
+        #expect(!canSkip(r))
+        r.aliasHints = [:]
+        r.corrections = [Correction(original: "公園", preferred: "講演")]
+        #expect(!canSkip(r))
+        // 漢字だけの文は、話す言語の先頭が日本語のときだけ飛ばす
+        r = request("了解。")
+        r.sourceLanguages = ["zh-CN", "ja-JP"]
+        #expect(!canSkip(r))
+    }
+
+    @Test func insertsTheBasicCleanupWithoutCallingTheAI() async throws {
+        let engine = CannedEngine("別の文です。")
+        var r = request("明日は 9時に来て下さい。", category: .chat)
+        r.notation = JapaneseNotation()
+        r.chatPunctuation = .noFinalPeriod
+        let out = try await Polisher.run(r, engine: engine)
+        #expect(engine.calls == 0)
+        #expect(out == Polisher.Output(text: "明日は9時に来てください", plain: "明日は9時に来てください"))
+        let used = CannedEngine("明日は9時に来てください。")
+        _ = try await Polisher.run(request("えーと、明日は 9時に来て下さい。"), engine: used)
+        #expect(used.calls == 1)
+    }
+}

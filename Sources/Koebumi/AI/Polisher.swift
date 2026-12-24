@@ -32,6 +32,8 @@ enum Polisher {
             }
             return Output(text: fallback, plain: fallback)
         }
+        // 短くて直す所のない文は、AI を待たずに入力する
+        if PolishSkip.canSkip(request, cleaned: cleaned) { return Output(text: fallback, plain: fallback) }
         do {
             if request.mode == .translate {
                 // フィラーは訳すと「Um,」などとして残るので、訳す前に取り除く
