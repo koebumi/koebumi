@@ -90,21 +90,21 @@ extension CLI {
             print(usage)
             return 2
         }
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("koebumi-meeting-\(UUID().uuidString)", isDirectory: true)
-        // 設定や辞書を読むより先に替える
-        Storage.rootOverride = folder
-        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: folder) }
         if let problem = speechArgumentProblem(args) {
             print("ERROR: \(problem)")
             return 2
         }
+        // --transcribe-file と同じく、引数で指定しなかったものは、保存してある設定と辞書を使う。保存先を替える前に読む
         var settings = speechSettings(args)
+        let words = words(args)
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("koebumi-meeting-\(UUID().uuidString)", isDirectory: true)
+        Storage.rootOverride = folder
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
         if let language = value("--lang") {
             settings.dictationLanguages = [language]
             settings.activeDictationLanguage = language
         }
-        let words = words(args)
         let system = value("--system").map(URL.init(fileURLWithPath:))
         let capture = FileMeetingCapture(microphone: URL(fileURLWithPath: microphone), system: system, isRealtime: args.contains("--realtime"))
         var dependencies = MeetingController.Dependencies()
@@ -160,6 +160,7 @@ extension CLI {
                     ["id": $0.id, "speaker": $0.speaker.rawValue, "start": $0.start, "end": $0.end, "text": $0.text] as [String: Any]
                 },
             ]
+            fields["missed"] = (meeting?.missed ?? []).map { ["speaker": $0.speaker.rawValue, "start": $0.start, "end": $0.end] as [String: Any] }
             if let problem = meeting?.problem { fields["problem"] = problem }
             if !delays.isEmpty { fields["delays"] = delays }
             guard let data = try? JSONSerialization.data(withJSONObject: fields, options: [.sortedKeys]) else { return 1 }

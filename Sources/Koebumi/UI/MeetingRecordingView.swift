@@ -22,7 +22,7 @@ struct MeetingRecordingView: View {
             HStack(alignment: .top, spacing: 0) {
                 VStack(alignment: .leading, spacing: 4) {
                     columnTitle(t("書き起こし", "Transcript"))
-                    LiveTranscriptView(document: document)
+                    LiveTranscriptView(document: document, missed: meeting.missed)
                 }
                 .frame(maxWidth: .infinity)
                 Rectangle().fill(Palette.divider).frame(width: 1)
@@ -46,14 +46,14 @@ struct MeetingRecordingView: View {
 
     private var controls: some View {
         HStack(spacing: 18) {
+            let start = controller.startedAt ?? meeting.start
             HStack(spacing: 9) {
                 StatusDot(color: Palette.inverse, pulsing: true)
-                ElapsedTime(start: controller.startedAt ?? meeting.start)
+                ElapsedTime(start: start)
                     .font(.ui(20, .medium))
                     .foregroundStyle(Palette.text)
             }
-            .accessibilityElement(children: .combine)
-            .accessibilityLabel(t("録音中", "Recording"))
+            .modifier(ElapsedAccessibility(label: t("録音中", "Recording"), start: start))
             MeetingLevels(levels: controller.levels, kind: meeting.kind)
             Spacer(minLength: 0)
             Button { controller.stop() } label: { Label(t("記録を止める", "Stop"), systemImage: "stop.fill") }

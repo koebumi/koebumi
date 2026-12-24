@@ -13,8 +13,6 @@ struct MeetingsPreview {
     var tab: MeetingTab = .minutes
     /// 根拠を開いておく行（MinutesView の行の名前）
     var openedLine: String?
-    /// 自分で止めていないのに録音が止まった理由。「止めました」まで含む文
-    var stopReason: String?
 }
 
 /// 議事録の画面。会議を選んでいなければ一覧、選んでいればその会議を出す
@@ -22,9 +20,7 @@ struct MeetingsView: View {
     @Environment(\.meetingsPreview) private var preview
 
     var body: some View {
-        // 統合のとき、controller.stopReason を読み書きする Binding に替える（この型には、まだない）
-        MeetingsPage(store: preview?.store ?? .shared, controller: preview?.controller ?? .shared, minutes: preview?.minutes ?? .shared,
-                     stopReason: .constant(preview?.stopReason))
+        MeetingsPage(store: preview?.store ?? .shared, controller: preview?.controller ?? .shared, minutes: preview?.minutes ?? .shared)
     }
 }
 
@@ -32,15 +28,14 @@ private struct MeetingsPage: View {
     @ObservedObject var store: MeetingStore
     @ObservedObject var controller: MeetingController
     @ObservedObject var minutes: MinutesCoordinator
-    @Binding var stopReason: String?
     @EnvironmentObject var navigation: Navigation
 
     var body: some View {
         VStack(spacing: 0) {
             // 止まったときに開いているのは、録音していた会議のことも一覧のこともあるので、どちらでも見える所に出す
-            if let stopReason {
-                Callout(symbol: "exclamationmark", text: stopReason) {
-                    IconButton(symbol: "xmark", help: t("閉じる", "Close")) { self.stopReason = nil }
+            if let reason = controller.stopReason {
+                Callout(symbol: "exclamationmark", text: reason) {
+                    IconButton(symbol: "xmark", help: t("閉じる", "Close")) { controller.stopReason = nil }
                 }
                 .frame(maxWidth: Metrics.contentWidth)
                 .padding(.horizontal, 44)
@@ -59,13 +54,11 @@ private struct MeetingsPage: View {
             }
             .motion(.page, value: navigation.meeting)
         }
-        .motion(.reveal, value: stopReason)
-        .onChange(of: stopReason) { _, reason in
-            if let reason { MeetingAnnouncement.post(reason) }
-        }
+        .motion(.reveal, value: controller.stopReason)
         // 一覧から始めたら、その会議を開く。ほかの会議を読んでいる間は移らない
         .onChange(of: controller.meetingID) { _, id in
-            if let id, navigation.meeting == nil { navigation.open(meeting: id) }
+            // 取り消したり消したりした会議の番号が残っていても、見えているのは一覧
+            if let id, navigation.meeting.flatMap(store.meeting) == nil { navigation.open(meeting: id) }
         }
         .onChange(of: controller.phase) { old, new in
             switch new {
@@ -122,16 +115,28 @@ private struct MeetingList: View {
 
     @ViewBuilder
     private var startButtons: some View {
-        let starting = controller.phase == .starting
-        ForEach(Meeting.Kind.allCases) { kind in
-            Button { start(kind) } label: { Label(kind.startTitle, systemImage: kind.symbol) }
-                .buttonStyle(.aside(kind == .online ? .primary : .secondary))
-                .help(kind.explanation)
-                .disabled(starting)
+        // 準備中は、押せないボタンを並べない。狭い窓では「取り消す」を足すと文字が入り切らない
+        if controller.phase == .starting {
+            preparing
+        } else {
+            ForEach(Meeting.Kind.allCases) { kind in
+                Button { start(kind) } label: { Label(kind.startTitle, systemImage: kind.symbol) }
+                    .buttonStyle(.aside(kind == .online ? .primary : .secondary))
+                    .help(kind.explanation)
+            }
         }
-        if starting {
-            ProgressView().controlSize(.small).accessibilityLabel(t("録音の準備をしています", "Preparing to record"))
+    }
+
+    /// マイクの許可を待つ間など、準備は長引くことがある。その間もやめられるようにする
+    private var preparing: some View {
+        HStack(spacing: 8) {
+            ProgressView().controlSize(.small).accessibilityHidden(true)
+            Text(t("録音の準備をしています…", "Preparing to record…")).font(.ui(13)).foregroundStyle(Palette.textSecondary)
+            Button(t("取り消す", "Cancel")) { controller.stop() }
+                .buttonStyle(.aside)
+                .help(t("録音を始めずにやめます", "Stops before recording starts"))
         }
+        .fixedSize()
     }
 
     private func start(_ kind: Meeting.Kind) {
@@ -163,8 +168,8 @@ private struct MeetingList: View {
                 VStack(spacing: 12) {
                     IconTile(symbol: SidebarItem.meetings.symbol, tint: Palette.textSecondary, size: 44)
                     Text(t("まだ会議がありません", "No meetings yet")).font(.ui(15, .medium)).foregroundStyle(Palette.text)
-                    Text(t("話している間に、誰がいつ何を話したかが文字になります。会議の相手に、録音用のボットは見えません。",
-                           "What was said, by which side and when, turns into text as you talk. No bot joins the meeting."))
+                    Text(t("話している間に、いつ何を話したかが文字になります。オンライン会議では、自分と相手のどちらが話したかも分かります。会議の相手に、録音用のボットは見えません。",
+                           "What was said and when turns into text as you talk. In online meetings, you can also tell your side from theirs. No bot joins the meeting."))
                         .font(.ui(13))
                         .foregroundStyle(Palette.textSecondary)
                         .multilineTextAlignment(.center)
@@ -190,7 +195,7 @@ private struct MeetingList: View {
                     }
                 }
                 if controller.phase == .starting {
-                    Text(t("録音の準備をしています…", "Preparing to record…")).font(.ui(12.5)).foregroundStyle(Palette.textSecondary)
+                    preparing
                 }
             }
             .frame(maxWidth: .infinity)
@@ -212,7 +217,7 @@ private struct MeetingList: View {
         } else {
             LazyVStack(spacing: 0) {
                 ForEach(shown) { meeting in
-                    MeetingRow(meeting: meeting, status: MeetingStatus(meeting, recording: controller.meetingID, minutes: minutes.states[meeting.id]),
+                    MeetingRow(meeting: meeting, status: MeetingStatus(meeting, controller, minutes),
                                startedAt: controller.startedAt) { navigation.open(meeting: meeting.id) }
                         .cardRow(meeting.id, first: meeting.id == shown.first?.id, last: meeting.id == shown.last?.id)
                 }
@@ -251,11 +256,13 @@ private struct MeetingRow: View {
                         .lineLimit(1)
                     HStack(spacing: 6) {
                         Text(relativeDate(meeting.start))
-                        Text("·")
-                        if status == .recording, let startedAt {
-                            ElapsedTime(start: startedAt)
-                        } else {
-                            Text(meetingLength(meeting.duration))
+                        if status != .preparing {
+                            Text("·")
+                            if status == .recording, let startedAt {
+                                ElapsedTime(start: startedAt)
+                            } else {
+                                Text(meetingLength(meeting.duration))
+                            }
                         }
                     }
                     .font(.ui(12.5))
@@ -300,7 +307,7 @@ struct MeetingStatusBadge: View {
             }
             .font(.ui(12, .medium))
             .foregroundStyle(Palette.text)
-        case .transcribing, .writing:
+        case .preparing, .transcribing, .writing:
             HStack(spacing: 6) {
                 ProgressView().controlSize(.mini).accessibilityHidden(true)
                 Text(status.title)
@@ -355,6 +362,24 @@ struct ElapsedTime: View {
     }
 }
 
+/// 録音の経過時間を、VoiceOver でも読めるようにする。名前を付けると中の文字が読まれなくなるので、時間は値として渡す
+struct ElapsedAccessibility: ViewModifier {
+    var label: String
+    var start: Date
+    /// 直してほしいこと
+    var warning: String?
+
+    func body(content: Content) -> some View {
+        TimelineView(.periodic(from: start, by: 1)) { context in
+            content
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(label)
+                .accessibilityValue([playbackTime(context.date.timeIntervalSince(start)), warning].compactMap { $0 }.joined(separator: t("。", ". ")))
+                .accessibilityAddTraits(.updatesFrequently)
+        }
+    }
+}
+
 extension Meeting.Kind {
     var title: String {
         switch self {
@@ -396,7 +421,7 @@ struct MeetingsMark: View {
         ZStack {
             switch status {
             case .recording: StatusDot(color: Palette.inverse, pulsing: true).transition(.entrance())
-            case .transcribing, .writing: ProgressView().controlSize(.mini).transition(.entrance())
+            case .preparing, .transcribing, .writing: ProgressView().controlSize(.mini).transition(.entrance())
             default: EmptyView()
             }
         }
@@ -410,6 +435,6 @@ struct MeetingsMark: View {
 
     private var status: MeetingStatus {
         if controller.phase == .recording { return .recording }
-        return store.meetings.lazy.map { MeetingStatus($0, recording: nil, minutes: minutes.states[$0.id]) }.first(where: \.isBusy) ?? .idle
+        return store.meetings.lazy.map { MeetingStatus($0, controller, minutes) }.first(where: \.isBusy) ?? .idle
     }
 }

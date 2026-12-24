@@ -4,34 +4,49 @@ import Foundation
 enum MeetingMarkdown {
     /// includesTranscript が true なら、最後に書き起こしも付ける。議事録がまだなければ、メモ（と書き起こし）だけになる
     static func text(_ meeting: Meeting, _ content: MeetingContent, includesTranscript: Bool) -> String {
-        var blocks = ["# " + line(meeting.displayTitle),
+        var blocks = ["# " + inline(meeting.displayTitle),
                       "\(relativeDate(meeting.start, now: .distantPast)) · \(meetingLength(meeting.duration))"]
+        if !meeting.missed.isEmpty {
+            blocks.append(t("書き起こせなかったところ: ", "Parts that couldn’t be transcribed: ") + meeting.missed.sorted { $0.start < $1.start }.map(\.label).joined(separator: t("、", ", ")))
+        }
+        // 画面と同じく、なくなった発言を指す番号は数えない
+        let known = Set(content.utterances.map(\.id))
+        func unsupported(_ sources: [Int], _ fromNotes: Bool) -> String {
+            fromNotes || sources.contains(where: known.contains) ? "" : t("（根拠なし）", " (no source)")
+        }
+        func item(_ line: Minutes.Line) -> String { "- " + block(line.text) + unsupported(line.sources, line.fromNotes) }
         func section(_ title: String, _ lines: [String]) {
             guard !lines.isEmpty else { return }
             blocks.append("## " + title)
             blocks.append(lines.joined(separator: "\n"))
         }
         if let minutes = content.minutes {
-            section(MinutesSection.summary.title, minutes.summary.map { item($0.text) })
-            section(MinutesSection.decisions.title, minutes.decisions.map { item($0.text) })
-            section(MinutesSection.actions.title, minutes.actions.map(action))
-            section(MinutesSection.openQuestions.title, minutes.openQuestions.map { item($0.text) })
+            section(MinutesSection.summary.title, minutes.summary.map(item))
+            section(MinutesSection.decisions.title, minutes.decisions.map(item))
+            section(MinutesSection.actions.title, minutes.actions.map { action($0) + unsupported($0.sources, $0.fromNotes) })
+            section(MinutesSection.openQuestions.title, minutes.openQuestions.map(item))
             let topics = minutes.topics.filter { !$0.points.isEmpty }
             if !topics.isEmpty {
                 blocks.append("## " + MinutesSection.topics.title)
                 for topic in topics {
-                    if !topic.heading.isEmpty { blocks.append("### " + line(topic.heading)) }
-                    blocks.append(topic.points.map { item($0.text) }.joined(separator: "\n"))
+                    if !topic.heading.isEmpty { blocks.append("### " + inline(topic.heading)) }
+                    blocks.append(topic.points.map(item).joined(separator: "\n"))
                 }
             }
         }
         let notes = content.notes.trimmingCharacters(in: .whitespacesAndNewlines)
         if !notes.isEmpty { blocks += ["## " + t("メモ", "Notes"), notes] }
-        if includesTranscript, !content.utterances.isEmpty {
+        let transcript = TranscriptItem.items(TranscriptRow.rows(content.utterances), missed: meeting.missed)
+        if includesTranscript, !transcript.isEmpty {
             blocks.append("## " + t("書き起こし", "Transcript"))
-            blocks += content.utterances.map { utterance in
+            blocks += transcript.map { entry in
+                guard case .row(let row) = entry else {
+                    guard case .missed(_, let missed) = entry else { return "" }
+                    return "*" + t("書き起こせなかったところ ", "Couldn’t be transcribed: ") + missed.label + "*"
+                }
+                let utterance = row.utterance
                 let head = [utterance.speaker.title, playbackTime(utterance.start)].filter { !$0.isEmpty }.joined(separator: " ")
-                return "**\(head)** " + line(utterance.text)
+                return "**\(head)** " + inline(utterance.text)
             }
         }
         return blocks.joined(separator: "\n\n") + "\n"
@@ -45,16 +60,40 @@ enum MeetingMarkdown {
     }
 
     private static func action(_ action: Minutes.Action) -> String {
-        let details = [action.owner.map { t("担当: ", "Owner: ") + line($0) }, action.due.map { t("期限: ", "Due: ") + line($0) }]
+        let details = [action.owner.map { t("担当: ", "Owner: ") + inline($0) }, action.due.map { t("期限: ", "Due: ") + inline($0) }]
             .compactMap { $0 }.joined(separator: t("、", ", "))
-        return "- [ ] " + line(action.task) + (details.isEmpty ? "" : t("（\(details)）", " (\(details))"))
+        return "- [ ] " + inline(action.task) + (details.isEmpty ? "" : t("（\(details)）", " (\(details))"))
     }
 
-    private static func item(_ text: String) -> String {
+    /// 段落や箇条書きの先頭に置く文。「- 」「# 」「1. 」「---」などで始まっていても、箇条書きや見出しや線にならないようにする
+    private static func block(_ text: String) -> String {
         let text = line(text)
-        // 「- 」や「# 」で始まる文が、箇条書きの中でさらに箇条書きや見出しにならないようにする
-        let marks = text.prefix { "#>-+*".contains($0) }
-        return "- " + (!marks.isEmpty && text.dropFirst(marks.count).first == " " ? "\\" : "") + text
+        let escaped = inline(text)
+        func endsMark(_ rest: Substring) -> Bool { rest.isEmpty || rest.first == " " }
+        let digits = text.prefix { $0.isASCII && $0.isNumber }
+        if !digits.isEmpty, let mark = text.dropFirst(digits.count).first, mark == "." || mark == ")", endsMark(text.dropFirst(digits.count + 1)) {
+            return digits + "\\" + escaped.dropFirst(digits.count)
+        }
+        let isRule = text.filter { $0 != " " }.count >= 3 && text.allSatisfy { $0 == "-" || $0 == " " }
+        let isHeading = text.hasPrefix("#") && endsMark(text.drop { $0 == "#" })
+        let isItem = (text.hasPrefix("-") || text.hasPrefix("+")) && endsMark(text.dropFirst())
+        return (isRule || isHeading || isItem || text.hasPrefix(">") ? "\\" : "") + escaped
+    }
+
+    /// 文の中の、書式になる文字を打ち消す。型の名前（List<String>）や変数の名前が消えたり、文の途中が斜体になったりしないようにする
+    private static func inline(_ text: String) -> String {
+        let characters = Array(line(text))
+        func isWord(_ i: Int) -> Bool { characters.indices.contains(i) && (characters[i].isLetter || characters[i].isNumber) }
+        return characters.enumerated().map { i, c in
+            switch c {
+            case "\\", "`", "*", "<", "[", "~": return "\\" + String(c)
+            // 語の中の _（file_name）は書式にならないので、読みやすいまま残す
+            case "_": return isWord(i - 1) && isWord(i + 1) ? "_" : "\\_"
+            // &amp; のような書き方だけが、別の文字に変わる
+            case "&": return isWord(i + 1) || characters.dropFirst(i + 1).first == "#" ? "\\&" : "&"
+            default: return String(c)
+            }
+        }.joined()
     }
 
     /// 1 行にする

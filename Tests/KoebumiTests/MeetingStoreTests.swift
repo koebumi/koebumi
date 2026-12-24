@@ -86,6 +86,21 @@ import Testing
         #expect(store.content(item.id).utterances.isEmpty && store.transcribed(.me, in: item.id) == 0)
     }
 
+    @Test func audioThatCouldNotBeDeletedIsStillListed() throws {
+        let root = root()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = MeetingStore(root: root), item = meeting("a", 1)
+        store.save(item)
+        let folder = try #require(store.folder(item.id)), files = FileManager.default
+        try Data([0, 0]).write(to: folder.appendingPathComponent(MeetingFiles.microphone))
+        try files.setAttributes([.posixPermissions: 0o555], ofItemAtPath: folder.path)
+        store.deleteAudio(item.id)
+        #expect(store.meeting(item.id)?.hasAudio == true)
+        try files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path)
+        store.deleteAudio(item.id)
+        #expect(store.meeting(item.id)?.hasAudio == false)
+    }
+
     @Test func previewKeepsWorkingInMemory() throws {
         let item = meeting("a", 1), store = MeetingStore(preview: [])
         store.save(item)

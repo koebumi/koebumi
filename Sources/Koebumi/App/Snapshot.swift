@@ -434,11 +434,11 @@ enum Snapshot {
 
             /// 会議を 1 つ開いた画面
             func open(_ name: String, _ meeting: Meeting, _ content: MeetingContent, settings: AppSettings? = nil, controller: MeetingController? = nil,
-                      state: MinutesCoordinator.State? = nil, tab: MeetingTab = .minutes, line: String? = nil) async {
+                      state: MinutesCoordinator.State? = nil, outdated: Bool = false, tab: MeetingTab = .minutes, line: String? = nil) async {
                 Navigation.shared.open(meeting: meeting.id)
                 await renderMain(name, settings: settings ?? ready, meetings: MeetingsPreview(
                     store: MeetingStore(preview: [(meeting, content)]), controller: controller ?? MeetingController(preview: .idle),
-                    minutes: MinutesCoordinator(preview: state.map { [meeting.id: $0] } ?? [:]), tab: tab, openedLine: line))
+                    minutes: MinutesCoordinator(preview: state.map { [meeting.id: $0] } ?? [:], outdated: outdated ? [meeting.id] : []), tab: tab, openedLine: line))
             }
             func recorder(_ meeting: Meeting, since: Date = started, _ warnings: [MeetingController.Warning] = []) -> MeetingController {
                 let controller = MeetingController(preview: .recording, meetingID: meeting.id, startedAt: since, warnings: warnings)
@@ -453,7 +453,9 @@ enum Snapshot {
                 store: MeetingStore(preview: []), controller: MeetingController(preview: .idle, startError: t("マイクが許可されていません。", "The microphone isn’t allowed.")),
                 minutes: MinutesCoordinator(preview: [:])))
             await renderMain("meetings-starting", meetings: MeetingsPreview(
-                store: MeetingStore(preview: Samples.list), controller: MeetingController(preview: .starting), minutes: MinutesCoordinator(preview: [:])))
+                store: MeetingStore(preview: Samples.list), controller: MeetingController(preview: .starting, opening: [Samples.list[0].0.id]), minutes: MinutesCoordinator(preview: [:])))
+            await renderMain("meetings-empty-starting", meetings: MeetingsPreview(
+                store: MeetingStore(preview: []), controller: MeetingController(preview: .starting), minutes: MinutesCoordinator(preview: [:])))
             let list = MeetingStore(preview: Samples.list)
             let states: [UUID: MinutesCoordinator.State] = [Samples.list[2].0.id: .writing, Samples.list[3].0.id: .failed(Samples.failure)]
             await renderMain("meetings-list", settings: cloud, meetings: MeetingsPreview(store: list, controller: MeetingController(preview: .idle), minutes: MinutesCoordinator(preview: states)))
@@ -474,24 +476,43 @@ enum Snapshot {
             var stopped = Samples.meeting(stage: .transcribing)
             stopped.problem = Samples.failure
             await open("meeting-stopped", stopped, plain, settings: undecided)
+            await open("meeting-stopped-ready", stopped, plain, state: .failed(Samples.failure))
+            // 録音のファイルがなくなって、続きを書き起こせない会議
+            stopped.stage = .finished
+            stopped.hasAudio = false
+            await open("meeting-stopped-empty", stopped, MeetingContent(), settings: undecided)
             let done = Samples.meeting(stage: .finished)
             await open("meeting-minutes", done, content)
+            await open("meeting-outdated", done, content, outdated: true)
+            var holes = done
+            holes.missed = [.init(speaker: .others, start: 52, end: 60), .init(speaker: .me, start: 1203, end: 1233), .init(speaker: .others, start: 1310, end: 1340), .init(speaker: .others, start: 2000, end: 2030)]
+            await open("meeting-missed", holes, content)
+            await open("meeting-missed-retrying", holes, content, controller: MeetingController(preview: .idle, retryingMissed: [holes.id]), outdated: true)
+            await open("meeting-preparing", live, MeetingContent(), controller: MeetingController(preview: .starting, opening: [live.id]))
+            await open("meeting-missed-text", holes, content, tab: .transcript)
+            await open("meeting-missed-all", holes, MeetingContent())
+            await open("meeting-notes-empty", done, MeetingContent(utterances: content.utterances, minutes: content.minutes), tab: .notes)
             await open("meeting-sources", done, content, line: "actions-0")
             await open("meeting-transcript", done, content, tab: .transcript)
             await open("meeting-notes", done, content, tab: .notes)
             await open("meeting-writing", done, plain, state: .writing)
             await open("meeting-rewriting", done, content, state: .writing)
             await open("meeting-choose-ai", done, plain, settings: undecided)
+            var off = AppSettings()
+            off.minutesProvider = LLMProvider.none
+            await open("meeting-minutes-off", done, plain, settings: off)
             await open("meeting-not-written", done, plain)
             await open("meeting-failed", done, plain, state: .failed(Samples.failure))
-            await open("meeting-no-speech", done, MeetingContent())
+            await open("meeting-no-speech", done, MeetingContent(), settings: undecided)
 
             // 自分で止めていないのに、録音が止まったとき
             let cut = Samples.meeting(stage: .transcribing), reason = t("Mac がスリープしたので録音を止めました。ここまでの録音は残っています。", "Recording stopped because the Mac went to sleep. What was recorded so far is kept.")
             for (name, id) in [("meeting-cut-off", cut.id), ("meetings-cut-off", nil)] as [(String, UUID?)] {
                 if let id { Navigation.shared.open(meeting: id) } else { Navigation.shared.go(.meetings) }
+                let controller = MeetingController(preview: .idle)
+                controller.stopReason = reason
                 await renderMain(name, settings: ready, meetings: MeetingsPreview(
-                    store: MeetingStore(preview: [(cut, plain)]), controller: MeetingController(preview: .idle), minutes: MinutesCoordinator(preview: [:]), stopReason: reason))
+                    store: MeetingStore(preview: [(cut, plain)]), controller: controller, minutes: MinutesCoordinator(preview: [:])))
             }
             // ほかの画面にいる間の、サイドバーの印
             Navigation.shared.go(.home)
@@ -501,7 +522,13 @@ enum Snapshot {
             await renderMain("meeting-engine-settings", settings: ready)
 
             // 録音中の小さな窓と、メニューバーの印
-            func indicator(_ controller: MeetingController) -> some View { MeetingIndicatorView(controller: controller, settings: SettingsStore(preview: ready)) }
+            func indicator(_ controller: MeetingController, reason: String? = nil) -> some View {
+                let notice = MeetingIndicatorNotice()
+                notice.reason = reason
+                return MeetingIndicatorView(controller: controller, settings: SettingsStore(preview: ready), notice: notice)
+            }
+            await render(indicator(MeetingController(preview: .idle), reason: reason).frame(width: 360, height: 130).background(SnapshotWallpaper()),
+                         "meeting-indicator-stopped", size: NSSize(width: 360, height: 130))
             let strip = HStack(spacing: 10) {
                 indicator(recorder(live, since: Date().addingTimeInterval(-5)))
                 indicator(recorder(live, since: Date().addingTimeInterval(-4210)))
@@ -790,7 +817,9 @@ private enum SnapshotSamples {
                 content.minutes = Minutes(
                     title: t("展示会の準備と受付の分担", "Exhibition prep and reception shifts"),
                     summary: [.init(text: t("展示会のブースは A の 12 に決まり、パンフレットを去年より多い 500 部にする。", "The booth is A-12, and we will print 500 brochures, more than last year."), sources: [2, 3, 4]),
-                              .init(text: t("去年はパンフレットが昼で足りなくなった。", "Last year the brochures ran out by noon."), fromNotes: true)],
+                              .init(text: t("去年はパンフレットが昼で足りなくなった。", "Last year the brochures ran out by noon."), fromNotes: true),
+                              // 根拠を示せなかった行
+                              .init(text: t("会場の下見は、展示会の前の週に行く。", "Someone visits the venue the week before."))],
                     decisions: [.init(text: t("パンフレットは 500 部印刷する。", "Print 500 brochures."), sources: [3, 4]),
                                 .init(text: t("受付は午前と午後で 2 人ずつにし、午前は佐藤と田村が担当する。", "Two people cover reception in each half of the day. Sato and Tamura take the morning."), sources: [6, 7])],
                     actions: [.init(task: t("パンフレットの原稿をまとめる", "Put the brochure draft together"), owner: t("佐藤", "Sato"), due: t("来週の金曜", "next Friday"), sources: [4, 5]),

@@ -10,6 +10,8 @@ final class MeetingRecorder: @unchecked Sendable {
         /// 完全な無音ではない音が、最後に届いた時刻（会議の始まりからの秒数）。まだなければ nil
         var microphoneHeard: TimeInterval?
         var systemHeard: TimeInterval?
+        /// Mac の音が、無音でも、最後に届いた時刻。鳴らしているアプリがなければ、無音も届かないことがある
+        var systemArrived: TimeInterval?
         /// 書けなくなった理由
         var failure: String?
     }
@@ -75,6 +77,7 @@ final class MeetingRecorder: @unchecked Sendable {
                     if isHeard { $0.microphoneHeard = time }
                     $0.microphoneLevel = max($0.microphoneLevel, level)
                 case .system:
+                    $0.systemArrived = time
                     if isHeard { $0.systemHeard = time }
                     $0.systemLevel = max($0.systemLevel, level)
                 }
@@ -143,20 +146,22 @@ struct MeetingHealth {
     /// 空きがこれより少なければ、録れた分を残して止める。書き起こしと、ほかのアプリが保存する分を残す
     static let fullDisk: Int64 = 200_000_000
 
-    /// 出力が動いていて、音が届いていない状態が始まった時刻
-    private var silentSince: TimeInterval?
+    /// ほかのアプリの出力が動き始めた時刻
+    private var playingSince: TimeInterval?
 
     /// 1 秒ごとに呼ぶ。free は空き（バイト）。分からなければ nil
     mutating func warnings(_ status: MeetingRecorder.Status, kind: Meeting.Kind, now: TimeInterval, isOtherAppPlaying: Bool, free: Int64?) -> [MeetingController.Warning] {
         var warnings: [MeetingController.Warning] = []
         if now - (status.microphoneHeard ?? 0) >= Self.microphoneSilence { warnings.append(.noMicrophone) }
-        // 一度でも音が届いていれば許可はあり、今は誰も話していないだけ
-        if kind == .online, status.systemHeard == nil, isOtherAppPlaying {
-            let since = silentSince ?? now
-            silentSince = since
-            if now - since >= Self.systemSilence { warnings.append(.noSystemAudio) }
+        if kind == .online, isOtherAppPlaying {
+            let since = playingSince ?? now
+            playingSince = since
+            // 一度でも音が聞こえていれば許可はあり、無音が届いているなら、誰も話していないだけ。
+            // 無音さえ届かなくなったら、録れていない（SystemAudioTap が開き直しても戻らない）
+            let last = status.systemHeard.map { max(since, status.systemArrived ?? $0) } ?? since
+            if now - last >= Self.systemSilence { warnings.append(.noSystemAudio) }
         } else {
-            silentSince = nil
+            playingSince = nil
         }
         if let free, free < Self.lowDisk { warnings.append(.lowDisk) }
         return warnings

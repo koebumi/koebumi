@@ -44,7 +44,10 @@ struct Meeting: Codable, Identifiable, Equatable, Sendable {
     var hasMinutes = false
 
     var displayTitle: String {
-        title.isEmpty ? t("\(start.formatted(date: .abbreviated, time: .shortened)) の会議", "Meeting on \(start.formatted(date: .abbreviated, time: .shortened))") : title
+        guard title.isEmpty else { return title }
+        // 日付は Mac の言語ではなく、アプリの言語で書く。「今日」とすると明日には違う名前になるので、いつも年から書く
+        let date = relativeDate(start, now: .distantPast)
+        return t("\(date) の会議", "Meeting on \(date)")
     }
 }
 

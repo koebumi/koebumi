@@ -32,9 +32,10 @@ final class MinutesCoordinator: ObservableObject {
     }
 
     /// `--snapshot` とテストで、決まった状態を出すためのもの
-    convenience init(preview states: [UUID: State]) {
+    convenience init(preview states: [UUID: State], outdated: Set<UUID> = []) {
         self.init(store: MeetingStore(preview: []), dictionary: { [] }, makeModel: { _ in nil })
         self.states = states
+        self.outdated = outdated
     }
 
     /// 議事録に使える AI を選んであるか。選ぶまでは、会議の文をどこにも送らない

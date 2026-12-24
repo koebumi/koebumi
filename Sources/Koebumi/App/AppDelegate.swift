@@ -83,6 +83,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         meetings.$startError.removeDuplicates().receive(on: RunLoop.main)
             .sink { [weak self] error in if error != nil { self?.show(.meetings) } }
             .store(in: &cancellables)
+        // 自分で止めていないのに録音が止まったとき。会議のアプリを見ていても気付けるように、小さな窓に出す
+        meetings.$stopReason.removeDuplicates().receive(on: RunLoop.main)
+            .sink { [weak self] reason in self?.meetingIndicator.show(stopReason: reason) }
+            .store(in: &cancellables)
         meetings.resumeUnfinished()
     }
 
@@ -93,7 +97,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     /// 自動アップデートの再起動も、ここを通る（Sparkle は、終了の依頼を送ってアプリが終わるのを待つ）
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        if meetings.losesWorkOnQuit {
+        // 準備中は、まだ何も録れていない
+        if meetings.phase == .recording {
             let alert = NSAlert()
             alert.messageText = t("会議を録音しています。終了しますか？", "A meeting is being recorded. Quit anyway?")
             alert.informativeText = t("終了すると、録音はここで止まります。録れた分は残り、次に Koebumi を開いたときに書き起こします。",
@@ -281,8 +286,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             stopMeetingItem = item
             return item
         case .starting:
-            // 行き先のない行は、押せない見た目になる
-            return NSMenuItem(title: t("会議の録音を準備しています…", "Preparing to record the meeting…"), action: nil, keyEquivalent: "")
+            let item = NSMenuItem(title: t("会議の録音の準備を取り消す", "Cancel starting the meeting recording"), action: #selector(stopMeeting), keyEquivalent: "")
+            item.target = self
+            item.image = NSImage(systemSymbolName: "xmark.circle", accessibilityDescription: nil)
+            return item
         case .idle:
             let item = NSMenuItem(title: t("会議の記録を始める", "Record a meeting"), action: nil, keyEquivalent: "")
             item.image = NSImage(systemSymbolName: SidebarItem.meetings.symbol, accessibilityDescription: nil)

@@ -842,8 +842,8 @@ struct EngineSettingsPage: View {
             .environment(\.settingScope, .cleanup)
 
             SectionLabel(t("議事録を書く AI", "AI for meeting minutes"),
-                         subtitle: t("会議が終わると、書き起こしとメモをこの AI に送って議事録を作ります。選ぶまでは、どこにも送りません。",
-                                     "When a meeting ends, the transcript and your notes are sent to this AI to write the minutes. Nothing is sent until you choose."))
+                         subtitle: t("会議が終わると、書き起こし・メモ・辞書の語をこの AI に送って議事録を作ります。選ぶまでは、どこにも送りません。",
+                                     "When a meeting ends, the transcript, your notes and dictionary words are sent to this AI to write the minutes. Nothing is sent until you choose."))
             // 中の行は議事録の画面にも出る部品なので、⌘K の窓からは見出しへ移る（行の目印を外に出さない）
             MinutesEngineSettings()
                 .padding(.top, 4)
@@ -1082,8 +1082,8 @@ struct PrivacySettingsPage: View {
             SectionLabel(t("会議", "Meetings"))
             SettingsGroup {
                 ToggleRow(title: t("会議の録音を残す", "Keep meeting recordings"),
-                          subtitle: t("オフなら、書き起こしが終わると録音を消します。書き起こし・メモ・議事録は、会議を削除するまで残ります。",
-                                      "When off, the recording is deleted once it’s transcribed. The transcript, your notes and the minutes stay until you delete the meeting."),
+                          subtitle: t("オフなら、書き起こしが終わると録音を消します。書き起こせなかったところがある会議の録音は残します。すでに残した録音と、書き起こし・メモ・議事録は、会議を削除するまで残ります。",
+                                      "When off, the recording is deleted once it’s transcribed, unless part of it couldn’t be. Recordings already kept, transcripts, your notes and the minutes stay until you delete the meeting."),
                           isOn: $settingsStore.settings.keepMeetingAudio)
             }
 
@@ -1134,8 +1134,8 @@ struct PrivacySettingsPage: View {
                     history.deleteAll()
                     for meeting in MeetingStore.shared.meetings {
                         MinutesCoordinator.shared.cancel(meeting.id)
-                        MeetingStore.shared.delete(meeting.id)
                     }
+                    MeetingStore.shared.deleteAll()
                     for e in DictionaryStore.shared.entries { DictionaryStore.shared.delete(e) }
                     PersonalizationStore.shared.reset()
                 }
