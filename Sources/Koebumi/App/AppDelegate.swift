@@ -24,6 +24,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         controller = DictationController()
+        controller.missingModels = MissingModelRecovery(models: .shared, settings: settingsStore)
         voiceBar = VoiceBarController(controller: controller)
         answerCard = AnswerCardController(controller: controller)
 

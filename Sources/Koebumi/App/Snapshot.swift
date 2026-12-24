@@ -41,6 +41,9 @@ enum Snapshot {
                 ("voicebar-processing", .processing, .ask),
                 ("voicebar-error", .message(t("API キーが無効です (401)", "The API key was rejected (401)"), isError: true), .dictate),
                 ("voicebar-retry-failed", .message(DictationController.retryFailedMessage(TranscriptionError.empty), isError: true), .dictate),
+                ("voicebar-missing-model", .message(MissingModelRecovery.notice(LocalSpeechModel.whisperTurbo.title, download: .downloading(0)), isError: true), .dictate),
+                ("voicebar-missing-model-failed", .message(MissingModelRecovery.failureNotice(LocalSpeechModel.whisperTurbo.title), isError: true), .dictate),
+                ("voicebar-missing-model-both", .message(MissingModelRecovery.notice(LocalSpeechModel.whisperTurbo.title, download: .failed("")), isError: true), .dictate),
                 ("voicebar-not-replaced", .message(DictationController.notReplacedMessage, isError: false), .ask),
                 ("voicebar-error-long", .message(TranscriptionError.unsupportedLocale("th-TH").errorDescription ?? "", isError: true), .dictate),
             ]
@@ -253,6 +256,9 @@ enum Snapshot {
                 // 前の版の Haas を使っている人
                 ("engines-old-haas", ["ja-JP"], .local(.haas), [.haas: .ready, .haas15: .ready]),
                 ("engines-haas-in-use", ["ja-JP"], .local(.haas15), [.haas15: .ready]),
+                // 使っているモデルのファイルが消えて、取り直しているところと、取り直せなかったところ
+                ("engines-missing", ["ja-JP"], .local(.haas15), [.haas15: .downloading(0.42)]),
+                ("engines-missing-failed", ["ja-JP"], .local(.haas15), [.haas15: .failed(t("通信できませんでした", "Could not connect"))]),
                 // 途中まで取ってきたファイルが残っている行と、失敗した行
                 ("engines-partial", ["ja-JP"], .apple, [.kanaria: .failed(t("通信できませんでした", "Could not connect"))]),
                 // フィラーを残し、画面の語をクラウドにも送る設定
@@ -263,7 +269,7 @@ enum Snapshot {
                 var settings = name == "engines-verbatim" ? verbatim : AppSettings()
                 settings.dictationLanguages = languages
                 choice.apply(to: &settings)
-                let store = LocalModelStore(preview: models, partial: name == "engines-partial" ? [.haas15, .kanaria, .moss] : [],
+                let store = LocalModelStore(preview: models, partial: name == "engines-partial" ? [.haas15, .kanaria, .moss] : name == "engines-missing-failed" ? [.haas15] : [],
                                             waiting: name == "engines-downloading" ? .haas15 : nil)
                 let view = EngineSettingsPage(models: store)
                     .environmentObject(SettingsStore(preview: settings))

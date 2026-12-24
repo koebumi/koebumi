@@ -421,6 +421,34 @@ import Testing
         #expect(LocalSpeechModel.containsFile(dir))
     }
 
+    /// 失敗した理由と「再試行」は、画面を開き直しても残る
+    @Test func aFailureStaysAfterReopeningTheList() async {
+        let fake = FakeModelFiles(downloaded: [])
+        let store = store(fake)
+        store.download(.kanaria)
+        await fake.waitForDownload()
+        fake.finishDownload(throwing: URLError(.notConnectedToInternet))
+        await store.finishJobs()
+        store.refresh()
+        guard case .failed = store.state(.kanaria) else { Issue.record("失敗が消えた"); return }
+        #expect(store.partial == [.kanaria])
+    }
+
+    // MARK: 使っているモデルを消す
+
+    @Test func deletingTheModelInUseSwitchesToApple() async {
+        let fake = FakeModelFiles(downloaded: [.haas15, .kanaria])
+        let store = store(fake), settings = SettingsStore(preview: AppSettings())
+        store.select(.local(.haas15), in: settings)
+        // 使っていないモデルを消しても、エンジンは変わらない
+        store.delete(.kanaria, in: settings)
+        #expect(engine(settings) == .local(.haas15))
+        store.delete(.haas15, in: settings)
+        #expect(engine(settings) == .apple)
+        await store.finishJobs()
+        #expect(fake.deleted.count == 2 && store.state(.haas15) == .notDownloaded)
+    }
+
     // MARK: ダウンロードしてからの切り替え
 
     private func openAISettings() -> SettingsStore {
@@ -593,7 +621,7 @@ private final class FakeModel: SpeechRecognitionModel {
 }
 
 /// 本物のファイルに触らないモデルの置き場。ダウンロードは finishDownload() を呼ぶまで終わらない。
-private final class FakeModelFiles: @unchecked Sendable {
+final class FakeModelFiles: @unchecked Sendable {
     private let lock = NSLock()
     private var downloaded: Set<LocalSpeechModel>
     private var loadCounts: [LocalSpeechModel: Int] = [:]

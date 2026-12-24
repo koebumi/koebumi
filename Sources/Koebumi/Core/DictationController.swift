@@ -117,7 +117,7 @@ final class DictationController: ObservableObject {
         var destination: AskDestination
     }
 
-    let settingsStore = SettingsStore.shared
+    let settingsStore: SettingsStore
     /// テストでは、ファイルに書かないものに差し替える
     var history = HistoryStore.shared
     let dictionary = DictionaryStore.shared
@@ -143,7 +143,7 @@ final class DictationController: ObservableObject {
     private var tick: Timer?
     private var messageTask: Task<Void, Never>?
     /// 録音中・処理中・結果の表示中に届いた、今の録音と関係のない知らせ。待機中に戻ったら順に出す。出すときに意味がなくなっていれば nil を返す
-    private var waitingNotices: [(text: () -> String?, isError: Bool, arrivedAt: ContinuousClock.Instant)] = []
+    private var waitingNotices: [(text: () -> String?, isError: Bool, expires: Bool, arrivedAt: ContinuousClock.Instant)] = []
     /// 知らせを待たせる上限。過ぎたら、何のことか分からなくなるので出さない（再処理の結果と失敗は、履歴で確かめられる）
     var noticeLifetime: Duration = .seconds(60)
     /// 入力先のアプリに書き込む処理（テストで差し替える）
@@ -156,6 +156,18 @@ final class DictationController: ObservableObject {
     lazy var stopRecorder: () -> RecordedAudio = { [recorder] in recorder.stop() }
     var selectedText = TextInserter.selectedText
     lazy var makeTranscriber: (String) -> Transcriber = { [settingsStore] in TranscriberFactory.make(settings: settingsStore.settings, language: $0) }
+    var makeAppleTranscriber: (String) -> Transcriber = { AppleTranscriber(locale: $0) }
+    /// 選んだこの Mac のモデルがないときに、取り直して知らせる。アプリの起動時に入れる（nil なら、モデルがなければ失敗として伝える）
+    var missingModels: MissingModelRecovery? {
+        didSet {
+            missingModels?.onFailure = { [weak self] id in
+                guard let self, let text = missingModels?.takeFailureNotice(id) else { return }
+                notify(text, isError: true, expires: false)
+            }
+        }
+    }
+    /// この録音で、ファイルがなくて使えなかったモデル。代わりに Apple の音声認識を使う。途中で取り直しが終わっても、この録音の間は変えない
+    @Published private(set) var missingModel: LocalSpeechModel?
     lazy var startEngines: (Mode) -> Void = { [unowned self] in prepareEngines(for: $0) }
     lazy var makeEngine: () -> LLMEngine? = { [settingsStore] in LLMFactory.make(settings: settingsStore.settings) }
     var modifierFlags: () -> CGEventFlags = { CGEventSource.flagsState(.hidSystemState) }
@@ -183,6 +195,7 @@ final class DictationController: ObservableObject {
         var language: String
         var targetLanguage: String?
         var session: Task<TranscriptionSession?, Error>?
+        var missingModel: LocalSpeechModel?
         var selection: Task<SelectionInfo?, Never>?
         var surrounding: Task<SurroundingText?, Never>?
         var agent: Task<AgentTarget, Never>?
@@ -202,7 +215,8 @@ final class DictationController: ObservableObject {
         }
     }
 
-    init() {
+    init(settingsStore: SettingsStore? = nil) {
+        self.settingsStore = settingsStore ?? .shared
         hotkeys.stateProvider = { [unowned self] in engineState }
         hotkeys.onCommand = { [unowned self] command in handle(command) }
         hotkeys.escapeTargetProvider = { [unowned self] in answer != nil }
@@ -274,6 +288,7 @@ final class DictationController: ObservableObject {
         }
 
         live = LiveTranscript()
+        missingModel = nil
         phase = .recording
         if newMode != .ask { parkAnswer() }
         recordStart = Date()
@@ -298,8 +313,9 @@ final class DictationController: ObservableObject {
                 muteToken = AudioDevices.muteOutput()
             }
         }
+        missingModel = missingModels?.missingModel()
         startSession(language: settings.currentDictationLanguage)
-        if settings.sttProvider == .local {
+        if settings.sttProvider == .local, missingModel == nil {
             LocalSpeechRuntime.shared.prewarm(settings.localSpeechModel)
         }
         if settings.llmProvider == .appleOnDevice {
@@ -334,7 +350,8 @@ final class DictationController: ObservableObject {
 
     private func startSession(language: String) {
         sessionLanguage = language
-        let transcriber = makeTranscriber(language)
+        let usesApple = settings.sttProvider == .apple || missingModel != nil
+        let transcriber = missingModel == nil ? makeTranscriber(language) : makeAppleTranscriber(language)
         var request = transcriptionRequest(language: language)
         let generation = generation
         let feeder = feeder
@@ -351,10 +368,10 @@ final class DictationController: ObservableObject {
             }
         }
         // Apple の音声認識は、録音中の表示のためだけに認識をもう 1 つ動かすので、札を出さない設定なら頼まない
-        if settings.sttProvider == .apple, !settings.showLiveTranscript { request.onLive = nil }
+        if usesApple, !settings.showLiveTranscript { request.onLive = nil }
         let surrounding = settings.shareSurroundingWithSTT ? surroundingTask : nil
         // この Mac のモデルは、話し終えたときの認識もこのセッションで行うので、録音の後にまとめて認識するときと同じく作業フォルダのファイル名も渡す
-        let agent = settings.shareSurroundingWithSTT && settings.sttProvider == .local ? agentTask : nil
+        let agent = settings.shareSurroundingWithSTT && settings.sttProvider == .local && !usesApple ? agentTask : nil
         sessionTask = Task {
             // 画面に出ている人名や用語を音声認識のヒントにする（読み取りは 0.3 秒ほどで終わる。その間の音声は溜めてある）
             var terms = await surrounding?.value?.terms ?? []
@@ -395,7 +412,7 @@ final class DictationController: ObservableObject {
     /// 録音中に話す言語を切り替える（Apple の音声認識は言語を自動判定しないため）
     func changeDictationLanguage(_ language: String) {
         settingsStore.settings.activeDictationLanguage = language
-        guard phase == .recording, settings.sttProvider == .apple, language != sessionLanguage else { return }
+        guard phase == .recording, settings.sttProvider == .apple || missingModel != nil, language != sessionLanguage else { return }
         let old = sessionTask
         Task { (try? await old?.value)??.cancel() }
         feeder.restart(with: recorder)
@@ -416,7 +433,7 @@ final class DictationController: ObservableObject {
         let job = Job(
             generation: generation, mode: mode, context: context, language: sessionLanguage,
             targetLanguage: mode == .translate ? settings.currentTranslationTarget : nil,
-            session: sessionTask, selection: selectionTask, surrounding: surroundingTask, agent: agentTask,
+            session: sessionTask, missingModel: missingModel, selection: selectionTask, surrounding: surroundingTask, agent: agentTask,
             conversation: answer
         )
         sessionTask = nil
@@ -584,7 +601,7 @@ final class DictationController: ObservableObject {
 
         do {
             // 画面の語と、作業フォルダで変更中のファイルの名前を、音声認識のヒントにする
-            let raw = try await transcribe(audio, session: job.session, language: job.language,
+            let raw = try await transcribe(audio, session: job.session, language: job.language, missing: job.missingModel,
                                            terms: s.shareSurroundingWithSTT ? (surrounding?.terms ?? []) + FileNameFixer.hints(agent.files) : [])
             try Task.checkCancellation()
             guard !raw.isEmpty else { throw TranscriptionError.empty }
@@ -693,8 +710,40 @@ final class DictationController: ObservableObject {
         Task { (try? await task?.value)??.cancel() }
     }
 
-    private func transcribe(_ audio: RecordedAudio, session task: Task<TranscriptionSession?, Error>?, language: String,
-                            terms: [String] = []) async throws -> String {
+    /// 認識する。選んだモデルのファイルがなければ、Apple の音声認識で認識する。missing は、始めるときにないと分かっていたモデル
+    private func transcribe(_ audio: RecordedAudio, session: Task<TranscriptionSession?, Error>?, language: String,
+                            missing: LocalSpeechModel?, terms: [String] = []) async throws -> String {
+        if let missing {
+            return try await transcribeWithApple(audio, session: session, language: language, terms: terms, instead: missing, title: missing.title)
+        }
+        do {
+            return try await recognize(audio, session: session, language: language, terms: terms, with: makeTranscriber)
+        } catch let error as TranscriptionError {
+            guard let missingModels, let title = error.missingModel, !Task.isCancelled else { throw error }
+            // 録音の途中でモデルが消えた
+            return try await transcribeWithApple(audio, session: nil, language: language, terms: terms, instead: missingModels.foundMissing(title), title: title)
+        }
+    }
+
+    /// ないモデルの代わりに Apple の音声認識で認識し、知らせる。model が nil なら（利用者が消したか、エンジンを変えていたら）知らせない
+    private func transcribeWithApple(_ audio: RecordedAudio, session: Task<TranscriptionSession?, Error>?, language: String, terms: [String],
+                                     instead model: LocalSpeechModel?, title: String) async throws -> String {
+        let text: String
+        do {
+            text = try await recognize(audio, session: session, language: language, terms: terms, with: makeAppleTranscriber)
+        } catch {
+            if error is CancellationError || Task.isCancelled { throw error }
+            throw TranscriptionError.fallbackFailed(title, error.localizedDescription)
+        }
+        if let model, let missingModels, let notice = missingModels.takeNotice(model) {
+            // 出すまでの間に取り直しが終わるか失敗したら、そのときの状態に合わせる
+            notify(notice, isError: true, expires: false) { missingModels.notice(model) }
+        }
+        return text
+    }
+
+    private func recognize(_ audio: RecordedAudio, session task: Task<TranscriptionSession?, Error>?, language: String,
+                           terms: [String], with makeTranscriber: (String) -> Transcriber) async throws -> String {
         if let task, let session = try await task.value {
             do {
                 return try await session.finish()
@@ -985,7 +1034,7 @@ final class DictationController: ObservableObject {
     /// 失敗したときは、認識し直した文だけが変わる
     func reprocess(_ item: inout HistoryItem, audio: RecordedAudio, engine: LLMEngine?, history: [AskTurn]) async throws {
         let language = item.language ?? settings.currentDictationLanguage
-        let raw = try await makeTranscriber(language).transcribe(audio, transcriptionRequest(language: language))
+        let raw = try await transcribe(audio, session: nil, language: language, missing: missingModels?.missingModel())
         guard !raw.isEmpty else { throw TranscriptionError.empty }
         item.rawTranscript = raw
         if item.mode == .ask {
@@ -1106,7 +1155,8 @@ final class DictationController: ObservableObject {
     /// バーが消え、キーを離しても止まらなくなる。結果の表示中に出すと、入力のエラーなどを読む前に上書きする。
     /// どちらも、待機中に戻ってから出す。later は、そのときに出す文（出す意味がなければ nil）。
     /// isResponse は、たった今のキー操作への返事。前の表示が消えるのを待つと、押しても何も起きないように見えるので、すぐ置き換える
-    func notify(_ text: String, isError: Bool, isResponse: Bool = false, later: (() -> String?)? = nil) {
+    /// expires が false なら、長く待たせた後でも出す（1 回しか出さない知らせ）
+    func notify(_ text: String, isError: Bool, isResponse: Bool = false, expires: Bool = true, later: (() -> String?)? = nil) {
         let waits = switch phase {
         case .recording, .processing: true
         case .done, .message: !isResponse
@@ -1116,13 +1166,13 @@ final class DictationController: ObservableObject {
             showMessage(text, isError: isError)
             return
         }
-        waitingNotices.append((later ?? { text }, isError, .now))
+        waitingNotices.append((later ?? { text }, isError, expires, .now))
     }
 
     private func showWaitingNotice() {
         while phase == .idle, !waitingNotices.isEmpty {
             let notice = waitingNotices.removeFirst()
-            guard .now - notice.arrivedAt < noticeLifetime, let text = notice.text() else { continue }
+            guard !notice.expires || .now - notice.arrivedAt < noticeLifetime, let text = notice.text() else { continue }
             showMessage(text, isError: notice.isError)
         }
     }

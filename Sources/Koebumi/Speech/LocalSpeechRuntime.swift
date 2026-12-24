@@ -27,10 +27,17 @@ extension LocalSpeechModel {
         cacheDirectory?.appendingPathComponent(Self.readyMarkerName)
     }
 
-    /// 印だけで判定する。重みのファイルがあるだけでは、途中で止まったダウンロード（トークナイザーや CoreML の残りのファイルがない）と見分けられない。
     var isDownloaded: Bool {
-        guard let marker = readyMarker else { return false }
-        return FileManager.default.fileExists(atPath: marker.path)
+        cacheDirectory.map(isReady) ?? false
+    }
+
+    /// 印と重みの両方で判定する。重みがあるだけでは、途中で止まったダウンロード（トークナイザーや CoreML の残りのファイルがない）と見分けられない。
+    /// 印だけが残って大きな重みが消えていたら、読み込めないので「ない」とする
+    func isReady(in directory: URL) -> Bool {
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: directory.appendingPathComponent(Self.readyMarkerName).path) else { return false }
+        if let speechCppFile { return fm.fileExists(atPath: directory.appendingPathComponent(speechCppFile).path) }
+        return HuggingFaceDownloader.weightsExist(in: directory)
     }
 
     func markReady() {
@@ -140,7 +147,14 @@ actor LocalSpeechRuntime {
         let task = Task { [files] in try await files.load(id, true) { _ in } }
         loading = (id, task)
         defer { if loading?.id == id { loading = nil } }
-        let model = try await task.value
+        let model: SpeechRecognitionModel
+        do {
+            model = try await task.value
+        } catch {
+            // 読み込んでいる間にファイルが消えていたら、読み込みの失敗ではなく「ない」と伝える
+            guard files.isDownloaded(id) else { throw TranscriptionError.modelNotDownloaded(id.title) }
+            throw error
+        }
         // 読み込んでいる間に削除されていたら、使わずに手放す
         guard files.isDownloaded(id) else {
             files.unload(model)
@@ -763,8 +777,14 @@ final class LocalModelStore: ObservableObject {
 
     func refresh() {
         guard !isPreview else { return }
-        for id in LocalSpeechModel.allCases where !isBusy(id) { settle(id) }
+        for id in LocalSpeechModel.allCases where !isBusy(id) {
+            // 失敗した理由と「再試行」は、画面を開き直しても残す（録音の裏で取り直して失敗したことを、後から確かめられるように）
+            if case .failed = state(id), !files.isDownloaded(id) { updatePartial(id) } else { settle(id) }
+        }
     }
+
+    /// 今ファイルを見て、モデルがないか。states は最後に調べたときの状態なので、途中で消えても変わらない
+    func isMissing(_ id: LocalSpeechModel) -> Bool { !files.isDownloaded(id) }
 
     /// ファイルを見て、状態を決め直す
     private func settle(_ id: LocalSpeechModel) {
@@ -839,12 +859,26 @@ final class LocalModelStore: ObservableObject {
                 try await runtime.download(id) { p in
                     Task { @MainActor [weak self] in self?.advance(id, to: p, token: token) }
                 }
+                // 空きがないなどで印を付けられなければ、次に使うときも「ない」になる
+                guard files.isDownloaded(id) else { return .failed(TranscriptionError.modelNotDownloaded(id.title).localizedDescription) }
                 return .ready
             } catch {
                 // 取り消しは、通信のエラーとして届くこともある
                 return Task.isCancelled ? nil : .failed(error.localizedDescription)
             }
         }
+    }
+
+    /// 消えたモデルを取り直す
+    func refetch(_ id: LocalSpeechModel) {
+        checkFiles(id)
+        download(id)
+    }
+
+    /// ダウンロードが終わるのを待って、そのときの状態を返す（.notDownloaded は、利用者が取り消したとき）
+    func finishedState(_ id: LocalSpeechModel) async -> State {
+        while let job = jobs[id] { await job.task.value }
+        return state(id)
     }
 
     /// 同じモデルのファイルに触る仕事を 1 つずつ行う。取り消したばかりのダウンロードや削除が片付いていなければ、終わるのを待ってから始める。
@@ -883,6 +917,14 @@ final class LocalModelStore: ObservableObject {
         job.task.cancel()
         states[id] = .notDownloaded
         updatePartial(id)
+    }
+
+    /// 利用者が設定の画面で消したとき。使っているモデルなら Apple の音声認識に切り替える。
+    /// 選んだままにすると、次の録音で「ファイルが消えた」とみなして取り直してしまう
+    func delete(_ id: LocalSpeechModel, in settings: SettingsStore) {
+        guard !isBusy(id) else { return }
+        if SpeechEngineChoice(settings.settings) == .local(id) { SpeechEngineChoice.apple.apply(to: &settings.settings) }
+        delete(id)
     }
 
     /// ダウンロードしたファイルか、途中まで取ってきたファイルを消す

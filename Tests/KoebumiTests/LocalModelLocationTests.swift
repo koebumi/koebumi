@@ -21,9 +21,9 @@ import Testing
         try String(contentsOf: url, encoding: .utf8)
     }
 
-    /// ダウンロードを終えたモデル（印のあるフォルダ）を作る
-    private func makeReady(_ dir: URL, weights: String = "weights") throws {
-        try write(weights, dir.appendingPathComponent("model.safetensors"))
+    /// ダウンロードを終えたモデル（印と重みのあるフォルダ）を作る
+    private func makeReady(_ dir: URL, weights: String = "weights", file: String = "model.safetensors") throws {
+        try write(weights, dir.appendingPathComponent(file))
         try write("", dir.appendingPathComponent(LocalSpeechModel.readyMarkerName))
     }
 
@@ -55,11 +55,36 @@ import Testing
         defer { try? fm.removeItem(at: base) }
         let old = base.appendingPathComponent("Caches/qwen3-speech")
         let new = base.appendingPathComponent("Koebumi/qwen3-speech")
-        try makeReady(LocalModelLocation.directory(of: .haas, in: old), weights: "complete")
-        try write("partial", LocalModelLocation.directory(of: .haas, in: new).appendingPathComponent("model.safetensors"))
+        let file = try #require(LocalSpeechModel.haas.speechCppFile)
+        try makeReady(LocalModelLocation.directory(of: .haas, in: old), weights: "complete", file: file)
+        try write("partial", LocalModelLocation.directory(of: .haas, in: new).appendingPathComponent(file))
 
         #expect(LocalModelLocation.moveModels(from: old, to: new) == [.haas])
-        #expect(try read(LocalModelLocation.directory(of: .haas, in: new).appendingPathComponent("model.safetensors")) == "complete")
+        #expect(try read(LocalModelLocation.directory(of: .haas, in: new).appendingPathComponent(file)) == "complete")
+    }
+
+    /// 印だけが残って重みが消えたモデルは「ない」とみなす。移すと、途中まで取ってきたファイルを消してしまう
+    @Test(arguments: [LocalSpeechModel.haas15, .qwen3Small]) func aMarkerWithoutWeightsIsNotAModel(model: LocalSpeechModel) throws {
+        let base = try makeBase()
+        defer { try? fm.removeItem(at: base) }
+        let old = base.appendingPathComponent("Caches/qwen3-speech")
+        let new = base.appendingPathComponent("Koebumi/qwen3-speech")
+        let file = model.speechCppFile ?? "model.safetensors"
+        let source = LocalModelLocation.directory(of: model, in: old), dest = LocalModelLocation.directory(of: model, in: new)
+        try makeReady(source, file: file)
+        #expect(model.isReady(in: source))
+        try fm.removeItem(at: source.appendingPathComponent(file))
+        #expect(!model.isReady(in: source))
+        let partial = dest.appendingPathComponent(".incomplete/weights")
+        try write("partial", partial)
+        #expect(LocalModelLocation.moveModels(from: old, to: new).isEmpty)
+        #expect(try read(partial) == "partial")
+
+        // 反対に、新しい置き場所に印だけが残っていたら、古い置き場所のモデルに置き換える
+        try write("", dest.appendingPathComponent(LocalSpeechModel.readyMarkerName))
+        try makeReady(source, file: file)
+        #expect(LocalModelLocation.moveModels(from: old, to: new) == [model])
+        #expect(model.isReady(in: dest))
     }
 
     @Test func keepsAModelAlreadyInTheNewPlace() throws {
