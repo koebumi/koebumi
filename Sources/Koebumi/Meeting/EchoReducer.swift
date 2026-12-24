@@ -350,8 +350,18 @@ final class EchoGate {
     /// 自分の声が重なったところは比が大きくなるので、小さいほうから 4 割の値を使い、分布の広がり（1 割の値との差）だけ余裕を足す。
     /// 広がりを足さないと、時計のずれでよく引けないときに、引き残しを自分の声と取り違えた
     private static let ratioShare: Float = 0.4, spreadShare: Float = 0.1
-    /// 比の下限（dB）。よく引けているときに、小さな引き残しを自分の声と取り違えないため
-    private static let leastRatio: Float = -10
+    /// 比は、1 割の値からこれだけ大きいところまでにする（dB）。同時に話した時間が長いと、4 割の値にも自分の声が入り、
+    /// 相手より 2〜6 dB 小さい自分の声が、引き残しとして消えた（384 発言のうち 80）。6 なら 0、8 なら 2、10 なら 5 発言。
+    /// 小さくするほど、時計がずれるときに相手の声が残る（しきい値を決める録音で 35 文字が、8 なら 76、6 なら 135 文字）
+    private static let mostSpread: Float = 6
+    /// 比の下限（dB）。-10 では、よく引けていても、相手より 6 dB 小さい自分の声が届かなかった
+    private static let leastRatio: Float = -30
+    /// 前 8 秒と先 2.5 秒の枠のうち、録れていない枠がこれより多く、しかも途切れ途切れなら、置き換えない。
+    /// 雑音除去が、自分の話している間だけ音を通すと、比も雑音も、自分の声の入った枠だけで見積もることになる（384 発言のうち 93 が消えた）。
+    /// 0 が 1 回だけ（会議中の音声入力など）なら、その前の見積もりが使えるので、いつもどおり置き換える
+    private static let mostMuted: Float = 0.25
+    /// 録音の始めから 0 が続くと、前の見積もりがない。録れている枠がこの数（4 秒）になるまでは、1 回だけの 0 でも置き換えない
+    private static let enoughHeard = 250
     /// 引き残しの見積もりと雑音より、これだけ大きい分を数える（dB）
     private static let margin: Float = 3
     /// 帯域で平均した、はみ出しの大きさ（dB）。自分の声とみなすのは voice を超えたところで、始まりと終わりは edge まで広げる
@@ -366,6 +376,8 @@ final class EchoGate {
         var present: Bool
         /// マイクの音が録れていないところを含む。雑音と引き残しの見積もりに使わない
         var muted: Bool
+        /// 録音の始めからこの枠までに、録れていた枠の数と、録れていないところが始まった回数
+        var heard: Int, gaps: Int
     }
 
     private let fft = EchoFFT()
@@ -440,8 +452,9 @@ final class EchoGate {
         }
         // 残響は、フィルターの長さを超えても少し続く
         let echo = banded(echo), tail = frames.last?.echo ?? echo
-        frames.append(Frame(residual: banded(residual), echo: zip(echo, tail).map { max($0, $1 * 0.7) }, present: present,
-                            muted: muted[(t - next) * Self.block..<(t - next) * Self.block + EchoFFT.size].contains(true)))
+        let muted = muted[(t - next) * Self.block..<(t - next) * Self.block + EchoFFT.size].contains(true), last = frames.last
+        frames.append(Frame(residual: banded(residual), echo: zip(echo, tail).map { max($0, $1 * 0.7) }, present: present, muted: muted,
+                            heard: (last?.heard ?? 0) + (muted ? 0 : 1), gaps: (last?.gaps ?? 0) + (muted && last?.muted != true ? 1 : 0)))
     }
 
     /// その場の雑音の大きさ。前 8 秒と先 2.5 秒のうち、静かなほうから 1 割の値を使う。
@@ -487,8 +500,16 @@ final class EchoGate {
                 return i + 0.5 + Self.lowestRatio
             }
             let middle = level(Self.ratioShare)
-            return pow(10, min(max(2 * middle - level(Self.spreadShare), Self.leastRatio), 0) / 10)
+            let low = level(Self.spreadShare)
+            return pow(10, min(max(min(2 * middle - low, low + Self.mostSpread), Self.leastRatio), 0) / 10)
         }
+    }
+
+    /// 前後の録音が途切れ途切れで、比と雑音の見積もりを当てにできない
+    private func isBroken(_ i: Int) -> Bool {
+        let from = frames[max(0, i - Self.history)], to = min(frames.count, i + Self.lookahead), last = frames[to - 1]
+        let count = to - max(0, i - Self.history), heard = last.heard - from.heard + (from.muted ? 0 : 1), gaps = last.gaps - from.gaps + (from.muted ? 1 : 0)
+        return Float(count - heard) > Self.mostMuted * Float(count) && (gaps > 1 || frames[i].heard < Self.enoughHeard)
     }
 
     /// それぞれの枠を残すか（true）、雑音に置き換えるか（false）
@@ -526,6 +547,8 @@ final class EchoGate {
         // 引き残しが雑音に埋もれているところは、置き換えなくてよい。小さい声や物音を残す
         var kept = (0..<n).map { !echoed[max(0, $0 - 6)...min(n - 1, $0 + 6)].contains(true) }
         for span in mine { for i in span { kept[i] = true } }
+        // 見積もりに使える枠が足りないところは、自分の声を消すより、相手の声が漏れるほうを選ぶ
+        for i in 0..<n where isBroken(low - first + i) { kept[i] = true }
         return Array(kept[range.lowerBound - low..<range.upperBound - low])
     }
 
