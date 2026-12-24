@@ -5,8 +5,33 @@ import Foundation
 enum AgentInput {
     /// 「スラッシュ コンパクト」のように、スラッシュコマンドだけを話したら「/compact」を返す。
     /// 知らないコマンドや、続けて別のことも話したときは nil（いつもどおり整形する）。
-    /// common は、commands のうち、ほかの候補が増えても同じ言い方で呼べるようにするもの（T3 Code のどのスレッドでも使えるコマンド）
+    /// common は、commands のうち、ほかの候補が増えても同じ言い方で呼べるようにするもの（T3 Code のどのスレッドでも使えるコマンド）。
+    /// プラグインのスキル（yomiyasu:yomiyasu）は、「:」の後ろの名前だけでも呼べる。同じ名前がほかにあれば「:」のないほうを選び、
+    /// 「:」の付いたもの同士で重なれば、プラグイン名も付けて話したときだけ選ぶ
     static func slashCommand(_ raw: String, commands: [String], common: [String] = []) -> String? {
+        guard let spoken = spokenName(raw) else { return nil }
+        let common = common.filter(commands.contains)
+        let plain = commands.filter { !$0.contains(":") }
+        guard plain.count < commands.count else { return match(spoken, commands: commands, common: common) }
+        let shortName = { (command: String) in command.split(separator: ":").last.map(String.init) ?? command }
+        let taken = Set(plain.flatMap(names).map(latinKey))
+        let short = Dictionary(grouping: Set(commands).subtracting(plain), by: shortName)
+            .filter { name, full in full.count == 1 && !names(name).contains { taken.contains(latinKey($0)) } }.compactMapValues(\.first)
+        let romaji = romaji(spoken)
+        if let exact = short.first(where: { latinKey($0.key) == romaji }) { return "/" + exact.value }
+        if let found = match(spoken, commands: commands, common: common) {
+            let command = String(found.dropFirst()), name = shortName(command)
+            // 短い名前が重なっているものは、プラグイン名も付けて話したときだけ
+            guard command.contains(":"), short[name] == nil, let romaji else { return found }
+            let distance = { (name: String) in Phonetic.ratio(Array(romaji), Array(latinKey(name))) }
+            if distance(command) < distance(name) { return found }
+        }
+        return match(spoken, commands: plain, common: common)
+            ?? match(spoken, commands: short.keys.sorted(), common: []).flatMap { short[String($0.dropFirst())] }.map { "/" + $0 }
+    }
+
+    /// 「スラッシュ」の後に話した名前。「スラッシュ」で始まっていなければ nil
+    private static func spokenName(_ raw: String) -> String? {
         let text = raw.trimmingCharacters(in: .whitespaces)
         // 音声認識が「スラッシュ」を縮めて書くことがある（スラス・スラシュ）
         guard let prefix = text.range(of: #"^(?:スラッシュ(?:コマンド)?|スラッシ|スラシュ|スラス|slash(?:\s+command)?|/|／)[\s、，,]*"#,
@@ -14,7 +39,18 @@ enum AgentInput {
         var spoken = text[prefix.upperBound...].trimmingCharacters(in: CharacterSet(charactersIn: " 　、。，．,.!！"))
         // 英語の名前の後に残った「と」は、カタカナ語の最後の「ト」（コンテクスト → Contextと）なので除く
         if let last = spoken.last, "とをでに".contains(last), spoken.dropLast().allSatisfy(\.isASCII) { spoken.removeLast() }
-        guard !spoken.isEmpty else { return nil }
+        return spoken.isEmpty ? nil : spoken
+    }
+
+    /// 話した名前のローマ字。読みの分からない語があれば nil
+    private static func romaji(_ spoken: String) -> String? {
+        if spoken.allSatisfy(\.isASCII) { return latinKey(spoken) }
+        let tokens = ScreenNameFixer.tokens(spoken)
+        guard !tokens.isEmpty, tokens.allSatisfy({ !$0.reading.isEmpty || $0.surface.allSatisfy(\.isASCII) }) else { return nil }
+        return latinKey(tokens.map { $0.reading.isEmpty ? $0.surface : $0.reading }.joined())
+    }
+
+    private static func match(_ spoken: String, commands: [String], common: [String]) -> String? {
         if spoken.allSatisfy({ $0.isASCII }) {
             let key = latinKey(spoken)
             if let exact = commands.first(where: { latinKey($0) == key }) ?? commands.first(where: { names($0).contains { latinKey($0) == key } }) {
@@ -27,8 +63,7 @@ enum AgentInput {
         }
         // 日本語で書いた名前は、読みのローマ字（読みやす → yomiyasu）と、英語の発音（コンパクト → compact）の近いほうで比べる
         let tokens = ScreenNameFixer.tokens(spoken)
-        guard !tokens.isEmpty, tokens.allSatisfy({ !$0.reading.isEmpty || $0.surface.allSatisfy(\.isASCII) }) else { return nil }
-        let romaji = latinKey(tokens.map { $0.reading.isEmpty ? $0.surface : $0.reading }.joined())
+        guard let romaji = romaji(spoken) else { return nil }
         let sound = Phonetic.key(romaji: romaji)
         // ひらがなと漢字だけの文は、子音の並びが偶然そろいやすい（消して → exit、いらない → run）。読みの綴りも名前に近いとき（読みやす・もでる）だけ拾う
         let isJapanese = !spoken.unicodeScalars.contains { (0x30A1...0x30FA).contains($0.value) || ($0.isASCII && $0.properties.isAlphabetic) }

@@ -7,8 +7,8 @@ import ApplicationServices
 struct T3ThreadLocator {
     /// 開いているスレッドの ID
     var threadID: (pid_t) -> String? = T3ThreadLocator.openThread(pid:)
-    /// t3 コマンドの標準出力。失敗したか、時間内（秒）に終わらなければ nil
-    var t3: @Sendable ([String], TimeInterval) -> Data? = T3ThreadLocator.command()
+    /// t3 コマンドを、時間内（秒）で動かす
+    var t3: @Sendable ([String], TimeInterval) -> Reply = T3ThreadLocator.command()
     /// T3 Code がスレッドのために動かしている Claude Code の作業フォルダ
     var agentDirectories: (pid_t) -> [String] = AgentWorkspace.directoriesOfThreads(in:)
     var projects = T3Projects()
@@ -38,7 +38,8 @@ struct T3ThreadLocator {
 
     private func thread(_ id: String) -> Thread? {
         // 最後の実行が失敗や中断で終わった長いスレッドでは、t3 が記録を最後まで読むので 1 秒近くかかる。話している間は待てるので、長めに待つ
-        t3(["thread", "show", id, "--messages", "0", "--json"], 5).flatMap { Self.parseThread($0, id: id) }
+        guard case .success(let data) = t3(["thread", "show", id, "--messages", "0", "--json"], 5) else { return nil }
+        return Self.parseThread(data, id: id)
     }
 
     /// t3 thread show の返事。別のスレッドのものや、知っている形でなければ nil
@@ -90,22 +91,28 @@ struct T3ThreadLocator {
     /// 動いているスレッドの作業フォルダと、Codex で開いたことのあるフォルダのうち、同じプロジェクトのもの。T3 Code は、
     /// worktree のないスレッドのエージェントを、プロジェクトのフォルダそのもので動かす。違うフォルダが 2 つ見つかったら、どちらとも決めない
     private func findFolder(of project: String, pid: pid_t) -> String? {
+        // 同じフォルダがシンボリックリンクでも見つかるので、実体のパスにそろえる
+        let resolve = { (path: String) in URL(fileURLWithPath: path).resolvingSymlinksInPath().path }
         // git の worktree は、元のリポジトリのプロジェクトとして返ってくる。プロジェクトのフォルダではないので外す
-        let opened = AgentSkills.codexProjects(commandFiles.read(commandFiles.home + "/.codex/config.toml")).filter(Self.hasT3Checkpoints)
-        let folders = AgentWorkspace.unique((agentDirectories(pid).filter { !Self.isLinkedWorktree($0) } + opened)
-            .map { ($0 as NSString).standardizingPath })
-        let candidates = Array(folders.prefix(Self.maxCandidates))
-        let answers = Locked([String: String]())
+        let running = AgentWorkspace.unique(agentDirectories(pid).map(resolve)).filter { !Self.isLinkedWorktree($0) }
+        let opened = AgentWorkspace.unique(AgentSkills.codexProjects(commandFiles.read(commandFiles.home + "/.codex/config.toml")).map(resolve))
+            .filter { Self.hasT3Checkpoints($0) && !running.contains($0) }
+        let folders = running + opened
+        // 多すぎて全部は聞けないときは、最近 T3 Code で使ったものから聞く
+        let candidates = folders.count <= Self.maxCandidates ? folders
+            : Array((running + opened.map { ($0, Self.lastCheckpoint($0)) }.sorted { $0.1 > $1.1 }.map(\.0)).prefix(Self.maxCandidates))
+        let answers = Locked([String: Project]())
         DispatchQueue.concurrentPerform(iterations: candidates.count) { i in
-            let id = projectID(at: candidates[i])
-            answers.withLock { $0[candidates[i]] = id }
+            let answer = self.project(at: candidates[i])
+            answers.withLock { $0[candidates[i]] = answer }
         }
-        let matches = candidates.filter { answers.value[$0] == project }
+        let matches = candidates.filter { answers.value[$0] == .id(project) }
         guard matches.count == 1 else { return nil }
         // 上のフォルダも同じプロジェクトなら、エージェントが下のフォルダに移っている。覚えると違うフォルダを使い続けるので、使わない
-        guard projectID(at: (matches[0] as NSString).deletingLastPathComponent) != project else { return nil }
+        let above = self.project(at: (matches[0] as NSString).deletingLastPathComponent)
+        guard above != .id(project) else { return nil }
         // 確かめられなかったフォルダが残っていれば、食い違いに気づけないので、覚えずに今回だけ使う
-        if answers.value.count == folders.count { projects.remember(matches[0], for: project) }
+        if above != .unknown, folders.allSatisfy({ ![nil, .unknown].contains(answers.value[$0]) }) { projects.remember(matches[0], for: project) }
         return matches[0]
     }
 
@@ -116,15 +123,38 @@ struct T3ThreadLocator {
     /// 全部を t3 に聞くと 10 秒以上かかるので、この記録があるものだけに絞る（中身は読まない）
     static func hasT3Checkpoints(_ folder: String) -> Bool { T3Projects.isFolder(folder + "/.git/refs/t3") }
 
-    private func projectID(at folder: String) -> String? {
-        t3(["thread", "list", "--project", folder, "--json"], 2).flatMap(Self.parseProject)
+    /// refs/t3 の記録がいちばん最近増えた日時。refs/t3/〜/checkpoints/（スレッド）/ の並びなので、3 段下のフォルダまで見る
+    private static func lastCheckpoint(_ folder: String) -> Date {
+        func latest(_ path: String, depth: Int) -> Date {
+            let date = (try? FileManager.default.attributesOfItem(atPath: path)[.modificationDate]) as? Date ?? .distantPast
+            guard depth > 0 else { return date }
+            return ((try? FileManager.default.contentsOfDirectory(atPath: path)) ?? []).map { latest("\(path)/\($0)", depth: depth - 1) }.reduce(date, max)
+        }
+        return latest(folder + "/.git/refs/t3", depth: 3)
     }
 
-    /// t3 thread list の返事から、プロジェクトの ID。スレッドがなければ nil
-    static func parseProject(_ data: Data) -> String? {
+    enum Project: Equatable {
+        case id(String)
+        /// プロジェクトではないか、スレッドがない（開いているスレッドのプロジェクトではない）
+        case other
+        /// 時間切れなどで、確かめられなかった
+        case unknown
+    }
+
+    private func project(at folder: String) -> Project {
+        Self.parseProject(t3(["thread", "list", "--project", folder, "--json"], 2))
+    }
+
+    /// t3 thread list の返事。t3 はどの失敗でも終了コード 1 を返すので、プロジェクトではないことは文で見分ける
+    static func parseProject(_ reply: Reply) -> Project {
         struct Listed: Decodable { var projectId: String }
-        let ids = Set(((try? JSONDecoder().decode([Listed].self, from: data)) ?? []).map(\.projectId))
-        return ids.count == 1 ? ids.first : nil
+        switch reply {
+        case .failure(let message): return message.contains("No T3 Code project matches") ? .other : .unknown
+        case .success(let data):
+            let ids = (try? JSONDecoder().decode([Listed].self, from: data)).map { Set($0.map(\.projectId)) }
+            guard let ids, ids.count < 2 else { return .unknown }
+            return ids.first.map { .id($0) } ?? .other
+        }
     }
 
     /// git worktree add で作ったフォルダの中か。その「.git」はフォルダではなく、元のリポジトリの .git/worktrees/〜 を指すファイル
@@ -150,19 +180,41 @@ struct T3ThreadLocator {
 
     // MARK: - t3 コマンド
 
+    enum Reply: Equatable {
+        /// 標準出力
+        case success(Data)
+        /// 標準エラーの文。動かせなかったか、時間内に終わらなければ空
+        case failure(String)
+    }
+
     static let commandPaths = [NSHomeDirectory() + "/.local/bin/t3", NSHomeDirectory() + "/.t3/bin/t3",
                                "/opt/homebrew/bin/t3", "/usr/local/bin/t3"]
 
     /// 同時に動かす t3 の数の上限。短い録音を繰り返しても増え続けない
     private static let running = DispatchSemaphore(value: 6)
 
-    /// 見つかった t3 を動かす。なければ何もせずに nil
-    static func command(at paths: [String] = commandPaths) -> @Sendable ([String], TimeInterval) -> Data? {
+    /// 見つかった t3 を動かす。Subprocess.run と違い、失敗の理由を見分けるために標準エラーも読む
+    static func command(at paths: [String] = commandPaths) -> @Sendable ([String], TimeInterval) -> Reply {
         { arguments, timeout in
-            guard let binary = paths.first(where: FileManager.default.isExecutableFile(atPath:)) else { return nil }
+            guard let binary = paths.first(where: FileManager.default.isExecutableFile(atPath:)) else { return .failure("") }
             running.wait()
             defer { running.signal() }
-            return Subprocess.run(binary, arguments, timeout: timeout)
+            let process = Process(), output = Pipe(), errors = Pipe()
+            process.executableURL = URL(fileURLWithPath: binary)
+            process.arguments = arguments
+            process.standardInput = FileHandle.nullDevice
+            process.standardOutput = output
+            process.standardError = errors
+            do { try process.run() } catch { return .failure("") }
+            let deadline = DispatchWorkItem { if process.isRunning { process.terminate() } }
+            DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: deadline)
+            // 標準エラーは短い文だけなので、標準出力の後に読む。あふれて止まっても、時間切れで終わる
+            let data = output.fileHandleForReading.readDataToEndOfFile()
+            let message = String(decoding: errors.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+            process.waitUntilExit()
+            deadline.cancel()
+            guard process.terminationReason == .exit else { return .failure("") }
+            return process.terminationStatus == 0 ? .success(data) : .failure(message)
         }
     }
 
@@ -330,12 +382,26 @@ extension T3Code {
         "simplify", "update-config", "verify",
     ]
 
-    /// 入力欄で使えるコマンドとスキル。スキルは、どのエージェントでも「$名前」で入れると、T3 Code が送るときにそのエージェントの形に変える。
+    /// commands のうち、T3 Code がそのエージェントのスレッドでは受け付けないもの。送っても、ただの文としてエージェントに届く。
+    /// OpenCode と Antigravity の /goal は、エージェントの版によって使えるので外さない
+    private static func refusedCommands(for agent: CodingAgent?) -> [String] {
+        switch agent {
+        case .cursor, .muse: ["goal"]
+        case .kiro, .pi: ["goal", "usage-limits"]
+        case .fx: ["goal", "usage-limits", "compact"]
+        default: []
+        }
+    }
+
+    /// 入力欄で使えるコマンドとスキル。スキルは、T3 Code の候補から選んだときと同じ「$名前」で入れる。多くのエージェントでは、
+    /// T3 Code が送るときにそのエージェントの形に変え、fx と OpenCode 1.x では、そのまま届いた名前をモデルが読む。
+    /// Antigravity にもそのまま届くが、スキルが agy の「/」のコマンドにもなっているので、確実に動く「/名前」で入れる。
     /// Claude Code の commands フォルダのコマンドと最初から入っているスキルは、T3 Code がスキルとして扱わないので「/名前」のままにする。
     /// Codex の ~/.codex/prompts は、T3 Code が使う app-server では働かないので入れない
     static func target(for agent: CodingAgent?, directory: String?, in files: any CommandFiles) -> AgentTarget {
         var target = anyThread, skills: [String] = []
         target.directory = directory
+        target.commands.removeAll(where: refusedCommands(for: agent).contains)
         switch agent {
         case .claudeCode:
             let found = AgentSkills.claude(directory: directory, in: files)
@@ -346,11 +412,12 @@ extension T3Code {
             skills = AgentSkills.codex(directory: directory, in: files)
         // T3 Code は、Kiro と Muse Code のスキルを扱わない
         case .kiro, .muse, nil: break
-        case let agent?: skills = AgentSkills.names(for: agent, directory: directory, in: files)
+        case let agent?: skills = AgentSkills.names(for: agent, directory: directory, in: files, inT3Code: true)
         }
         // コマンドと同じ名前のスキルは、コマンドとして入れる
         skills.removeAll(where: target.commands.contains)
         target.commands = AgentWorkspace.unique(target.commands + skills)
+        if agent == .antigravity { return target }
         target.typedForms = Dictionary(skills.map { ($0, "$" + $0) }) { first, _ in first }
         return target
     }
