@@ -194,14 +194,14 @@ enum CodingAgent: String, CaseIterable {
 
     private static func codexComposer(_ rows: [String]) -> Int? {
         let isPrompt = { (row: String) in row.hasPrefix("› ") || row == "›" }
-        let old = rows.indices.last { i in
-            guard isPrompt(rows[i]) else { return false }
-            if rows[i] == "› Ask Codex to do anything" { return true }
-            if rows.dropFirst(i + 1).prefix(8).contains(where: isCodexFooter) { return true }
+        // 下書きに枠の絵を貼っても、入力欄のほうが下になるように、案内の行の番号を返す
+        let old = rows.indices.reversed().lazy.compactMap { i -> Int? in
+            guard isPrompt(rows[i]) else { return nil }
+            if let footer = rows.dropFirst(i + 1).prefix(8).firstIndex(where: isCodexFooter) { return footer }
             // 長い文を入力していると案内の行は離れるが、間は続きの行（2 桁下げ）だけになる
             let input = rows.dropFirst(i + 1).prefix(40).prefix { ($0.isEmpty || $0.hasPrefix("  ")) }
-            return input.contains(where: isCodexFooter)
-        }
+            return input.firstIndex(where: isCodexFooter) ?? (rows[i] == "› Ask Codex to do anything" ? i : nil)
+        }.first
         return [inputBox(rows, isPrompt: isPrompt), old].compactMap { $0 }.max()
     }
 
@@ -246,7 +246,7 @@ enum CodingAgent: String, CaseIterable {
     private static let copilotHints = #"^ (\S.* · )?(esc (clear input|rewind|undo)|copied to clipboard|(ctrl|cmd)\+c / right-click copy"#
         + #"|ctrl\+c again to exit|\d+ background /(tasks|sessions)|plan|(⚠\S* +)?autopilot|shell|/ commands|\? help|/help show help"#
         + #"|@ files|# issues|& send to github.*|ctrl\+y view.*|ctrl\+(q|enter) enqueue)( |$)"#
-    private static let copilotProject = #"^ \S.*\[⎇ [^\]]+\]( |$)|^ (\S.* )?(Remaining reqs\.: \d+%|Unlimited reqs\.|Free plan)$"#
+    private static let copilotProject = #"^ \S.*\[⎇ [^\]]+\]( |$)|^ (\S.* )?(Remaining reqs\.: \d+(\.\d+)?%|Unlimited reqs\.|Free plan)$"#
 
     private static func copilotInputBox(_ rows: [String]) -> Int? {
         inputBoxes(rows).last {

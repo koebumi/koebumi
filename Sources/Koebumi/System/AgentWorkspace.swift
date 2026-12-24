@@ -240,14 +240,19 @@ enum AgentWorkspace {
 
     /// 画面が Claude Code に見えたときは、端末アプリから起動したプロセスでも確かめる。Copilot・Pi・Hermes・Antigravity の入力欄は、
     /// 設定や状態によって Claude Code と同じ形になるため。Claude Code が見つからず、ほかのエージェントの会話が 1 種類だけなら、それとする。
-    /// SSH 先や tmux の中のエージェントは端末アプリの子孫にならないので、それらを動かしているときは画面のとおりにする
+    /// SSH 先や tmux・コンテナの中のエージェントは端末アプリの子孫にならないので、それらを動かしているときは画面のとおりにする
     static func checked(_ seen: [CodingAgent], against running: [Running]) -> [CodingAgent] {
-        let hiding: Set = ["claude", "tmux", "screen", "zellij", "herdr", "mosh-client"]
-        guard seen == [.claudeCode], !running.contains(where: {
-            hiding.contains(lastPathComponent($0.arguments.first ?? "").lowercased()) || SSH.connection($0.arguments) != nil
-        }) else { return seen }
-        let others = CodingAgent.allCases.filter { agent in running.contains { isInteractive(agent, $0) } }
+        guard seen == [.claudeCode], !running.contains(where: { hidesAgents($0.arguments) }) else { return seen }
+        let others = [CodingAgent.copilot, .pi, .antigravity, .hermes].filter { agent in running.contains { isInteractive(agent, $0) } }
         return others.count == 1 ? others : seen
+    }
+
+    /// Claude Code か、その中で動くエージェントが端末アプリの子孫に見つからないもの
+    private static func hidesAgents(_ arguments: [String]) -> Bool {
+        let name = lastPathComponent(arguments.first ?? "").lowercased()
+        if ["claude", "tmux", "screen", "zellij", "herdr", "mosh-client"].contains(name) || SSH.connection(arguments) != nil { return true }
+        return ["docker", "podman", "nerdctl", "container", "kubectl", "oc", "limactl", "orb", "devcontainer", "vagrant", "multipass"].contains(name)
+            && arguments.dropFirst().contains { ["exec", "run", "attach", "start", "shell", "ssh"].contains($0) }
     }
 
     /// この Mac で動いているエージェントのプロセスがみな同じフォルダにいれば、そのフォルダ。
@@ -293,7 +298,11 @@ enum AgentWorkspace {
         /// 名前で見分けられない起動のしかた
         var script: String?
         /// 会話の画面を出さないサブコマンド。名前のすぐ後にあるときだけ数える（「opencode --agent debug」は会話）
-        var subcommands: [String]
+        var subcommands: [String] = []
+        /// 会話の画面を出す、ただ 1 つのサブコマンド。ほかはどれも会話ではない（数が多く、subcommands に並べきれないとき）
+        var onlyConversation: String?
+        /// onlyConversation の前に書ける、値のあるオプション
+        var leading: [String] = []
         /// 会話の画面を出さないオプション
         var options: [String] = []
 
@@ -303,8 +312,15 @@ enum AgentWorkspace {
         }
         var conversation: String { start + "( |$)" }
         var other: String {
-            let subcommand = start + " (" + subcommands.joined(separator: "|") + ")( |$)"
-            return options.isEmpty ? subcommand : subcommand + "|" + start + "( .*)? (" + options.joined(separator: "|") + ")([ =]|$)"
+            var patterns: [String] = []
+            if !subcommands.isEmpty { patterns.append(start + " (" + subcommands.joined(separator: "|") + ")( |$)") }
+            if !options.isEmpty { patterns.append(start + "( .*)? (" + options.joined(separator: "|") + ")([ =]|$)") }
+            if let word = onlyConversation {
+                // 「オプションでも word でもない語」。拡張正規表現には否定の先読みがないので、1 文字ずつ違う形を並べる（[^- c]|c([^h]|$)|…|chat[^ ]）
+                let differing = word.indices.map { $0 == word.startIndex ? "[^- \(word[$0])]" : "\(word[..<$0])([^\(word[$0])]|$)" } + [word + "[^ ]"]
+                patterns.append(start + "( (" + leading.joined(separator: "|") + ")[ =][^ ]+)* (" + differing.joined(separator: "|") + ")")
+            }
+            return patterns.joined(separator: "|")
         }
     }
 
@@ -334,9 +350,7 @@ enum AgentWorkspace {
                       options: ["--no-interactive", "--list-sessions", "--list-models", "--delete-session"]),
         // python -c に、本体を読み込む短いコードを渡しても起動する
         .hermes: Launch(name: "hermes", script: #"([^ ]*/)?[Pp]ython[^ ]*( -[^ ]*)* (-m hermes_cli\.main|-c .*hermes_cli\.main.*\(main\(\)\))"#,
-                        subcommands: ["acp", "auth", "backup", "completion", "config", "cron", "dashboard", "debug", "desktop", "doctor", "gateway",
-                                      "hooks", "import", "login", "logout", "logs", "mcp", "model", "pairing", "plugins", "profile", "proxy", "send",
-                                      "serve", "sessions", "setup", "skills", "status", "tools", "uninstall", "update", "webhook", "whatsapp"],
+                        onlyConversation: "chat", leading: ["-p", "--profile"],
                         options: ["-z", "--oneshot", "-Q", "--quiet", "--run-module"]),
     ]
 

@@ -80,7 +80,7 @@ import Testing
         #expect(detect(["直しました。", rule, "! ls", rule, " shell"]) == [.copilot])
         let above = [" ~/proj [⎇ main]", " ~/proj [⎇ main*+%] [#12]", " ~/proj [⎇ main]          Remaining reqs.: 95%",
                      " ~/proj [⎇ main]          @README.md:3-5 · Remaining reqs.: 95%", " ~/proj          Remaining reqs.: 95%",
-                     " ~/proj          Unlimited reqs.", " ~/proj          Free plan", " Remaining reqs.: 95%"]
+                     " ~/proj          Unlimited reqs.", " ~/proj          Free plan", " Remaining reqs.: 95%", " Remaining reqs.: 84.6%"]
         for line in above {
             #expect(detect(["直しました。", line, rule, "❯ README を直して", rule]) == [.copilot], "\(line)")
         }
@@ -122,6 +122,8 @@ import Testing
             #expect(detect(drawing + [""] + codex) == [.codex], "\(agent)")
             #expect(detect(claude + [""] + drawing) == [agent], "\(agent)")
         }
+        // 横線のない古い版の Codex の下書きに、枠の絵を貼ったとき
+        #expect(detect(["直しました。", "", "› この枠を直して"] + openCode.map { "  " + $0 } + ["", "  Context 12% used"]) == [.codex])
         // 左右の区画に別のエージェントがいれば、両方
         let left = ["直しました。", ""] + claude + ["", ""], right = [""] + openCode + [""]
         let screen = left.indices.map { left[$0] + String(repeating: " ", count: 80 - TerminalView.displayWidth(left[$0])) + "│" + right[$0] }
@@ -207,6 +209,8 @@ import Testing
         // サブコマンドと同じ語を、オプションの値や最初の指示に使ったもの
         (.openCode, ["opencode", "--agent", "debug"]),
         (.hermes, ["hermes", "-p", "dashboard", "chat"]),
+        (.hermes, ["hermes", "--profile=work", "--resume", "gateway"]),
+        (.hermes, ["hermes", "-p", "dashboard"]),
         (.gemini, ["node", "/opt/homebrew/bin/gemini", "-i", "explain mcp"]),
         (.antigravity, ["agy", "--prompt-interactive", "直して"]),
         (.pi, ["pi", "--mode", "text"]),
@@ -230,7 +234,9 @@ import Testing
             ["node", "/opt/homebrew/bin/gemini", "--model", "pro", "--acp"], ["gemini", "-p", "直して"], ["gemini", "--prompt=直して"],
             ["copilot", "--acp"], ["copilot", "--allow-all", "-p", "直して"], ["agy", "--hub"], ["agy", "--print", "直して"],
             ["pi", "--mode", "rpc"], ["pi", "--mode=json"], ["pi", "-p", "直して"], ["kiro-cli", "chat", "--no-interactive", "直して"],
-            hermes + ["-z", "直して"], ["kiro-cli-chat", "acp"],
+            hermes + ["-z", "直して"], ["kiro-cli-chat", "acp"], hermes + ["kanban"], hermes + ["egress", "start"],
+            hermes + ["-p", "work", "gateway", "run"], hermes + ["--profile", "work", "dashboard"], hermes + ["--profile=work", "slack"],
+            hermes + ["cron"], hermes + ["checkpoints"], hermes + ["c"], hermes + ["-p", "chat", "chats"],
             ["cursor-agent", "--use-system-ca", "/Users/me/.local/share/cursor-agent/versions/1/index.js", "worker-server"],
             ["cursor-agent", "--use-system-ca", "/Users/me/.local/share/cursor-agent/versions/1/index.js", "-p", "直して"],
             // 名前が似ているだけのもの
@@ -257,15 +263,25 @@ import Testing
         }
         let shell = ["-zsh"]
         #expect(checked([shell, ["agy"]]) == [.antigravity])
-        for (agent, arguments) in processes { #expect(checked([shell, arguments]) == [agent], "\(arguments)") }
-        #expect(checked([shell, ["agy"], ["agy", "--resume", "1"]]) == [.antigravity])
+        // 入力欄が Claude Code と似ていないエージェントは、別のタブで動いているだけなので数えない
+        let similar: Set<CodingAgent> = [.copilot, .pi, .antigravity, .hermes]
+        for (agent, arguments) in processes {
+            #expect(checked([shell, arguments]) == (similar.contains(agent) ? [agent] : [.claudeCode]), "\(arguments)")
+        }
+        #expect(checked([shell, ["codex"]]) == [.claudeCode])
+        #expect(checked([shell, ["agy"], ["agy", "--resume", "1"], ["codex"], ["opencode"]]) == [.antigravity])
         // Claude Code もいるとき、2 種類いるとき、見つからないとき、裏で動いているだけのとき
         for running in [[["claude"], ["agy"]], [["agy"], ["copilot"]], [shell], [], [["agy", "server"]]] {
             #expect(checked(running) == [.claudeCode], "\(running)")
         }
         #expect(AgentWorkspace.checked([.claudeCode], against: [.init(arguments: ["agy"], hasTerminal: false)]) == [.claudeCode])
         // SSH 先や tmux の中で動く Claude Code は、端末アプリの子孫に見つからない
-        for other in [["ssh", "mercury"], ["tmux", "attach"], ["/opt/homebrew/bin/herdr"]] { #expect(checked([other, ["agy"]]) == [.claudeCode], "\(other)") }
+        for other in [["ssh", "mercury"], ["tmux", "attach"], ["/opt/homebrew/bin/herdr"], ["docker", "exec", "-it", "box", "claude"],
+                      ["kubectl", "-n", "dev", "exec", "-it", "pod", "--", "bash"], ["/usr/local/bin/docker", "compose", "run", "app"]] {
+            #expect(checked([other, ["agy"]]) == [.claudeCode], "\(other)")
+        }
+        // コンテナの中に入らないコマンドは関係ない
+        #expect(checked([["docker", "compose", "up"], ["agy"]]) == [.antigravity])
         // 画面から別のエージェントと分かっていれば変えない
         #expect(checked([["agy"]], seen: [.pi]) == [.pi])
         #expect(checked([["agy"]], seen: []) == [])
