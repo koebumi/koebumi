@@ -100,11 +100,16 @@ struct FileTranscriber: Sendable {
     /// 続きの音声を読む。読み終わるまでスレッドを止めるので、並行処理用のスレッドは使わない（いくつも同時に止めると、AVFoundation も進めなくなる）
     static func read(_ source: any AudioSource, on queue: DispatchQueue) async throws -> [Float]? {
         let source = UncheckedBox(source)
-        return try await withCheckedThrowingContinuation { continuation in
-            queue.async {
-                // 読んだ音声の元のバッファは、読むたびに手放す
-                continuation.resume(with: Result { try autoreleasepool { try source.value.next() } })
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                queue.async {
+                    // 読んだ音声の元のバッファは、読むたびに手放す
+                    continuation.resume(with: Result { try autoreleasepool { try source.value.next() } })
+                }
             }
+        } onCancel: {
+            // 録音中のファイルは、続きが書かれるまで待っている
+            source.value.cancel()
         }
     }
 
