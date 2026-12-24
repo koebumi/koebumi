@@ -32,6 +32,8 @@ enum Polisher {
             }
             return Output(text: fallback, plain: fallback)
         }
+        // 短くて直す所のない文は、AI を待たずに入力する
+        if PolishSkip.canSkip(request, cleaned: cleaned) { return Output(text: fallback, plain: fallback) }
         do {
             if request.mode == .translate {
                 // フィラーは訳すと「Um,」などとして残るので、訳す前に取り除く
@@ -127,6 +129,8 @@ enum OutputGuard {
         if s.isEmpty { return false }
         // 話していない内容を大量に足した（質問に答えた・続きを書いた）
         if o.count > s.count * 3 / 2 + 20 { return false }
+        // 全体の長さは足りていても、話していない文がまとまって入っている
+        if unspoken(source: source, output: output) > unspokenLimit || unspokenWords(source: source, output: output) > unspokenWordLimit { return false }
         // 大部分を落とした（フィラーと言い直しを除いても 3 割未満）
         let cleaned = letters(BasicCleaner.clean(source))
         if cleaned.count >= 20, o.count * 10 < cleaned.count * 3 { return false }
@@ -136,6 +140,104 @@ enum OutputGuard {
             return false
         }
         return true
+    }
+
+    /// 話していない字の続きの上限。これより多ければ使わない（unspoken の数え方で比べる）。
+    /// Apple のオンデバイスモデルで測ると（2026-12-24）、録音 480 件のうち、止める 2 件のほかは 0〜3、自作の 12 文を 2 つの口調で敬語にした 24 件は 8 以下で、話していない文が入った出力は 24・39・45 だった。
+    /// 略語を正式な名前にしたり、英語を丁寧に言い換えたりすると 13 になる（東大 → 東京大学大学院情報理工学系研究科、AWS → Amazon Web Services）ので、少し余裕を持たせる
+    static let unspokenLimit = 16
+    /// 話していない漢字・カタカナの語が、1 つの書き換えの中で増えてよい数（unspokenWords の数え方で比べる）。
+    /// 同じ測定で、正しい整形は 1 以下、敬語化は 3 以下だった。4 語以下の短い文が敬語化の途中に混ざったときは、見つけられない
+    static let unspokenWordLimit = 4
+
+    /// 話した内容に対応しない字が、最も多く続いている所の字数。空白・句読点・記号は数えない。
+    /// 書き換えた所は、消した字の 2 倍までは対応するとみなす（クロードコード → Claude Code、見ました → 拝見いたしました）。
+    /// 話した中の別の所にある 3 字以上の並びは、移しただけなので数えない。
+    /// 辞書の語も数える。小さいモデルは、渡した辞書の一覧をそのまま文の後ろに書き写すことがあるため
+    static func unspoken(source: String, output: String) -> Int {
+        let s = letters(source), o = letters(output)
+        let spoken = Set(s.indices.dropLast(2).map { String(s[$0..<$0 + 3]) })
+        return rewrites(s, o).map { span in
+            var moved = Set<Int>()
+            for i in span.new.dropLast(2) where spoken.contains(String(o[i..<i + 3])) { moved.formUnion(i..<i + 3) }
+            return span.new.count - moved.count - span.old.count * 2
+        }.max() ?? 0
+    }
+
+    /// 1 つの書き換えの中で増えた、話していない漢字・カタカナの語の数。敬語への言い換えは、ひらがなが増えても語はほとんど増えない。
+    /// 言い換えの途中に混ざった文は、消した字と打ち消し合って字数では見つからないので、語の数でも見る
+    static func unspokenWords(source: String, output: String) -> Int {
+        let s = letters(source), o = letters(output)
+        let said = Set(s), written = Set(o)
+        return rewrites(s, o).map { span in
+            words(o[span.new], missingFrom: said) - words(s[span.old], missingFrom: written)
+        }.max() ?? 0
+    }
+
+    /// 漢字かカタカナの続きのうち、others にない字を含むものの数
+    private static func words(_ text: ArraySlice<Character>, missingFrom others: Set<Character>) -> Int {
+        text.split { CharClass($0) != .han && !CharClass.isKatakana($0) }.filter { $0.contains { !others.contains($0) } }.count
+    }
+
+    /// 書き換えた所。偶然同じだった 1〜2 字で切れた所は、1 つの書き換えとしてまとめる
+    private static func rewrites(_ s: [Character], _ o: [Character]) -> [(old: Range<Int>, new: Range<Int>)] {
+        var spans: [(old: Range<Int>, new: Range<Int>)] = []
+        for c in changes(s, o) {
+            if let last = spans.last, c.new.lowerBound - last.new.upperBound < 3 {
+                spans[spans.count - 1] = (last.old.lowerBound..<c.old.upperBound, last.new.lowerBound..<c.new.upperBound)
+            } else {
+                spans.append(c)
+            }
+        }
+        return spans
+    }
+
+    /// 変わった箇所。CorrectionDetector.changes は長い文を 1 か所の書き換えにまとめるので、どちらにも 1 回だけ出てくる並びで区切ってから比べる
+    private static func changes(_ s: [Character], _ o: [Character]) -> [(old: Range<Int>, new: Range<Int>)] {
+        guard s.count + o.count > 2_000 else { return CorrectionDetector.changes(s, o) }
+        var result: [(old: Range<Int>, new: Range<Int>)] = []
+        var a = 0, b = 0
+        for cut in commonPoints(s, o) + [(s.count, o.count)] {
+            // 細かく区切りすぎず、1 回に比べる長さをそろえる
+            guard cut.0 - a + cut.1 - b >= 500 || cut == (s.count, o.count) else { continue }
+            for c in CorrectionDetector.changes(Array(s[a..<cut.0]), Array(o[b..<cut.1])) {
+                result.append(((c.old.lowerBound + a)..<(c.old.upperBound + a), (c.new.lowerBound + b)..<(c.new.upperBound + b)))
+            }
+            (a, b) = cut
+        }
+        return result
+    }
+
+    /// どちらにも 1 回だけ出てくる 8 字の並びの位置。順番が入れ替わらないものだけを、いちばん多く選ぶ
+    private static func commonPoints(_ s: [Character], _ o: [Character]) -> [(Int, Int)] {
+        let size = 8
+        func once(_ t: [Character]) -> [String: Int] {
+            var at: [String: Int] = [:], repeated = Set<String>()
+            for i in 0..<max(0, t.count - size + 1) {
+                let gram = String(t[i..<i + size])
+                if at.updateValue(i, forKey: gram) != nil { repeated.insert(gram) }
+            }
+            return at.filter { !repeated.contains($0.key) }
+        }
+        let inOutput = once(o)
+        let pairs = once(s).compactMap { gram, i in inOutput[gram].map { (i, $0) } }.sorted { $0.0 < $1.0 }
+        // 最長増加部分列
+        var tails: [Int] = [], previous = [Int](repeating: -1, count: pairs.count)
+        for (n, pair) in pairs.enumerated() {
+            var low = 0, high = tails.count
+            while low < high {
+                let mid = (low + high) / 2
+                if pairs[tails[mid]].1 < pair.1 { low = mid + 1 } else { high = mid }
+            }
+            if low > 0 { previous[n] = tails[low - 1] }
+            if low == tails.count { tails.append(n) } else { tails[low] = n }
+        }
+        var chain: [(Int, Int)] = [], n = tails.last ?? -1
+        while n >= 0 {
+            chain.append(pairs[n])
+            n = previous[n]
+        }
+        return chain.reversed()
     }
 
     /// 言い直しがあるとき、言い直した後の語が出力に残っているか（「9時、違う、9時半」なら「9時半」）

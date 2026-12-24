@@ -16,6 +16,8 @@ final class HotkeyManager: @unchecked Sendable {
     var stateProvider: @MainActor () -> EngineState = { .idle }
     /// 回答カードなど、待機中の Esc で閉じるものが出ているか（メインスレッドで読む）
     var escapeTargetProvider: @MainActor () -> Bool = { false }
+    /// ペンを出しているか（メインスレッドで読む）
+    var penProvider: @MainActor () -> Bool = { false }
     /// 待機中の Esc で呼ばれる（メインスレッド）
     var onIdleEscape: @MainActor () -> Void = {}
 
@@ -25,6 +27,7 @@ final class HotkeyManager: @unchecked Sendable {
     private var mirroredState: EngineState = .idle
     private var pendingState: EngineState?
     private var escapeTargetVisible = false
+    private var penIsOut = false
     private var captureHandler: (@MainActor (Shortcut?) -> Void)?
     private var captureMods: Set<ModKey> = []
     private var captureCurrentMods: Set<ModKey> = []
@@ -44,10 +47,12 @@ final class HotkeyManager: @unchecked Sendable {
         }
         let paste = settings.pasteLastShortcuts.filter { !$0.isEmpty }
         let revert = settings.revertLastShortcuts.filter { !$0.isEmpty }
+        let pen = settings.penShortcuts.filter { !$0.isEmpty }
         lock.withLock {
             engine.bindings = list
             engine.pasteBindings = paste
             engine.revertBindings = revert
+            engine.penBindings = pen
         }
     }
 
@@ -56,10 +61,12 @@ final class HotkeyManager: @unchecked Sendable {
     func refreshState() {
         let state = stateProvider()
         let escapeTarget = escapeTargetProvider()
+        let pen = penProvider()
         lock.withLock {
             mirroredState = state
             pendingState = nil
             escapeTargetVisible = escapeTarget
+            penIsOut = pen
         }
     }
 
@@ -149,14 +156,23 @@ final class HotkeyManager: @unchecked Sendable {
             return nil
         }
 
-        let result = engine.handle(hotkeyEvent, state: state)
+        let result = engine.handle(hotkeyEvent, state: state, penIsOut: penIsOut)
         // メインで処理されるまでの間に次のキーが来ても正しく判定できるよう、結果の状態を先に反映しておく
         for command in result.commands {
             switch command {
-            case .begin(let m), .switchMode(let m): pendingState = .recording(m)
-            case .finish: pendingState = .busy
-            case .cancel, .abort: pendingState = .idle
-            case .pasteLast, .revertLast: break
+            case .begin(let m): pendingState = .recording(m)
+            // 録音が終わるか翻訳や Ask anything に切り替わると、ペンもしまう
+            case .switchMode(let m):
+                pendingState = .recording(m)
+                if m != .dictate { penIsOut = false }
+            case .finish:
+                pendingState = .busy
+                penIsOut = false
+            case .cancel, .abort:
+                pendingState = .idle
+                penIsOut = false
+            case .togglePen: penIsOut.toggle()
+            case .pasteLast, .revertLast, .penEscape: break
             }
         }
         lock.unlock()

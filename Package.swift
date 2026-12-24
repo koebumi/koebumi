@@ -36,6 +36,7 @@ let package = Package(
                 .product(name: "AudioCommon", package: "speech-swift"),
             ],
             path: "Tests/KoebumiTests",
+            exclude: ["AgentScreens"],
             swiftSettings: [.swiftLanguageMode(.v5)]
         ),
     ]

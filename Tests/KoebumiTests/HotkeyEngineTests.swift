@@ -7,24 +7,27 @@ private final class Harness {
     let engine = HotkeyEngine()
     var clock = Date(timeIntervalSince1970: 1000)
     var state: EngineState = .idle
+    var penIsOut = false
 
     init() {
         engine.bindings = [(.dictate, .fn), (.translate, .fnLeftShift), (.ask, .fnSpace)]
         engine.pasteBindings = [.commandOptionV]
         engine.revertBindings = [.commandOptionZ]
+        engine.penBindings = [.fnP]
         engine.now = { [unowned self] in clock }
     }
 
     @discardableResult
     func send(_ e: HotkeyEvent) -> HotkeyResult {
-        let r = engine.handle(e, state: state)
+        let r = engine.handle(e, state: state, penIsOut: penIsOut)
         for c in r.commands {
             switch c {
             case .begin(let m): state = .recording(m)
             case .switchMode(let m): state = .recording(m)
             case .finish: state = .busy
             case .cancel, .abort: state = .idle
-            case .pasteLast, .revertLast: break
+            case .togglePen: penIsOut.toggle()
+            case .pasteLast, .revertLast, .penEscape: break
             }
         }
         return r
@@ -165,6 +168,97 @@ private final class Harness {
         h.send(.keyUp(KeyNames.vKey))
         #expect(h.send(.flags([])).commands.isEmpty)
         #expect(h.state == .recording(.dictate))
+    }
+
+    // MARK: - ペン
+
+    @Test func penWhileHoldingFnKeepsPushToTalk() {
+        let h = Harness()
+        h.send(.flags([.fn]))
+        h.wait(1)
+        let down = h.send(.keyDown(KeyNames.pKey, isRepeat: false))
+        #expect(down.commands == [.togglePen] && down.swallow)
+        #expect(h.send(.keyDown(KeyNames.pKey, isRepeat: true)) == HotkeyResult(swallow: true))  // 押し続けても 1 回だけ
+        #expect(h.send(.keyUp(KeyNames.pKey)) == HotkeyResult(swallow: true))
+        #expect(h.state == .recording(.dictate))
+        h.wait(3)
+        #expect(h.send(.flags([])).commands == [.finish])  // 離したら、今までどおり確定する
+    }
+
+    @Test func penWhileHandsFreeDoesNotFinish() {
+        let h = Harness()
+        h.send(.flags([.fn]))
+        h.send(.flags([]))
+        h.wait(2)
+        for _ in 0..<2 {  // 出してしまう
+            h.send(.flags([.fn]))
+            #expect(h.send(.keyDown(KeyNames.pKey, isRepeat: false)).commands == [.togglePen])
+            h.send(.keyUp(KeyNames.pKey))
+            #expect(h.send(.flags([])).commands.isEmpty)
+            #expect(h.state == .recording(.dictate))
+        }
+        #expect(!h.penIsOut)
+        // Fn だけなら確定する
+        h.send(.flags([.fn]))
+        #expect(h.send(.flags([])).commands == [.finish])
+    }
+
+    @Test func penFromIdleStartsDictationHandsFree() {
+        let h = Harness()
+        #expect(h.send(.flags([.fn])).commands == [.begin(.dictate)])
+        h.wait(0.1)
+        #expect(h.send(.keyDown(KeyNames.pKey, isRepeat: false)).commands == [.togglePen])
+        #expect(h.send(.flags([])).commands.isEmpty)  // Fn を先に離す
+        #expect(h.send(.keyUp(KeyNames.pKey)).commands.isEmpty)
+        #expect(h.state == .recording(.dictate) && h.penIsOut)
+    }
+
+    @Test func escapeGoesToThePenWhileItIsOut() {
+        let h = Harness()
+        h.send(.flags([.fn]))
+        h.send(.flags([]))
+        h.penIsOut = true
+        #expect(h.send(.keyDown(KeyNames.escape, isRepeat: false)) == HotkeyResult(commands: [.penEscape], swallow: true))
+        h.send(.keyUp(KeyNames.escape))
+        #expect(h.state == .recording(.dictate))
+        h.penIsOut = false
+        #expect(h.send(.keyDown(KeyNames.escape, isRepeat: false)).commands == [.cancel])
+    }
+
+    @Test(arguments: [Mode.translate, .ask])
+    func penDoesNothingInOtherModes(_ mode: Mode) {
+        let h = Harness()
+        h.state = .recording(mode)
+        h.send(.flags([.fn]))
+        // 録音を止めず、入力先に「p」も打たない
+        #expect(h.send(.keyDown(KeyNames.pKey, isRepeat: false)) == HotkeyResult(swallow: true))
+        h.send(.keyUp(KeyNames.pKey))
+        #expect(h.send(.flags([])).commands.isEmpty)
+        #expect(h.state == .recording(mode))
+    }
+
+    @Test func penKeyWithoutRecordingReachesTheApp() {
+        let h = Harness()
+        h.engine.penBindings = [Shortcut(mods: [.rightOption], keyCode: KeyNames.pKey)]
+        h.send(.flags([.rightOption]))
+        #expect(h.send(.keyDown(KeyNames.pKey, isRepeat: false)) == HotkeyResult())
+    }
+
+    @Test func penCanBeModifiersOnly() {
+        let h = Harness()
+        h.engine.penBindings = [Shortcut(mods: [.rightCommand], keyCode: nil)]
+        h.send(.flags([.fn]))
+        h.send(.flags([]))
+        #expect(h.send(.flags([.rightCommand])).commands == [.togglePen])
+        #expect(h.send(.flags([])).commands.isEmpty)
+        #expect(h.state == .recording(.dictate))
+    }
+
+    @Test func defaultShortcutsDoNotCollide() {
+        let s = AppSettings()
+        let all = Mode.allCases.flatMap(s.shortcuts(for:)) + s.pasteLastShortcuts + s.revertLastShortcuts + s.penShortcuts
+        #expect(Set(all).count == all.count)
+        #expect(s.penShortcuts == [.fnP] && Shortcut.fnP.display == "Fn + P")
     }
 
     @Test func modifierFlagsDecodeLeftAndRight() {

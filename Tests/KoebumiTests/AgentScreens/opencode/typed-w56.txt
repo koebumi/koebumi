@@ -1,0 +1,24 @@
+
+
+
+                                          ▄
+         █▀▀█ █▀▀█ █▀▀█ █▀▀▄ █▀▀▀ █▀▀█ █▀▀█ █▀▀█
+         █  █ █  █ █▀▀▀ █  █ █    █  █ █  █ █▀▀▀
+         ▀▀▀▀ █▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀ ▀▀▀▀
+
+
+  ┃
+  ┃  テストを直して hello
+  ┃
+  ┃  Build · Big Pickle OpenCode
+  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+                           tab agents  ctrl+p commands
+
+
+
+  ● Tip Run /connect to add an AI provider and start
+
+  /private/var/folders/jq/                      1.19.6
+  xxxxxxxxxxxxxxxxxxxxxxxx0000gn/T/tmp.
+  XXXXXXXXXX/run/opencode/work:main
+

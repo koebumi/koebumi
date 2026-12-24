@@ -24,6 +24,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         controller = DictationController()
+        controller.missingModels = MissingModelRecovery(models: .shared, settings: settingsStore)
         voiceBar = VoiceBarController(controller: controller)
         answerCard = AnswerCardController(controller: controller)
 
@@ -42,6 +43,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             .sink { [weak self] phase in self?.updateStatusIcon(phase) }
             .store(in: &cancellables)
         LocalModelStore.shared.follow(controller.$phase)
+        controller.startStyleTrials()
 
         startHotkeys()
         // エージェントが CLI で辞書に足した語を、すぐ使えるようにする

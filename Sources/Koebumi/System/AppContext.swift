@@ -11,7 +11,7 @@ struct AppContextInfo: Equatable {
 
     static let unknown = AppContextInfo(bundleID: nil, appName: "Unknown", windowTitle: nil, category: .other, pid: nil)
 
-    /// 端末の中で動くエージェントへの入力として扱う（アプリ名をエージェントの名前にし、AI チャットに分類する）
+    /// エージェントへの入力として扱う（アプリ名をエージェントの名前にし、AI チャットに分類する）
     func addressing(_ agents: [CodingAgent]) -> AppContextInfo {
         guard !agents.isEmpty else { return self }
         var info = self
@@ -56,7 +56,7 @@ enum AppContext {
         ("dev.warp", .code), ("com.mitchellh.ghostty", .code), ("com.sublimetext", .code), ("com.exafunction.windsurf", .code),
         ("com.github.wez.wezterm", .code), ("net.kovidgoyal.kitty", .code), ("org.alacritty", .code),
         ("com.openai.chat", .ai), ("com.openai.codex", .ai), ("com.anthropic.claudefordesktop", .ai), ("com.google.Gemini", .ai),
-        ("ai.perplexity", .ai),
+        ("ai.perplexity", .ai), (T3Code.bundleID, .ai),
     ]
 
     /// ブラウザのウィンドウタイトルで判定する Web アプリ

@@ -1,26 +1,39 @@
 import Foundation
 
-/// 端末のエージェント（Claude Code・Codex）に話した内容のうち、送信とスラッシュコマンドを扱う。
-/// どちらも AI を使わない決まった処理で、整形の前に行う。
+/// エージェント（端末の Claude Code・Codex と T3 Code）に話した内容のうち、スラッシュコマンドを扱う。
+/// AI を使わない決まった処理で、整形の前に行う。
 enum AgentInput {
-    // MARK: - 送信
-
-    /// 最後に「送信」と言ったか。言っていたら、その語を除いた書き起こしを返す。
-    /// 「データを送信」のように文の中で使った語は、命令とみなさない（直前が区切りか空白のときだけ）
-    static func splitSubmit(_ raw: String) -> (text: String, submit: Bool) {
-        // カタカナ語の最後の「ト」を、音声認識が助詞の「と」にすることがある（コンテクスト 送信 → コンテクスと送信）
-        let raw = raw.replacingOccurrences(of: #"(?<=[ァ-ヺー])と(?=送信)"#, with: "ト ", options: .regularExpression)
-        let pattern = #"(?<![^\s、。，．,.!！?？])(?:送信|そうしん|エンター|submit|press enter)[\s、。，．,.!！]*$"#
-        guard let r = raw.range(of: pattern, options: [.regularExpression, .caseInsensitive]) else { return (raw, false) }
-        // 「直して、送信」の「、」は残さない（「。」は文の終わりなので残す）
-        return (raw[..<r.lowerBound].trimmingCharacters(in: CharacterSet(charactersIn: " 　、，,")), true)
+    /// 「スラッシュ コンパクト」のように、スラッシュコマンドだけを話したら「/compact」を返す。
+    /// 知らないコマンドや、続けて別のことも話したときは nil（いつもどおり整形する）。
+    /// common は、commands のうち、ほかの候補が増えても同じ言い方で呼べるようにするもの（T3 Code のどのスレッドでも使えるコマンド）。
+    /// プラグインのスキル（yomiyasu:yomiyasu）は、「:」の後ろの名前だけでも呼べる。同じ名前がほかにあれば「:」のないほうを選び、
+    /// 「:」の付いたもの同士で重なれば、プラグイン名も付けて話したときだけ選ぶ
+    static func slashCommand(_ raw: String, commands: [String], common: [String] = []) -> String? {
+        guard let spoken = spokenName(raw) else { return nil }
+        let common = common.filter(commands.contains)
+        let plain = commands.filter { !$0.contains(":") }
+        guard plain.count < commands.count else { return match(spoken, commands: commands, common: common) }
+        let shortName = { (command: String) in command.split(separator: ":").last.map(String.init) ?? command }
+        let taken = Set(plain.flatMap(names).map(latinKey))
+        // 大文字や記号だけが違う名前（draw と Draw）も、声では区別できないので重なったとみなす
+        let unique = Dictionary(grouping: Set(commands).subtracting(plain)) { latinKey(shortName($0)) }.values.filter { $0.count == 1 }.map { $0[0] }
+        let short = Dictionary(uniqueKeysWithValues: unique.map { (shortName($0), $0) })
+            .filter { name, _ in !names(name).contains { taken.contains(latinKey($0)) } }
+        let romaji = romaji(spoken)
+        if let exact = short.first(where: { latinKey($0.key) == romaji }) { return "/" + exact.value }
+        if let found = match(spoken, commands: commands, common: common) {
+            let command = String(found.dropFirst()), name = shortName(command)
+            // 短い名前が重なっているものは、プラグイン名も付けて話したときだけ
+            guard command.contains(":"), short[name] == nil, let romaji else { return found }
+            let distance = { (name: String) in Phonetic.ratio(Array(romaji), Array(latinKey(name))) }
+            if distance(command) < distance(name) { return found }
+        }
+        return match(spoken, commands: plain, common: common)
+            ?? match(spoken, commands: short.keys.sorted(), common: []).flatMap { short[String($0.dropFirst())] }.map { "/" + $0 }
     }
 
-    // MARK: - スラッシュコマンド
-
-    /// 「スラッシュ コンパクト」のように、スラッシュコマンドだけを話したら「/compact」を返す。
-    /// 知らないコマンドや、続けて別のことも話したときは nil（いつもどおり整形する）
-    static func slashCommand(_ raw: String, commands: [String]) -> String? {
+    /// 「スラッシュ」の後に話した名前。「スラッシュ」で始まっていなければ nil
+    private static func spokenName(_ raw: String) -> String? {
         let text = raw.trimmingCharacters(in: .whitespaces)
         // 音声認識が「スラッシュ」を縮めて書くことがある（スラス・スラシュ）
         guard let prefix = text.range(of: #"^(?:スラッシュ(?:コマンド)?|スラッシ|スラシュ|スラス|slash(?:\s+command)?|/|／)[\s、，,]*"#,
@@ -28,25 +41,84 @@ enum AgentInput {
         var spoken = text[prefix.upperBound...].trimmingCharacters(in: CharacterSet(charactersIn: " 　、。，．,.!！"))
         // 英語の名前の後に残った「と」は、カタカナ語の最後の「ト」（コンテクスト → Contextと）なので除く
         if let last = spoken.last, "とをでに".contains(last), spoken.dropLast().allSatisfy(\.isASCII) { spoken.removeLast() }
-        guard !spoken.isEmpty else { return nil }
+        return spoken.isEmpty ? nil : spoken
+    }
+
+    /// 話した名前のローマ字。読みの分からない語があれば nil
+    private static func romaji(_ spoken: String) -> String? {
+        if spoken.allSatisfy(\.isASCII) { return latinKey(spoken) }
+        let tokens = ScreenNameFixer.tokens(spoken)
+        guard !tokens.isEmpty, tokens.allSatisfy({ !$0.reading.isEmpty || $0.surface.allSatisfy(\.isASCII) }) else { return nil }
+        return latinKey(tokens.map { $0.reading.isEmpty ? $0.surface : $0.reading }.joined())
+    }
+
+    private static func match(_ spoken: String, commands: [String], common: [String]) -> String? {
         if spoken.allSatisfy({ $0.isASCII }) {
             let key = latinKey(spoken)
-            if let exact = commands.first(where: { names($0).contains { latinKey($0) == key } }) { return "/" + exact }
+            if let exact = commands.first(where: { latinKey($0) == key }) ?? commands.first(where: { names($0).contains { latinKey($0) == key } }) {
+                return "/" + exact
+            }
             // 音声認識が英語の名前を崩して書いたもの（grill me → Grealmi・Giri me）は、英語として読んだ音とローマ字として読んだ音で比べる。
             // 子音が 1 つだけの音（hogehoge → s）は、短いコマンド（usage）に一致しやすいので使わない
             let sounds = [Phonetic.key(english: spoken), Phonetic.key(romaji: key)].filter { $0.count >= 2 }
-            return closest(romaji: key, sounds: sounds, vowels: Phonetic.vowels(english: spoken), commands: commands)
+            return nearest(commands, common) { closest(romaji: key, sounds: sounds, vowels: Phonetic.vowels(english: spoken), commands: $0) }
         }
         // 日本語で書いた名前は、読みのローマ字（読みやす → yomiyasu）と、英語の発音（コンパクト → compact）の近いほうで比べる
         let tokens = ScreenNameFixer.tokens(spoken)
-        guard !tokens.isEmpty, tokens.allSatisfy({ !$0.reading.isEmpty || $0.surface.allSatisfy(\.isASCII) }) else { return nil }
-        let romaji = latinKey(tokens.map { $0.reading.isEmpty ? $0.surface : $0.reading }.joined())
-        return closest(romaji: romaji, sounds: [Phonetic.key(romaji: romaji)], vowels: Phonetic.vowels(romaji: romaji), commands: commands)
+        guard let romaji = romaji(spoken) else { return nil }
+        let sound = Phonetic.key(romaji: romaji)
+        // ひらがなと漢字だけの文は、子音の並びが偶然そろいやすい（消して → exit、いらない → run）。読みの綴りも名前に近いとき（読みやす・もでる）だけ拾う
+        let isJapanese = !spoken.unicodeScalars.contains { (0x30A1...0x30FA).contains($0.value) || ($0.isASCII && $0.properties.isAlphabetic) }
+        let match = { (commands: [String]) -> Match? in
+            closest(romaji: romaji, sounds: [sound], vowels: Phonetic.vowels(romaji: romaji), commands: commands)
+                .flatMap { isJapanese && $0.spelling > 0.5 ? nil : $0 }
+        }
+        let startsWithParticle = particles.contains(tokens[0].surface)
+        if startsWithParticle || !common.isEmpty,
+           let exact = commands.first(where: { names($0).contains { latinKey($0) == romaji } }) { return "/" + exact }
+        if startsWithParticle {
+            // 「スラッシュを付けて」は、記号の話をしている文。「でバッグ」「もでる」のように、コマンドの名前の頭が助詞に見えるだけのものは、
+            // 残りがかなだけで、音が名前と同じときに限って拾う。ひらがなの文（とかいて）は音が偶然そろいやすいので、綴りの近さも確かめる
+            let rest = tokens.dropFirst().map(\.surface).joined()
+            guard tokens[0].surface != "を", sound.count >= 3, let found = match(commands), found.distance == 0,
+                  isKana(rest, 0x30A1...0x30FC) || (isKana(rest, 0x3041...0x30FC) && found.spelling <= 0.34) else { return nil }
+            return "/" + found.command
+        }
+        let kana = kanaKey(spoken)
+        if let command = commands.first(where: { readings[$0].map(kanaKey) == kana }) { return "/" + command }
+        return nearest(commands, common, match)
+    }
+
+    /// 「スラッシュ」の直後にあれば、コマンドの名前ではなく文の続きとみなす助詞
+    private static let particles: Set = ["を", "の", "が", "は", "で", "に", "も", "と", "へ", "や", "から", "まで", "より", "だけ", "って", "とか",
+                                         "には", "では", "など"]
+
+    /// よく使うコマンドの、ふつうの言い方。音の近いスキル（サイドと wizard は、子音がどちらも s d）が増えても、ひらがなで書かれても、必ずこのコマンドにする
+    private static let readings = ["compact": "コンパクト", "clear": "クリア", "fork": "フォーク", "goal": "ゴール", "model": "モデル",
+                                   "side": "サイド", "usage-limits": "ユーセージリミッツ"]
+
+    /// ひらがなをカタカナにそろえ、長音と区切りを除く
+    private static func kanaKey(_ s: String) -> String {
+        (s.applyingTransform(.hiraganaToKatakana, reverse: false) ?? s).filter { !"ー・".contains($0) && !$0.isWhitespace }
+    }
+
+    private static func isKana(_ s: String, _ range: ClosedRange<UInt32>) -> Bool {
+        !s.isEmpty && s.unicodeScalars.allSatisfy { range.contains($0.value) }
+    }
+
+    private typealias Match = (command: String, distance: Double, spelling: Double)
+
+    /// common だけで見つかる言い方は、そのコマンドにする。ただし、音が名前とまったく同じ候補がほかにあって、そちらのほうが近ければ
+    /// （ウィザード → side ではなく wizard）、それを選ぶ
+    private static func nearest(_ commands: [String], _ common: [String], _ match: ([String]) -> Match?) -> String? {
+        let best = match(commands)
+        guard !common.isEmpty, let usual = match(common) else { return best.map { "/" + $0.command } }
+        return "/" + (best.flatMap { $0.distance == 0 ? $0 : nil } ?? usual).command
     }
 
     /// 音がいちばん近いコマンド。子音が 2 つまでの名前は子音の並びが同じものだけ、3 つなら濁点の有無の違い 1 つまで、
     /// それより長ければ違いが 4 分の 1 までのもの
-    private static func closest(romaji: String, sounds: [[Character]], vowels: [Character], commands: [String]) -> String? {
+    private static func closest(romaji: String, sounds: [[Character]], vowels: [Character], commands: [String]) -> Match? {
         let sounds = sounds.filter { !$0.isEmpty }
         guard let shortest = sounds.map(\.count).min() else { return nil }
         let scored = commands.map { command -> (command: String, distance: Double, spelling: Double) in
@@ -68,108 +140,8 @@ enum AgentInput {
         guard let top = ranked.min(by: { ($0.1, $0.2) < ($1.1, $1.2) }),
               ranked.filter({ $0.1 == top.1 && $0.2 == top.2 }).count == 1
         else { return nil }
-        return "/" + top.0
+        return scored.first { $0.command == top.0 }
     }
-
-    // MARK: - 許可の確認
-
-    enum PromptError: LocalizedError {
-        case noMatchingChoice, closed
-
-        var errorDescription: String? {
-            switch self {
-            case .noMatchingChoice:
-                return t("許可の確認の選択肢に当てはまりませんでした（「はい」「いいえ」「2番」などで答えます）",
-                         "That didn't match a permission choice (answer with “yes”, “no”, or “option 2”)")
-            case .closed:
-                return t("許可の確認が閉じていたので、何もしませんでした", "The permission prompt was closed, so nothing was pressed")
-            }
-        }
-    }
-
-    struct PermissionAnswer: Equatable {
-        /// 選ぶ選択肢（0 から数える）
-        var choice: Int
-        /// 「いいえ、先にビルドして」の続き。選んだ後に入力して送る
-        var rest: String?
-    }
-
-    /// 許可の確認に答える言葉だけを話したら、選ぶ選択肢を返す。選択肢の並びは確認の種類で変わる（No は Bash では 4 番、
-    /// ファイルの作成では 3 番）ので、番号で言ったとき以外は選択肢の文で選ぶ。当てはまらなければ nil
-    static func answer(_ raw: String, to prompt: PermissionPrompt) -> PermissionAnswer? {
-        let separators = CharacterSet(charactersIn: "、。，．,.!！?？ 　")
-        let parts = raw.components(separatedBy: CharacterSet(charactersIn: "、。，．,.!！?？")).map(answerWord).filter { !$0.isEmpty }
-        guard !parts.isEmpty else { return nil }
-        let options = prompt.options
-        let yes = options.firstIndex { $0.hasPrefix("Yes") }
-        // 「今後は聞かないで」は、2 つ目の Yes（always allow・accept edits）。auto mode に切り替える選択肢は番号で言ったときだけ選ぶ
-        let always = options.indices.first { $0 != yes && options[$0].hasPrefix("Yes") && !options[$0].contains("auto mode") }
-        let no = options.firstIndex { $0.hasPrefix("No") }
-
-        if let number = choiceNumber(parts.joined()) {
-            return options.indices.contains(number - 1) ? PermissionAnswer(choice: number - 1) : nil
-        }
-        if parts.allSatisfy(isYes) { return yes.map { PermissionAnswer(choice: $0) } }
-        if parts.allSatisfy({ isYes($0) || alwaysWords.contains($0) }) { return always.map { PermissionAnswer(choice: $0) } }
-        guard let no else { return nil }
-        // 「いいえ、〜」の続きは、代わりにしてほしいこと。音声認識が読点を付けなかったとき（いいえ先にビルドして）は、長い語だけを見る
-        let text = raw.trimmingCharacters(in: separators)
-        var rest: Substring?
-        if isNo(parts[0]) {
-            rest = text.firstIndex(where: { separators.contains($0.unicodeScalars.first!) }).map { text[$0...] } ?? ""
-        } else if !["イエス", "いえす", "いえば", "いえる", "いえない"].contains(where: text.hasPrefix),
-                  let word = ["いいえ", "イイエ", "いえ", "イエ", "だめ", "ダメ", "駄目", "やめて", "ストップ"].first(where: text.hasPrefix) {
-            // 音声認識は「いいえ」を「いえ」「イエ」とも書き、カタカナが続くと日本語の解析でも 1 語にならない（いえテストを作って）
-            rest = text.dropFirst(word.count)
-        }
-        guard let rest else { return nil }
-        let instruction = rest.trimmingCharacters(in: separators)
-        let restWords = instruction.components(separatedBy: CharacterSet(charactersIn: "、。，．,.!！?？")).map(answerWord)
-        return PermissionAnswer(choice: no, rest: restWords.allSatisfy { $0.isEmpty || isNo($0) } ? nil : instruction)
-    }
-
-    /// 短い返事は、音声認識が別の字で書くことがある（いいえ → イエ・伊え、はい → 肺・Hi）ので、読みのローマ字でも比べる
-    private static func isYes(_ word: String) -> Bool { yesWords.contains(word) || ["hai", "haai", "hi"].contains(reading(word)) }
-    private static func isNo(_ word: String) -> Bool { noWords.contains(word) || ["iie", "ie", "iiie", "ieie"].contains(reading(word)) }
-
-    private static func reading(_ word: String) -> String {
-        let latin = ScreenNameFixer.tokens(word).map { $0.reading.isEmpty ? $0.surface : $0.reading }.joined()
-        return latin.lowercased().folding(options: .diacriticInsensitive, locale: nil).filter(\.isLetter)
-    }
-
-    /// 答えの語を比べる形にする（全角を半角に、英字を小文字に、空白を除く）
-    private static func answerWord(_ s: String) -> String {
-        s.precomposedStringWithCompatibilityMapping.lowercased().filter { !$0.isWhitespace }
-    }
-
-    private static let yesWords: Set<String> = [
-        "はい", "はーい", "うん", "ええ", "ok", "okay", "オッケー", "オーケー", "おっけー", "いいよ", "いいです", "いいですよ", "大丈夫",
-        "大丈夫です", "お願い", "お願いします", "おねがい", "おねがいします", "進めて", "進めてください", "すすめて", "どうぞ", "実行して",
-        "実行してください", "やって", "やってください", "許可", "許可します", "それで", "それでお願いします", "それでいい", "それでいいよ",
-        "イエス", "いえす", "yes", "yeah", "yep", "sure", "goahead", "proceed",
-    ]
-    private static let alwaysWords: Set<String> = [
-        "今後は聞かないで", "今後聞かないで", "次から聞かないで", "もう聞かないで", "聞かないで", "聞かなくていい", "聞かなくていいよ",
-        "毎回いいよ", "毎回許可", "ずっといいよ", "いつもいいよ", "常に許可", "全部許可", "always", "alwaysallow", "don'taskagain", "dontaskagain",
-    ]
-    // 「いや」は言い直しにも使う（いや、4時にして）ので、いいえとみなさない
-    private static let noWords: Set<String> = [
-        "いいえ", "だめ", "ダメ", "駄目", "だめです", "やめて", "やめ", "やめよう", "ストップ", "待って", "まって", "ちょっと待って",
-        "しないで", "実行しないで", "却下", "キャンセル", "no", "nope", "stop", "cancel", "don't",
-    ]
-
-    /// 「2番」「にばん」「4番目」「ふたつ目」「option 2」のように番号で答えたら、その番号。
-    /// 読みだけ（に・ご）は助詞と見分けられないので、「番」「つ目」が付いたときだけ
-    private static func choiceNumber(_ word: String) -> Int? {
-        if let n = Int(word), (1...9).contains(n) { return n }
-        let readings = ["いち": 1, "に": 2, "さん": 3, "よん": 4, "ご": 5, "一": 1, "二": 2, "三": 3, "四": 4, "五": 5,
-                        "ひと": 1, "ふた": 2, "みっ": 3, "よっ": 4]
-        guard let m = word.wholeMatch(of: numberAnswer), let head = (m[1].substring ?? m[2].substring).map(String.init) else { return nil }
-        return Int(head) ?? readings[head]
-    }
-
-    private static let numberAnswer = try! Regex(
-        #"(?:option|number)([1-9])|([1-9]|いち|に|さん|よん|ご|一|二|三|四|五|ひと|ふた|みっ|よっ)(?:番目?|ばんめ?|つ目|つめ)(?:で|でお願いします|にして)?"#)
 
     /// コマンドの呼び方。複数形のコマンドは単数でも呼べる（ワークフロー → workflows）
     private static func names(_ command: String) -> [String] {

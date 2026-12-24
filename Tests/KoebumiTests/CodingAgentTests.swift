@@ -108,6 +108,9 @@ import Testing
                               appName: "Claude Code", category: .ai, styleDescription: AppCategory.ai.defaultStyleDescription,
                               personalStyle: nil, vocabulary: [], corrections: [], codingAgent: true)
         #expect(Prompts.polishUser(r).contains("Claude Code is an AI coding agent in the terminal"))
+        r.appName = "T3 Code"
+        #expect(Prompts.polishUser(r).contains("T3 Code is a desktop app for AI coding agents"))
+        #expect(Prompts.polishUser(r).contains("Keep file names"))
         r.codingAgent = false
         #expect(!Prompts.polishUser(r).contains("coding agent"))
     }
@@ -127,23 +130,19 @@ import Testing
             + marked + ["", " Esc to cancel · Tab to amend"]
     }
 
-    @Test func findsClaudeCodeWhileItAsksForPermission() throws {
+    @Test func findsClaudeCodeWhileItAsksForPermission() {
         #expect(CodingAgent.detect(in: screen([bashPrompt(), shell])) == [.claudeCode])
-        let prompt = try #require(CodingAgent.permissionPrompt(in: (["% claude"] + bashPrompt()).joined(separator: "\n")))
-        #expect(prompt.options.count == 4)
-        #expect(prompt.options[1] == "Yes, and always allow access to ~/workspace/sp eak from this project")
-        #expect(prompt.options[3] == "No")
-        #expect(prompt.selected == 0)
-        // 矢印で選択肢を動かしていれば、その位置
-        #expect(CodingAgent.permissionPrompt(in: bashPrompt(selected: 3))?.selected == 3)
+        #expect(CodingAgent.showsPermissionPrompt(in: (["% claude"] + bashPrompt()).joined(separator: "\n")))
+        // 矢印で選択肢を動かしている
+        #expect(CodingAgent.showsPermissionPrompt(in: bashPrompt(selected: 3)))
         // ファイルの作成は 3 つ
         let write = [rule, " Create file", " notes.txt", " Do you want to create notes.txt?", " ❯ 1. Yes",
                      "   2. Yes, and switch to accept edits (auto-approve file edits and common file commands) for this",
                      "      session (shift+tab)", "   3. No", "", " Esc to cancel · Tab to amend"]
-        #expect(CodingAgent.permissionPrompt(in: write)?.options.last == "No")
+        #expect(CodingAgent.showsPermissionPrompt(in: write))
     }
 
-    @Test func readsPromptsWithLeftoverTextFromHerdr() throws {
+    @Test func readsPromptsWithLeftoverTextFromHerdr() {
         // herdr から読んだ区画では、日本語の多い会話のあと、短くなった行の右に前の文字が残る（実際に読んだもの）
         let leftover = "      」だけを話すと、入力欄にある文を送ります。「"
         let rows = [" Bash command" + leftover, " Create test-dir in the repo", "",
@@ -151,21 +150,84 @@ import Testing
                     "   2. Yes, and always allow access to speak/ from this project", "   3. No" + leftover,
                     String(repeating: " ", count: 40) + "+、確認の形（1 桁下げた", " Esc to cancel · Tab to amend" + leftover,
                     String(repeating: " ", count: 50) + "claude` にある自作のコマンドを探すのに使います"]
-        let prompt = try #require(CodingAgent.permissionPrompt(in: rows, atBottom: false))
-        #expect(prompt.options == ["Yes", "Yes, and always allow access to speak/ from this project", "No"])
+        #expect(CodingAgent.showsPermissionPrompt(in: rows, atBottom: false))
     }
 
-    @Test func ignoresPermissionPromptsItCannotAnswer() {
+    /// 保存した実物の画面すべてで、見つかるエージェントと、許可の確認が出ているかを確かめる。
+    /// 選択肢だけが出ている画面（Codex の承認、Claude Code のプランと質問）は、入力欄がないので見つけない
+    @Test func everySavedScreenShowsItsAgent() throws {
+        let asking = ["w100", "w56", "bash50", "p_before", "p_write28", "amend_yes_empty", "amend_yes_paste", "amend_no_empty", "amend_no_paste"]
+        let typing = ["typed-w100", "typed-w56", "p_pasted", "paste_one", "paste_two", "paste_y", "paste_yes", "paste_lines", "paste_list"]
+        let codex = ["empty", "typed", "queued", "working"].flatMap { state in ["def", "usr", "nar", "low"].map { state + "-" + $0 } }
+            + ["ty-h5", "ty-h6", "ty-w28", "ty-w36", "ty-w44"]
+        let approvals = ["def", "usr", "h5", "h6", "w28", "w36", "w44"].map { "codex/appr-" + $0 }
+        var expected: [String: AgentOnScreen] = [:]
+        for name in asking { expected["claude/" + name] = AgentOnScreen(agents: [.claudeCode], asksPermission: true) }
+        for name in typing { expected["claude/" + name] = AgentOnScreen(agents: [.claudeCode], asksPermission: false) }
+        for name in codex { expected["codex/" + name] = AgentOnScreen(agents: [.codex], asksPermission: false) }
+        for name in approvals + ["claude/plan", "claude/ask"] { expected[name] = AgentOnScreen(asksPermission: false) }
+        // 低い画面では、OpenCode の枠の下が画面の外に出る。ログインの画面には入力欄がない
+        let others: [(CodingAgent, String, [String])] = [
+            (.copilot, "copilot", ["empty", "typed", "typed-w56", "typed-w28", "empty-w28", "empty-h8", "slash", "skill", "help"]),
+            (.openCode, "opencode", ["empty", "typed", "typed-w56", "typed-w28", "slash"]),
+            (.pi, "pi", ["empty", "typed", "typed-w56", "typed-w28", "typed-h6", "slash", "skill"]),
+        ]
+        for (agent, folder, names) in others {
+            for name in names { expected[folder + "/" + name] = AgentOnScreen(agents: [agent], asksPermission: false) }
+        }
+        for name in ["opencode/typed-h10", "login/gemini", "login/cursor", "login/antigravity"] { expected[name] = AgentOnScreen(asksPermission: false) }
+        #expect(try AgentScreens.names() == Set(expected.keys))
+        for (name, wanted) in expected.sorted(by: { $0.key < $1.key }) {
+            #expect(try AgentScreens.look(name) == wanted, "\(name)")
+            // herdr から読んだ区画
+            let rows = try AgentScreens.text(name).components(separatedBy: "\n")
+            #expect(CodingAgent.showsPermissionPrompt(in: rows, atBottom: false) == wanted.asksPermission, "\(name)")
+        }
+    }
+
+    /// 古い版の案内の行と、幅が狭くて折り返した案内の行
+    @Test func readsOtherFootersOfThePrompt() throws {
+        let screen = try AgentScreens.text("claude/w56")
+        for footer in ["Esc to cancel · Tab to amend", "Esc to cancel · Tab\n to amend", "tab to amend · esc\n to cancel", "tab to amend ·\n esc to cancel"] {
+            let narrow = screen.replacingOccurrences(of: "tab to amend · esc to cancel", with: footer)
+            #expect(narrow.contains(footer) && CodingAgent.showsPermissionPrompt(in: narrow), "\(footer)")
+        }
+        // 折り返した問いは、選択肢のすぐ上まで続くものだけ
+        let question = " DictationControllerSampleTests.swift?\n"
+        #expect(screen.contains(question))
+        #expect(!CodingAgent.showsPermissionPrompt(in: screen.replacingOccurrences(of: question, with: question + "\n 別の文\n")))
+    }
+
+    /// Codex 0.179 の入力欄は、書きかけの文が何行あっても、横線で上下から挟んだ形で見分ける
+    @Test func findsCodexWithADraft() {
+        let status = "  gpt-5 default · ~/proj"
+        #expect(CodingAgent.detect(in: screen([[rule, "› README を直して、", "  テストも", "", "  足して", rule, status], shell])) == [.codex])
+        #expect(CodingAgent.detect(in: [rule, "› /compact", rule, "  /compact  summarize conversation"].joined(separator: "\n")) == [.codex])
+        // 横線がないか、間に字下げしていない行があれば、入力欄ではない
+        #expect(CodingAgent.detect(in: ["› README を直して", "", status].joined(separator: "\n")).isEmpty)
+        #expect(CodingAgent.detect(in: [rule, "› README を直して", "• 直しました", rule, status].joined(separator: "\n")).isEmpty)
+    }
+
+    @Test func ignoresPromptsThatWouldNotGetTheText() {
         // 会話の中に出てきた確認の文は字下げされている
         let quoted = ["⏺ 次のように聞かれます。", "  Do you want to proceed?", "  ❯ 1. Yes", "    2. No", "", "  Esc to cancel"]
-        #expect(CodingAgent.permissionPrompt(in: claude(transcript: quoted)) == nil)
+        #expect(!CodingAgent.showsPermissionPrompt(in: claude(transcript: quoted)))
         // 「Esc to cancel」の案内がなければ確認ではない
-        #expect(CodingAgent.permissionPrompt(in: Array(bashPrompt().dropLast())) == nil)
-        // 左右に分けた画面では、どの区画に入力するかわからない（シェルの区画で ↑ と Enter を押すと、前のコマンドを実行してしまう）
-        #expect(CodingAgent.permissionPrompt(in: screen([bashPrompt(), shell])) == nil)
-        // 上下に分けた画面で、確認の下に別の区画が続いている。tmux の状態の行 1 行だけなら答える
-        #expect(CodingAgent.permissionPrompt(in: (bashPrompt() + ["─────", "❯ git status", "On branch main"]).joined(separator: "\n")) == nil)
-        #expect(CodingAgent.permissionPrompt(in: (bashPrompt() + ["", "[0] 0:claude*"]).joined(separator: "\n")) != nil)
+        #expect(!CodingAgent.showsPermissionPrompt(in: Array(bashPrompt().dropLast())))
+        // 左右に分けた画面では、どの区画に入力するかわからない
+        #expect(!CodingAgent.showsPermissionPrompt(in: screen([bashPrompt(), shell])))
+        // 上下に分けた画面で、確認の下に別の区画が続いている。tmux の状態の行 1 行だけなら、確認に入力することになる
+        #expect(!CodingAgent.showsPermissionPrompt(in: (bashPrompt() + ["─────", "❯ git status", "On branch main"]).joined(separator: "\n")))
+        #expect(CodingAgent.showsPermissionPrompt(in: (bashPrompt() + ["", "[0] 0:claude*"]).joined(separator: "\n")))
+    }
+
+    /// 長い文を入力して入力欄が高くなっても、エージェントを見失わない
+    @Test func longInputStillShowsTheAgent() {
+        let rule = String(repeating: "─", count: 80), lines = Array(repeating: "  続きの行", count: 20)
+        #expect(CodingAgent.hasClaudeInputBox([rule, "❯ 長い文"] + lines + [rule]))
+        #expect(CodingAgent.hasCodexComposer(["› 長い文"] + lines + ["", "  gpt-5 · Context 12% used"]))
+        // 字下げしていない行（会話）を挟んだら、入力欄とみなさない
+        #expect(!CodingAgent.hasCodexComposer(["› 前の指示", "", "• 返事"] + lines + ["  Context 12% used"]))
     }
 
     @Test func detectionIsOnByDefault() throws {

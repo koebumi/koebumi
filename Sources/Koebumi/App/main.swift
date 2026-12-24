@@ -30,8 +30,8 @@ if CommandLine.arguments.contains("--dictionary") {
     MainActor.assumeIsolated { exit(DictionaryCommand.run(CommandLine.arguments)) }
 }
 
-// 開発用: `Koebumi --eval <cases.json>` / `--read-context` / `--detect-agent` / `--context-demo <テキスト>` / `--answer-prompt <テキスト>`（App/Eval.swift）
-if ["--eval", "--read-context", "--detect-agent", "--context-demo", "--stt-terms-test", "--answer-prompt"].contains(where: CommandLine.arguments.contains) {
+// 開発用: `Koebumi --eval <cases.json>` / `--read-context` / `--detect-agent` / `--context-demo <テキスト>`（App/Eval.swift）
+if ["--eval", "--read-context", "--detect-agent", "--context-demo", "--stt-terms-test"].contains(where: CommandLine.arguments.contains) {
     Task { @MainActor in exit(await Eval.run(CommandLine.arguments)) }
     dispatchMain()
 }

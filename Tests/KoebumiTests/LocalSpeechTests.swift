@@ -421,6 +421,64 @@ import Testing
         #expect(LocalSpeechModel.containsFile(dir))
     }
 
+    /// 失敗した理由と「再試行」は、画面を開き直しても残る
+    @Test func aFailureStaysAfterReopeningTheList() async {
+        let fake = FakeModelFiles(downloaded: [])
+        let store = store(fake)
+        store.download(.kanaria)
+        await fake.waitForDownload()
+        fake.finishDownload(throwing: URLError(.notConnectedToInternet))
+        await store.finishJobs()
+        store.refresh()
+        guard case .failed = store.state(.kanaria) else { Issue.record("失敗が消えた"); return }
+        #expect(store.partial == [.kanaria])
+    }
+
+    // MARK: 使っているモデルを消す
+
+    @Test func deletingTheModelInUseSwitchesToApple() async {
+        let fake = FakeModelFiles(downloaded: [.haas15, .kanaria])
+        let store = store(fake), settings = SettingsStore(preview: AppSettings())
+        store.select(.local(.haas15), in: settings)
+        // 使っていないモデルを消しても、エンジンは変わらない
+        store.delete(.kanaria, in: settings)
+        #expect(engine(settings) == .local(.haas15))
+        store.delete(.haas15, in: settings)
+        #expect(engine(settings) == .apple)
+        await store.finishJobs()
+        #expect(fake.deleted.count == 2 && store.state(.haas15) == .notDownloaded)
+    }
+
+    /// 別のモデルのダウンロードを待つ間に、使っているモデルを消しても、切り替えの予約は残る
+    @Test(arguments: [false, true]) func deletingTheModelInUseKeepsTheSwitch(choosesAnother: Bool) async {
+        let fake = FakeModelFiles(downloaded: [.haas15])
+        let store = store(fake), settings = SettingsStore(preview: AppSettings())
+        store.select(.local(.haas15), in: settings)
+        store.select(.local(.kanaria), in: settings)
+        await fake.waitForDownload()
+        store.delete(.haas15, in: settings)
+        #expect(engine(settings) == .apple)
+        #expect(store.waiting == .kanaria)
+        // 消した後に別のエンジンを選んだら、今までどおり予約をやめる
+        if choosesAnother { SpeechEngineChoice.cloud(.openai).apply(to: &settings.settings) }
+        #expect(store.waiting == (choosesAnother ? nil : .kanaria))
+        fake.finishDownload()
+        await store.finishJobs()
+        #expect(engine(settings) == (choosesAnother ? .cloud(.openai) : .local(.kanaria)))
+    }
+
+    /// 空きがないなどで印や重みがそろわなければ、「ある」とせず失敗にする
+    @Test func aDownloadThatLeavesNoFilesFails() async {
+        let fake = FakeModelFiles(downloaded: [], marksReady: false)
+        let store = store(fake), settings = openAISettings()
+        store.select(.local(.haas15), in: settings)
+        await fake.waitForDownload()
+        fake.finishDownload()
+        await store.finishJobs()
+        guard case .failed = store.state(.haas15) else { Issue.record("失敗にならなかった"); return }
+        #expect(engine(settings) == .cloud(.openai))
+    }
+
     // MARK: ダウンロードしてからの切り替え
 
     private func openAISettings() -> SettingsStore {
@@ -570,6 +628,38 @@ import Testing
     @Published var phase = DictationController.Phase.idle
 }
 
+/// 読み込んでいる間にファイルが消えたとき。録音の開始時に始めた読み込みと、それに相乗りした認識の両方に「ない」と伝える
+@Suite struct ModelLostWhileLoadingTests {
+    @Test(arguments: [true, false]) func bothCallersLearnThatTheModelIsMissing(loadFails: Bool) async {
+        let fake = FakeModelFiles(downloaded: [.haas15], holdsLoads: true)
+        let runtime = LocalSpeechRuntime(files: fake.files)
+        let first = Task { await thrownError { try await runtime.model(.haas15) } }
+        await fake.waitForLoad()
+        let second = Task { await thrownError { try await runtime.model(.haas15) } }
+        try? await Task.sleep(for: .milliseconds(100))
+        fake.removeOutsideTheApp(.haas15)
+        fake.finishLoad(throwing: loadFails ? CocoaError(.fileReadNoSuchFile) : nil)
+        #expect(await first.value == .modelNotDownloaded)
+        #expect(await second.value == .modelNotDownloaded)
+        #expect(fake.loads(.haas15) == 1)
+        // 読み込めていたら、使わずに 1 回だけ手放す
+        #expect(fake.unloaded == (loadFails ? [] : [.haas15]))
+    }
+
+    /// ファイルが残っていれば、読み込みの失敗としてそのまま伝える
+    @Test func anotherLoadingErrorIsPassedOn() async {
+        let fake = FakeModelFiles(downloaded: [.haas15], holdsLoads: true)
+        let runtime = LocalSpeechRuntime(files: fake.files)
+        let first = Task { await thrownError { try await runtime.model(.haas15) } }
+        await fake.waitForLoad()
+        let second = Task { await thrownError { try await runtime.model(.haas15) } }
+        try? await Task.sleep(for: .milliseconds(100))
+        fake.finishLoad(throwing: CocoaError(.fileReadCorruptFile))
+        #expect(await first.value == .other)
+        #expect(await second.value == .other)
+    }
+}
+
 private enum RuntimeError { case modelDownloading, modelNotDownloaded, other }
 
 private func thrownError(_ body: () async throws -> Any) async -> RuntimeError? {
@@ -593,7 +683,7 @@ private final class FakeModel: SpeechRecognitionModel {
 }
 
 /// 本物のファイルに触らないモデルの置き場。ダウンロードは finishDownload() を呼ぶまで終わらない。
-private final class FakeModelFiles: @unchecked Sendable {
+final class FakeModelFiles: @unchecked Sendable {
     private let lock = NSLock()
     private var downloaded: Set<LocalSpeechModel>
     private var loadCounts: [LocalSpeechModel: Int] = [:]
@@ -601,11 +691,18 @@ private final class FakeModelFiles: @unchecked Sendable {
     private var partial: Set<LocalSpeechModel>
     private var deletedModels: [LocalSpeechModel] = []
     private var pendingDownload: CheckedContinuation<Void, any Error>?
+    private var pendingLoad: CheckedContinuation<Void, any Error>?
+    /// true なら、読み込み（ダウンロードを除く）は finishLoad() を呼ぶまで終わらない
+    private let holdsLoads: Bool
+    /// false なら、空きがないなどで、ダウンロードが終わってもファイルがそろわない
+    private let marksReady: Bool
     private let started: AsyncStream<Void>
     private let startedContinuation: AsyncStream<Void>.Continuation
 
-    init(downloaded: Set<LocalSpeechModel>, partial: Set<LocalSpeechModel> = []) {
+    init(downloaded: Set<LocalSpeechModel>, partial: Set<LocalSpeechModel> = [], holdsLoads: Bool = false, marksReady: Bool = true) {
         self.downloaded = downloaded
+        self.holdsLoads = holdsLoads
+        self.marksReady = marksReady
         self.partial = partial
         (started, startedContinuation) = AsyncStream.makeStream()
     }
@@ -617,6 +714,12 @@ private final class FakeModelFiles: @unchecked Sendable {
             load: { [self] id, offline, _ in
                 if offline {
                     lock.withLock { loadCounts[id, default: 0] += 1 }
+                    if holdsLoads {
+                        try await withCheckedThrowingContinuation { continuation in
+                            lock.withLock { pendingLoad = continuation }
+                            startedContinuation.yield()
+                        }
+                    }
                 } else {
                     try await withCheckedThrowingContinuation { continuation in
                         lock.withLock {
@@ -629,6 +732,7 @@ private final class FakeModelFiles: @unchecked Sendable {
                 return FakeModel(id)
             },
             markReady: { [self] id in
+                guard marksReady else { return }
                 lock.withLock {
                     partial.remove(id)
                     downloaded.insert(id)
@@ -648,6 +752,9 @@ private final class FakeModelFiles: @unchecked Sendable {
     /// Finder などで消したとき。アプリには知らせが来ない
     func removeOutsideTheApp(_ id: LocalSpeechModel) { lock.withLock { _ = downloaded.remove(id) } }
 
+    /// Finder などでファイルを戻したとき
+    func putBack(_ id: LocalSpeechModel) { lock.withLock { _ = downloaded.insert(id) } }
+
     /// 読み込み（ダウンロードを除く）の回数
     func loads(_ id: LocalSpeechModel) -> Int {
         lock.withLock { loadCounts[id, default: 0] }
@@ -666,6 +773,16 @@ private final class FakeModelFiles: @unchecked Sendable {
     func waitForDownload() async {
         var iterator = started.makeAsyncIterator()
         _ = await iterator.next()
+    }
+
+    func waitForLoad() async { await waitForDownload() }
+
+    func finishLoad(throwing error: (any Error)? = nil) {
+        let continuation = lock.withLock {
+            defer { pendingLoad = nil }
+            return pendingLoad
+        }
+        if let error { continuation?.resume(throwing: error) } else { continuation?.resume() }
     }
 
     func finishDownload(throwing error: (any Error)? = nil) {

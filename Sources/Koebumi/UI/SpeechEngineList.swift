@@ -63,7 +63,7 @@ struct SpeechEngineList<Detail: View>: View {
                         select: { models.select(choice, in: settingsStore) },
                         download: { if case .local(let m) = choice { models.download(m) } },
                         cancel: { if case .local(let m) = choice { models.cancelDownload(m) } },
-                        delete: { if case .local(let m) = choice { models.delete(m) } },
+                        delete: { if case .local(let m) = choice { models.delete(m, in: settingsStore) } },
                         reveal: { if case .local(let m) = choice, let dir = m.cacheDirectory { NSWorkspace.shared.activateFileViewerSelecting([dir]) } })
     }
 
@@ -127,7 +127,14 @@ private struct SpeechEngineRow: View {
                                          : t("ダウンロードが終わったら切り替えます", "Switches when the download finishes"))
                         .font(.ui(11.5, .medium))
                         .foregroundStyle(Palette.text)
-                } else if canDeletePartialFiles {
+                } else if isSelected, let state, state != .ready {
+                    // 使っているモデルのファイルが消えたとき（MissingModelRecovery）
+                    Text(isDownloading ? t("音声入力では、ダウンロードが終わるまで Apple の音声認識を使います", "Dictation uses Apple speech recognition until the download finishes")
+                                       : t("ファイルがないので、音声入力では Apple の音声認識を使います", "The files are missing, so dictation uses Apple speech recognition"))
+                        .font(.ui(11.5, .medium))
+                        .foregroundStyle(Palette.text)
+                }
+                if canDeletePartialFiles, !(isWaiting && isDownloadingOrReady) {
                     Button(action: delete) {
                         Text(t("途中のファイルを削除", "Delete partial download"))
                             .font(.ui(11.5))

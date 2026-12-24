@@ -30,7 +30,7 @@ enum LocalModelLocation {
         return base
     }
 
-    /// Koebumi がダウンロードを終えたモデル（印のあるもの）だけを移す。ほかのアプリが speech-swift で取ってきたモデルと、途中で止まったダウンロードは残す。
+    /// Koebumi がダウンロードを終えたモデル（印と重みのあるもの）だけを移す。ほかのアプリが speech-swift で取ってきたモデルと、途中で止まったダウンロードは残す。
     /// 同じボリュームの中の移動なので、大きさによらずすぐ終わる。移したモデルを返す
     @discardableResult
     static func moveModels(from oldBase: URL, to newBase: URL,
@@ -39,13 +39,13 @@ enum LocalModelLocation {
         var moved: [LocalSpeechModel] = []
         for model in models {
             let dest = directory(of: model, in: newBase)
-            if isReady(dest) { continue }
+            if model.isReady(in: dest) { continue }
             // speech-swift の今の置き方（models/<repo>）と、古い置き方（repo の / を _ にした名前）
             let candidates = [
                 directory(of: model, in: oldBase),
                 oldBase.appendingPathComponent(HuggingFaceDownloader.sanitizedCacheKey(for: model.repo), isDirectory: true),
             ]
-            guard let source = candidates.first(where: isReady) else { continue }
+            guard let source = candidates.first(where: model.isReady) else { continue }
             do {
                 // 途中まで取ってきたファイルや空のフォルダがあれば、移すものに置き換える
                 if fm.fileExists(atPath: dest.path) { try fm.removeItem(at: dest) }
@@ -63,10 +63,6 @@ enum LocalModelLocation {
     /// speech-swift（swift-transformers の Hub）がモデルを置くフォルダ
     static func directory(of model: LocalSpeechModel, in base: URL) -> URL {
         base.appendingPathComponent("models", isDirectory: true).appendingPathComponent(model.repo, isDirectory: true)
-    }
-
-    private static func isReady(_ directory: URL) -> Bool {
-        FileManager.default.fileExists(atPath: directory.appendingPathComponent(LocalSpeechModel.readyMarkerName).path)
     }
 
     private static func excludeFromBackup(_ directory: URL) {

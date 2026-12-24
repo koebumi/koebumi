@@ -30,10 +30,12 @@ struct Correction: Codable, Equatable {
     var preferred: String
 }
 
-private struct PersonalizationData: Codable {
+struct PersonalizationData: Codable {
     var profile = StyleProfile()
     var pending: [StyleSample] = []
     var corrections: [Correction] = []
+    /// StyleTrial の結果。前の版のファイルにはない
+    var styleTrials: [String: Bool]? = nil
 }
 
 @MainActor
@@ -51,6 +53,8 @@ final class PersonalizationStore: ObservableObject {
     @Published var lastError: String?
 
     private var pending: [StyleSample] = []
+    /// 学習した文体を渡すと AI が短い文を変えないか（StyleTrial の key ごと）
+    private var styleTrials: [String: Bool] = [:]
     /// nil ならファイルに読み書きしない（テスト用）
     private let fileName: String?
     /// 学習の時間の上限。普段は数秒で終わる。オンデバイスのモデルは一度に 1 件しか処理しないので、長引くとその間の整形を待たせる。
@@ -66,6 +70,7 @@ final class PersonalizationStore: ObservableObject {
         profile = data.profile
         pending = data.pending
         corrections = data.corrections
+        styleTrials = data.styleTrials ?? [:]
         pendingCount = pending.count
     }
 
@@ -128,7 +133,7 @@ final class PersonalizationStore: ObservableObject {
     }
 
     /// body が limit までに終わらなければ取り消して、時間切れのエラーを投げる
-    private static func withTimeout<T: Sendable>(_ limit: Duration, _ body: @escaping @Sendable () async throws -> T) async throws -> T {
+    static func withTimeout<T: Sendable>(_ limit: Duration, _ body: @escaping @Sendable () async throws -> T) async throws -> T {
         try await withThrowingTaskGroup(of: T.self) { group in
             group.addTask { try await body() }
             group.addTask {
@@ -154,16 +159,27 @@ final class PersonalizationStore: ObservableObject {
         profile.updatedAt = Date()
     }
 
+    /// 記録がなければ nil
+    func styleKeepsShortText(_ key: String) -> Bool? { styleTrials[key] }
+
+    func recordStyle(_ key: String, keepsShortText: Bool) {
+        // 学習し直すたびに文体が変わるので、前の文体の記録が溜まり続けないようにする
+        if styleTrials.count >= 60 { styleTrials = [:] }
+        styleTrials[key] = keepsShortText
+        save()
+    }
+
     func reset() {
         profile = StyleProfile()
         pending = []
         corrections = []
+        styleTrials = [:]
         pendingCount = 0
         save()
     }
 
     private func save() {
         guard let fileName else { return }
-        Storage.save(PersonalizationData(profile: profile, pending: pending, corrections: corrections), to: fileName)
+        Storage.save(PersonalizationData(profile: profile, pending: pending, corrections: corrections, styleTrials: styleTrials), to: fileName)
     }
 }

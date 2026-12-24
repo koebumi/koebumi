@@ -25,6 +25,8 @@ struct AppSettings: Codable, Equatable {
     var askShortcuts: [Shortcut] = [.fnSpace]
     var pasteLastShortcuts: [Shortcut] = [.commandOptionV]
     var revertLastShortcuts: [Shortcut] = [.commandOptionZ]
+    /// ディクテーションの録音中に、ペンを出し入れする
+    var penShortcuts: [Shortcut] = [.fnP]
 
     // オーディオ
     var microphoneUID: String?  // nil = 自動検出（システムの既定マイク。既定が Bluetooth なら内蔵マイク）
@@ -65,7 +67,7 @@ struct AppSettings: Codable, Equatable {
     var appCategoryOverrides: [String: AppCategory] = [:]  // bundle ID → category
     /// 端末で Claude Code・Codex が動いていたら、AI チャットとして整形する
     var detectCodingAgents = true
-    /// エージェントに「送信」と言うと Enter を押し、「スラッシュ 〜」はスラッシュコマンドにする
+    /// エージェントに「スラッシュ 〜」と話したら、スラッシュコマンドを入力する
     var agentVoiceCommands = true
     var japaneseNotation = JapaneseNotation()
     /// 「チャット」に分類したアプリでの句読点（どの言語にも使う）
@@ -184,6 +186,12 @@ struct AppSettings: Codable, Equatable {
         return a.trimmingCharacters(in: slash) == b.trimmingCharacters(in: slash)
     }
 
+    /// 学習した文体を見本の文で試す AI（StyleTrial）。オンデバイスのモデルは macOS と一緒に新しくなるので、版が変わったら試し直す。
+    /// クラウドの AI では、頼まれていない送信と費用が増えるので試さない（nil）
+    var styleTrialEngine: String? {
+        llmProvider == .appleOnDevice ? "appleOnDevice " + ProcessInfo.processInfo.operatingSystemVersionString : nil
+    }
+
     func style(for category: AppCategory) -> StylePreset {
         categoryStyles[category.rawValue] ?? .auto
     }
@@ -211,6 +219,11 @@ struct AppSettings: Codable, Equatable {
         askShortcuts = v(.askShortcuts, d.askShortcuts)
         pasteLastShortcuts = v(.pasteLastShortcuts, d.pasteLastShortcuts)
         revertLastShortcuts = v(.revertLastShortcuts, d.revertLastShortcuts)
+        penShortcuts = v(.penShortcuts, d.penShortcuts)
+        // ペンのなかった設定で Fn + P をほかの操作に使っていたら、その操作を残し、ペンのショートカットは空にする（音声バーのボタンは使える）
+        if !c.contains(.penShortcuts), !Set(penShortcuts).isDisjoint(with: Mode.allCases.flatMap(shortcuts(for:)) + pasteLastShortcuts + revertLastShortcuts) {
+            penShortcuts = []
+        }
         microphoneUID = v(.microphoneUID, d.microphoneUID)
         interactionSounds = v(.interactionSounds, d.interactionSounds)
         muteWhileDictating = v(.muteWhileDictating, d.muteWhileDictating)

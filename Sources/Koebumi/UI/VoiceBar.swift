@@ -157,8 +157,16 @@ final class VoiceBarController {
 struct VoiceBarView: View {
     @ObservedObject var controller: DictationController
     @ObservedObject var settings: SettingsStore
+    @ObservedObject private var pen: PenSession
     /// 大きさが変わったら呼ぶ（パネルを画面の下中央に置き直す）
     var onResize: () -> Void = {}
+
+    init(controller: DictationController, settings: SettingsStore) {
+        self.controller = controller
+        self.settings = settings
+        pen = controller.pen
+    }
+
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.isSnapshot) private var isSnapshot
     /// バーが消えていく間（.idle）に出し続ける、消える前の中身
@@ -181,6 +189,10 @@ struct VoiceBarView: View {
         var notice: RecordingNotice
         /// 取り消しと確定のボタンを出しているか
         var showsControls: Bool
+        /// ペンで描いて、貼り付ける予定の画像の数
+        var images = 0
+        /// ペンを使えないことを知らせているか
+        var showsPenNote = false
 
         /// 録音中に書き起こした内容は、バーの上に別の札で出す（バーの幅と位置は変えない）
         var showsCard: Bool { !live.text.isEmpty && (phase == .recording || phase == .processing) }
@@ -188,7 +200,8 @@ struct VoiceBarView: View {
 
     private var current: Shown {
         Shown(phase: controller.phase, live: controller.live, notice: notice,
-              showsControls: controller.phase == .recording && (hovering || previewsControls))
+              showsControls: controller.phase == .recording && (hovering || previewsControls),
+              images: pen.count, showsPenNote: controller.phase == .recording && pen.note == .notAllowed)
     }
 
     var body: some View {
@@ -197,6 +210,12 @@ struct VoiceBarView: View {
         // `--snapshot` では、札の見た目を確かめるため設定に関係なく描く
         let showsCard = shown.showsCard && (settings.settings.showLiveTranscript || isSnapshot)
         VStack(spacing: 8) {
+            if shown.showsPenNote {
+                PenNoteCard()
+                    .modifier(BarSurface(appearance: settings.settings.voiceBarAppearance))
+                    .fixedSize()
+                    .transition(.entrance(y: 6))
+            }
             if showsCard {
                 card(shown.live)
                     .transition(.entrance(y: 6))
@@ -210,6 +229,8 @@ struct VoiceBarView: View {
         .motion(.reveal, value: shown.notice.text?.count)
         // 札はふわっと出入りし、字が増えたら幅と高さをなめらかに広げる。動きを減らす設定では、フェードだけにする
         .motion(.reveal, value: showsCard)
+        .motion(.reveal, value: shown.showsPenNote)
+        .motion(.reveal, value: shown.images)
         .motion(.reveal, value: shown.live.text)
         .onGeometryChange(for: CGSize.self, of: \.size) { size in
             held = CGSize(width: max(held.width, size.width), height: max(held.height, size.height))
@@ -309,6 +330,8 @@ struct VoiceBarView: View {
     /// 録音中・処理中・完了のバーの寸法
     private struct BarLayout {
         var showsControls: Bool
+        /// 確定のボタンの左に、ペンのボタンを出すか
+        var showsPen: Bool
         var label: String?
         /// 確定のボタンがないときの、右端の余白
         var trailing: CGFloat
@@ -319,12 +342,15 @@ struct VoiceBarView: View {
 
     private func layout(_ shown: Shown) -> BarLayout {
         let recording = shown.phase == .recording
-        let label = recording ? shown.notice.text : nil
+        // ペンをしまった後も、貼り付ける画像があることが分かるようにする
+        let images = shown.images > 0 ? PenHintView.imageCount(shown.images) : nil
+        let label = recording ? [shown.notice.text, images].compactMap { $0 }.joined(separator: " · ") : ""
+        let showsPen = recording && controller.mode == .dictate
         // 線を左のアイコンの右側の真ん中に置くと右に寄って見え、バー全体の真ん中に置くと右が空きすぎる。その間を取る
-        let trailing: CGFloat = showsLanguageChip ? 8 : label != nil ? 17 : 24
+        let trailing: CGFloat = showsLanguageChip ? 8 : !label.isEmpty ? 17 : 24
         let gap: CGFloat = showsLanguageChip ? 8 : 13
-        return BarLayout(showsControls: shown.showsControls, label: label, trailing: trailing, confirmGap: gap,
-                         reserved: recording ? gap + Self.badgeSize + Self.inset - trailing : 0)
+        return BarLayout(showsControls: shown.showsControls, showsPen: showsPen, label: label.isEmpty ? nil : label, trailing: trailing, confirmGap: gap,
+                         reserved: recording ? gap + (showsPen ? Self.badgeSize + Self.penGap : 0) + Self.badgeSize + Self.inset - trailing : 0)
     }
 
     /// バーが広がってから出し、狭まる前に消す。広がる途中では場所が足りず、線やバーの縁に重なって見える。
@@ -341,6 +367,8 @@ struct VoiceBarView: View {
 
     private static let badgeSize: CGFloat = 28
     private static let inset: CGFloat = 7
+    /// ペンと確定のボタンの間
+    private static let penGap: CGFloat = 8
 
     private func activeBar(_ shown: Shown, _ layout: BarLayout) -> some View {
         let phase = shown.phase
@@ -380,7 +408,12 @@ struct VoiceBarView: View {
                     .padding(.leading, 10)
             }
             if layout.showsControls {
-                BarButton(symbol: "checkmark", label: t("確定", "Finish"), prominent: true) { controller.finish() }
+                HStack(spacing: Self.penGap) {
+                    if layout.showsPen {
+                        BarButton(symbol: "pencil.tip", label: penLabel, prominent: false, isOn: pen.isOut) { controller.togglePen() }
+                    }
+                    BarButton(symbol: "checkmark", label: t("確定", "Finish"), prominent: true) { controller.finish() }
+                }
                     .padding(.leading, layout.confirmGap)
                     .transition(afterWidening)
             }
@@ -394,15 +427,18 @@ struct VoiceBarView: View {
             if phase == .recording {
                 Button(t("確定", "Finish")) { controller.finish() }
                 Button(t("取り消す", "Cancel")) { controller.cancel() }
+                if controller.mode == .dictate { Button(penLabel) { controller.togglePen() } }
             }
         }
     }
+
+    private var penLabel: String { pen.isOut ? t("ペンをしまう", "Put the pen away") : t("画面に描く", "Draw on screen") }
 
     private func statusLabel(_ shown: Shown) -> String {
         switch shown.phase {
         case .processing: return processingLabel
         case .done: return t("入力しました", "Done")
-        default: return [t("聞いています", "Listening"), shown.notice.text].compactMap { $0 }.joined(separator: " ")
+        default: return [t("聞いています", "Listening"), shown.notice.text, shown.images > 0 ? PenHintView.imageCount(shown.images) : nil].compactMap { $0 }.joined(separator: " ")
         }
     }
 
@@ -424,8 +460,12 @@ struct VoiceBarView: View {
     }
 
     private var choosesDictationLanguage: Bool {
-        let s = settings.settings
-        return s.sttNeedsFixedLanguage && s.selectableDictationLanguages.count > 1
+        Self.choosesDictationLanguage(settings.settings, missingModel: controller.missingModel)
+    }
+
+    /// 選んだモデルが言語を判定するものでも、代わりに使っている Apple の音声認識には言語を指定する
+    static func choosesDictationLanguage(_ s: AppSettings, missingModel: LocalSpeechModel?) -> Bool {
+        (s.sttNeedsFixedLanguage || missingModel != nil) && s.selectableDictationLanguages.count > 1
     }
 
     @ViewBuilder
@@ -732,6 +772,8 @@ private struct BarButton: View {
     var symbol: String
     var label: String
     var prominent: Bool
+    /// 使っている最中か（ペンを出している）。縁を付ける
+    var isOn = false
     var action: () -> Void
     @State private var hovering = false
 
@@ -742,7 +784,8 @@ private struct BarButton: View {
                 .foregroundStyle(prominent ? Palette.inverseText : Palette.text)
                 .frame(width: 28, height: 28)
                 .background(Circle().fill(Palette.inverse.opacity(prominent ? (hovering ? 0.82 : 1) : (hovering ? 0.22 : 0.12))))
-                .contentShape(Rectangle().inset(by: -7))
+                .overlay(Circle().strokeBorder(Palette.text, lineWidth: 1.5).opacity(isOn ? 1 : 0))
+                .contentShape(Rectangle().inset(by: prominent ? -7 : -4))
         }
         .buttonStyle(PressScaleStyle())
         .background(PointerTracker { hovering = $0 }.accessibilityHidden(true))

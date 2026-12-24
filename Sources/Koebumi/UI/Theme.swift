@@ -270,69 +270,100 @@ struct KoebumiMark: View {
 }
 
 /// アプリアイコン（Resources/AppIcon.icon）の頭とくちばしを 1×1 に収めた形。目は抜いてある。
+/// 座標はアイコンの SVG（1024×1024）と同じ値で書き、描くときに枠の大きさへ縮める。
 private struct ParrotShape: Shape {
     var mouth: KoebumiMark.Mouth = .open
 
     func path(in rect: CGRect) -> Path {
-        func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
-            CGPoint(x: rect.minX + x * rect.width, y: rect.minY + y * rect.height)
-        }
-        var head = Path()
-        head.move(to: pt(0.7174, 0.3083))
-        head.addCurve(to: pt(0.5037, 0.1562), control1: pt(0.6707, 0.2192), control2: pt(0.6077, 0.1813))
-        head.addCurve(to: pt(0.2085, 0), control1: pt(0.381, 0.1265), control2: pt(0.3062, 0.1067))
-        head.addCurve(to: pt(0.194, 0.074), control1: pt(0.1973, 0.0234), control2: pt(0.194, 0.0492))
-        head.addCurve(to: pt(0.3783, 0.2396), control1: pt(0.194, 0.1791), control2: pt(0.2781, 0.222))
-        head.addCurve(to: pt(0.0231, 0.1516), control1: pt(0.2468, 0.2511), control2: pt(0.1189, 0.2187))
-        head.addCurve(to: pt(0.2817, 0.3499), control1: pt(0.0135, 0.2877), control2: pt(0.1045, 0.3672))
-        head.addCurve(to: pt(0.0391, 0.3763), control1: pt(0.1882, 0.3881), control2: pt(0.1345, 0.3911))
-        head.addCurve(to: pt(0.2322, 0.4954), control1: pt(0.0504, 0.4571), control2: pt(0.1304, 0.524))
-        head.addCurve(to: pt(0.1494, 0.7154), control1: pt(0.1805, 0.5543), control2: pt(0.1494, 0.6387))
-        head.addCurve(to: pt(0.565, 0.9998), control1: pt(0.1494, 0.8477), control2: pt(0.3032, 0.9998))
-        head.addCurve(to: pt(0.7355, 0.9993), control1: pt(0.628, 1.0004), control2: pt(0.6882, 0.9993))
-        head.addCurve(to: pt(0.7372, 0.9418), control1: pt(0.7386, 0.9778), control2: pt(0.7386, 0.9616))
-        head.addCurve(to: pt(0.6451, 0.625), control1: pt(0.7276, 0.7944), control2: pt(0.6451, 0.7625))
-        head.addCurve(to: pt(0.7823, 0.329), control1: pt(0.6451, 0.5201), control2: pt(0.7182, 0.389))
-        head.addCurve(to: pt(0.7174, 0.3083), control1: pt(0.7603, 0.3188), control2: pt(0.7386, 0.3128))
-        head.closeSubpath()
-
-        var upper = Path()
-        upper.move(to: pt(0.783, 0.3289))
-        upper.addCurve(to: pt(0.6452, 0.6114), control1: pt(0.7123, 0.3961), control2: pt(0.6499, 0.522))
-        upper.addCurve(to: pt(0.9775, 0.5104), control1: pt(0.755, 0.5743), control2: pt(0.8832, 0.5335))
-        upper.addCurve(to: pt(0.783, 0.3289), control1: pt(0.9531, 0.429), control2: pt(0.8612, 0.3586))
-        upper.closeSubpath()
-        var lower = Path()
-        switch mouth {
-        case .closed:
-            // 閉じた下のくちばし。上のくちばしの下の縁に沿わせ（少し食い込ませて継ぎ目を消す）、喉につなぐ
-            lower.move(to: pt(0.6452, 0.6114))
-            lower.addLine(to: pt(0.88, 0.52))
-            lower.addCurve(to: pt(0.68, 0.76), control1: pt(0.86, 0.62), control2: pt(0.76, 0.71))
-            lower.addLine(to: pt(0.6, 0.7))
-        case .open:
-            lower.move(to: pt(0.6735, 0.638))
-            lower.addCurve(to: pt(0.756, 0.808), control1: pt(0.6812, 0.7073), control2: pt(0.723, 0.7725))
-            lower.addCurve(to: pt(0.9051, 0.7219), control1: pt(0.802, 0.7847), control2: pt(0.8625, 0.7489))
-            lower.addCurve(to: pt(0.9395, 0.6903), control1: pt(0.9199, 0.712), control2: pt(0.9315, 0.7002))
-            lower.addLine(to: pt(0.6735, 0.638))
-        case .wideOpen:
-            // 大きく開けた下のくちばし。口の角から 40° 下へ向け、下の縁を喉につなぐ
-            lower.move(to: pt(0.6452, 0.6114))
-            lower.addLine(to: pt(0.87, 0.8))
-            lower.addCurve(to: pt(0.69, 0.85), control1: pt(0.83, 0.845), control2: pt(0.76, 0.86))
-            lower.addLine(to: pt(0.6, 0.7))
-        }
-        lower.closeSubpath()
+        // SVG の中で鳥が収まる正方形
+        let origin = CGPoint(x: 140, y: 122), side: CGFloat = 762
+        let head = Self.crest.reduce(Self.head) { $0.union($1) }
         // 閉じた形では上下が重なる。1 つの Path に足すと、向きの違う重なりが穴になるので union で合わせる
-        let beak = upper.union(lower)
+        let beak = Self.upperBeak.union(Self.lowerBeak(mouth))
+        // SVG と同じ太さの線で角を丸める。頭とも少し重なるので、継ぎ目の線が消える
+        let rounded = beak.union(beak.strokedPath(StrokeStyle(lineWidth: 14, lineJoin: .round)))
+        // 小さく出すので、目はアイコン（半径 38）より少し大きくする
+        let eye = Path(ellipseIn: CGRect(x: 540, y: 476, width: 0, height: 0).insetBy(dx: -44, dy: -44))
+        return head.union(rounded).subtracting(eye)
+            .applying(CGAffineTransform(translationX: rect.minX, y: rect.minY)
+                .scaledBy(x: rect.width / side, y: rect.height / side)
+                .translatedBy(x: -origin.x, y: -origin.y))
+    }
 
-        let r = 0.055
-        let eye = Path(ellipseIn: CGRect(origin: pt(0.5211 - r, 0.4689 - r),
-                                         size: CGSize(width: 2 * r * rect.width, height: 2 * r * rect.height)))
-        // 頭とくちばしは辺が接しているだけなので、くちばしを少し太らせて重ね、継ぎ目の線を消す
-        let seamless = beak.union(beak.strokedPath(StrokeStyle(lineWidth: rect.width * 0.012, lineJoin: .round)))
-        return head.union(seamless).subtracting(eye)
+    private static func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: x, y: y) }
+
+    private static func closed(_ draw: (inout Path) -> Void) -> Path {
+        var path = Path()
+        draw(&path)
+        path.closeSubpath()
+        return path
+    }
+
+    /// 冠羽。上から順に 3 枚
+    private static let crest = [
+        closed {
+            $0.move(to: pt(560, 246))
+            $0.addCurve(to: pt(302, 122), control1: pt(450, 216), control2: pt(356, 196))
+            $0.addCurve(to: pt(452, 330), control1: pt(262, 214), control2: pt(322, 312))
+            $0.addLine(to: pt(600, 400))
+        },
+        closed {
+            $0.move(to: pt(470, 306))
+            $0.addCurve(to: pt(158, 230), control1: pt(350, 330), control2: pt(236, 304))
+            $0.addCurve(to: pt(386, 406), control1: pt(140, 352), control2: pt(232, 424))
+            $0.addLine(to: pt(520, 420))
+        },
+        closed {
+            $0.move(to: pt(400, 386))
+            $0.addCurve(to: pt(172, 414), control1: pt(318, 430), control2: pt(244, 440))
+            $0.addCurve(to: pt(346, 506), control1: pt(188, 492), control2: pt(262, 530))
+            $0.addLine(to: pt(480, 520))
+        },
+    ]
+
+    /// 冠羽を除いた頭と首
+    private static let head = closed {
+        $0.move(to: pt(712, 361))
+        $0.addCurve(to: pt(520, 238), control1: pt(668, 283), control2: pt(604, 250))
+        $0.addCurve(to: pt(410, 384), control1: pt(460, 240), control2: pt(420, 300))
+        $0.addCurve(to: pt(330, 510), control1: pt(404, 440), control2: pt(346, 470))
+        $0.addCurve(to: pt(262, 668), control1: pt(288, 552), control2: pt(262, 606))
+        $0.addCurve(to: pt(540, 884), control1: pt(262, 790), control2: pt(372, 884))
+        $0.addCurve(to: pt(712, 866), control1: pt(600, 884), control2: pt(660, 880))
+        $0.addCurve(to: pt(638, 592), control1: pt(716, 760), control2: pt(644, 706))
+        // くちばしの下に少し潜らせて、頭との間に隙間を出さない
+        $0.addCurve(to: pt(712, 361), control1: pt(648, 500), control2: pt(676, 428))
+    }
+
+    private static let upperBeak = closed {
+        $0.move(to: pt(712, 366))
+        $0.addCurve(to: pt(878, 536), control1: pt(800, 392), control2: pt(872, 452))
+        $0.addCurve(to: pt(642, 584), control1: pt(800, 530), control2: pt(722, 552))
+        $0.addCurve(to: pt(712, 366), control1: pt(642, 500), control2: pt(668, 428))
+    }
+
+    private static func lowerBeak(_ mouth: KoebumiMark.Mouth) -> Path {
+        closed {
+            switch mouth {
+            case .closed:
+                // 閉じた下のくちばし。上のくちばしの下の縁に沿わせ（少し食い込ませて継ぎ目を消す）、喉につなぐ
+                $0.move(to: pt(642, 584))
+                $0.addLine(to: pt(826, 530))
+                $0.addCurve(to: pt(674, 716), control1: pt(818, 616), control2: pt(752, 690))
+                $0.addLine(to: pt(600, 660))
+            case .open:
+                $0.move(to: pt(656, 622))
+                $0.addCurve(to: pt(832, 644), control1: pt(722, 628), control2: pt(780, 634))
+                $0.addCurve(to: pt(714, 734), control1: pt(810, 690), control2: pt(766, 720))
+                $0.addCurve(to: pt(656, 622), control1: pt(676, 706), control2: pt(660, 668))
+            case .wideOpen:
+                // 大きく開けた下のくちばし。口の角から 40° 下へ向け、下の縁を喉につなぐ
+                $0.move(to: pt(642, 584))
+                $0.addLine(to: pt(812, 728))
+                $0.addCurve(to: pt(676, 780), control1: pt(786, 768), control2: pt(732, 788))
+                $0.addLine(to: pt(600, 660))
+            }
+        }
     }
 }
 

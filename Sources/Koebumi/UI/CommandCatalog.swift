@@ -88,6 +88,7 @@ struct SettingEntry {
         } + [
             .init(page: .shortcuts, ja: "最後の結果を貼り付け", en: "Paste last result", keywords: ["ペースト", "ショートカット", "shortcut"]),
             .init(page: .shortcuts, ja: "AI の整形を元に戻す", en: "Revert AI cleanup", keywords: ["取り消し", "undo", "ショートカット", "shortcut"]),
+            .init(page: .shortcuts, ja: "画面に描く", en: "Draw on screen", keywords: ["ペン", "スクリーンショット", "画像", "ショートカット", "pen", "screenshot"]),
             .init(page: .shortcuts, ja: "キャンセル", en: "Cancel", keywords: ["Esc", "中止", "ショートカット", "stop"]),
             .init(page: .shortcuts, ja: "Fn（🌐）キー", en: "Fn (🌐) key", keywords: ["地球儀", "キーボード", "globe", "keyboard"]),
             .init(page: .shortcuts, ja: "「🌐キーを押して」を「何もしない」に", en: "Set “Press 🌐 key to” to “Do Nothing”", keywords: ["Fn", "地球儀", "絵文字", "globe", "emoji"]),
@@ -158,6 +159,7 @@ struct SettingEntry {
         .init(page: .privacy, ja: "履歴の保存期間", en: "Keep history", keywords: ["削除", "無期限", "retention"]),
         .init(page: .privacy, ja: "音声を保存する", en: "Save audio", keywords: ["録音", "recording"]),
         .init(page: .privacy, ja: "入力欄と画面の文章を読む", en: "Read the text field and window", keywords: ["画面の文脈", "人名", "context"]),
+        .init(page: .privacy, ja: "ペンで描いた所の画像", en: "Images from the pen", keywords: ["画面収録", "スクリーンショット", "screen recording", "screenshot"]),
         .init(page: .privacy, ja: "データフォルダ", en: "Data folder", keywords: ["保存場所", "Finder"]),
         .init(page: .privacy, ja: "すべてのデータを削除", en: "Delete all data", keywords: ["リセット", "初期化", "reset"]),
     ]
@@ -186,10 +188,10 @@ struct SettingEntry {
             notation("補助動詞・形式名詞をひらがなで書く", "Write auxiliary verbs and formal nouns in hiragana", ["ください", "漢字", "kanji"]),
             notation("疑問文の文末を「？」にする", "End questions with ？", ["はてな", "疑問符", "question mark"]),
             .init(page: .style, ja: "アプリの種類", en: "App categories", keywords: ["分類", "category"]),
-            .init(page: .style, ja: "端末の Claude Code・Codex を見分ける", en: "Detect Claude Code and Codex in terminals",
+            .init(page: .style, ja: "Claude Code・Codex・T3 Code を見分ける", en: "Detect Claude Code, Codex and T3 Code",
                   keywords: ["ターミナル", "エージェント", "terminal", "agent"]),
-            .init(page: .style, ja: "「送信」・スラッシュコマンド・許可の確認", en: "“Send”, slash commands and permission prompts",
-                  keywords: ["Claude Code", "Codex", "Enter", "ターミナル", "terminal"], isShown: state.settings.detectCodingAgents),
+            .init(page: .style, ja: "スラッシュコマンド", en: "Slash commands",
+                  keywords: ["Claude Code", "Codex", "T3 Code", "ターミナル", "terminal"], isShown: state.settings.detectCodingAgents),
         ]
     }
 

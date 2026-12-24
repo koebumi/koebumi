@@ -77,6 +77,7 @@ struct Shortcut: Codable, Hashable, Identifiable {
 
     static let fn = Shortcut(mods: [.fn], keyCode: nil)
     static let fnLeftShift = Shortcut(mods: [.fn, .leftShift], keyCode: nil)
+    static let fnP = Shortcut(mods: [.fn], keyCode: KeyNames.pKey)
     static let fnSpace = Shortcut(mods: [.fn], keyCode: KeyNames.space)
     static let commandOptionV = Shortcut(mods: [.leftCommand, .leftOption], keyCode: KeyNames.vKey)
     static let commandOptionZ = Shortcut(mods: [.leftCommand, .leftOption], keyCode: KeyNames.zKey)
@@ -84,13 +85,11 @@ struct Shortcut: Codable, Hashable, Identifiable {
 
 enum KeyNames {
     static let space: UInt16 = 49
-    static let returnKey: UInt16 = 36
     static let escape: UInt16 = 53
     static let vKey: UInt16 = 9
     static let cKey: UInt16 = 8
     static let zKey: UInt16 = 6
-    static let downArrow: UInt16 = 125
-    static let upArrow: UInt16 = 126
+    static let pKey: UInt16 = 35
 
     private static let table: [UInt16: String] = [
         0: "A", 1: "S", 2: "D", 3: "F", 4: "H", 5: "G", 6: "Z", 7: "X", 8: "C", 9: "V",

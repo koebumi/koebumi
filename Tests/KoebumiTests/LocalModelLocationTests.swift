@@ -21,10 +21,45 @@ import Testing
         try String(contentsOf: url, encoding: .utf8)
     }
 
-    /// ダウンロードを終えたモデル（印のあるフォルダ）を作る
-    private func makeReady(_ dir: URL, weights: String = "weights") throws {
-        try write(weights, dir.appendingPathComponent("model.safetensors"))
+    /// ダウンロードを終えたモデル（印と重みのあるフォルダ）を作る
+    private func makeReady(_ dir: URL, weights: String = "weights", files: [String] = ["model.safetensors"]) throws {
+        for file in files { try write(weights, dir.appendingPathComponent(file)) }
         try write("", dir.appendingPathComponent(LocalSpeechModel.readyMarkerName))
+    }
+
+    private static let whisperWeights = ["AudioEncoder", "TextDecoder", "TextDecoderContextPrefill", "MelSpectrogram"].map { "\($0).mlmodelc/weights/weight.bin" }
+
+    /// 重みが 1 つでも欠けたら「ない」とする（ファイルの名前は、公開されているモデルの一覧のもの）
+    @Test(arguments: [
+        (LocalSpeechModel.whisperTurbo, whisperWeights),
+        (.nemotron, ["encoder", "decoder", "joint"].map { "\($0).mlmodelc/weights/weight.bin" }),
+        (.moss, ["audio_encoder.safetensors", "decoder.safetensors"]),
+        (.granite, ["model.safetensors"]), (.cohere, ["model.safetensors"]),
+        (.qwen3Small, ["model.safetensors"]), (.qwen3Large, ["model.safetensors"]),
+        (.haas15, ["Haas-629M-ja-v1.5-Q8_0.gguf"]), (.kanaria, ["Kanaria-262M-v1.0-Q8_0.gguf"]), (.haas, ["Haas-616M-ja-v1.0-Q8_0.gguf"]),
+    ]) func everyWeightIsNeeded(model: LocalSpeechModel, files: [String]) throws {
+        let base = try makeBase()
+        defer { try? fm.removeItem(at: base) }
+        try makeReady(base, files: files)
+        #expect(model.isReady(in: base))
+        for file in files {
+            try fm.removeItem(at: base.appendingPathComponent(file))
+            #expect(!model.isReady(in: base), "\(file)")
+            try write("weights", base.appendingPathComponent(file))
+        }
+        try fm.removeItem(at: base.appendingPathComponent(LocalSpeechModel.readyMarkerName))
+        #expect(!model.isReady(in: base))
+    }
+
+    /// 重みが分けて公開し直されても、全部そろっていれば「ある」とする
+    @Test func shardedWeightsAreChecked() throws {
+        let base = try makeBase()
+        defer { try? fm.removeItem(at: base) }
+        try makeReady(base, files: ["model-1.safetensors", "model-2.safetensors"])
+        try write(#"{"weight_map":{"a":"model-1.safetensors","b":"model-2.safetensors"}}"#, base.appendingPathComponent("model.safetensors.index.json"))
+        #expect(LocalSpeechModel.qwen3Small.isReady(in: base))
+        try fm.removeItem(at: base.appendingPathComponent("model-2.safetensors"))
+        #expect(!LocalSpeechModel.qwen3Small.isReady(in: base))
     }
 
     @Test func movesDownloadedModelsAndLeavesTheRest() throws {
@@ -55,11 +90,36 @@ import Testing
         defer { try? fm.removeItem(at: base) }
         let old = base.appendingPathComponent("Caches/qwen3-speech")
         let new = base.appendingPathComponent("Koebumi/qwen3-speech")
-        try makeReady(LocalModelLocation.directory(of: .haas, in: old), weights: "complete")
-        try write("partial", LocalModelLocation.directory(of: .haas, in: new).appendingPathComponent("model.safetensors"))
+        let file = try #require(LocalSpeechModel.haas.speechCppFile)
+        try makeReady(LocalModelLocation.directory(of: .haas, in: old), weights: "complete", files: [file])
+        try write("partial", LocalModelLocation.directory(of: .haas, in: new).appendingPathComponent(file))
 
         #expect(LocalModelLocation.moveModels(from: old, to: new) == [.haas])
-        #expect(try read(LocalModelLocation.directory(of: .haas, in: new).appendingPathComponent("model.safetensors")) == "complete")
+        #expect(try read(LocalModelLocation.directory(of: .haas, in: new).appendingPathComponent(file)) == "complete")
+    }
+
+    /// 印だけが残って重みが消えたモデルは「ない」とみなす。移すと、途中まで取ってきたファイルを消してしまう
+    @Test(arguments: [LocalSpeechModel.haas15, .qwen3Small]) func aMarkerWithoutWeightsIsNotAModel(model: LocalSpeechModel) throws {
+        let base = try makeBase()
+        defer { try? fm.removeItem(at: base) }
+        let old = base.appendingPathComponent("Caches/qwen3-speech")
+        let new = base.appendingPathComponent("Koebumi/qwen3-speech")
+        let file = model.speechCppFile ?? "model.safetensors"
+        let source = LocalModelLocation.directory(of: model, in: old), dest = LocalModelLocation.directory(of: model, in: new)
+        try makeReady(source, files: [file])
+        #expect(model.isReady(in: source))
+        try fm.removeItem(at: source.appendingPathComponent(file))
+        #expect(!model.isReady(in: source))
+        let partial = dest.appendingPathComponent(".incomplete/weights")
+        try write("partial", partial)
+        #expect(LocalModelLocation.moveModels(from: old, to: new).isEmpty)
+        #expect(try read(partial) == "partial")
+
+        // 反対に、新しい置き場所に印だけが残っていたら、古い置き場所のモデルに置き換える
+        try write("", dest.appendingPathComponent(LocalSpeechModel.readyMarkerName))
+        try makeReady(source, files: [file])
+        #expect(LocalModelLocation.moveModels(from: old, to: new) == [model])
+        #expect(model.isReady(in: dest))
     }
 
     @Test func keepsAModelAlreadyInTheNewPlace() throws {
@@ -67,11 +127,11 @@ import Testing
         defer { try? fm.removeItem(at: base) }
         let old = base.appendingPathComponent("Caches/qwen3-speech")
         let new = base.appendingPathComponent("Koebumi/qwen3-speech")
-        try makeReady(LocalModelLocation.directory(of: .whisperTurbo, in: old), weights: "old")
-        try makeReady(LocalModelLocation.directory(of: .whisperTurbo, in: new), weights: "new")
+        try makeReady(LocalModelLocation.directory(of: .whisperTurbo, in: old), weights: "old", files: Self.whisperWeights)
+        try makeReady(LocalModelLocation.directory(of: .whisperTurbo, in: new), weights: "new", files: Self.whisperWeights)
 
         #expect(LocalModelLocation.moveModels(from: old, to: new).isEmpty)
-        #expect(try read(LocalModelLocation.directory(of: .whisperTurbo, in: new).appendingPathComponent("model.safetensors")) == "new")
+        #expect(try read(LocalModelLocation.directory(of: .whisperTurbo, in: new).appendingPathComponent(Self.whisperWeights[0])) == "new")
         #expect(fm.fileExists(atPath: LocalModelLocation.directory(of: .whisperTurbo, in: old).path))
     }
 

@@ -37,7 +37,7 @@ Haas ja と Kanaria は speech.cpp の `speech` コマンドで動かします�
 
 ```sh
 swift build
-swift test                       # ショートカット判定、辞書の自動学習、表記の統一、出力の検証、プロンプト、画面の文脈、音声認識モデルの選択と読み込み、文体の学習、Claude Code・Codex の判定、送信・スラッシュコマンド・許可の確認・ファイル名の扱い、SSH 先のコマンドの読み込み、サブスクのエンジンの呼び出し、メールの返信先と定型文、AI の整形の取り消し、辞書のコマンドと Claude Code のスキル、録音しながらの書き起こし、speech.cpp のワーカーとのやりとり、Granite の特徴量と CTC の復号、モデルの置き場所の移動、既定のモデル名の移行、クラウドの音声認識に送る項目、Claude の応答の扱い、ダウンロードの取り消しと、終わってからのエンジンの切り替え、ファイルの書き起こし（読み込み、区切り、字幕、雑音の中の声の見分け、音声入力への譲り、続きから、サービスの回数制限の待ち方）、Ask anything の回答を届いた分から出すことと続けての質問、セットアップの段階など 635 件のテスト
+swift test                       # ショートカット判定、辞書の自動学習、表記の統一、出力の検証、プロンプト、画面の文脈、音声認識モデルの選択と読み込み、文体の学習、Claude Code・Codex の判定、スラッシュコマンド・許可の確認・ファイル名の扱い、SSH 先のコマンドの読み込み、サブスクのエンジンの呼び出し、メールの返信先と定型文、AI の整形の取り消し、辞書のコマンドと Claude Code のスキル、録音しながらの書き起こし、speech.cpp のワーカーとのやりとり、Granite の特徴量と CTC の復号、モデルの置き場所の移動、既定のモデル名の移行、クラウドの音声認識に送る項目、Claude の応答の扱い、ダウンロードの取り消しと、終わってからのエンジンの切り替え、ファイルの書き起こし（読み込み、区切り、字幕、雑音の中の声の見分け、音声入力への譲り、続きから、サービスの回数制限の待ち方）、Ask anything の回答を届いた分から出すことと続けての質問、セットアップの段階、モデルがないときの代わりの認識と取り直し、ペンの画像と貼り付け先の確認、AI を待たずに入力する短い文の見分け、T3 Code で開いているスレッドの調べ方など 795 件のテスト
 KOEBUMI_E2E_GRANITE=1 swift test --filter GraniteSpeech   # Granite の重み（約 0.95 GB）をダウンロードして、実際に書き起こす
 
 # メニューバーアプリを起動せずに、音声ファイルで認識と整形を試す
@@ -66,23 +66,23 @@ ANTHROPIC_API_KEY=sk-... .build/debug/Koebumi --transcribe /tmp/t.aiff --llm cla
 # --app は最前面でないアプリを読む。--masked は文字を種類（漢・あ・カ・a・0）に置き換え、挨拶・敬称などの手がかりの語だけを残す（メールの中身を見せずに、読み取りの不具合を調べるとき）
 .build/debug/Koebumi --read-context --app com.apple.mail --masked
 .build/debug/Koebumi --context-demo "えーと、わたなべさんに共有しておきます" --delay 3 --category chat
-# 最前面の端末で Claude Code・Codex が動いているかと、作業フォルダ・ファイル数・スラッシュコマンドを表示する（--screen は保存した画面の文字列で試す）
+# 最前面の端末で Claude Code・Codex が動いているかと、作業フォルダ・ファイル数・スラッシュコマンドを表示する（--screen は保存した画面の文字列で試し、許可の確認が出ているか（prompt）も表示する）
 .build/debug/Koebumi --detect-agent --delay 3
 .build/debug/Koebumi --detect-agent --screen /tmp/screen.txt
 .build/debug/Koebumi --polish "1+1 は?" --mode ask --stream   # Ask anything。回答を届いた分から標準エラーに出す（--stop-after 2 で 2 秒後に取り消す）
 .build/debug/Koebumi --polish "2 番目は?" --mode ask --previous-question "一番高い山は?" --previous-answer "富士山です"   # 続けて質問する
-# Claude Code に話したときの仕上がり（「送信」「スラッシュ 〜」も扱う。--dir の作業フォルダの .claude にある自作のコマンドも探す）
-.build/debug/Koebumi --polish "README の制限事項を直して。送信" --app "Claude Code" --category ai
+# Claude Code に話したときの仕上がり（「スラッシュ 〜」も扱う。--dir の作業フォルダの .claude にある自作のコマンドも探す）
+.build/debug/Koebumi --polish "README の制限事項を直して" --app "Claude Code" --category ai
 .build/debug/Koebumi --polish "スラッシュ コードレビュー" --app "Claude Code" --category ai --dir .
 .build/debug/Koebumi --polish "スラッシュ グリルミー" --app "Claude Code" --category ai --ssh mercury   # SSH 先のスキルも探す
-.build/debug/Koebumi --polish "いいえ、先にビルドして" --app "Claude Code" --category ai --screen /tmp/screen.txt --json   # 保存した画面の許可の確認で、どれを選ぶか
 .build/debug/Koebumi --polish "エージェントインプットを直して" --app "Claude Code" --category ai --dir . --json   # 作業フォルダのファイル名に直す（--ssh HOST --dir PATH で SSH 先）
-.build/debug/Koebumi --answer-prompt "はい" --delay 3   # 最前面の Claude Code の許可の確認に、話す代わりに文字で答える
+.build/debug/Koebumi --polish "スラッシュ コンパクト" --app "T3 Code" --category ai --json   # T3 Code に話したとき（入力欄に入れる文字列を表示する）
 
 # 各画面を PNG に書き出す（画面収録の許可なしで UI を確認する）
 .build/debug/Koebumi --snapshot /tmp/koebumi-snapshots
 .build/debug/Koebumi --snapshot /tmp/koebumi-snapshots --dark --en --only home   # ダーク・英語・1 画面だけ（--width 900 で最小幅）
 .build/debug/Koebumi --snapshot /tmp/koebumi-snapshots --only voicebar          # 音声バーの各状態だけ
+.build/debug/Koebumi --snapshot /tmp/koebumi-snapshots --only pen               # ペンの各状態と、貼り付ける画像の見本だけ
 .build/debug/Koebumi --snapshot /tmp/koebumi-snapshots --only mail              # 定型文のシートと、履歴の AI の変更の表示だけ
 .build/debug/Koebumi --snapshot /tmp/koebumi-snapshots --only palette           # ⌘K の窓の各状態だけ
 .build/debug/Koebumi --snapshot /tmp/koebumi-snapshots --only onboarding        # セットアップの各段階だけ

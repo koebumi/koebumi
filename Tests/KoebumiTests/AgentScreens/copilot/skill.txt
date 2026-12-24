@@ -1,0 +1,30 @@
+╭──────────────────────────────────────────────────────────────────────────────────────────────────╮
+│                                              ╭─╮╭─╮                                              │
+│                                              ╰─╯╰─╯                                              │
+│                                              █ ▘▝ █                                              │
+│                                               ▔▔▔▔                                               │
+│                                      GitHub Copilot v1.0.32                                      │
+│                               Copilot uses AI. Check for mistakes.                               │
+│                                                                                                  │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+● 💡 No copilot instructions found. Run /init to generate a copilot-instructions.md file for this
+  project.
+
+● Environment loaded: 2 skills
+
+
+
+
+Please use /login to sign in to use Copilot
+ ▎ /koe-test                 Koe test skill
+ ▎
+ ▎
+ ▎
+ ▎
+ ▎
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ /koe-test
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ /help show help
+

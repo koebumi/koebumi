@@ -10,7 +10,7 @@ Koebumi is a voice input app for macOS. Press the Fn key in any app and speak, a
 
 For Japanese, punctuation and spelling follow fixed rules (〜して下さい → 〜してください, 三時 → 3時). Casual speech can be turned into business keigo, and people's names follow the spelling shown on your screen.
 
-You can drive Claude Code and Codex by voice. Say "slash compact" to type /compact, and answer permission prompts with "yes" or "no". End a sentence with "submit" to press Enter as well. File names you say are corrected to the actual names in the working folder.
+You can also enter slash commands and skills by voice in Claude Code, Codex and other terminal agents, including Gemini CLI, OpenCode, Cursor CLI and GitHub Copilot CLI. Say "slash compact" to type /compact. File names you say are corrected to the actual names in the working folder.
 
 https://github.com/user-attachments/assets/a5920796-f5ec-4649-aba0-fd8be5227bf1
 
@@ -38,7 +38,8 @@ Step 3 is needed only the first time, because the app is not notarized by Apple 
 | Ask anything | `Fn + Space` | Select text and say something like "make it more polite" to rewrite it. Questions are answered in a card, and requests like "cat videos on YouTube" open the page. Use the same shortcut while the card is open to ask a follow-up |
 | Paste last result | `Left ⌥ + Left ⌘ + V` | Types the previous result at the cursor again, when you release all keys |
 | Revert AI cleanup | `Left ⌥ + Left ⌘ + Z` | Replaces the text you just dictated with the version before AI cleanup. Press again to restore the AI version |
-| Cancel | `Esc` | Stops recording or processing, and closes the answer card |
+| Draw on screen | `Fn + P` | While dictating, takes out or puts away a pen. What you circle is pasted as an image after your words |
+| Cancel | `Esc` | Stops recording or processing, and closes the answer card. While the pen is out, erases the lines or puts the pen away |
 
 While holding Fn, add Shift or Space to switch to Translate or Ask without stopping the recording. You can change shortcuts in Settings and assign several shortcuts to one action.
 
@@ -53,7 +54,7 @@ If you speak in Finder (the desktop) with no text field focused, the result is c
 | Tone per app | Sorts apps into six kinds and lets you pick a tone for each kind, such as business keigo. Apps in the Chat kind get no punctuation by default |
 | Email | Matches the Japanese opening greeting and the recipient's honorific (さん → 様) to the email you are replying to. Emails you ask for with Ask follow the Japanese email format: addressee, greeting and closing |
 | Snippets | Say a trigger such as "signature" on its own, and the saved text is typed as is. The addressee and greeting can follow the email you are replying to |
-| Claude Code and Codex | Types slash commands, answers permission prompts, fixes file names, and presses Enter when you say "submit" |
+| Claude Code and Codex | Types slash commands and fixes file names. In T3 Code, it also calls skills and fixes file names in threads of other agents, such as Cursor |
 | Dictionary | Add words and how speech recognition tends to hear them. Words you fix within a minute after dictating are added automatically. You can also ask Claude Code to add a repository's terms in one go |
 | Style learning | Every six dictations, learns your formality and phrasing habits. What you said is never stored |
 | Translate and Ask | Types a translation of what you said. Also rewrites selected text and answers questions |
@@ -78,6 +79,7 @@ Choose them in Settings > AI engines. Without an API key, Koebumi works with App
 - History, recordings, your dictionary and learned style are stored only on your Mac. API keys are stored in the Keychain
 - If you choose a cloud engine or a subscription engine, the recording or the transcript is sent to the service you chose. A follow-up question in Ask also sends the earlier questions and answers, but only to the service that gave those answers. If reprocessing would send them to another service, Koebumi asks first
 - Screen context (the text around your cursor and names or terms shown on screen) is used only when cleanup runs on your Mac by default. Koebumi does not store what it reads
+- The screen is captured only when you draw a line with the pen. Images are only pasted into the app you are typing in. Koebumi never sends them to an AI or saves them to History or a file. If an image can't be pasted, it is left in the clipboard
 - Koebumi checks GitHub for a new version once a day. You can turn this off in Settings > General
 
 ## Limitations

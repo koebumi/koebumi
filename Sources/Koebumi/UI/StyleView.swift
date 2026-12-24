@@ -400,14 +400,14 @@ struct AppAssignmentSection: View {
             .buttonStyle(.aside(compact: true))
         }
         SettingsGroup {
-            ToggleRow(title: t("端末の Claude Code・Codex を見分ける", "Detect Claude Code and Codex in terminals"),
-                      subtitle: t("端末の画面に Claude Code や Codex が出ていたら「AI チャット」として整形し、ファイル名やコマンドは話したとおりに書きます。下で種類を指定した端末では見分けません。",
-                                  "When a terminal shows Claude Code or Codex, Koebumi treats it as AI chat and keeps file names and commands as spoken. Terminals assigned below keep their category."),
+            ToggleRow(title: t("Claude Code・Codex・T3 Code を見分ける", "Detect Claude Code, Codex and T3 Code"),
+                      subtitle: t("端末の画面に Claude Code や Codex が出ているときと、T3 Code に話すときは、「AI チャット」として整形し、ファイル名やコマンドは話したとおりに書きます。下で種類を指定したアプリでは見分けません。",
+                                  "When a terminal shows Claude Code or Codex, or you dictate into T3 Code, Koebumi treats it as AI chat and keeps file names and commands as spoken. Apps assigned below keep their category."),
                       isOn: $settingsStore.settings.detectCodingAgents)
             if settingsStore.settings.detectCodingAgents {
-                ToggleRow(title: t("「送信」・スラッシュコマンド・許可の確認", "“Send”, slash commands and permission prompts"),
-                          subtitle: t("文の最後に「送信」と言うと、入力してから Enter を押します。「スラッシュ コンパクト」と話すと /compact と入力します。Claude Code が許可を求めていたら、「はい」「いいえ」「2番」と話して答えます。",
-                                      "Say “submit” at the end to press Return after typing. Say “slash compact” to type /compact. When Claude Code asks for permission, answer with “yes”, “no” or “option 2”."),
+                ToggleRow(title: t("スラッシュコマンド", "Slash commands"),
+                          subtitle: t("「スラッシュ コンパクト」と話すと /compact と入力します。Enter は自分で押します。",
+                                      "Say “slash compact” to type /compact. Press Return yourself to send it."),
                           isOn: $settingsStore.settings.agentVoiceCommands)
             }
         }

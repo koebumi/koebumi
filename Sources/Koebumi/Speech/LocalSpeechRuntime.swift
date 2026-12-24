@@ -27,10 +27,32 @@ extension LocalSpeechModel {
         cacheDirectory?.appendingPathComponent(Self.readyMarkerName)
     }
 
-    /// 印だけで判定する。重みのファイルがあるだけでは、途中で止まったダウンロード（トークナイザーや CoreML の残りのファイルがない）と見分けられない。
     var isDownloaded: Bool {
-        guard let marker = readyMarker else { return false }
-        return FileManager.default.fileExists(atPath: marker.path)
+        cacheDirectory.map(isReady) ?? false
+    }
+
+    /// 印と重みの両方で判定する。重みがあるだけでは、途中で止まったダウンロード（トークナイザーや CoreML の残りのファイルがない）と見分けられない。
+    /// 印だけが残って重みが 1 つでも消えていたら、読み込めないので「ない」とする。録音の開始時に呼ぶので、ファイルがあるかだけを見る
+    func isReady(in directory: URL) -> Bool {
+        let fm = FileManager.default
+        let exists = { (name: String) in fm.fileExists(atPath: directory.appendingPathComponent(name).path) }
+        guard exists(Self.readyMarkerName) else { return false }
+        if let requiredWeights { return requiredWeights.allSatisfy(exists) }
+        // 今の重みは 1 つなので、索引を読まずに済ませる
+        return exists("model.safetensors") || HuggingFaceDownloader.weightsExist(in: directory)
+    }
+
+    /// 読み込みに要る重み。1 つでも欠けると読み込めない。nil なら、公開されている重みが 1 つか、索引に書かれた分割のもの
+    var requiredWeights: [String]? {
+        switch self {
+        case .whisperTurbo:
+            return ["MelSpectrogram", "AudioEncoder", "TextDecoder", "TextDecoderContextPrefill"].map { "\($0).mlmodelc/weights/weight.bin" }
+        case .nemotron: return ["encoder", "decoder", "joint"].map { "\($0).mlmodelc/weights/weight.bin" }
+        case .moss: return ["audio_encoder.safetensors", "decoder.safetensors"]
+        case .granite: return ["model.safetensors"]
+        case .haas, .haas15, .kanaria: return speechCppFile.map { [$0] }
+        case .qwen3Small, .qwen3Large, .cohere: return nil
+        }
     }
 
     func markReady() {
@@ -134,20 +156,29 @@ actor LocalSpeechRuntime {
         }
         // ダウンロードが終わるまで録音の結果を待たせない
         if downloading.contains(id) { throw TranscriptionError.modelDownloading(id.title) }
-        if let loading, loading.id == id { return try await loading.task.value }
+        if let loading, loading.id == id { return try checked(await loading.task.result, id) }
         guard files.isDownloaded(id) else { throw TranscriptionError.modelNotDownloaded(id.title) }
         unloadCurrent()
         let task = Task { [files] in try await files.load(id, true) { _ in } }
         loading = (id, task)
         defer { if loading?.id == id { loading = nil } }
-        let model = try await task.value
-        // 読み込んでいる間に削除されていたら、使わずに手放す
-        guard files.isDownloaded(id) else {
-            files.unload(model)
-            throw TranscriptionError.modelNotDownloaded(id.title)
+        let result = await task.result
+        do {
+            let model = try checked(result, id)
+            loaded = (id, model)
+            return model
+        } catch {
+            // 読み込んでいる間に削除されていたら、使わずに手放す
+            if case .success(let model) = result { files.unload(model) }
+            throw error
         }
-        loaded = (id, model)
-        return model
+    }
+
+    /// 読み込んでいる間にファイルが消えていたら、読み込めていても失敗していても「ない」と伝える。
+    /// 録音の開始時に始めた読み込みに、話し終えた後の認識が相乗りしたときも、同じ理由を受け取れるようにする
+    private func checked(_ result: Result<SpeechRecognitionModel, Error>, _ id: LocalSpeechModel) throws -> SpeechRecognitionModel {
+        guard files.isDownloaded(id) else { throw TranscriptionError.modelNotDownloaded(id.title) }
+        return try result.get()
     }
 
     /// Hugging Face から取ってきて、読み込めることを確かめる。選んでいるモデルなら、そのまま認識に使う。
@@ -734,6 +765,8 @@ final class LocalModelStore: ObservableObject {
     /// 切り替える先の設定と、待っている間に別のエンジンが選ばれたことの監視
     private var switchTarget: SettingsStore?
     private var engineChange: AnyCancellable?
+    /// 利用者がダウンロードを取り消したモデル。録音の裏で取り直さない。もう一度ダウンロードするか、ファイルが戻ったら忘れる
+    private var cancelled: Set<LocalSpeechModel> = []
     private var isPreview = false
 
     init(files: LocalModelFiles = .live, runtime: LocalSpeechRuntime = .shared) {
@@ -763,8 +796,17 @@ final class LocalModelStore: ObservableObject {
 
     func refresh() {
         guard !isPreview else { return }
-        for id in LocalSpeechModel.allCases where !isBusy(id) { settle(id) }
+        for id in LocalSpeechModel.allCases where !isBusy(id) {
+            // 失敗した理由と「再試行」は、画面を開き直しても残す（録音の裏で取り直して失敗したことを、後から確かめられるように）
+            if case .failed = state(id), !files.isDownloaded(id) { updatePartial(id) } else { settle(id) }
+        }
     }
+
+    /// 今ファイルを見て、モデルがないか。states は最後に調べたときの状態なので、途中で消えても変わらない
+    func isMissing(_ id: LocalSpeechModel) -> Bool { !files.isDownloaded(id) }
+
+    func wasCancelled(_ id: LocalSpeechModel) -> Bool { cancelled.contains(id) }
+    func forgetCancellation(_ id: LocalSpeechModel) { cancelled.remove(id) }
 
     /// ファイルを見て、状態を決め直す
     private func settle(_ id: LocalSpeechModel) {
@@ -802,10 +844,15 @@ final class LocalModelStore: ObservableObject {
         if SpeechEngineChoice(settings.settings) != choice {
             waiting = id
             switchTarget = settings
-            engineChange = settings.$settings.map(SpeechEngineChoice.init).removeDuplicates().dropFirst()
-                .sink { [weak self] _ in self?.stopWaiting() }
+            watchEngine(of: settings)
         }
         download(id)
+    }
+
+    /// 待っている間に別のエンジンが選ばれたら、切り替えの予約をやめる
+    private func watchEngine(of settings: SettingsStore) {
+        engineChange = settings.$settings.map(SpeechEngineChoice.init).removeDuplicates().dropFirst()
+            .sink { [weak self] _ in self?.stopWaiting() }
     }
 
     private func stopWaiting() {
@@ -832,6 +879,7 @@ final class LocalModelStore: ObservableObject {
     /// ダウンロードして、読み込めることを確かめる
     func download(_ id: LocalSpeechModel) {
         guard !isBusy(id) else { return }
+        cancelled.remove(id)
         states[id] = .downloading(0)
         start(id) { [self] token in
             do {
@@ -839,12 +887,26 @@ final class LocalModelStore: ObservableObject {
                 try await runtime.download(id) { p in
                     Task { @MainActor [weak self] in self?.advance(id, to: p, token: token) }
                 }
+                // 空きがないなどで印を付けられなければ、次に使うときも「ない」になる
+                guard files.isDownloaded(id) else { return .failed(TranscriptionError.modelNotDownloaded(id.title).localizedDescription) }
                 return .ready
             } catch {
                 // 取り消しは、通信のエラーとして届くこともある
                 return Task.isCancelled ? nil : .failed(error.localizedDescription)
             }
         }
+    }
+
+    /// 消えたモデルを取り直す
+    func refetch(_ id: LocalSpeechModel) {
+        checkFiles(id)
+        download(id)
+    }
+
+    /// ダウンロードが終わるのを待って、そのときの状態を返す（.notDownloaded は、利用者が取り消したとき）
+    func finishedState(_ id: LocalSpeechModel) async -> State {
+        while let job = jobs[id] { await job.task.value }
+        return state(id)
     }
 
     /// 同じモデルのファイルに触る仕事を 1 つずつ行う。取り消したばかりのダウンロードや削除が片付いていなければ、終わるのを待ってから始める。
@@ -881,8 +943,22 @@ final class LocalModelStore: ObservableObject {
         guard isBusy(id), let job = jobs[id] else { return }
         if waiting == id { stopWaiting() }
         job.task.cancel()
+        cancelled.insert(id)
         states[id] = .notDownloaded
         updatePartial(id)
+    }
+
+    /// 利用者が設定の画面で消したとき。使っているモデルなら Apple の音声認識に切り替える。
+    /// 選んだままにすると、次の録音で「ファイルが消えた」とみなして取り直してしまう
+    func delete(_ id: LocalSpeechModel, in settings: SettingsStore) {
+        guard !isBusy(id) else { return }
+        if SpeechEngineChoice(settings.settings) == .local(id) {
+            // 利用者が別のエンジンを選んだのではないので、ダウンロードを待っているモデルへの切り替えの予約は残す
+            engineChange = nil
+            SpeechEngineChoice.apple.apply(to: &settings.settings)
+            if let switchTarget { watchEngine(of: switchTarget) }
+        }
+        delete(id)
     }
 
     /// ダウンロードしたファイルか、途中まで取ってきたファイルを消す

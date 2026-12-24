@@ -3,83 +3,6 @@ import Testing
 @testable import Koebumi
 
 @Suite struct AgentInputTests {
-    /// Claude Code 2.1.308 の許可の確認。Bash は 4 つ、ファイルの作成は 3 つの選択肢を出す
-    private let bash = PermissionPrompt(options: ["Yes", "Yes, and always allow access to ~/workspace/speak from this project",
-                                                  "Yes, and switch to auto mode · auto mode handles these prompts for you", "No"], selected: 0)
-    private let write = PermissionPrompt(options: ["Yes", "Yes, and switch to accept edits (auto-approve file edits and common file commands) for this session (shift+tab)",
-                                                   "No"], selected: 0)
-
-    private func choice(_ spoken: String, _ prompt: PermissionPrompt) -> Int? {
-        AgentInput.answer(spoken, to: prompt)?.choice
-    }
-
-    @Test func answersPermissionPromptsByTheirChoices() {
-        for prompt in [bash, write] {
-            #expect(choice("はい", prompt) == 0)
-            #expect(choice("お願いします。", prompt) == 0)
-            #expect(choice("はい、お願いします", prompt) == 0)
-            #expect(choice("OK", prompt) == 0)
-            #expect(choice("今後は聞かないで", prompt) == 1)
-            #expect(choice("はい、今後は聞かないで。", prompt) == 1)
-            #expect(choice("2番", prompt) == 1)
-            #expect(choice("ふたつ目", prompt) == 1)
-            #expect(choice("5番", prompt) == nil)
-        }
-        // No の位置は確認の種類で変わる
-        #expect(choice("いいえ", bash) == 3)
-        #expect(choice("いいえ", write) == 2)
-        #expect(choice("やめて。", bash) == 3)
-        // auto mode に切り替える選択肢は、番号で言ったときだけ選ぶ
-        #expect(choice("3番で", bash) == 2)
-        // 2 つ目の Yes がなければ「今後は聞かないで」には答えない
-        #expect(choice("今後は聞かないで", PermissionPrompt(options: ["Yes", "No"], selected: 0)) == nil)
-    }
-
-    @Test func sendsWhatToDoInsteadAfterNo() {
-        #expect(AgentInput.answer("いいえ、先にビルドだけして", to: bash) == .init(choice: 3, rest: "先にビルドだけして"))
-        #expect(AgentInput.answer("No, use mkdir -p instead.", to: bash) == .init(choice: 3, rest: "use mkdir -p instead"))
-        // 音声認識が読点を付けなかった
-        #expect(AgentInput.answer("いいえ先にテストを書いて", to: write) == .init(choice: 2, rest: "先にテストを書いて"))
-        #expect(AgentInput.answer("いいえ、やめて", to: bash) == .init(choice: 3, rest: nil))
-    }
-
-    /// 実際に話して試したときの書き起こし。短い返事は別の字で書かれる（いいえ → イエ・伊え）
-    @Test func acceptsShortAnswersWrittenWithOtherCharacters() {
-        #expect(choice("イエ。", bash) == 3)
-        #expect(choice("伊え。", bash) == 3)
-        #expect(choice("イエ。", write) == 2)
-        #expect(choice("Hi.", bash) == 0)
-        #expect(choice("ハイ", write) == 0)
-        #expect(AgentInput.answer("イエ、代わりに test-dir2 を作って", to: bash) == .init(choice: 3, rest: "代わりに test-dir2 を作って"))
-        // 読点も付かなかった
-        #expect(AgentInput.answer("いえテストディアツーを作って。", to: bash) == .init(choice: 3, rest: "テストディアツーを作って"))
-        #expect(AgentInput.answer("イエ先にビルドして", to: write) == .init(choice: 2, rest: "先にビルドして"))
-        #expect(choice("イエス", bash) == 0)
-        // 「いや」は読みで比べても、いいえとみなさない
-        #expect(choice("イヤ", bash) == nil)
-    }
-
-    @Test func ignoresSentencesThatAreNotAnswers() {
-        // 「いや」は言い直しにも使う
-        #expect(AgentInput.answer("いや、4時にして", to: bash) == nil)
-        #expect(AgentInput.answer("テストは何件？", to: bash) == nil)
-        #expect(AgentInput.answer("にして", to: bash) == nil)
-        #expect(AgentInput.answer("家に帰って", to: bash) == nil)
-    }
-
-
-    @Test func splitsSubmitAtTheEnd() {
-        #expect(AgentInput.splitSubmit("README を直して。送信。") == ("README を直して。", true))
-        #expect(AgentInput.splitSubmit("直して 送信") == ("直して", true))
-        #expect(AgentInput.splitSubmit("main にマージして、送信") == ("main にマージして", true))
-        // カタカナ語の最後の「ト」を、音声認識が助詞の「と」にした（実際に返したもの）
-        #expect(AgentInput.splitSubmit("スラッシュコンテクスと送信。") == ("スラッシュコンテクスト", true))
-        #expect(AgentInput.splitSubmit("送信") == ("", true))
-        #expect(AgentInput.splitSubmit("fix the tests. Submit") == ("fix the tests.", true))
-        #expect(AgentInput.splitSubmit("フォームのデータを送信") == ("フォームのデータを送信", false))
-        #expect(AgentInput.splitSubmit("送信ボタンを直して") == ("送信ボタンを直して", false))
-    }
-
     @Test func turnsSpokenSlashCommandsIntoCommands() {
         let commands = AgentWorkspace.builtInCommands(for: .claudeCode) + ["code-review", "grill-me"]
         #expect(AgentInput.slashCommand("スラッシュ コンパクト", commands: commands) == "/compact")
@@ -145,6 +68,58 @@ import Testing
         #expect(AgentInput.slashCommand("スラッシュ ホゲホゲ", commands: commands) == nil)
         #expect(AgentInput.slashCommand("スラストを上げて", commands: commands) == nil)
         #expect(AgentInput.slashCommand("スラスト", commands: commands) == nil)
+    }
+
+    /// 「スラッシュを付けて」のような、記号の話をしている文は、コマンドにしない
+    @Test func particlesAfterSlashAreNotCommands() {
+        let commands = AgentWorkspace.builtInCommands(for: .claudeCode)
+            + ["to-tickets", "debug", "deploy", "notes", "handan", "touroku", "nihongo", "haiku", "gazou", "yomiyasu"]
+        for text in ["を付けて", "をつけて", "を消して", "のテスト", "のノート", "が抜けている", "は要らない", "で区切って", "に変えて", "も付けて", "と書いて",
+                     "とかいて", "から始める", "まで消して", "、を付けて", " を付けて", "コマンドを付けて", "で", "を",
+                     // 助詞とその後がつながって見えるもの（はいら＋ない）と、助詞を省いたもの
+                     "はいらない", "はいれないで", "はいりません", "要らない", "いらない", "いりません", "消して", "けして", "つけて", "付けて", "外して", "抜いて",
+                     "書いて", "変えて", "使わない", "じゃない", "ですか", "だよ", "ない", "文字"] {
+            #expect(AgentInput.slashCommand("スラッシュ" + text, commands: commands) == nil, "\(text)")
+        }
+        // 名前の頭が助詞に見えるだけのもの
+        for (text, command) in [("でバッグ", "/debug"), ("でプロイ", "/deploy"), ("もでる", "/model"), ("はんだん", "/handan"),
+                                ("とうろく", "/touroku"), ("にほんご", "/nihongo"), ("はいく", "/haiku"), ("がぞう", "/gazou"), ("と tickets", "/to-tickets"),
+                                ("よみやす", "/yomiyasu"), ("読みやす", "/yomiyasu"), ("らん", "/run"), ("へるぷ", "/help"), ("くりあ", "/clear"),
+                                ("こんぱくと", "/compact")] {
+            #expect(AgentInput.slashCommand("スラッシュ" + text, commands: commands) == command, "\(text)")
+        }
+    }
+
+    /// プラグインのスキルは、「:」の後ろの名前だけでも呼べる。端末（common なし）と T3 Code の両方で同じ
+    @Test(arguments: [[], T3Code.commands]) func callsPluginSkillsByTheirShortNames(common: [String]) {
+        func call(_ text: String, _ names: [String]) -> String? {
+            AgentInput.slashCommand("スラッシュ " + text, commands: common + ["paseo", "run"] + names, common: common)
+        }
+        #expect(call("よみやす", ["yomiyasu:yomiyasu"]) == "/yomiyasu:yomiyasu")
+        #expect(call("yomiyasu", ["yomiyasu:yomiyasu"]) == "/yomiyasu:yomiyasu")
+        #expect(call("よみやす", ["yomiyasu:yomiyasu", "yomiyasui"]) == "/yomiyasu:yomiyasu")
+        #expect(call("セットアップ", ["claude-hud:setup"]) == "/claude-hud:setup")
+        // 短い名前が重なったら、「:」のないほう
+        for spoken in ["review", "レビュー"] { #expect(call(spoken, ["prompts:review", "review"]) == "/review", "\(spoken)") }
+        for spoken in ["loop", "ループ"] { #expect(call(spoken, ["foo:loop", "loop"]) == "/loop", "\(spoken)") }
+        for spoken in ["draw", "ドロー"] { #expect(call(spoken, ["a:draw", "draw"]) == "/draw", "\(spoken)") }
+        #expect(call("prompts review", ["prompts:review", "review"]) == "/prompts:review")
+        // 短い名前が同じものが 2 つあれば、プラグイン名も付けて話したときだけ
+        for spoken in ["draw", "ドロー"] {
+            #expect(call(spoken, ["a:draw", "b:draw"]) == nil, "\(spoken)")
+            #expect(call(spoken, ["toolbox:draw", "canvas:draw"]) == nil, "\(spoken)")
+            // 大文字や記号だけが違う名前も、声では区別できない
+            #expect(call(spoken, ["a:draw", "b:Draw"]) == nil, "\(spoken)")
+        }
+        #expect(call("git push", ["a:git-push", "b:git_push"]) == nil)
+        #expect(call("a draw", ["a:draw", "b:draw"]) == "/a:draw")
+        #expect(call("ツールボックスドロー", ["toolbox:draw", "canvas:draw"]) == "/toolbox:draw")
+    }
+
+    /// ほかの候補より優先するコマンドも、候補になければ入力しない
+    @Test func usesOnlyListedCommonCommands() {
+        #expect(AgentInput.slashCommand("スラッシュ ゴール", commands: ["clear"], common: ["clear", "goal"]) == nil)
+        #expect(AgentInput.slashCommand("スラッシュ クリア", commands: ["clear"], common: ["clear", "goal"]) == "/clear")
     }
 
     @Test func comparesKatakanaAndEnglishBySound() {
@@ -269,7 +244,7 @@ import Testing
         try Data("{\n  \"plugins\": {\n    \"hud@market\": [\n      {\n        \"installPath\": \"\(root)/plugins/hud\"\n      }\n    ]\n  }\n}\n".utf8)
             .write(to: URL(fileURLWithPath: root + "/.claude/plugins/installed_plugins.json"))
         let output = try #require(Subprocess.run("/usr/bin/env", ["HOME=" + root, "/bin/sh", "-s"],
-                                                 input: Data(RemoteFiles.script(directory: project).utf8), timeout: 5))
+                                                 input: Data(RemoteFiles.script(for: .claudeCode, directory: project).utf8), timeout: 5))
         let files = try #require(RemoteFiles.parse(output))
         #expect(files.home == root)
         #expect(files.directory == project)

@@ -33,10 +33,20 @@ enum TranscriptionError: LocalizedError {
     case modelDownloading(String)
     case modelFailed(String, String)
     case modelUnloaded(String)
+    /// モデルがないので代わりに使った Apple の音声認識も、失敗した
+    case fallbackFailed(String, String)
     case missingKey(String)
     /// retryAfter は、サービスが返した「この秒数だけ待つように」という指示
     case http(Int, String, retryAfter: TimeInterval? = nil)
     case empty
+
+    /// 手元にないので使えなかった、この Mac のモデルの名前
+    var missingModel: String? {
+        switch self {
+        case .modelNotDownloaded(let model), .modelDownloading(let model): return model
+        default: return nil
+        }
+    }
 
     var errorDescription: String? {
         switch self {
@@ -54,6 +64,9 @@ enum TranscriptionError: LocalizedError {
             return t("\(model) で認識できませんでした: ", "\(model) could not transcribe: ") + detail.prefix(200)
         case .modelUnloaded(let model):
             return t("\(model) が削除されたか、ほかのエンジンに切り替わったので、認識を止めました", "Stopped because \(model) was deleted or another engine was selected")
+        case .fallbackFailed(let model, let detail):
+            return t("\(model) のファイルがないので Apple の音声認識を使いましたが、認識できませんでした: ",
+                     "The files for \(model) are missing, and Apple speech recognition could not transcribe either: ") + detail.prefix(200)
         case .missingKey(let name):
             return t("\(name) の API キーが未設定です（設定 > AI エンジン）", "\(name) API key is not set (Settings > AI engines)")
         case .http(let code, let body, _):

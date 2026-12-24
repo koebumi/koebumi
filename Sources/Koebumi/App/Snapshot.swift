@@ -41,6 +41,9 @@ enum Snapshot {
                 ("voicebar-processing", .processing, .ask),
                 ("voicebar-error", .message(t("API キーが無効です (401)", "The API key was rejected (401)"), isError: true), .dictate),
                 ("voicebar-retry-failed", .message(DictationController.retryFailedMessage(TranscriptionError.empty), isError: true), .dictate),
+                ("voicebar-missing-model", .message(MissingModelRecovery.notice(LocalSpeechModel.whisperTurbo.title, download: .downloading(0)), isError: true), .dictate),
+                ("voicebar-missing-model-failed", .message(MissingModelRecovery.failureNotice(LocalSpeechModel.whisperTurbo.title), isError: true), .dictate),
+                ("voicebar-missing-model-both", .message(MissingModelRecovery.notice(LocalSpeechModel.whisperTurbo.title, download: .failed("")), isError: true), .dictate),
                 ("voicebar-not-replaced", .message(DictationController.notReplacedMessage, isError: false), .ask),
                 ("voicebar-error-long", .message(TranscriptionError.unsupportedLocale("th-TH").errorDescription ?? "", isError: true), .dictate),
             ]
@@ -98,6 +101,57 @@ enum Snapshot {
                 let now = last + after
                 await render(VoiceBarView(controller: controller, settings: SettingsStore.shared).environment(\.liveTextNow, now).padding(24 - VoiceBarView.margin).frame(width: 560, height: 150).background(SnapshotWallpaper()), name, size: NSSize(width: 560, height: 150))
             }
+            controller.setPreviewState(.idle, mode: .dictate)
+        }
+
+        /// ペンを出した所、線を描いた所、許可がないとき。本物の画面は撮らず、見本の画面に重ねて描く
+        func renderPen() async {
+            let size = NSSize(width: 900, height: 560)
+            let pen = controller.pen
+            func ring(_ center: CGPoint, _ rx: CGFloat, _ ry: CGFloat) -> [CGPoint] {
+                (0...40).map { i in
+                    let a = CGFloat(i) / 40 * 2.08 * .pi - 1.4, wobble = 1 + 0.03 * sin(a * 3)
+                    return CGPoint(x: center.x + rx * wobble * cos(a), y: center.y + ry * wobble * sin(a))
+                }
+            }
+            let lines = [ring(CGPoint(x: 610, y: 238), 120, 48),
+                         (0...20).map { CGPoint(x: 150 + CGFloat($0) * 9, y: 400 + 4 * sin(CGFloat($0) / 2)) }]
+            let strokes = lines.enumerated().map { PenStroke(id: $0, display: 0, screen: size, points: $1) }
+            let states: [(String, Bool, [PenStroke], PenSession.Note?, Bool)] = [
+                ("pen-out", true, [], nil, true),
+                ("pen-drawn", true, strokes, nil, false),
+                ("pen-full", true, strokes, .full, false),
+                ("pen-kept", false, strokes, nil, true),
+                ("pen-not-allowed", false, [], .notAllowed, false),
+            ]
+            for (name, isOut, strokes, note, hover) in states {
+                controller.setPreviewState(.recording, mode: .dictate, notice: name == "pen-kept" ? .elapsed(23) : .none)
+                pen.setPreview(isOut: isOut, strokes: strokes, note: note)
+                let view = ZStack(alignment: .bottom) {
+                    PenSampleScreen()
+                    if isOut {
+                        PenCanvasPreview(strokes: strokes.map(\.points))
+                        PenHintView(pen: pen).frame(maxHeight: .infinity, alignment: .top).padding(.top, 14)
+                    }
+                    VoiceBarView(controller: controller, settings: SettingsStore.shared).environment(\.previewsBarControls, hover).padding(.bottom, 12)
+                }.frame(width: size.width, height: size.height)
+                await render(view, name, size: size)
+            }
+            // 貼り付ける画像。見本の画面を撮ったことにして、本物と同じ処理で線を入れる
+            let screen = NSHostingView(rootView: PenSampleScreen().frame(width: size.width, height: size.height))
+            screen.frame = NSRect(origin: .zero, size: size)
+            screen.appearance = NSAppearance(named: args.contains("--dark") ? .darkAqua : .aqua)
+            if let rep = screen.bitmapImageRepForCachingDisplay(in: screen.bounds) {
+                screen.cacheDisplay(in: screen.bounds, to: rep)
+                for (i, shot) in PenLayout.shots(strokes).enumerated() {
+                    let scale = CGFloat(rep.pixelsWide) / size.width
+                    let crop = shot.crop.applying(CGAffineTransform(scaleX: scale, y: scale))
+                    if let image = rep.cgImage?.cropping(to: crop) {
+                        try? ScreenCapture.compose(image, shot: shot)?.write(to: dir.appendingPathComponent("pen-image-\(i + 1).png"))
+                    }
+                }
+            }
+            pen.setPreview()
             controller.setPreviewState(.idle, mode: .dictate)
         }
 
@@ -253,6 +307,9 @@ enum Snapshot {
                 // 前の版の Haas を使っている人
                 ("engines-old-haas", ["ja-JP"], .local(.haas), [.haas: .ready, .haas15: .ready]),
                 ("engines-haas-in-use", ["ja-JP"], .local(.haas15), [.haas15: .ready]),
+                // 使っているモデルのファイルが消えて、取り直しているところと、取り直せなかったところ
+                ("engines-missing", ["ja-JP"], .local(.haas15), [.haas15: .downloading(0.42)]),
+                ("engines-missing-failed", ["ja-JP"], .local(.haas15), [.haas15: .failed(t("通信できませんでした", "Could not connect"))]),
                 // 途中まで取ってきたファイルが残っている行と、失敗した行
                 ("engines-partial", ["ja-JP"], .apple, [.kanaria: .failed(t("通信できませんでした", "Could not connect"))]),
                 // フィラーを残し、画面の語をクラウドにも送る設定
@@ -263,7 +320,7 @@ enum Snapshot {
                 var settings = name == "engines-verbatim" ? verbatim : AppSettings()
                 settings.dictationLanguages = languages
                 choice.apply(to: &settings)
-                let store = LocalModelStore(preview: models, partial: name == "engines-partial" ? [.haas15, .kanaria, .moss] : [],
+                let store = LocalModelStore(preview: models, partial: name == "engines-partial" ? [.haas15, .kanaria, .moss] : name == "engines-missing-failed" ? [.haas15] : [],
                                             waiting: name == "engines-downloading" ? .haas15 : nil)
                 let view = EngineSettingsPage(models: store)
                     .environmentObject(SettingsStore(preview: settings))
@@ -278,6 +335,10 @@ enum Snapshot {
             await renderVoiceBar()
             await renderVoiceBarMotion()
             await renderAnswerCard()
+            return 0
+        }
+        if only == "pen" {
+            await renderPen()
             return 0
         }
         if only == "mail" {
@@ -394,6 +455,8 @@ enum Snapshot {
             case .style:
                 Navigation.shared.go(.style, to: .setting(t("定型文", "Snippets")))
                 await renderMain("style-target")
+                Navigation.shared.go(.style, to: .setting(t("Claude Code・Codex・T3 Code を見分ける", "Detect Claude Code, Codex and T3 Code")))
+                await renderMain("style-agents")
             default: break
             }
         }
@@ -436,6 +499,7 @@ enum Snapshot {
         await renderMail()
         await renderVoiceBar()
         await renderVoiceBarMotion()
+        await renderPen()
         await renderAnswerCard()
         print("snapshots written to \(dir.path)")
         return 0
@@ -476,6 +540,37 @@ enum Snapshot {
 
     人口はおおよその数です。
     """
+}
+
+/// ペンの見た目を確かめるための、見本のアプリの画面
+private struct PenSampleScreen: View {
+    var body: some View {
+        ZStack {
+            SnapshotWallpaper()
+            VStack(alignment: .leading, spacing: 18) {
+                Text(t("今月の予定", "This month")).font(.ui(22, .semibold)).foregroundStyle(Palette.text)
+                HStack(spacing: 60) {
+                    ForEach(0..<3, id: \.self) { i in
+                        RoundedRectangle(cornerRadius: 12).fill(Palette.card).frame(height: 110)
+                            .overlay(Text(t("カード \(i + 1)", "Card \(i + 1)")).font(.ui(14)).foregroundStyle(Palette.textSecondary))
+                    }
+                }
+                Text(t("金曜までに、見積もりと進め方を確かめます。", "We will confirm the estimate and plan by Friday.")).font(.ui(15)).foregroundStyle(Palette.text)
+                    .padding(.top, 60)
+                Spacer()
+            }
+            .padding(30)
+            .background(RoundedRectangle(cornerRadius: 12).fill(Palette.panel))
+            .padding(EdgeInsets(top: 80, leading: 60, bottom: 90, trailing: 60))
+        }
+    }
+}
+
+/// 本物の層と同じ部品で、線を描く
+private struct PenCanvasPreview: NSViewRepresentable {
+    var strokes: [[CGPoint]]
+    func makeNSView(context: Context) -> PenCanvas { PenCanvas(display: 0) }
+    func updateNSView(_ view: PenCanvas, context: Context) { view.strokes = strokes }
 }
 
 /// 音声バーにポインタを載せたり外したりしたことにする
