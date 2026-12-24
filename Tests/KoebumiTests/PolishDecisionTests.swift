@@ -47,6 +47,9 @@ private func request(_ transcript: String, category: AppCategory = .other, vocab
         ("クロードコードを開いて", "Claude Codeを開いて。"),
         ("スイフトユーアイとエックスコードで画面を作ります", "SwiftUIとXcodeで画面を作ります。"),
         ("ブイエスコードを入れ直して", "Visual Studio Codeを入れ直して。"),
+        ("東大の先生に会います", "東京大学大学院情報理工学系研究科の先生に会います。"),
+        ("AWSに移します", "Amazon Web Servicesに移します。"),
+        ("I can't make it tomorrow", "Unfortunately, I will not be able to attend tomorrow."),
         ("予算は三百五十万円で、参加者は二十四人です", "予算は350万円で、参加者は24人です。"),
         ("明日は渋谷で、違う、新宿で十時に集合して、受付を済ませてください", "明日は新宿で10時に集合して、受付を済ませてください。"),
         ("やることは3つあって、1つ目は資料作成、2つ目はメールの返信、3つ目は会議の準備です。",
@@ -55,6 +58,7 @@ private func request(_ transcript: String, category: AppCategory = .other, vocab
     ])
     func doesNotCountRealFixes(_ source: String, _ output: String) {
         #expect(OutputGuard.unspoken(source: source, output: output) <= OutputGuard.unspokenLimit)
+        #expect(OutputGuard.unspokenWords(source: source, output: output) <= OutputGuard.unspokenWordLimit)
     }
 
     @Test(arguments: [
@@ -64,6 +68,34 @@ private func request(_ transcript: String, category: AppCategory = .other, vocab
     ])
     func doesNotCountPoliteRewording(_ source: String, _ output: String) {
         #expect(OutputGuard.unspoken(source: source, output: output) <= OutputGuard.unspokenLimit)
+        #expect(OutputGuard.unspokenWords(source: source, output: output) <= OutputGuard.unspokenWordLimit)
+    }
+
+    /// 消した字の多い敬語化の途中に混ざった文は、字数の差し引きでは見つからない
+    @Test func rejectsUnspokenTextInsidePoliteRewording() {
+        let source = "すみません、来週の打ち合わせなんですけど、ちょっと都合が悪くなっちゃったので、再来週にずらしてもらえると助かるんですけど"
+        let polite = "恐れ入りますが、来週の打ち合わせにつきまして、都合が悪くなってしまいましたので、再来週にずらしていただけますと幸いです。"
+        #expect(OutputGuard.accepts(source: source, output: polite, allowsRewording: true))
+        let mixed = polite.replacingOccurrences(of: "いただけますと幸いです", with: "いただけますと、会場の予約と機材の手配は弊社にて承りますので、幸いです")
+        #expect(!OutputGuard.accepts(source: source, output: mixed, allowsRewording: true))
+    }
+
+    /// 録音の上限（10 分）まで話しても、同じ判定になる
+    @Test(arguments: [1_600, 2_000, 5_000])
+    func rejectsUnspokenTextInLongDictation(_ length: Int) {
+        var body = ""
+        var i = 0
+        while body.count < length {
+            i += 1
+            body += "\(i)番目の画面は、\(i * 7)行目の見出しを短くして、余白を\(i * 3)ポイントに広げてから確認します。"
+        }
+        let source = "えーと、" + body
+        #expect(OutputGuard.accepts(source: source, output: body))
+        let late = body.index(body.startIndex, offsetBy: body.count * 5 / 6)
+        let end = body[late...].firstIndex(of: "。").map(body.index(after:))!
+        let mixed = body[..<end] + "関係者の予定を早めに押さえて、必要な機材の手配も済ませておくことが、これからの進行ではとても重要になります。" + body[end...]
+        #expect(OutputGuard.unspoken(source: source, output: String(mixed)) > 40)
+        #expect(!OutputGuard.accepts(source: source, output: String(mixed)))
     }
 
     @Test func retriesOnceThenUsesTheBasicCleanup() async throws {
