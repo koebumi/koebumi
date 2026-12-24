@@ -259,7 +259,8 @@ final class MeetingController: ObservableObject {
         }
     }
 
-    private func stop(because reason: String) {
+    /// 人が止めたのではないとき。理由を、小さな窓と議事録の画面に残す
+    func stop(because reason: String) {
         guard active != nil else { return }
         stop()
         stopReason = reason

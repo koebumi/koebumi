@@ -98,11 +98,11 @@ extension AudioAppResolver {
         return String(cString: buffer)
     }
 
-    /// プロセスが始まった時刻（マイクロ秒）。番号が使い回されても、前のプロセスと見分けられる
-    static func started(_ pid: pid_t) -> UInt64 {
+    /// プロセスが始まった時刻（マイクロ秒）。番号が使い回されても、前のプロセスと見分けられる。読めなければ nil
+    static func started(_ pid: pid_t) -> UInt64? {
         var info = proc_bsdinfo()
         let size = Int32(MemoryLayout<proc_bsdinfo>.size)
-        guard proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size else { return 0 }
+        guard proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size else { return nil }
         return info.pbi_start_tvsec * 1_000_000 + info.pbi_start_tvusec
     }
 }

@@ -3,15 +3,15 @@ import Foundation
 import Testing
 @testable import Koebumi
 
-private let zoom = MeetingApp(id: "us.zoom.xos", name: "Zoom")
-private let chrome = MeetingApp(id: "com.google.Chrome", name: "Google Chrome")
+let zoom = MeetingApp(id: "us.zoom.xos", name: "Zoom")
+let chrome = MeetingApp(id: "com.google.Chrome", name: "Google Chrome")
 
-private func both(_ app: MeetingApp) -> AppAudioUse { AppAudioUse(app: app, input: true, output: true) }
-private func mic(_ app: MeetingApp) -> AppAudioUse { AppAudioUse(app: app, input: true) }
-private func sound(_ app: MeetingApp) -> AppAudioUse { AppAudioUse(app: app, output: true) }
+func both(_ app: MeetingApp) -> AppAudioUse { AppAudioUse(app: app, input: true, output: true) }
+func mic(_ app: MeetingApp) -> AppAudioUse { AppAudioUse(app: app, input: true) }
+func sound(_ app: MeetingApp) -> AppAudioUse { AppAudioUse(app: app, output: true) }
 
 /// 作った時刻の並びで動かす。本物と同じように、判断が返した時刻ごとに tick を渡す
-private struct Timeline {
+struct Timeline {
     var detection = MeetingDetection()
     private(set) var now: TimeInterval = 0
     private(set) var notice: MeetingDetection.Notice?
@@ -19,6 +19,7 @@ private struct Timeline {
     /// 知らせが変わった時刻
     private(set) var log: [String] = []
     private var next: TimeInterval?
+    private var uses: [AppAudioUse] = []
 
     mutating func send(_ event: MeetingDetection.Event) {
         let decision = detection.handle(event, at: now)
@@ -31,6 +32,8 @@ private struct Timeline {
         }
         notice = decision.notice
         next = decision.next
+        // 本物と同じように、止める前に読み直した結果を渡す
+        if decision.needsCheck { send(.checked(uses)) }
         // 本物では、止めるとその場で「録音していない」が届く
         if decision.stops {
             stops.append(now)
@@ -38,7 +41,12 @@ private struct Timeline {
         }
     }
 
-    mutating func use(_ uses: AppAudioUse...) { send(.use(uses)) }
+    mutating func use(_ uses: AppAudioUse...) { use(uses) }
+
+    mutating func use(_ uses: [AppAudioUse]) {
+        self.uses = uses
+        send(.use(uses))
+    }
 
     mutating func run(to time: TimeInterval) {
         var turns = 0
@@ -109,15 +117,18 @@ private struct Timeline {
         line.use(mic(zoom))
         line.run(to: 30)
         line.use(both(zoom))
-        #expect(line.notice == .started(zoom))
+        line.run(to: 34.5)
+        #expect(line.notice == nil)
+        line.run(to: 35)
+        #expect(line.notice == .started(zoom), "同時に使った時間だけを数える")
     }
 
     @Test func aBlipDoesNotRestartTheCountButAGapDoes() {
-        func after(gap: TimeInterval) -> Timeline {
+        func after(gap: TimeInterval, _ left: AppAudioUse = sound(zoom)) -> Timeline {
             var line = Timeline()
             line.use(both(zoom))
             line.run(to: 3)
-            line.use(sound(zoom))
+            line.use(left)
             line.run(to: 3 + gap)
             line.use(both(zoom))
             line.run(to: 5)
@@ -125,6 +136,8 @@ private struct Timeline {
         }
         #expect(after(gap: 0.8).notice == .started(zoom))
         #expect(after(gap: 1.2).notice == nil)
+        #expect(after(gap: 0.8, mic(zoom)).notice == .started(zoom), "出力の途切れも同じ")
+        #expect(after(gap: 1.2, mic(zoom)).notice == nil)
         // 途切れている間に 5 秒が来ても、放したままなら出さない
         var line = Timeline()
         line.use(both(zoom))
@@ -346,12 +359,15 @@ private struct Timeline {
         line.run(to: 1000)
         #expect(line.notice == nil && line.stops.isEmpty)
         line.use(both(zoom))
-        line.run(to: 1001)
+        line.run(to: 1004)
         line.use()
-        line.run(to: 1010.9)
-        #expect(line.notice == nil)
-        line.run(to: 1011)
-        #expect(line.notice == .ending(at: 1071))
+        line.run(to: 1100)
+        #expect(line.notice == nil, "まだ会議とみなせない")
+        line.use(both(zoom))
+        line.run(to: 1105)
+        line.use()
+        line.run(to: 1115)
+        #expect(line.notice == .ending(at: 1175))
     }
 
     @Test func aManualRecordingFollowsTheAppInUse() {
@@ -414,20 +430,13 @@ private struct Timeline {
     @Test func theNextMeetingInAnotherAppCancelsTheCountdown() {
         var line = recordingZoom()
         line.use()
-        line.run(to: 130)
-        line.use(both(chrome))
-        line.run(to: 134.9)
-        #expect(line.notice == .ending(at: 170))
-        line.run(to: 135)
+        line.run(to: 169)
+        // 5 秒たつのを待たずに、マイクを使っただけで取り消す
+        line.use(mic(chrome))
         #expect(line.notice == nil)
-
-        // 会議とみなす前に止まったら、次の会議として聞く
-        var late = recordingZoom()
-        late.use()
-        late.run(to: 168)
-        late.use(both(chrome))
-        late.run(to: 173)
-        #expect(late.stops == [170] && late.notice == .started(chrome))
+        line.use(both(chrome))
+        line.run(to: 300)
+        #expect(line.stops.isEmpty && line.notice == nil)
     }
 
     @Test func aSilencedAppAloneNeverStopsTheRecording() {
@@ -534,7 +543,7 @@ private struct Timeline {
     /// 番号が使い回されても、始まった時刻で見分ける
     @Test func reusedNumbersAreDifferentProcesses() {
         #expect(AudioUseMonitor.Process(object: 100, pid: 500, started: 1) != AudioUseMonitor.Process(object: 100, pid: 500, started: 2))
-        #expect(AudioAppResolver.started(getpid()) > 0)
+        #expect((AudioAppResolver.started(getpid()) ?? 0) > 0)
         #expect(AudioAppResolver.path(getpid()).hasPrefix("/"))
     }
 }
@@ -555,6 +564,13 @@ private final class FakeMonitor: AudioUseMonitoring, @unchecked Sendable {
     init(_ onChange: @escaping @Sendable ([AppAudioUse]) -> Void) { self.onChange = onChange }
     func start() { isRunning.value = true }
     func stop() { isRunning.value = false }
+    /// 止める直前に読んだことにする値
+    let checked = Locked<[AppAudioUse]?>([])
+    let checks = Locked(0)
+    func check(_ done: @escaping @Sendable ([AppAudioUse]?) -> Void) {
+        checks.withLock { $0 += 1 }
+        done(checked.value)
+    }
 }
 
 @MainActor
@@ -633,9 +649,11 @@ private final class FakeMonitor: AudioUseMonitoring, @unchecked Sendable {
         bench.pass(59)
         #expect(bench.controller.phase == .recording)
         bench.pass(1)
-        #expect(bench.controller.phase == .idle && bench.detector.notice == nil)
+        #expect(await bench.wait { bench.controller.phase == .idle })
+        #expect(bench.detector.notice == nil && bench.monitors[0].checks.value == 1)
         await bench.controller.finishWork(id)
-        #expect(bench.finished == [id] && bench.controller.stopReason == nil)
+        #expect(bench.finished == [id])
+        #expect(bench.controller.stopReason == t("会議が終わったようなので、録音を止めました。", "Recording stopped because the meeting seems to be over."))
     }
 
     @Test func aFailureShowsTheUsualReason() async {
@@ -699,7 +717,27 @@ private final class FakeMonitor: AudioUseMonitoring, @unchecked Sendable {
         bench.detector.stopNow()
         #expect(bench.controller.phase == .idle && bench.detector.notice == nil)
         await bench.controller.finishWork(id)
-        #expect(bench.finished == [id])
+        #expect(bench.finished == [id] && bench.controller.stopReason == nil, "自分で止めたときは、理由を出さない")
+    }
+
+    /// 知らせが届いていなくても、止める直前に読み直して気付く。読めなければ止めない
+    @Test(arguments: [[both(zoom)], nil]) func theLastCheckCanKeepRecording(_ found: [AppAudioUse]?) async throws {
+        let bench = Bench()
+        bench.controller.start(.online)
+        #expect(await bench.wait { bench.controller.phase == .recording })
+        await bench.use(both(zoom))
+        bench.pass(5)
+        await bench.use()
+        bench.pass(10)
+        bench.monitors[0].checked.value = found
+        #expect(bench.detector.isEnding, "メニューの「録音を続ける」を出す")
+        bench.pass(60)
+        #expect(bench.monitors[0].checks.value == 1)
+        #expect(await bench.wait { bench.detector.notice == nil })
+        #expect(bench.controller.phase == .recording)
+        bench.pass(9)
+        #expect(bench.detector.notice == nil)
+        bench.controller.stop()
     }
 
     @Test func inPersonMeetingsAreLeftAlone() async throws {

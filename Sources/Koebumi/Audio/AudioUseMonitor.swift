@@ -5,6 +5,8 @@ import Foundation
 protocol AudioUseMonitoring: AnyObject, Sendable {
     func start()
     func stop()
+    /// 今の状態を読み直して渡す。すぐ戻り、done は専用のキューから呼ばれる。読めなければ nil
+    func check(_ done: @escaping @Sendable ([AppAudioUse]?) -> Void)
 }
 
 /// Core Audio に、アプリがマイクと音の出力を使っているかを聞き続ける。録音はせず、許可も要らない。
@@ -24,15 +26,27 @@ final class AudioUseMonitor: AudioUseMonitoring, @unchecked Sendable {
         var started: UInt64
     }
 
+    /// Core Audio とプロセスの読み方。読めなければ nil。テストで差し替える
+    struct Source: Sendable {
+        var list: @Sendable () -> [AudioObjectID]? = { AudioProcess.list() }
+        var pid: @Sendable (AudioObjectID) -> pid_t? = { AudioProcess.pid($0) }
+        var started: @Sendable (pid_t) -> UInt64? = { AudioAppResolver.started($0) }
+        var path: @Sendable (pid_t) -> String = { AudioAppResolver.path($0) }
+        var bundleID: @Sendable (AudioObjectID) -> String = { AudioProcess.bundleID($0) }
+        var use: @Sendable (AudioObjectID) -> (input: Bool, output: Bool)? = { AudioProcess.use($0) }
+    }
+
     private struct Watched {
-        var process: Process
         var path: String
         var bundleID: String
         var app: MeetingApp?
+        /// 最後に読めた値
+        var use = (input: false, output: false)
     }
 
     private let queue = DispatchQueue(label: "Koebumi.AudioUseMonitor", qos: .utility)
     private let resolver: AudioAppResolver
+    private let source: Source
     private let onChange: @Sendable ([AppAudioUse]) -> Void
     private let isStopped = Locked(false)
     // ここから下は queue でだけ使う
@@ -47,8 +61,9 @@ final class AudioUseMonitor: AudioUseMonitoring, @unchecked Sendable {
     private var last: [AppAudioUse]?
 
     /// onChange は、専用のキューから、使い方が変わったときだけ呼ぶ
-    init(resolver: AudioAppResolver = .live, onChange: @escaping @Sendable ([AppAudioUse]) -> Void) {
+    init(resolver: AudioAppResolver = .live, source: Source = Source(), onChange: @escaping @Sendable ([AppAudioUse]) -> Void) {
         self.resolver = resolver
+        self.source = source
         self.onChange = onChange
     }
 
@@ -63,7 +78,7 @@ final class AudioUseMonitor: AudioUseMonitoring, @unchecked Sendable {
                 }
             }
             self.listener = listener
-            listener.add(AudioObjectID(kAudioObjectSystemObject), [AudioProcess.list])
+            listener.add(AudioObjectID(kAudioObjectSystemObject), [AudioProcess.listChange])
             let timer = DispatchSource.makeTimerSource(queue: queue)
             timer.schedule(deadline: .now() + Self.interval, repeating: Self.interval, leeway: .seconds(1))
             timer.setEventHandler { [weak self] in
@@ -85,7 +100,7 @@ final class AudioUseMonitor: AudioUseMonitoring, @unchecked Sendable {
             timer?.cancel()
             timer = nil
             guard let listener else { return }
-            listener.remove(AudioObjectID(kAudioObjectSystemObject), [AudioProcess.list])
+            listener.remove(AudioObjectID(kAudioObjectSystemObject), [AudioProcess.listChange])
             for process in watched.keys { listener.remove(process.object, AudioProcess.useChanges) }
             watched = [:]
             self.listener = nil
@@ -101,55 +116,90 @@ final class AudioUseMonitor: AudioUseMonitoring, @unchecked Sendable {
 
     private func read() {
         isReading = false
-        guard !isStopped.value, let listener else { return }
-        if needsList {
-            needsList = false
-            updateProcesses(listener)
-        }
-        var uses: [String: AppAudioUse] = [:]
-        // ほとんどのプロセスは何も動かしていない。1 つ聞くのに 0.1 ミリ秒ほどかかるので、動いているものだけ詳しく聞く
-        for (key, process) in watched where AudioProcess.isRunning(key.object) {
-            let input = AudioProcess.isCapturing(key.object), output = AudioProcess.isPlaying(key.object)
-            guard input || output else { continue }
-            // 名前を調べるのは、音を使ったプロセスだけにする
-            let app = process.app ?? resolver.app(pid: key.pid, path: process.path, bundleID: process.bundleID)
-            watched[key]?.app = app
-            // 1 つのアプリが、いくつものプロセスで音を使うことがある
-            var use = uses[app.id] ?? AppAudioUse(app: app)
-            use.input = use.input || input
-            use.output = use.output || output
-            uses[app.id] = use
-        }
-        let now = uses.values.sorted { $0.app.id < $1.app.id }
-        guard now != last else { return }
+        guard !isStopped.value, let now = current(), now != last else { return }
         last = now
         onChange(now)
     }
 
-    private func updateProcesses(_ listener: AudioProcess.Listener) {
-        let processes = Set(AudioProcess.all().compactMap { object in
-            AudioProcess.pid(object).map { Process(object: object, pid: $0, started: AudioAppResolver.started($0)) }
-        })
+    func check(_ done: @escaping @Sendable ([AppAudioUse]?) -> Void) {
+        queue.async { [self] in
+            guard !isStopped.value else { return done(nil) }
+            needsList = true
+            let now = current()
+            if let now { last = now }
+            done(now)
+        }
+    }
+
+    /// 今の使い方。プロセスの一覧が読めなければ nil
+    private func current() -> [AppAudioUse]? {
+        if needsList {
+            guard updateProcesses() else { return nil }
+        }
+        var uses: [String: AppAudioUse] = [:]
+        for (key, process) in watched {
+            var use = process.use
+            if let new = source.use(key.object) {
+                use = new
+                watched[key]?.use = new
+            } else {
+                // 読めなかっただけでは、使い終わったことにしない。もうないプロセスなら、次に一覧を読んだときに外れる
+                needsList = true
+            }
+            guard use.input || use.output else { continue }
+            // 名前を調べるのは、音を使ったプロセスだけにする
+            let app = process.app ?? resolver.app(pid: key.pid, path: process.path, bundleID: process.bundleID)
+            watched[key]?.app = app
+            // 1 つのアプリが、いくつものプロセスで音を使うことがある
+            var sum = uses[app.id] ?? AppAudioUse(app: app)
+            sum.input = sum.input || use.input
+            sum.output = sum.output || use.output
+            uses[app.id] = sum
+        }
+        return uses.values.sorted { $0.app.id < $1.app.id }
+    }
+
+    /// 一覧が読めなければ false。前の一覧のままにして、次にまた読む
+    private func updateProcesses() -> Bool {
+        guard let objects = source.list() else { return false }
+        needsList = false
+        let known = Dictionary(grouping: Array(watched.keys) + skipped, by: \.object)
+        var processes: Set<Process> = []
+        for object in objects {
+            let old = known[object]?.first
+            guard let pid = source.pid(object) else {
+                // 一覧にはあるので、前に見分けたプロセスのままとみなす
+                if let old { processes.insert(old) }
+                needsList = true
+                continue
+            }
+            if let started = source.started(pid) {
+                processes.insert(Process(object: object, pid: pid, started: started))
+            } else {
+                processes.insert(old.flatMap { $0.pid == pid ? $0 : nil } ?? Process(object: object, pid: pid, started: 0))
+            }
+        }
         for gone in watched.keys where !processes.contains(gone) {
-            listener.remove(gone.object, AudioProcess.useChanges)
+            listener?.remove(gone.object, AudioProcess.useChanges)
             watched[gone] = nil
         }
         skipped.formIntersection(processes)
         for process in processes where watched[process] == nil && !skipped.contains(process) {
-            let path = AudioAppResolver.path(process.pid), bundleID = AudioProcess.bundleID(process.object)
+            let path = source.path(process.pid), bundleID = source.bundleID(process.object)
             guard AudioAppResolver.isWatched(pid: process.pid, path: path, bundleID: bundleID) else {
                 skipped.insert(process)
                 continue
             }
-            watched[process] = Watched(process: process, path: path, bundleID: bundleID)
-            listener.add(process.object, AudioProcess.useChanges)
+            watched[process] = Watched(path: path, bundleID: bundleID)
+            listener?.add(process.object, AudioProcess.useChanges)
         }
+        return true
     }
 }
 
 extension AudioProcess {
-    static let list = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyProcessObjectList, mScope: kAudioObjectPropertyScopeGlobal,
-                                                 mElement: kAudioObjectPropertyElementMain)
+    static let listChange = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyProcessObjectList, mScope: kAudioObjectPropertyScopeGlobal,
+                                                       mElement: kAudioObjectPropertyElementMain)
     /// 音の使い方が変わったときに、知らせが届くもの。Devices は、入力と出力のそれぞれで使っている装置の一覧
     static let useChanges = [
         AudioObjectPropertyAddress(mSelector: kAudioProcessPropertyIsRunning, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain),

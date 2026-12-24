@@ -14,14 +14,19 @@ struct MeetingDetectionSettings: View {
         SectionLabel(t("会議の検知", "Meeting detection"))
         SettingsGroup {
             ToggleRow(title: t("会議の始まりと終わりを知らせる", "Tell me when meetings start and end"),
-                      subtitle: t("アプリがマイクと音の出力を使い始めたら、記録するかを聞きます。録音中にアプリがどちらも使わなくなったら、知らせてから 60 秒後に録音を止めます。調べるのは、どのアプリが音を使っているかだけです。この Mac の中で判断し、どこにも送りません。",
-                                  "When an app starts using the microphone and playing sound, Koebumi asks whether to record. When it stops using both during a recording, Koebumi tells you and stops recording 60 seconds later. It only checks which apps are using audio. This happens on this Mac, and nothing is sent anywhere."),
+                      subtitle: t("アプリがマイクと音の出力を同時に使い始めたら、記録するかを聞きます。録音中に会議のアプリが音を使わなくなったら、知らせてから 60 秒後に録音を止めます。その前から音を使っているほかのアプリがあれば、それが終わるまで止めません。調べるのは、どのアプリが音を使っているかだけです。この Mac の中で判断し、どこにも送りません。",
+                                  "When an app uses the microphone and plays sound at the same time, Koebumi asks whether to record. When the meeting app stops using audio during a recording, Koebumi tells you and stops recording 60 seconds later. If another app was already using audio, recording continues until that app is done too. It only checks which apps are using audio. This happens on this Mac, and nothing is sent anywhere."),
                       isOn: $settingsStore.settings.detectMeetings)
             if settingsStore.settings.detectMeetings, !silenced.isEmpty {
                 RowContent {
                     Text(t("記録するかを聞かないアプリ", "Apps Koebumi doesn’t ask about"))
                         .font(.ui(13.5, .medium))
                         .foregroundStyle(Palette.text)
+                    Text(t("これらのアプリの会議は、録音しても自動では止めません。", "Recordings of meetings in these apps don’t stop automatically."))
+                        .font(.ui(12.5))
+                        .foregroundStyle(Palette.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.top, -7)
                     ForEach(silenced, id: \.id) { app in
                         let name = app.name.isEmpty ? t("名前の分からないアプリ", "Unknown app") : app.name
                         HStack(spacing: 12) {
