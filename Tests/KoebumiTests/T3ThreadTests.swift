@@ -71,10 +71,22 @@ private struct FakeFiles: CommandFiles {
         #expect(T3ThreadLocator.parseThread(Self.shown(), id: threadID) == Thread(projectID: "p1", agent: .claudeCode, worktree: nil))
         #expect(T3ThreadLocator.parseThread(Self.shown(provider: "codex", worktree: #""/w""#), id: threadID)
                 == Thread(projectID: "p1", agent: .codex, worktree: "/w"))
-        // 利用者が名前を付けた接続は、名前から種類を決めない
-        for provider in ["codex_2", "claudeAgent_work", "claude", "cursor"] {
-            #expect(T3ThreadLocator.parseThread(Self.shown(provider: provider), id: threadID) == Thread(projectID: "p1", agent: nil, worktree: nil))
+        #expect(T3ThreadLocator.parseThread(Self.shown(provider: "mystery"), id: threadID) == Thread(projectID: "p1", agent: nil, worktree: nil))
+    }
+
+    /// 接続の ID は「種類」か「種類_名前」
+    @Test func recognizesTheAgentOfTheProvider() {
+        let kinds: [(String, CodingAgent)] = [
+            ("claudeAgent", .claudeCode), ("codex", .codex), ("cursor", .cursor), ("opencode", .openCode), ("antigravity", .antigravity),
+            ("fx", .fx), ("kiro", .kiro), ("muse", .muse), ("pi", .pi),
+        ]
+        for (kind, agent) in kinds {
+            for id in [kind, kind + "_2", kind + "_work_2"] { #expect(T3ThreadLocator.agent(providerInstance: id) == agent, "\(id)") }
+            // 種類の名前で始まるだけの、別の ID
+            for id in [kind + "2", kind + "-work", kind + "Next_2", "my_" + kind] { #expect(T3ThreadLocator.agent(providerInstance: id) == nil, "\(id)") }
         }
+        // ACP の一覧から足した接続は、中のエージェントを決めない
+        for id in ["acpRegistry", "acpRegistry_codex", "claude", "Codex", "", "_"] { #expect(T3ThreadLocator.agent(providerInstance: id) == nil, "\(id)") }
     }
 
     /// 形が変わったら、推測せずに「分からない」とする
@@ -114,12 +126,14 @@ private struct FakeFiles: CommandFiles {
     // MARK: - 作業フォルダ
 
     /// t3 の代わり。projects は、フォルダとプロジェクトの ID。頼まれたことを calls に残す
-    private func locator(_ answer: Data?, projects: [String: String] = [:], running: [String] = [], calls: Locked<[[String]]> = Locked([])) -> T3ThreadLocator {
+    private func locator(_ answer: Data?, projects: [String: String] = [:], running: [String] = [], opened: [String] = [],
+                         calls: Locked<[[String]]> = Locked([])) -> T3ThreadLocator {
         T3ThreadLocator(threadID: { _ in threadID }, t3: { arguments, _ in
             calls.withLock { $0.append(arguments) }
             if arguments[1] == "show" { return answer }
             return projects[arguments[3]].map { Data(#"[{"projectId":"\#($0)"}]"#.utf8) }
-        }, agentDirectories: { _ in running }, commandFiles: FakeFiles(),
+        }, agentDirectories: { _ in running },
+        commandFiles: FakeFiles(contents: ["/home/.codex/config.toml": opened.map { "[projects.\"\($0)\"]\ntrust_level = \"trusted\"\n" }.joined()]),
         projectFiles: { ProjectFiles(paths: [$0 + "/AgentInput.swift"]) })
     }
 
@@ -168,6 +182,51 @@ private struct FakeFiles: CommandFiles {
         let inside = try folder("project/a")
         #expect(locator(answer, projects: [project: id, inside: id], running: [inside]).locate(pid: 1).directory == nil)
         #expect(T3Projects().folder(of: id) == nil)
+    }
+
+    /// Codex で開いたことのあるフォルダも調べる。T3 Code の記録（refs/t3）があるものだけを t3 に聞く
+    @Test func findsTheProjectAmongFoldersOpenedInCodex() throws {
+        let id = projectID(), project = try folder("codex/project"), other = try folder("codex/other"), plain = try folder("codex/plain")
+        for repository in [project, other] { _ = try folder(repository.dropFirst(root.count + 1) + "/.git/refs/t3") }
+        _ = try folder("codex/plain/.git/refs/heads")
+        let answer = Self.shown(project: id, provider: "cursor"), calls = Locked([[String]]())
+        #expect(locator(answer, projects: [project: id, other: "p-other", plain: id], opened: [plain, other, project, root + "/gone"], calls: calls)
+            .locate(pid: 1).directory == project)
+        #expect(Set(calls.value.dropFirst().map { $0[3] }) == [project, other, root + "/codex"] && calls.value.count == 4)
+        #expect(T3Projects().folder(of: id) == project)
+    }
+
+    /// 足した候補にも、同じ決まりを当てはめる
+    @Test func checksFoldersOpenedInCodex() throws {
+        let id = projectID(), answer = Self.shown(project: id)
+        let folders = try (0..<13).map { try folder("many/\($0)/.git/refs/t3") }.map { String($0.dropLast("/.git/refs/t3".count)) }
+        // 違うプロジェクトだけ、2 つ見つかった、動いているスレッドのフォルダと食い違う
+        #expect(locator(answer, projects: [folders[0]: "p-other"], opened: [folders[0]]).locate(pid: 1).directory == nil)
+        #expect(locator(answer, projects: [folders[0]: id, folders[1]: id], opened: Array(folders[0...1])).locate(pid: 1).directory == nil)
+        #expect(locator(answer, projects: [folders[0]: id, folders[1]: id], running: [folders[0]], opened: [folders[1]]).locate(pid: 1).directory == nil)
+        // t3 が答えなかったフォルダや、数が多くて聞かなかったフォルダが残ったら、覚えない
+        #expect(locator(answer, projects: [folders[0]: id], opened: Array(folders[0...1])).locate(pid: 1).directory == folders[0])
+        #expect(T3Projects().folder(of: id) == nil)
+        let all = Dictionary(uniqueKeysWithValues: folders.map { ($0, $0 == folders[0] ? id : "p-other") }), calls = Locked([[String]]())
+        #expect(locator(answer, projects: all, opened: folders, calls: calls).locate(pid: 1).directory == folders[0])
+        #expect(calls.value.count == 14 && T3Projects().folder(of: id) == nil)
+        #expect(locator(answer, projects: all, opened: Array(folders.prefix(12))).locate(pid: 1).directory == folders[0])
+        #expect(T3Projects().folder(of: id) == folders[0])
+    }
+
+    @Test func readsTheFoldersOpenedInCodex() {
+        let config = """
+        model = "x"
+        [projects."/a/b c"]
+        trust_level = "trusted"
+          [projects.'/d'] # メモ
+        [projects."/e\\u0041"]
+        [projectsX."/f"]
+        note = '[projects."/g"]'
+        [mcp_servers."/h"]
+        """
+        #expect(AgentSkills.codexProjects(Data(config.utf8)) == ["/a/b c", "/d"])
+        #expect(AgentSkills.codexProjects(nil).isEmpty)
     }
 
     /// 失敗や中断で終わった長いスレッドでは t3 thread show が遅いので、長めに待つ
@@ -226,7 +285,7 @@ private struct FakeFiles: CommandFiles {
         noThread.threadID = { _ in nil }
         for l in [noThread, locator(nil), locator(Data("{}".utf8))] { #expect(l.locate(pid: 1) == T3Code.anyThread) }
         // 接続の種類が分からなくても、ファイル名は直せる
-        let named = locator(Self.shown(provider: "codex_2", worktree: "\"\(root)\"")).locate(pid: 1)
+        let named = locator(Self.shown(provider: "acpRegistry_goose", worktree: "\"\(root)\"")).locate(pid: 1)
         #expect(named.commands == T3Code.commands && named.typedForms.isEmpty && named.directory == root)
     }
 
@@ -309,15 +368,20 @@ private struct FakeFiles: CommandFiles {
             """#,
             "/p/tool/.claude-plugin/plugin.json": #"{"name":"toolbox"}"#,
             "/p/tool/skills/draw/SKILL.md": Self.skill(),
+            "/p/tool/commands/paint.md": "",
+            "/work/.claude/skills/code-review/SKILL.md": Self.skill(),
             "/p/unused/skills/no/SKILL.md": Self.skill(),
             "/p/local/skills/no/SKILL.md": Self.skill(),
         ])
-        #expect(Set(AgentSkills.claude(directory: "/work", in: files)) == ["yomiyasu", "ship", "deploy", "toolbox:draw"])
-        #expect(Set(AgentSkills.claude(directory: nil, in: files)) == ["yomiyasu", "off", "ship", "toolbox:draw"])
+        #expect(Set(AgentSkills.names(for: .claudeCode, directory: "/work", in: files)) == ["yomiyasu", "ship", "deploy", "toolbox:draw", "toolbox:paint", "code-review"])
+        #expect(Set(AgentSkills.names(for: .claudeCode, directory: nil, in: files)) == ["yomiyasu", "off", "ship", "toolbox:draw", "toolbox:paint"])
 
         let target = T3Code.target(for: .claudeCode, directory: "/work", in: files)
-        #expect(target.typedForms.isEmpty && Set(T3Code.commands).isSubset(of: target.commands))
-        #expect(AgentInput.slashCommand("スラッシュ よみやす", commands: target.commands).map(target.typed) == "/yomiyasu")
+        #expect(Set(T3Code.commands).isSubset(of: target.commands) && Set(target.commands).count == target.commands.count)
+        // スキルは「$」。commands フォルダのものと、最初から入っているスキルは「/」
+        #expect(target.typedForms == ["yomiyasu": "$yomiyasu", "deploy": "$deploy", "toolbox:draw": "$toolbox:draw"])
+        for name in ["ship", "toolbox:paint", "code-review"] { #expect(target.commands.contains(name) && target.typed("/" + name) == "/" + name) }
+        #expect(AgentInput.slashCommand("スラッシュ よみやす", commands: target.commands).map(target.typed) == "$yomiyasu")
         #expect(AgentInput.slashCommand("スラッシュ コンテキスト", commands: target.commands).map(target.typed) == "/context")
         // 端末でしか働かないものは候補にしない
         for name in ["permissions", "memory", "help", "status", "fast"] { #expect(!target.commands.contains(name)) }
@@ -352,6 +416,65 @@ private struct FakeFiles: CommandFiles {
         #expect(target.commands.contains("feedback") && !target.commands.contains("context"))
         // 後ろに空白を足して、候補の一覧を閉じる
         #expect(T3Code.textToInsert("$yomiyasu") == "$yomiyasu ")
+    }
+
+    /// ほかのエージェントのスキル。/repo は git のリポジトリで、/home の外にある
+    private static let shared = FakeFiles(contents: [
+        "/home/.agents/skills/agents/SKILL.md": skill("name: agents-name\ndescription: x"),
+        "/home/.agents/skills/plain/SKILL.md": "本文だけ",
+        "/home/.claude/skills/claude/SKILL.md": skill("name: claude-name\ndescription: x"),
+        "/home/.claude/skills/hidden/SKILL.md": skill("name: hidden\ndescription: x\nuser-invocable: false"),
+        "/home/.cursor/skills/group/inner/SKILL.md": skill("name: inner-name"),
+        "/home/.cursor/skills/node_modules/package/SKILL.md": skill("name: package"),
+        "/home/.cursor/skills-cursor/editor/SKILL.md": skill("name: editor\nmetadata:\n  surfaces:\n    - ide\nother: cli"),
+        "/home/.cursor/skills-cursor/both/SKILL.md": skill("metadata:\n  surfaces:\n    - ide\n    - cli"),
+        "/home/.fx/skills/fx/SKILL.md": skill("name: fx-name"),
+        "/home/.config/opencode/skills/open/SKILL.md": skill("name: open"),
+        "/home/.gemini/config/skills/agy/SKILL.md": skill("name: agy-name"),
+        "/home/.gemini/config/skills/quiet/SKILL.md": skill("name: quiet\ndisable-slash-command: true"),
+        "/home/.gemini/skills/gemini/SKILL.md": skill("name: gemini-name\ndescription: x"),
+        "/home/.gemini/skills/short/SKILL.md": skill("name: short"),
+        "/home/.pi/agent/skills/pi/SKILL.md": skill("description: x"),
+        "/home/.kiro/skills/kiro/SKILL.md": skill("name: kiro-name"),
+        "/home/.copilot/skills/copilot/SKILL.md": skill("name: copilot-name"),
+        "/home/.hermes/skills/writing/blog/SKILL.md": skill("name: Blog_Post  Draft"),
+        "/repo/.git/HEAD": "",
+        "/repo/.agents/skills/top/SKILL.md": skill("name: top\ndescription: x"),
+        "/repo/app/.agents/skills/here/SKILL.md": skill("name: here\ndescription: x"),
+        "/repo/app/.cursor/skills/cursor/SKILL.md": skill(),
+        "/repo/app/skills/bare/SKILL.md": skill("name: bare"),
+        "/repo/app/.github/skills/hub/SKILL.md": skill("name: hub"),
+        "/repo/app/.hermes/skills/untrusted/SKILL.md": skill("name: untrusted"),
+        "/.agents/skills/outside/SKILL.md": skill("name: outside\ndescription: x"),
+    ])
+
+    @Test(arguments: [
+        (.cursor, ["agents", "both", "claude", "cursor", "here", "inner", "plain", "top"]),
+        (.fx, ["agents-name", "bare", "claude-name", "fx-name", "here", "hidden", "open", "plain", "top"]),
+        (.openCode, ["agents", "claude", "here", "hidden", "open", "plain", "top"]),
+        (.antigravity, ["agy-name", "here"]),
+        (.pi, ["agents-name", "here", "pi", "top"]),
+        (.gemini, ["agents-name", "gemini-name", "here"]),
+        (.copilot, ["agents-name", "copilot-name", "here", "hub", "top"]),
+        (.kiro, ["agents-name", "here", "kiro-name", "plain"]),
+        (.hermes, ["blog-post-draft"]),
+        (.muse, []), (.t3Code, []),
+    ] as [(CodingAgent, [String])])
+    func listsSkillsOfOtherAgents(agent: CodingAgent, names: [String]) {
+        #expect(AgentSkills.names(for: agent, directory: "/repo/app", in: Self.shared) == names)
+        // T3 Code では「$」で入れる。Kiro のスキルは T3 Code が扱わない
+        let target = T3Code.target(for: agent, directory: "/repo/app", in: Self.shared), skills = agent == .kiro ? [] : names
+        #expect(target.commands == T3Code.commands + skills && target.directory == "/repo/app")
+        #expect(target.typedForms == Dictionary(uniqueKeysWithValues: skills.map { ($0, "$" + $0) }))
+    }
+
+    /// SSH 先で一覧を取るときは、ホームと作業フォルダにシェルの変数を渡す
+    @Test func listsSkillFolders() {
+        #expect(AgentSkills.folders(for: .claudeCode, home: "$HOME", directory: "$d") == ["$HOME/.claude/skills", "$d/.claude/skills"])
+        #expect(AgentSkills.folders(for: .codex, home: "$HOME", directory: nil) == ["$HOME/.codex/skills", "$HOME/.agents/skills"])
+        #expect(AgentSkills.folders(for: .gemini, home: "/h", directory: "/w")
+                == ["/h/.gemini/skills", "/h/.agents/skills", "/w/.gemini/skills", "/w/.agents/skills"])
+        #expect(AgentSkills.folders(for: .muse, home: "/h", directory: "/w").isEmpty)
     }
 
     @Test func readsDisabledCodexSkills() {
