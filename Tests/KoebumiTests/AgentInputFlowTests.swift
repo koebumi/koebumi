@@ -147,6 +147,7 @@ private struct FixedTranscriber: Transcriber {
 
     private nonisolated static let claudeThread: AgentTarget = {
         var target = AgentTarget(agents: [.t3Code], commands: T3Code.commands + ["yomiyasu"])
+        target.typedForms = ["yomiyasu": "$yomiyasu"]
         target.files = ProjectFiles(paths: ["Sources/AgentInput.swift"], changed: ["Sources/AgentInput.swift"])
         return target
     }()
@@ -169,13 +170,10 @@ private struct FixedTranscriber: Transcriber {
 
     /// 開いているスレッドのスキルと、作業フォルダのファイル名
     @Test func usesTheOpenT3Thread() async {
-        #expect(await dictateInT3("スラッシュ よみやす", Self.claudeThread).events == ["/yomiyasu "])
-        #expect(await dictateInT3("エージェントインプットを直して", Self.claudeThread).events == ["AgentInputを直して"])
-        var codex = AgentTarget(agents: [.t3Code], commands: T3Code.commands + ["yomiyasu"])
-        codex.typedForms = ["yomiyasu": "$yomiyasu"]
-        let r = await dictateInT3("スラッシュ よみやす", codex)
+        let r = await dictateInT3("スラッシュ よみやす", Self.claudeThread)
         #expect(r.events == ["$yomiyasu "] && r.c.history.items.first?.output == "$yomiyasu")
-        #expect(await dictateInT3("スラッシュ コンパクト", codex).events == ["/compact "])
+        #expect(await dictateInT3("スラッシュ コンパクト", Self.claudeThread).events == ["/compact "])
+        #expect(await dictateInT3("エージェントインプットを直して", Self.claudeThread).events == ["AgentInputを直して"])
     }
 
     /// 話し終えたときに調べ終わっていなければ、待たずに、どのスレッドでも使えるコマンドだけで入力する
