@@ -136,6 +136,85 @@ private func request(_ transcript: String, category: AppCategory = .other, vocab
         #expect(!canSkip(request(text)))
     }
 
+    /// AI に渡せば直っていた文
+    @Test(arguments: [
+        "3時、いえ4時です。", "3時、いえ、4時です。", "3時、家4時です。", "3時、家、4時です。", "大阪、あ名古屋です。",
+        "3時、ごめん、4時です。", "3時、すみません、4時です。", "赤、違くて、青です。", "赤じゃね、青です。", "赤なし、青です。", "3時4時です。",
+        "ま、いいです。", "了解です明日送ります。", "はい明日送ります。", "送りましたはい。", "了解明日送る。",
+    ])
+    func sendsCorrectionsFillersAndMissingPunctuationToTheAI(_ text: String) {
+        #expect(!canSkip(request(text)))
+    }
+
+    @Test(arguments: ["お疲れ様です。", "はい、送ります。", "明日送りますので、お願いします。", "いいですね。", "送りましたか？", "見てくださいね。", "問題ないですよね。"])
+    func politeEndingsAreNotMissingPunctuation(_ text: String) {
+        #expect(canSkip(request(text)))
+    }
+
+    @Test(arguments: [
+        "親しい文は。の代わりに！で終える", "Friendly. Ends sentences with exclamation marks.", "formality 70/100, verbosity 40/100. Polite, adds emojis.",
+        "丁寧で、語尾に「ね」を付ける", "Polite. Omits particles.", "句読点を省く",
+        "Avoids polite expressions.", "Not formal.", "丁寧ではない文体", "敬語なし",
+    ])
+    func sendsToTheAIWhenTheStyleMayChangeTheText(_ style: String) {
+        for text in ["了解です。", "明日送ります。", "資料を見ておいて。"] {
+            var r = request(text)
+            r.personalStyle = style
+            #expect(!canSkip(r))
+        }
+    }
+
+    @Test func skipsWhenTheStyleIsOnlyAboutPoliteness() {
+        func skips(_ text: String, _ style: String) -> Bool {
+            var r = request(text)
+            r.personalStyle = style
+            return canSkip(r)
+        }
+        for style in ["常に丁寧な敬語", "formality 80/100, verbosity 30/100. Polite, concise sentences.", "丁寧で簡潔な文体。です・ます調を使う。"] {
+            #expect(skips("明日送ります。", style))
+            // 丁寧にした出力は OutputGuard.keepsRegister が使わないので、AI に渡しても変わらない
+            #expect(skips("資料を見ておいて。", style))
+        }
+        // 1 文でカタカナもなければ、箇条書きと英語の用語の話は当てはまらない
+        let lists = "Polite. Uses bulleted lists and English technical terms."
+        #expect(skips("明日送ります。", lists))
+        #expect(!skips("テストを直します。", lists))
+        #expect(!skips("了解です。明日送ります。", lists))
+        // くだけた文体では、です・ますの文を変えることがある
+        for style in ["Casual and brief.", "formality 20/100, verbosity 30/100. Short sentences.", "カジュアルで短い文"] {
+            #expect(!skips("明日送ります。", style))
+            #expect(skips("資料を見ておいて。", style))
+        }
+    }
+
+    @Test func sendsWordsNearTheDictionaryToTheAI() {
+        func skips(_ text: String, _ vocabulary: [String]) -> Bool { canSkip(request(text, vocabulary: vocabulary)) }
+        #expect(!skips("ギットに上げて。", ["Git"]))
+        #expect(!skips("ぎっとに上げて。", ["Git"]))
+        #expect(!skips("スラグを直して。", ["Slug"]))
+        #expect(!skips("ヤノに頼んで。", ["矢野"]))
+        #expect(!skips("公演の資料です。", ["講演"]))
+        #expect(skips("来て。", ["Git"]))
+        #expect(skips("明日の朝に送ります。", ["Git", "Claude Code", "矢野", "講演", "負荷試験"]))
+        #expect(skips("講演の資料です。", ["講演"]))
+    }
+
+    @Test func sendsNamesThatAreNotOnTheScreenToTheAI() {
+        func skips(_ text: String, inPrompt: Bool = true) -> Bool {
+            var r = request(text)
+            r.surrounding = SurroundingText(screen: "矢野さん  10:42\n資料をお願いします。")
+            r.surroundingInPrompt = inPrompt
+            return canSkip(r)
+        }
+        #expect(!skips("ヤノさんに送ります。"))
+        #expect(!skips("矢の さんに送ります。"))
+        #expect(!skips("ヤノに送ります。"))
+        #expect(!skips("佐藤さんに送ります。"))
+        #expect(skips("矢野さんに送ります。"))
+        #expect(skips("皆さんに送ります。"))
+        #expect(skips("明日の朝に送ります。"))
+    }
+
     @Test func dependsOnWhereAndHowItIsWritten() {
         let text = "明日の朝に送ります。"
         #expect(!canSkip(request(text, category: .email)))
