@@ -127,6 +127,8 @@ enum OutputGuard {
         if s.isEmpty { return false }
         // 話していない内容を大量に足した（質問に答えた・続きを書いた）
         if o.count > s.count * 3 / 2 + 20 { return false }
+        // 全体の長さは足りていても、話していない文がまとまって入っている
+        if unspoken(source: source, output: output) > unspokenLimit { return false }
         // 大部分を落とした（フィラーと言い直しを除いても 3 割未満）
         let cleaned = letters(BasicCleaner.clean(source))
         if cleaned.count >= 20, o.count * 10 < cleaned.count * 3 { return false }
@@ -136,6 +138,34 @@ enum OutputGuard {
             return false
         }
         return true
+    }
+
+    /// 話していない字の続きの上限。これより多ければ使わない（unspoken の数え方で比べる）。
+    /// Apple のオンデバイスモデルの出力 260 件（2026-12-24）では、正しい整形は 0〜2 字、話していない文が付いた 2 件は 39 字と 45 字だった
+    /// （2 件とも辞書の一覧の書き写し）。略語を開く直し（VSC → Visual Studio Code は 10 字）が通るよう、間の 12 字にした
+    static let unspokenLimit = 12
+
+    /// 話した内容に対応しない字が、最も多く続いている所の字数。空白・句読点・記号は数えない。
+    /// 書き換えた所は、消した字の 2 倍までは対応するとみなす（クロードコード → Claude Code、見ました → 拝見いたしました）。
+    /// 話した中の別の所にある 3 字以上の並びは、移しただけなので数えない。
+    /// 辞書の語も数える。小さいモデルは、渡した辞書の一覧をそのまま文の後ろに書き写すことがあるため
+    static func unspoken(source: String, output: String) -> Int {
+        let s = letters(source), o = letters(output)
+        // 偶然同じだった 1〜2 字で切れた所は、1 つの書き換えとしてまとめる
+        var spans: [(old: Range<Int>, new: Range<Int>)] = []
+        for c in CorrectionDetector.changes(s, o) {
+            if let last = spans.last, c.new.lowerBound - last.new.upperBound < 3 {
+                spans[spans.count - 1] = (last.old.lowerBound..<c.old.upperBound, last.new.lowerBound..<c.new.upperBound)
+            } else {
+                spans.append(c)
+            }
+        }
+        let spoken = Set(s.indices.dropLast(2).map { String(s[$0..<$0 + 3]) })
+        return spans.map { span in
+            var moved = Set<Int>()
+            for i in span.new.dropLast(2) where spoken.contains(String(o[i..<i + 3])) { moved.formUnion(i..<i + 3) }
+            return span.new.count - moved.count - span.old.count * 2
+        }.max() ?? 0
     }
 
     /// 言い直しがあるとき、言い直した後の語が出力に残っているか（「9時、違う、9時半」なら「9時半」）
