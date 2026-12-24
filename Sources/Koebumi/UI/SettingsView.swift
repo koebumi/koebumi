@@ -42,8 +42,8 @@ struct GeneralSettingsPage: View {
                     }
                 }
                 ToggleRow(title: t("話している内容を音声バーの上に出す", "Show live transcript above the voice bar"),
-                          subtitle: t("この Mac の Qwen3-ASR で認識するときだけ、ここまでに話した内容を録音中に出します",
-                                      "While recording with Qwen3-ASR on this Mac, shows what you have said so far"),
+                          subtitle: t("ここまでに話した内容を録音中に出します。Whisper・MOSS・Cohere とクラウドの音声認識では出ません",
+                                      "Shows what you have said so far while recording. Not available with Whisper, MOSS, Cohere, or cloud speech recognition"),
                           isOn: $settingsStore.settings.showLiveTranscript)
                 SettingRow(title: t("表示言語", "Interface language"), subtitle: t("メニューと画面の言語", "Language for menus and windows")) {
                     PopupPicker(selection: $settingsStore.settings.uiLanguage, options: UILanguage.allCases, title: { $0.displayName }, minWidth: 110)
@@ -110,6 +110,7 @@ private struct TileRow<Tiles: View>: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 14)
+        .settingAnchor(title)
     }
 }
 
@@ -140,7 +141,7 @@ private struct ChoiceTile<Preview: View>: View {
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
-        .animation(.easeOut(duration: 0.15), value: selected)
+        .motion(.hover, value: selected)
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
@@ -375,6 +376,7 @@ struct ShortcutSettingsPage: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 14)
+        .settingAnchor(title)
     }
 
     private func shortcutList(_ target: ShortcutTarget) -> some View {
@@ -489,11 +491,11 @@ private struct ShortcutChip<Keys: View>: View {
                 .buttonStyle(.plain)
                 .offset(x: 4, y: -4)
                 .help(t("削除", "Remove"))
-                .transition(.scale.combined(with: .opacity))
+                .transition(.entrance(scale: 0.4))
             }
         }
         .onHover { hovering = $0 }
-        .animation(.easeOut(duration: 0.12), value: hovering)
+        .motion(.hover, value: hovering)
     }
 }
 
@@ -687,7 +689,7 @@ struct LanguageSettingsPage: View {
         let j = index + delta
         guard list.indices.contains(j) else { return }
         list.swapAt(index, j)
-        withAnimation(.smooth(duration: 0.25)) { settingsStore.settings[keyPath: keyPath] = list }
+        withMotion(.page) { settingsStore.settings[keyPath: keyPath] = list }
     }
 }
 
@@ -695,7 +697,10 @@ struct LanguageSettingsPage: View {
 
 struct EngineSettingsPage: View {
     @EnvironmentObject var settingsStore: SettingsStore
+    var models: LocalModelStore = .shared
     @State private var assetStatus: String?
+    /// まだ取っていない音声モデルがあるときだけ、ダウンロードのボタンを出す
+    @State private var canDownloadAssets = false
     @State private var downloading = false
     @State private var testResult: (ok: Bool, text: String)?
     @State private var testing = false
@@ -708,28 +713,32 @@ struct EngineSettingsPage: View {
                        subtitle: t("キーなしでも Apple のオンデバイスモデルで動きます。自分の API キー（BYOK）や、Claude・ChatGPT のサブスクも使えます。",
                                    "Koebumi works with Apple's on-device models without a key, with your own API keys (BYOK), or with your Claude or ChatGPT subscription."))
 
-            SpeechEngineList { choice in
+            SpeechEngineList(models: models) { choice in
                 switch choice {
                 case .apple:
                     SettingRow(title: t("音声モデル", "Speech model"), subtitle: assetStatus ?? "…") {
                         HStack(spacing: 8) {
                             if downloading { ProgressView().controlSize(.small) }
-                            Button(t("ダウンロード", "Download")) { downloadAssets() }
-                                .buttonStyle(.aside)
-                                .disabled(downloading)
+                            if canDownloadAssets {
+                                Button(t("ダウンロード", "Download")) { downloadAssets() }
+                                    .buttonStyle(.aside)
+                                    .disabled(downloading)
+                            }
                         }
                     }
                     .padding(.leading, 30)
                     .task(id: s.currentDictationLanguage) { await refreshAssetStatus() }
                 case .local:
-                    EmptyView()
+                    if choice.canRemoveFillers { fillerToggle.padding(.leading, 30) }
                 case .cloud(let p):
                     Group {
                         if let account = p.keyAccount {
-                            SettingRow(title: t("API キー", "API key") + (p == .custom ? t("（任意）", " (optional)") : "")) {
-                                APIKeyField(account: account)
+                            SettingRow(title: p == .custom ? t("API キー（任意）", "API key (optional)") : t("API キー", "API key"),
+                                       subtitle: p == .elevenLabs ? keytermsNote : nil) {
+                                APIKeyField(account: account, placeholder: p == .elevenLabs ? "sk_…" : "sk-…")
                             }
                         }
+                        if choice.canRemoveFillers { fillerToggle }
                         SettingRow(title: t("モデル", "Model")) {
                             AsideTextField(placeholder: p.defaultModel, text: dictBinding(\.sttModels, p.rawValue)).frame(width: 260)
                         }
@@ -780,7 +789,7 @@ struct EngineSettingsPage: View {
                     SettingRow(title: t("サービス", "Service")) {
                         PopupPicker(selection: $settingsStore.settings.compatService, options: CompatService.allCases, title: { $0.title }, minWidth: 180)
                     }
-                    SettingRow(title: t("API キー", "API key") + (svc.requiresKey ? "" : t("（任意）", " (optional)"))) {
+                    SettingRow(title: svc.requiresKey ? t("API キー", "API key") : t("API キー（任意）", "API key (optional)")) {
                         APIKeyField(account: svc.keyAccount)
                     }
                     SettingRow(title: t("モデル", "Model"), subtitle: t("サービスで使えるモデル名に書き換えてください", "Use a model name your service offers")) {
@@ -817,10 +826,27 @@ struct EngineSettingsPage: View {
                     .background(Palette.hover.opacity(0.5))
                 }
             }
+            .environment(\.settingScope, .cleanup)
             Footnote(text: t("API キーは macOS のキーチェーンに保存されます。音声とテキストは選んだサービスにだけ送られます。",
                              "API keys are stored in the macOS Keychain. Audio and text are sent only to the services you choose."),
                      symbol: "key")
         }
+    }
+
+    /// ElevenLabs に語（keyterms）を送る条件と料金。画面の語も送る設定なら、辞書が空でも送ることがある
+    private var keytermsNote: String {
+        s.shareSurroundingWithSTT
+            ? t("辞書の語、画面から拾った人名・用語、ターミナルの AI に話すときは作業中のファイル名を、音声と一緒に送ります。1 語でも送ると、ElevenLabs の料金が 20% 増えます",
+                "Words in your dictionary, names and terms found on screen, and the names of files you are working on when you talk to an AI in the terminal are sent with the audio. Sending any adds 20% to the ElevenLabs price")
+            : t("辞書に語があると音声と一緒に送り、ElevenLabs の料金が 20% 増えます",
+                "Words in your dictionary are sent with the audio, which adds 20% to the ElevenLabs price")
+    }
+
+    private var fillerToggle: some View {
+        ToggleRow(title: t("フィラーと言い直しを除いて書き起こす", "Leave out fillers and false starts"),
+                  subtitle: t("「えーと」「あのー」などと、言い直す前の言葉を除きます。言い直しは残ることもあります",
+                              "Leaves out words like \"um\" and \"uh\" and what you said before correcting yourself. Some false starts may remain"),
+                  isOn: $settingsStore.settings.removeFillersInTranscript)
     }
 
     private func dictBinding(_ keyPath: WritableKeyPath<AppSettings, [String: String]>, _ key: String) -> Binding<String> {
@@ -834,6 +860,7 @@ struct EngineSettingsPage: View {
         let lang = s.currentDictationLanguage
         let status = await AppleTranscriber.assetStatus(locale: lang)
         let name = Languages.name(lang)
+        canDownloadAssets = status == .supported
         switch status {
         case .installed: assetStatus = t("\(name) の音声モデル: インストール済み", "\(name) speech model: installed")
         case .downloading: assetStatus = t("\(name) の音声モデル: ダウンロード中", "\(name) speech model: downloading")
@@ -866,9 +893,9 @@ struct EngineSettingsPage: View {
             let start = Date()
             do {
                 let out = try await engine.polish(request)
-                withAnimation(.smooth) { testResult = (true, String(format: "%.1fs — ", Date().timeIntervalSince(start)) + out) }
+                withMotion(.reveal) { testResult = (true, String(format: "%.1fs — ", Date().timeIntervalSince(start)) + out) }
             } catch {
-                withAnimation(.smooth) { testResult = (false, error.localizedDescription) }
+                withMotion(.reveal) { testResult = (false, error.localizedDescription) }
             }
             testing = false
         }
@@ -906,10 +933,11 @@ private struct ClaudeCodeSettingsRows: View {
     @Binding var model: String
     @State private var status: SubscriptionStatus?
     @State private var checking = false
+    @Environment(\.isSnapshot) private var isSnapshot
 
     var body: some View {
         SubscriptionStatusRow(status: status, checking: checking) { Task { await reload() } }
-            .task { await reload() }
+            .task { if !isSnapshot { await reload() } }
         SettingRow(title: t("モデル", "Model"),
                    subtitle: t("Haiku が最速です（1 回 2〜3 秒）。Sonnet・Opus は遅くなり、利用枠も多く使います", "Haiku is fastest (2–3 s per request). Sonnet and Opus are slower and use more of your limits")) {
             PopupPicker(selection: $model, options: ClaudeModel.allCases.map(\.rawValue),
@@ -930,10 +958,11 @@ private struct CodexSettingsRows: View {
     @State private var status: SubscriptionStatus?
     @State private var models: [CodexAppServer.Model] = []
     @State private var checking = false
+    @Environment(\.isSnapshot) private var isSnapshot
 
     var body: some View {
         SubscriptionStatusRow(status: status, checking: checking) { Task { await reload() } }
-            .task { await reload() }
+            .task { if !isSnapshot { await reload() } }
         SettingRow(title: t("モデル", "Model"),
                    subtitle: t("小さいモデルほど速く返ります（1 回 3〜6 秒）", "Smaller models respond faster (3–6 s per request)")) {
             PopupPicker(selection: $model, options: options, title: title, minWidth: 180)
@@ -961,25 +990,29 @@ private struct CodexSettingsRows: View {
 /// キーチェーンに保存する API キーの入力欄
 struct APIKeyField: View {
     var account: String
+    var placeholder = "sk-…"
     @EnvironmentObject var settingsStore: SettingsStore
     @State private var value = ""
     @State private var saved = false
+    @Environment(\.isSnapshot) private var isSnapshot
 
     var body: some View {
         HStack(spacing: 8) {
-            AsideTextField(placeholder: "sk-…", text: $value, secure: true, onSubmit: save)
+            AsideTextField(placeholder: placeholder, text: $value, secure: true, onSubmit: save)
                 .frame(width: 200)
             if saved {
                 Badge(text: t("保存済み", "Saved"), tone: .neutral, symbol: "checkmark")
-                    .transition(.opacity.combined(with: .scale(scale: 0.9)))
+                    .transition(.entrance(scale: 0.9))
             } else {
                 Button(t("保存", "Save"), action: save)
                     .buttonStyle(.aside)
                     .disabled(value.isEmpty)
             }
         }
-        .animation(.smooth(duration: 0.2), value: saved)
+        .motion(.reveal, value: saved)
         .onAppear {
+            // 見本やテストでは、本物のキーチェーンを読まない
+            guard !isSnapshot else { return }
             value = settingsStore.apiKey(account)
             saved = !value.isEmpty
         }
@@ -1008,15 +1041,15 @@ struct PrivacySettingsPage: View {
     var body: some View {
         Page {
             PageHeader(title: t("プライバシー", "Privacy"),
-                       subtitle: t("履歴・音声・辞書・学習した文体はすべてこの Mac の中に保存され、外部に送信されません。",
-                                   "History, audio, dictionary and learned style are stored only on this Mac."))
+                       subtitle: t("履歴・音声・辞書・学習した文体は、この Mac の中だけに保存します。クラウドやサブスクの AI エンジンを選ぶと、処理に使う音声や文章、辞書の語、学習した文体を、そのサービスに送ります。",
+                                   "History, audio, dictionary and learned style are stored only on this Mac. If you choose a cloud or subscription AI engine, the audio or text it processes is sent to that service, along with dictionary words and your learned style."))
 
             SettingsGroup {
                 SettingRow(title: t("履歴の保存期間", "Keep history"), subtitle: t("期間を過ぎた履歴は自動で削除します", "Older history is deleted automatically")) {
                     PopupPicker(selection: $settingsStore.settings.historyRetention, options: Retention.allCases, title: { $0.title }, minWidth: 120)
                 }
                 ToggleRow(title: t("音声を保存する", "Save audio"),
-                          subtitle: t("履歴からの再処理と音声のダウンロードに使います", "Used to retry and download recordings from History"),
+                          subtitle: t("履歴から聞き直す・再処理する・ダウンロードするときに使います", "Used to play, retry and download recordings from History"),
                           isOn: $settingsStore.settings.keepAudio)
             }
             .onChange(of: settingsStore.settings.historyRetention) { _, new in

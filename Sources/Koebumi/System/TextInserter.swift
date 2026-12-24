@@ -1,9 +1,15 @@
 import AppKit
 import ApplicationServices
 
-struct SelectionInfo {
+/// @unchecked は AXUIElement のため（中身の変わらない、アプリの中の要素への参照）
+struct SelectionInfo: @unchecked Sendable {
     var text: String
     var editable: Bool
+    /// アクセシビリティ API で読んだか（⌘C で読んだなら false）。読み直して比べられるのは、これが true のときだけ
+    var isReadable = false
+    /// 選択を読んだときに前面にあったアプリと、選択していた入力欄
+    var pid: pid_t?
+    var element: AXUIElement?
 }
 
 /// カーソル位置への入力と、選択中テキストの取得。
@@ -17,6 +23,9 @@ enum TextInserter {
 
     /// テキストを入力先アプリに貼り付ける。keepInClipboard が false なら少し後に元のクリップボードを戻す。
     /// 戻す前に次の貼り付けが来たら、最初に退避した内容を使い回す（ユーザーのクリップボードを失わない）。
+    ///
+    /// 修飾キーが離れるのは、ここでは待たない。paste・insert・replaceSelection・replace を呼ぶ側が、先に一度だけ waitForModifierRelease を呼ぶ
+    /// （それぞれで待つと、押し続けたときに上限が何回分も重なるため）
     static func paste(_ text: String, keepInClipboard: Bool) async {
         let pb = NSPasteboard.general
         restoreTask?.cancel()
@@ -53,6 +62,43 @@ enum TextInserter {
         }
         await paste(text, keepInClipboard: keepInClipboard)
         return true
+    }
+
+    /// 選択していた old を new に置き換える。入力先がないか、別のアプリに移ったか、選択が外れたか変わっていたら、貼り付けずにクリップボードに残し、false を返す
+    /// （カーソルの位置に貼り付けると、元の文を残したまま、書き直した文が足されてしまうため）
+    static func replaceSelection(_ old: SelectionInfo, with new: String, keepInClipboard: Bool) async -> Bool {
+        let isSelected = await isSelected(old)
+        // 確かめている間に取り消されたら、貼り付けもコピーもしない
+        guard !Task.isCancelled else { return false }
+        guard hasPasteTarget(), isSelected else {
+            copyToClipboard(new)
+            return false
+        }
+        await paste(new, keepInClipboard: keepInClipboard)
+        return true
+    }
+
+    /// old が選択されたままか。応答の遅いアプリでは一時的に読めないことがあるので、読めなければ少し待って読み直す
+    private static func isSelected(_ old: SelectionInfo) async -> Bool {
+        for attempt in 0..<4 {
+            if attempt > 0 { try? await Task.sleep(for: .milliseconds(50)) }
+            let element = focusedElement()
+            let text = element.flatMap(selectedText(of:))
+            let now = SelectionInfo(text: text ?? "", editable: true, isReadable: text != nil,
+                                    pid: NSWorkspace.shared.frontmostApplication?.processIdentifier, element: element)
+            if attempt == 3 || now.isReadable || !old.isReadable || now.pid != old.pid { return isSelected(old, now: now) }
+        }
+        return false
+    }
+
+    /// old が、今の選択 now と同じか。選択を ⌘C で読んだアプリでは、アプリが同じことしか確かめられない。
+    /// 元は読めたのに今は読めないときは、同じ入力欄にいるときだけ、選択されたままとみなす
+    static func isSelected(_ old: SelectionInfo, now: SelectionInfo) -> Bool {
+        guard let pid = old.pid, pid == now.pid else { return false }
+        guard old.isReadable else { return true }
+        if now.isReadable { return sameText(old.text, now.text) }
+        guard let a = old.element, let b = now.element else { return false }
+        return CFEqual(a, b)
     }
 
     /// 入力欄でカーソルの直前（選択しているならその範囲）にある old を、new に置き換える。
@@ -140,6 +186,12 @@ enum TextInserter {
         postKey(KeyNames.returnKey, flags: [])
     }
 
+    /// 貼り付けに使っている間も含めた、ユーザーのクリップボードの文字列
+    static var clipboardText: String? {
+        guard let savedClipboard else { return NSPasteboard.general.string(forType: .string) }
+        return savedClipboard.lazy.compactMap { $0[.string] }.first.map { String(decoding: $0, as: UTF8.self) }
+    }
+
     static func copyToClipboard(_ text: String) {
         let pb = NSPasteboard.general
         pb.clearContents()
@@ -148,12 +200,13 @@ enum TextInserter {
 
     /// 選択中のテキストを取得する。アクセシビリティ API で取れないアプリでは ⌘C で取得する。
     static func selectedText() async -> SelectionInfo? {
-        if let element = focusedElement() {
-            var value: CFTypeRef?
-            if AXUIElementCopyAttributeValue(element, kAXSelectedTextAttribute as CFString, &value) == .success {
+        // ⌘C の結果を待つ間に別のアプリへ移っても、選択していたアプリを覚えておく
+        let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        let element = focusedElement()
+        if let element {
+            if let text = selectedText(of: element) {
                 // 取得できて空なら「選択なし」。⌘C は使わない（VS Code などは選択なしで行全体をコピーするため）
-                guard let text = value as? String, !text.isEmpty else { return nil }
-                return SelectionInfo(text: text, editable: isEditable(element))
+                return text.isEmpty ? nil : SelectionInfo(text: text, editable: isEditable(element), isReadable: true, pid: pid, element: element)
             }
         }
 
@@ -172,7 +225,14 @@ enum TextInserter {
         if pb.changeCount != before { restore(pb, saved) }
         guard let copied, !copied.isEmpty else { return nil }
         let editable = focusedElement().map(isEditable) ?? false
-        return SelectionInfo(text: copied, editable: editable)
+        return SelectionInfo(text: copied, editable: editable, pid: pid, element: element)
+    }
+
+    /// 入力欄で選択中の文字列。選択がなければ空、読めなければ nil
+    private static func selectedText(of element: AXUIElement) -> String? {
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, kAXSelectedTextAttribute as CFString, &value) == .success else { return nil }
+        return value as? String ?? ""
     }
 
     static func focusedElement() -> AXUIElement? {
@@ -220,6 +280,24 @@ enum TextInserter {
         var value: CFTypeRef?
         guard AXUIElementCopyAttributeValue(element, kAXValueAttribute as CFString, &value) == .success else { return nil }
         return value as? String
+    }
+
+    // MARK: - 修飾キー
+
+    /// 修飾キーが離れるのを待つ上限。過ぎたら、押されたままでも入力する
+    static let modifierWaitLimit: TimeInterval = 1.5
+
+    /// ⌘V などを送るのを待つか。Fn + Shift を押したままバーの ✓ を押すと、⌘V に混ざって別のショートカットになるおそれがある
+    static func mustWait(for flags: CGEventFlags, waited: TimeInterval) -> Bool {
+        waited < modifierWaitLimit && !flags.isDisjoint(with: [.maskShift, .maskControl, .maskAlternate, .maskSecondaryFn])
+    }
+
+    /// ⌘ 以外の修飾キーが離れるまで待つ。押されていなければ、待たずに戻る
+    static func waitForModifierRelease(flags: () -> CGEventFlags = { CGEventSource.flagsState(.hidSystemState) }) async {
+        let start = ContinuousClock.now
+        while !Task.isCancelled, mustWait(for: flags(), waited: (ContinuousClock.now - start) / .seconds(1)) {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
     }
 
     // MARK: - 内部

@@ -41,6 +41,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             .receive(on: RunLoop.main)
             .sink { [weak self] phase in self?.updateStatusIcon(phase) }
             .store(in: &cancellables)
+        LocalModelStore.shared.follow(controller.$phase)
 
         startHotkeys()
         // エージェントが CLI で辞書に足した語を、すぐ使えるようにする
@@ -63,6 +64,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         showMainWindow()
         return true
+    }
+
+    /// 自動アップデートの再起動も、ここを通る（Sparkle は、終了の依頼を送ってアプリが終わるのを待つ）
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        let files = FileTranscriptionStore.shared
+        guard files.losesWorkOnQuit else { return .terminateNow }
+        let alert = NSAlert()
+        alert.messageText = files.phase == .running ? t("ファイルを書き起こしている途中です。終了しますか？", "A file is still being transcribed. Quit anyway?")
+                                                    : t("保存していない書き起こしがあります。終了しますか？", "You have an unsaved transcript. Quit anyway?")
+        alert.informativeText = t("終了すると、ここまでの書き起こしは消えます。", "If you quit, the transcript so far is lost.")
+        alert.addButton(withTitle: t("終了する", "Quit"))
+        alert.addButton(withTitle: t("キャンセル", "Cancel"))
+        NSApp.activate()
+        return alert.runModal() == .alertFirstButtonReturn ? .terminateNow : .terminateCancel
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
@@ -118,11 +133,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             w.center()
             w.setFrameAutosaveName("KoebumiMainWindow")
             w.isReleasedWhenClosed = false
+            // 閉じてもウィンドウは使い回すので、⌘K の窓を開いたままにしない
+            NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: w, queue: .main) { _ in
+                MainActor.assumeIsolated { Navigation.shared.showPalette = false }
+            }
             window = w
         }
         window?.makeKeyAndOrderFront(nil)
         NSApp.activate()
     }
+
+    static let mainToolbar = NSToolbar.Identifier("KoebumiMain")
 
     /// メインウィンドウ。`--snapshot` でも同じ設定のものを使う。
     static func makeMainWindow(controller: DictationController, snapshot: Bool = false) -> NSWindow {
@@ -145,10 +166,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         w.titlebarAppearsTransparent = true
         w.titlebarSeparatorStyle = .none
         // 空のツールバーでタイトルバーを 40pt にし、信号ボタンをサイドバー上端の中央に置く
-        w.toolbar = NSToolbar(identifier: "KoebumiMain")
+        w.toolbar = NSToolbar(identifier: mainToolbar)
         w.toolbarStyle = .unifiedCompact
         w.contentViewController = NSHostingController(rootView: root)
-        // 開いたときにサイドバーの検索欄へフォーカスが入らないようにする（⌘K で入る）
+        // 開いたときに入力欄へフォーカスが入らないようにする（検索は ⌘K の窓で行う）
         w.initialFirstResponder = w.contentView
         w.setContentSize(NSSize(width: 1100, height: 740))
         w.minSize = NSSize(width: 900, height: 600)
@@ -156,7 +177,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func show(_ item: SidebarItem) {
-        Navigation.shared.selection = item
+        Navigation.shared.go(item)
         showMainWindow()
     }
 

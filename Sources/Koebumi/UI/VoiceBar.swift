@@ -17,6 +17,21 @@ final class FloatingPanel: NSPanel {
         isReleasedWhenClosed = false
     }
 
+    /// 中身が伸びると、SwiftUI は上の端をそろえてウインドウを下へ広げる。true なら、最後に置いた下の端にそろえて広げる
+    var keepsBottom = false
+    private var bottom: CGFloat?
+
+    func place(_ frame: NSRect) {
+        bottom = frame.minY
+        setFrame(frame, display: true)
+    }
+
+    override func setFrame(_ frameRect: NSRect, display flag: Bool) {
+        var frame = frameRect
+        if keepsBottom, let bottom { frame.origin.y = bottom }
+        super.setFrame(frame, display: flag)
+    }
+
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
 }
@@ -33,17 +48,18 @@ enum ScreenPlacement {
     }
 
     /// 画面下中央にパネルを出す。SwiftUI の文字レイアウトが終わってから大きさが確定するので、少し後にもう一度合わせる。
+    /// その間に高さが変わることがあるので、bottomOffset は置くたびに聞く
     @MainActor
-    static func show(_ panel: NSPanel, hosting: NSView, bottomOffset: CGFloat, while shouldShow: @escaping @MainActor () -> Bool) {
+    static func show(_ panel: FloatingPanel, hosting: NSView, bottomOffset: @escaping @MainActor () -> CGFloat, while shouldShow: @escaping @MainActor () -> Bool) {
         let screen = activeScreen
-        func place() { Self.place(panel, hosting: hosting, on: screen, bottomOffset: bottomOffset) }
+        func place() { Self.place(panel, hosting: hosting, on: screen, bottomOffset: bottomOffset()) }
         DispatchQueue.main.async {
             guard shouldShow() else { return }
             place()
             if !panel.isVisible { panel.alphaValue = 0 }
             panel.orderFrontRegardless()
             NSAnimationContext.runAnimationGroup { context in
-                context.duration = 0.15
+                context.duration = Motion.fade.duration
                 panel.animator().alphaValue = 1
             }
         }
@@ -54,19 +70,22 @@ enum ScreenPlacement {
 
     /// 中身の大きさに合わせて、画面下中央に置き直す
     @MainActor
-    static func place(_ panel: NSPanel, hosting: NSView, on screen: NSScreen?, bottomOffset: CGFloat) {
+    static func place(_ panel: FloatingPanel, hosting: NSView, on screen: NSScreen?, bottomOffset: CGFloat) {
         hosting.layoutSubtreeIfNeeded()
-        let size = hosting.fittingSize
-        guard let frame = screen?.visibleFrame, size.width > 0 else { return }
-        let origin = NSPoint(x: frame.midX - size.width / 2, y: frame.minY + bottomOffset)
-        panel.setFrame(NSRect(origin: origin, size: size), display: true)
+        guard let frame = frame(size: hosting.fittingSize, on: screen, bottomOffset: bottomOffset) else { return }
+        panel.place(frame)
+    }
+
+    static func frame(size: NSSize, on screen: NSScreen?, bottomOffset: CGFloat) -> NSRect? {
+        guard let visible = screen?.visibleFrame, size.width > 0 else { return nil }
+        return NSRect(origin: NSPoint(x: visible.midX - size.width / 2, y: visible.minY + bottomOffset), size: size)
     }
 
     /// フェードしてから隠す。消えている途中でまた出すことになったら（shouldShow が true なら）隠さない。
     /// alphaValue だけでは見分けられない。録音の開始でメインスレッドが止まると、フェードが 0 まで進んだ後で show が出す動きを始め、
     /// その後に完了が呼ばれる。そこで隠すと、alphaValue は 1 に戻るのにパネルは隠れたままになり、録音の間ずっとバーが出なかった。
     @MainActor
-    static func hide(_ panel: NSPanel, duration: TimeInterval = 0.12, unless shouldShow: @escaping @MainActor () -> Bool) {
+    static func hide(_ panel: NSPanel, duration: TimeInterval = Motion.fade.duration, unless shouldShow: @escaping @MainActor () -> Bool) {
         guard panel.isVisible else { return }
         NSAnimationContext.runAnimationGroup({ context in
             context.duration = duration
@@ -124,7 +143,7 @@ final class VoiceBarController {
             return
         }
         // バーのまわりの余白（VoiceBarView.margin）の分だけ下げ、見た目の位置を前と同じにする
-        ScreenPlacement.show(panel, hosting: hosting, bottomOffset: Self.bottomOffset, while: shouldShow)
+        ScreenPlacement.show(panel, hosting: hosting, bottomOffset: { Self.bottomOffset }, while: shouldShow)
     }
 
     private static let bottomOffset = 28 - VoiceBarView.margin
@@ -144,6 +163,13 @@ struct VoiceBarView: View {
     @Environment(\.isSnapshot) private var isSnapshot
     /// バーが消えていく間（.idle）に出し続ける、消える前の中身
     @State private var frozen: Shown?
+    /// ポインタがバーの上にあるか。あれば取り消しと確定のボタンを出す
+    @State private var hovering = false
+    /// ポインタを載せた直後で、ボタンを押そうとしているかもしれない間
+    @State private var aiming = false
+    /// バーに出している知らせ。controller.notice から、ボタンが動く切り替えだけを遅らせたもの
+    @State private var notice = RecordingNotice.none
+    @Environment(\.previewsBarControls) private var previewsControls
     /// 札とバーの大きさと、パネルを縮めずに取っておく大きさ
     @State private var contentSize = CGSize.zero
     @State private var held = CGSize.zero
@@ -152,12 +178,18 @@ struct VoiceBarView: View {
     struct Shown: Equatable {
         var phase: DictationController.Phase
         var live: LiveTranscript
+        var notice: RecordingNotice
+        /// 取り消しと確定のボタンを出しているか
+        var showsControls: Bool
 
         /// 録音中に書き起こした内容は、バーの上に別の札で出す（バーの幅と位置は変えない）
         var showsCard: Bool { !live.text.isEmpty && (phase == .recording || phase == .processing) }
     }
 
-    private var current: Shown { Shown(phase: controller.phase, live: controller.live) }
+    private var current: Shown {
+        Shown(phase: controller.phase, live: controller.live, notice: notice,
+              showsControls: controller.phase == .recording && (hovering || previewsControls))
+    }
 
     var body: some View {
         // 消えていく間に中身を消すと、空のガラスがフェードして見える。消える前の見た目のまま消す
@@ -167,14 +199,18 @@ struct VoiceBarView: View {
         VStack(spacing: 8) {
             if showsCard {
                 card(shown.live)
-                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: 6)))
+                    .transition(.entrance(y: 6))
             }
-            bar(shown.phase)
+            bar(shown)
         }
         .padding(Self.margin)
-        // 札は 0.22 秒でふわっと出入りし、字が増えたら幅と高さを 0.25 秒でなめらかに広げる。動きを減らす設定では広げる動きをなくす
-        .animation(.easeOut(duration: 0.22), value: showsCard)
-        .animation(reduceMotion ? nil : .smooth(duration: 0.25), value: shown.live.text)
+        // 録音から処理中、完了へは、同じ形のまま中身と幅をなめらかに変える。録音の始まりは待たせず、すぐ切り替える
+        .animation(shown.phase == .recording ? nil : Motion.reveal.resolved(reduceMotion: reduceMotion), value: shown.phase)
+        .motion(.reveal, value: shown.showsControls)
+        .motion(.reveal, value: shown.notice.text?.count)
+        // 札はふわっと出入りし、字が増えたら幅と高さをなめらかに広げる。動きを減らす設定では、フェードだけにする
+        .motion(.reveal, value: showsCard)
+        .motion(.reveal, value: shown.live.text)
         .onGeometryChange(for: CGSize.self, of: \.size) { size in
             held = CGSize(width: max(held.width, size.width), height: max(held.height, size.height))
             contentSize = size
@@ -189,6 +225,19 @@ struct VoiceBarView: View {
         .onChange(of: current, initial: true) { _, new in
             if new.phase != .idle { frozen = new }
         }
+        .onChange(of: controller.notice, initial: true) { _, new in notice = notice.next(new, holding: aiming) }
+        .onChange(of: aiming) { notice = notice.next(controller.notice, holding: aiming) }
+        // 録音が終わったら、ポインタの位置を忘れる。バーが消えると、出ていったことが届かないことがある
+        .onChange(of: controller.phase) { _, phase in
+            if phase != .recording { hovering = false }
+        }
+        // 載せてから 3 秒たてば、押そうとしているのではなく置いてあるだけとみなす
+        .task(id: hovering) {
+            aiming = hovering
+            guard hovering else { return }
+            try? await Task.sleep(for: .seconds(3))
+            if !Task.isCancelled { aiming = false }
+        }
         // 消え終わったら、取っておいた中身を捨てる。次に出すときに前の札が消える動きを見せない
         .task(id: controller.phase == .idle) {
             guard controller.phase == .idle, frozen != nil else { return }
@@ -201,15 +250,16 @@ struct VoiceBarView: View {
     }
 
     private func card(_ live: LiveTranscript) -> some View {
-        LiveTextCard(live: live)
-            .font(.ui(13))
-            .foregroundStyle(Palette.text)
-            .lineLimit(2)
-            .truncationMode(.head)
-            .frame(maxWidth: 380, alignment: .leading)
-            .fixedSize(horizontal: false, vertical: true)
-            .padding(.horizontal, 16)
-            .padding(.vertical, 9)
+        CappedWidth(limit: 380) {
+            LiveTextCard(live: live)
+                .font(.ui(13))
+                .foregroundStyle(Palette.text)
+                .lineSpacing(3)
+                .lineLimit(2)
+                .truncationMode(.head)
+        }
+            .padding(.horizontal, 18)
+            .padding(.vertical, 12)
             // 札を広げる間も、字は広げ終えた幅で先に並べる（広げる途中で折り返して、1 行の文が 2 行に見えないように）。
             // 広がりきるまでは字が札からはみ出すので、札の形で切る
             .clipShape(BarShape())
@@ -219,39 +269,23 @@ struct VoiceBarView: View {
             .accessibilityLabel(live.text)
     }
 
-    private func bar(_ phase: DictationController.Phase) -> some View {
-        Group {
-            switch phase {
-            // 録音中と処理中で同じ VoiceDots を使い続け、線が点に集まる動きをつなげる
-            case .recording, .processing:
-                let processing = phase == .processing
-                // 確定は Fn、キャンセルは Esc で行うので、バーにはボタンを置かない
-                HStack(spacing: 13) {
-                    SymbolBadge(symbol: controller.mode.symbol)
-                    VoiceDots(level: controller.level, processing: processing)
-                        .accessibilityElement()
-                        .accessibilityLabel(processing ? processingLabel : t("聞いています", "Listening"))
-                    if showsLanguageChip {
-                        // 処理中もチップを残してバーの幅を変えない（切り替えは録音中だけ効く）
-                        languageChip
-                            .allowsHitTesting(!processing)
-                            .padding(.leading, -3)
-                    }
-                }
-                .padding(.leading, 7)
-                // 線を左のアイコンの右側の真ん中に置くと右に寄って見え、バー全体の真ん中に置くと右が空きすぎる。その間を取る。
-                .padding(.trailing, showsLanguageChip ? 8 : 24)
-                .frame(height: 42)
+    private func bar(_ shown: Shown) -> some View {
+        let layout = layout(shown)
+        return Group {
+            switch shown.phase {
+            // 録音中・処理中・完了で同じ部品を使い続け、線が点に集まってチェックに変わる動きをつなげる
+            case .recording, .processing, .done:
+                activeBar(shown, layout)
             // 録音中のバーと同じ高さ・同じ左の丸にそろえる
             case .message(let text, let isError):
                 HStack(spacing: 12) {
                     SymbolBadge(symbol: isError ? "exclamationmark" : "checkmark")
-                    Text(text)
-                        .font(.ui(13, .medium))
-                        .foregroundStyle(Palette.text)
-                        .lineLimit(3)
-                        .frame(maxWidth: 420, alignment: .leading)
-                        .fixedSize(horizontal: false, vertical: true)
+                    CappedWidth(limit: 420) {
+                        Text(text)
+                            .font(.ui(13, .medium))
+                            .foregroundStyle(Palette.text)
+                            .lineLimit(3)
+                    }
                 }
                 .padding(.leading, 7)
                 .padding(.trailing, 18)
@@ -261,8 +295,115 @@ struct VoiceBarView: View {
                 EmptyView()
             }
         }
+        .background(PointerTracker { inside in
+            if controller.phase == .recording { hovering = inside }
+        }.accessibilityHidden(true))
         .modifier(BarSurface(appearance: settings.settings.voiceBarAppearance))
         .fixedSize()
+        // 確定のボタンの分だけ、両側に先に場所を取っておく。バーは右にだけ伸び、左端とパネルの大きさは変わらないので、
+        // 載せた瞬間にバーが動いて、押そうとした位置からボタンが逃げることがない
+        .padding(.leading, layout.reserved)
+        .padding(.trailing, layout.showsControls ? 0 : layout.reserved)
+    }
+
+    /// 録音中・処理中・完了のバーの寸法
+    private struct BarLayout {
+        var showsControls: Bool
+        var label: String?
+        /// 確定のボタンがないときの、右端の余白
+        var trailing: CGFloat
+        /// 確定のボタンの左の空き
+        var confirmGap: CGFloat
+        var reserved: CGFloat
+    }
+
+    private func layout(_ shown: Shown) -> BarLayout {
+        let recording = shown.phase == .recording
+        let label = recording ? shown.notice.text : nil
+        // 線を左のアイコンの右側の真ん中に置くと右に寄って見え、バー全体の真ん中に置くと右が空きすぎる。その間を取る
+        let trailing: CGFloat = showsLanguageChip ? 8 : label != nil ? 17 : 24
+        let gap: CGFloat = showsLanguageChip ? 8 : 13
+        return BarLayout(showsControls: shown.showsControls, label: label, trailing: trailing, confirmGap: gap,
+                         reserved: recording ? gap + Self.badgeSize + Self.inset - trailing : 0)
+    }
+
+    /// バーが広がってから出し、狭まる前に消す。広がる途中では場所が足りず、線やバーの縁に重なって見える。
+    /// 動きを減らす設定では幅がすぐ変わるので、待たずにフェードだけする
+    private var afterWidening: AnyTransition {
+        reduceMotion ? fade : .asymmetric(insertion: .opacity.animation(Motion.fade.animation.delay(0.1)),
+                                          removal: .opacity.animation(Motion.press.animation))
+    }
+
+    /// 同じ場所での入れ替え。動きを減らす設定では、まわりの動きがなくてもフェードする
+    private var fade: AnyTransition {
+        reduceMotion ? .opacity.animation(Motion.fade.animation) : .opacity
+    }
+
+    private static let badgeSize: CGFloat = 28
+    private static let inset: CGFloat = 7
+
+    private func activeBar(_ shown: Shown, _ layout: BarLayout) -> some View {
+        let phase = shown.phase
+        return HStack(spacing: 0) {
+            // 取り消しは左の丸と同じ場所に出す
+            ZStack {
+                if layout.showsControls {
+                    BarButton(symbol: "xmark", label: t("取り消す", "Cancel"), prominent: false) { controller.cancel() }
+                        .transition(fade)
+                } else {
+                    SymbolBadge(symbol: controller.mode.symbol, size: Self.badgeSize)
+                        .transition(fade)
+                }
+            }
+            .frame(width: Self.badgeSize, height: Self.badgeSize)
+            ZStack {
+                VoiceDots(source: controller.voiceLevel, processing: phase != .recording)
+                    .opacity(phase == .done ? 0 : 1)
+                if phase == .done { DrawnCheck() }
+            }
+            .padding(.leading, 13)
+            .accessibilityElement()
+            .accessibilityLabel(statusLabel(shown))
+            if let label = layout.label {
+                Text(label)
+                    .font(.ui(12, .medium).monospacedDigit())
+                    .foregroundStyle(Palette.text.opacity(shown.notice.isSameKind(as: .elapsed(0)) ? 0.62 : 1))
+                    .fixedSize()
+                    .padding(.leading, 10)
+                    .transition(afterWidening)
+                    .accessibilityHidden(true)
+            }
+            if showsLanguageChip {
+                // 処理中もチップを残してバーの幅を変えない（切り替えは録音中だけ効く）
+                languageChip
+                    .allowsHitTesting(phase == .recording)
+                    .padding(.leading, 10)
+            }
+            if layout.showsControls {
+                BarButton(symbol: "checkmark", label: t("確定", "Finish"), prominent: true) { controller.finish() }
+                    .padding(.leading, layout.confirmGap)
+                    .transition(afterWidening)
+            }
+        }
+        .padding(.leading, Self.inset)
+        .padding(.trailing, layout.showsControls ? Self.inset : layout.trailing)
+        .frame(height: 42)
+        .accessibilityElement(children: .contain)
+        .accessibilityActions {
+            // ボタンはポインタを載せたときだけ出るので、VoiceOver からはいつでも使えるようにする
+            if phase == .recording {
+                Button(t("確定", "Finish")) { controller.finish() }
+                Button(t("取り消す", "Cancel")) { controller.cancel() }
+            }
+        }
+    }
+
+    private func statusLabel(_ shown: Shown) -> String {
+        switch shown.phase {
+        case .processing: return processingLabel
+        case .done: return t("入力しました", "Done")
+        default: return [t("聞いています", "Listening"), shown.notice.text].compactMap { $0 }.joined(separator: " ")
+        }
     }
 
     /// ガラスの縁の光と影がウインドウの端で切れないよう、まわりに空ける透明な余白
@@ -334,6 +475,22 @@ struct VoiceBarView: View {
         .contentShape(Capsule())
         .help(Languages.name(lang))
         .accessibilityLabel(Languages.name(lang))
+    }
+}
+
+/// 中身を 1 行に並べた幅で置き、limit を超えるなら limit で折り返す。
+/// frame(maxWidth:) を fixedSize の中で使うと、高さが 1 行の分しか取られず、2 行目が上下の縁にはみ出していた
+private struct CappedWidth: Layout {
+    var limit: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let content = subviews.first else { return .zero }
+        let ideal = content.sizeThatFits(.unspecified)
+        return ideal.width <= limit ? ideal : content.sizeThatFits(ProposedViewSize(width: limit, height: nil))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
     }
 }
 
@@ -411,20 +568,32 @@ private struct BarRing: Shape {
 
 /// 声に合わせて伸びる 9 本の線。黙ると点に戻り、処理中は 3 つの点に集まって波打つ。
 struct VoiceDots: View {
-    var level: Float
-    var processing: Bool
+    /// 声の大きさ。描くたびに読むので、変わってもまわりの画面を作り直さない
+    private var level: @MainActor () -> Float
+    private var processing: Bool
     @State private var motion = VoiceDotsMotion()
     @Environment(\.isSnapshot) private var isSnapshot
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
 
+    init(level: Float, processing: Bool) {
+        self.level = { level }
+        self.processing = processing
+    }
+
+    init(source: VoiceLevel, processing: Bool) {
+        level = { source.value }
+        self.processing = processing
+    }
+
     var body: some View {
         let still = isSnapshot || reduceMotion
         // ガラスの上では .primary などの前景色がガラス用の色に置き換わり、Canvas では何も描かれない。色をそのまま指定する。
         let ink = colorScheme == .dark ? Color.white.opacity(0.95) : Color(nsColor: NSColor(hex: 0x0b0d12))
-        TimelineView(.animation(paused: isSnapshot)) { context in
+        TimelineView(.animation(minimumInterval: 1 / 60, paused: isSnapshot)) { context in
+            let level = Double(level())
             Canvas { gc, size in
-                motion.step(to: context.date, level: Double(level), processing: processing, still: still)
+                motion.step(to: context.date, level: level, processing: processing, still: still)
                 gc.fill(motion.path(in: size), with: .color(ink))
             }
         }
@@ -532,108 +701,89 @@ final class VoiceDotsMotion {
     }
 }
 
-// MARK: - 回答カード（Ask anything）
+/// 入力し終えたときに、線のあった場所に描くチェック
+private struct DrawnCheck: View {
+    @State private var drawn = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-@MainActor
-final class AnswerCardController {
-    private let panel = FloatingPanel()
-    private var cancellables: Set<AnyCancellable> = []
-
-    init(controller: DictationController) {
-        let hosting = FirstMouseHostingView(rootView: AnswerCardView(controller: controller))
-        panel.contentView = hosting
-        controller.$answer
-            .receive(on: RunLoop.main)
-            .sink { [weak self] content in
-                guard let self else { return }
-                let shouldShow = { [controller] in controller.answer != nil }
-                guard content != nil else {
-                    ScreenPlacement.hide(panel, unless: shouldShow)
-                    return
-                }
-                ScreenPlacement.show(panel, hosting: hosting, bottomOffset: 84, while: shouldShow)
+    var body: some View {
+        CheckShape()
+            .trim(from: 0, to: drawn || reduceMotion ? 1 : 0)
+            .stroke(Palette.text, style: StrokeStyle(lineWidth: 2.4, lineCap: .round, lineJoin: .round))
+            .frame(width: 16, height: 12)
+            .onAppear {
+                withMotion(.reveal) { drawn = true }
             }
-            .store(in: &cancellables)
     }
 }
 
-struct AnswerCardView: View {
-    @ObservedObject var controller: DictationController
-    @State private var copied = false
+private struct CheckShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        path.move(to: CGPoint(x: rect.minX, y: rect.minY + rect.height * 0.55))
+        path.addLine(to: CGPoint(x: rect.minX + rect.width * 0.36, y: rect.maxY))
+        path.addLine(to: CGPoint(x: rect.maxX, y: rect.minY))
+        return path
+    }
+}
+
+/// バーの中の丸いボタン。確定は塗りつぶし、取り消しは薄い丸にする。押せる範囲はバーの高さいっぱいに広げる
+private struct BarButton: View {
+    var symbol: String
+    var label: String
+    var prominent: Bool
+    var action: () -> Void
+    @State private var hovering = false
 
     var body: some View {
-        if let content = controller.answer {
-            VStack(alignment: .leading, spacing: 0) {
-                HStack(spacing: 9) {
-                    SymbolBadge(symbol: "sparkles", size: 24)
-                    Text("Ask anything")
-                        .font(.ui(13, .medium))
-                        .foregroundStyle(Palette.text)
-                    Spacer()
-                    KeyCap(text: "Esc", compact: true)
-                    IconButton(symbol: "xmark", help: t("閉じる（Esc）", "Close (Esc)"), size: 24) {
-                        controller.answer = nil
-                    }
-                }
-                HStack(alignment: .firstTextBaseline, spacing: 7) {
-                    Image(systemName: "quote.opening").font(.system(size: 9, weight: .bold))
-                    Text(content.question).lineLimit(2)
-                }
-                .font(.ui(12.5))
-                .foregroundStyle(Palette.textSecondary)
-                .padding(.top, 14)
-                Rectangle().fill(Palette.divider).frame(height: 1).padding(.vertical, 12)
-                ScrollView {
-                    Text(markdown(content.answer))
-                        .font(.ui(13.5))
-                        .foregroundStyle(Palette.text)
-                        .lineSpacing(3)
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .frame(height: min(answerHeight(content.answer), 320))
-                HStack(spacing: 8) {
-                    Spacer()
-                    Button {
-                        TextInserter.copyToClipboard(content.answer)
-                        copied = true
-                    } label: {
-                        Label(copied ? t("コピーしました", "Copied") : t("コピー", "Copy"), systemImage: copied ? "checkmark" : "doc.on.doc")
-                    }
-                    .buttonStyle(.aside(compact: true))
-                    Button {
-                        let text = content.answer
-                        controller.answer = nil
-                        Task { await controller.insert(text) }
-                    } label: {
-                        Label(t("カーソル位置に入力", "Insert at cursor"), systemImage: "text.insert")
-                    }
-                    .buttonStyle(.aside(.primary, compact: true))
-                }
-                .padding(.top, 14)
-            }
-            .padding(16)
-            .frame(width: 460)
-            .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Palette.panel))
-            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Palette.panelBorder))
-            .onChange(of: content) { copied = false }
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 12, weight: .bold))
+                .foregroundStyle(prominent ? Palette.inverseText : Palette.text)
+                .frame(width: 28, height: 28)
+                .background(Circle().fill(Palette.inverse.opacity(prominent ? (hovering ? 0.82 : 1) : (hovering ? 0.22 : 0.12))))
+                .contentShape(Rectangle().inset(by: -7))
         }
+        .buttonStyle(PressScaleStyle())
+        .background(PointerTracker { hovering = $0 }.accessibilityHidden(true))
+        .help(label)
+        .accessibilityLabel(label)
     }
+}
 
-    /// ScrollView は中身の高さを親に伝えないため、本文の高さを先に計算して枠の高さにする
-    private func answerHeight(_ text: String) -> CGFloat {
-        let style = NSMutableParagraphStyle()
-        style.lineSpacing = 3
-        let rect = (text as NSString).boundingRect(
-            with: NSSize(width: 428, height: CGFloat.greatestFiniteMagnitude),
-            options: [.usesLineFragmentOrigin, .usesFontLeading],
-            attributes: [.font: NSFont.systemFont(ofSize: 13.5), .paragraphStyle: style]
-        )
-        return ceil(rect.height) + 8
+private struct PressScaleStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.scaleEffect(configuration.isPressed ? 0.92 : 1)
     }
+}
 
-    private func markdown(_ s: String) -> AttributedString {
-        (try? AttributedString(markdown: s, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(s)
+/// ポインタが載っているかを知らせる。バーは手前のアプリにならないパネルに出るので、
+/// 前面でないアプリでも届くように、自分で追跡範囲（activeAlways）を置く
+struct PointerTracker: NSViewRepresentable {
+    var onChange: (Bool) -> Void
+
+    func makeNSView(context: Context) -> TrackingView { TrackingView() }
+    func updateNSView(_ view: TrackingView, context: Context) { view.onChange = onChange }
+
+    final class TrackingView: NSView {
+        var onChange: (Bool) -> Void = { _ in }
+
+        override func updateTrackingAreas() {
+            super.updateTrackingAreas()
+            guard trackingAreas.isEmpty else { return }
+            // バーがポインタの下に出たときは「入った」が届かないので、中で動いたことも入ったとみなす
+            addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect], owner: self))
+        }
+
+        override func mouseEntered(with event: NSEvent) { onChange(true) }
+        override func mouseMoved(with event: NSEvent) { onChange(true) }
+        override func mouseExited(with event: NSEvent) { onChange(false) }
+        /// クリックは上のボタンに任せる
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
     }
+}
+
+extension EnvironmentValues {
+    /// `--snapshot` で、ポインタを載せたときのバーを描く
+    @Entry var previewsBarControls = false
 }

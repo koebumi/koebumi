@@ -41,6 +41,8 @@ struct AskRequest {
     var category: AppCategory = .other
     /// メールの返信先。画面の文脈を AI に渡してよいときだけ入れる
     var mailReply: MailReplyContext? = nil
+    /// 続けて質問したときの、前のやり取り（古い順）。エンジンが、入る量まで減らして使う
+    var history: [AskTurn] = []
 }
 
 enum AskOutcome: Equatable {
@@ -292,7 +294,7 @@ enum Prompts {
     static let askSystemTools = askSystemCommon + """
 
 
-    Use the replace_selection, insert_text or open_url tool for those actions. To answer, reply with the answer text directly. Use web search when the question needs current information.
+    Use the replace_selection, insert_text or open_url tool for those actions. Make the tool call the very first thing in your reply: do not write any text before it, such as what you are about to do or why. To answer, reply with the answer text directly. Use web search when the question needs current information.
     """
 
     /// メールを頼まれて書くときの、日本語のメールの型
@@ -305,8 +307,43 @@ enum Prompts {
     Do not write a signature or the sender's name, and do not invent names, dates or facts the user did not give.
     """
 
-    static func askUser(_ r: AskRequest) -> String {
-        var lines: [String] = ["App: \(r.appName)"]
+    /// 前のやり取りがあるときに添える指示
+    static let askFollowUp = """
+    This request continues the conversation above. Interpret it in light of the earlier questions and answers. \
+    Questions about an earlier answer and requests to redo it (shorter, in another language, with an example) are Answer. \
+    Use Replace or Insert only when the user clearly asks to put text into the app.
+    """
+
+    /// 前のやり取りの質問を、会話の 1 往復として渡すときの文
+    static func previousUser(_ turn: AskTurn) -> String {
+        (turn.selection.map { "<selection>\n\($0)\n</selection>\n" } ?? "") + "<request>\n\(turn.question)\n</request>"
+    }
+
+    /// 直前の回答が途中で終わっているときに、次の質問に添える文。回答のほうに書くと、AI が自分の書き方だと思ってまねることがある
+    static let cutOffNote = "The previous answer was cut off before it finished, so the user has seen only the part above."
+
+    /// 前のやり取りを、会話の往復として渡すときの文
+    static func previousMessages(_ turns: [AskTurn]) -> [(user: String, assistant: String)] {
+        turns.enumerated().map { i, turn in
+            ((i > 0 && turns[i - 1].isPartial ? cutOffNote + "\n" : "") + previousUser(turn), turn.answer)
+        }
+    }
+
+    /// 前のやり取りを、1 つの文にして渡すエンジン用（Claude Code・Codex・Apple）
+    static func conversation(_ turns: [AskTurn]) -> String {
+        let body = previousMessages(turns).map { "<user>\n\($0.user)\n</user>\n<assistant>\n\($0.assistant)\n</assistant>" }
+        return "<conversation>\n\(body.joined(separator: "\n"))\n</conversation>"
+    }
+
+    /// embedsHistory は、前のやり取りをこの文に含めるか。会話の往復として別に渡すエンジンでは false にする
+    static func askUser(_ r: AskRequest, embedsHistory: Bool = true) -> String {
+        var lines: [String] = []
+        if !r.history.isEmpty {
+            if embedsHistory { lines.append(conversation(r.history)) }
+            if r.history.last?.isPartial == true { lines.append(cutOffNote) }
+            lines.append(askFollowUp)
+        }
+        lines.append("App: \(r.appName)")
         if let s = r.selection, !s.isEmpty {
             lines.append("Selected text is editable: \(r.selectionEditable ? "yes" : "no")")
             lines.append("<selection>\n\(s)\n</selection>")
@@ -332,17 +369,18 @@ enum Prompts {
         return lines.joined(separator: "\n")
     }
 
-    /// JSON で返すエンジン（OpenAI 互換・Claude Code・Codex）の応答を AskOutcome に変換する。JSON でなければ回答として扱う
-    static func outcome(json raw: String, request: AskRequest) -> AskOutcome {
-        guard let obj = try? JSONSerialization.jsonObject(with: Data(extractJSON(raw).utf8)) as? [String: Any] else {
-            return .answer(stripThinking(raw))
+    /// JSON で返すエンジン（OpenAI 互換・Claude Code・Codex）の応答を AskOutcome に変換する。JSON か文かは StreamedAskJSON が決める。
+    /// isCut は、応答が途中で切れたと分かっているか。回答が途中で切れていたら、届いた分を onAnswer に渡してから失敗にする
+    static func outcome(json raw: String, isCut: Bool = false, request: AskRequest, onAnswer: AskProgress? = nil) throws -> AskOutcome {
+        switch StreamedAskJSON(raw).finished(isCut: isCut) {
+        case .json(let action, let text, let url):
+            return outcome(action: action, text: text, url: url, request: request)
+        case .plain(let text):
+            return .answer(text)
+        case .cut(let text):
+            if let text { onAnswer? { text } }
+            throw LLMError.interrupted
         }
-        return outcome(
-            action: obj["action"] as? String ?? "answer",
-            text: obj["text"] as? String ?? "",
-            url: obj["url"] as? String ?? "",
-            request: request
-        )
     }
 
     /// JSON で返すエンジン（Apple / OpenAI 互換）の結果を AskOutcome に変換する
@@ -354,7 +392,7 @@ enum Prompts {
         case "insert":
             if !text.isEmpty { return .insert(text) }
         case "open_url":
-            if let u = URL(string: url.trimmingCharacters(in: .whitespacesAndNewlines)), u.scheme?.hasPrefix("http") == true {
+            if let u = webURL(url) {
                 // 説明の代わりに URL を書いてくることがあるので、そのときは説明なしにする
                 return .openURL(u, text.lowercased().hasPrefix("http") ? "" : text)
             }
@@ -362,6 +400,10 @@ enum Prompts {
             break
         }
         return .answer(text)
+    }
+
+    static func webURL(_ text: String) -> URL? {
+        URL(string: text.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.scheme?.hasPrefix("http") == true ? $0 : nil }
     }
 
     // MARK: - パーソナライズ（文体の学習）

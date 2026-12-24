@@ -40,6 +40,13 @@ enum Permissions {
         open("x-apple.systempreferences:com.apple.Siri-Settings.extension")
     }
 
+    /// システム設定 > キーボード の「🌐キーを押して」。変えても通知は来ないので、読むたびに取り直す
+    static var fnKeyUsage: FnKeyUsage {
+        let domain = "com.apple.HIToolbox" as CFString
+        CFPreferencesAppSynchronize(domain)
+        return FnKeyUsage(rawPreference: CFPreferencesCopyAppValue("AppleFnUsageType" as CFString, domain) as? Int)
+    }
+
     private static func open(_ s: String) {
         if let url = URL(string: s) { NSWorkspace.shared.open(url) }
     }

@@ -25,7 +25,7 @@ Requires an Apple silicon Mac with macOS 26 or later.
 1. Download `Koebumi-<version>.zip` from [Releases](https://github.com/koebumi/koebumi/releases/latest) and open it
 2. Move Koebumi.app to the Applications folder and open it
 3. If macOS says the app was not opened, click Done. Then open System Settings > Privacy & Security, scroll down, and click "Open Anyway" for Koebumi
-4. Follow the setup screen: allow microphone and Accessibility access, and change what the Fn (globe) key does
+4. Follow the setup screen: allow microphone and Accessibility access, and change what the Fn (globe) key does. You can also download a speech model that fits the languages you speak
 
 Step 3 is needed only the first time, because the app is not notarized by Apple yet. Koebumi tells you when a new version is available. To polish text with Apple's on-device model, turn on Apple Intelligence.
 
@@ -35,7 +35,7 @@ Step 3 is needed only the first time, because the app is not notarized by Apple 
 |---|---|---|
 | Dictation | `Fn` | Tap to start hands-free and tap again to finish. Or hold while you speak and release to finish (push-to-talk) |
 | Translate | `Fn + Left ⇧` | Types what you said in the target language. Switch the target on the voice bar |
-| Ask anything | `Fn + Space` | Select text and say something like "make it more polite" to rewrite it. Questions are answered in a card, and requests like "cat videos on YouTube" open the page |
+| Ask anything | `Fn + Space` | Select text and say something like "make it more polite" to rewrite it. Questions are answered in a card, and requests like "cat videos on YouTube" open the page. Use the same shortcut while the card is open to ask a follow-up |
 | Paste last result | `Left ⌥ + Left ⌘ + V` | Types the previous result at the cursor again, when you release all keys |
 | Revert AI cleanup | `Left ⌥ + Left ⌘ + Z` | Replaces the text you just dictated with the version before AI cleanup. Press again to restore the AI version |
 | Cancel | `Esc` | Stops recording or processing, and closes the answer card |
@@ -57,7 +57,10 @@ If you speak in Finder (the desktop) with no text field focused, the result is c
 | Dictionary | Add words and how speech recognition tends to hear them. Words you fix within a minute after dictating are added automatically. You can also ask Claude Code to add a repository's terms in one go |
 | Style learning | Every six dictations, learns your formality and phrasing habits. What you said is never stored |
 | Translate and Ask | Types a translation of what you said. Also rewrites selected text and answers questions |
-| History and stats | Search and reprocess your history and download recordings. Also tracks words spoken and time saved |
+| File transcription | Transcribes audio and video files, and saves the result as text or subtitles (SRT) |
+| History and stats | Search and reprocess your history, and play or download recordings. Also tracks words spoken and time saved |
+| Voice bar | Shows what you are saying and the elapsed time while you record. Point at it to get cancel and confirm buttons |
+| ⌘K search | Finds screens, settings, actions, history and dictionary words in one window |
 
 The detailed documentation is in [docs/features.md](docs/features.md) (Japanese).
 
@@ -67,13 +70,13 @@ Choose them in Settings > AI engines. Without an API key, Koebumi works with App
 
 | Used for | Options |
 |---|---|
-| Speech recognition | Apple (default), models that run on your Mac (eight, including Qwen3-ASR, Whisper, and the Japanese-only Haas), OpenAI, Groq, OpenAI-compatible servers |
+| Speech recognition | Apple (default), models that run on your Mac (nine, including the Japanese-only Haas and Kanaria, and the multilingual Qwen3-ASR and Whisper), OpenAI, ElevenLabs, Groq, OpenAI-compatible servers |
 | Cleanup, translation, Ask | Apple (default), Claude, Claude subscription (through Claude Code), ChatGPT subscription (through Codex), OpenAI-compatible services (OpenAI, Groq, OpenRouter, Gemini, Ollama and more) |
 
 ## Privacy
 
 - History, recordings, your dictionary and learned style are stored only on your Mac. API keys are stored in the Keychain
-- If you choose a cloud engine or a subscription engine, the recording or the transcript is sent to the service you chose
+- If you choose a cloud engine or a subscription engine, the recording or the transcript is sent to the service you chose. A follow-up question in Ask also sends the earlier questions and answers, but only to the service that gave those answers. If reprocessing would send them to another service, Koebumi asks first
 - Screen context (the text around your cursor and names or terms shown on screen) is used only when cleanup runs on your Mac by default. Koebumi does not store what it reads
 - Koebumi checks GitHub for a new version once a day. You can turn this off in Settings > General
 
@@ -81,6 +84,7 @@ Choose them in Settings > AI engines. Without an API key, Koebumi works with App
 
 - Apple's on-device model is small, so complex self-corrections, translation and rewriting with Ask are weaker than with Claude and similar models. Cleaning up a long dictation (over 1,000 characters) takes about 10 to 20 seconds
 - Subscription engines share the usage limits of Claude Code and Codex. Koebumi never touches your login tokens; it only launches the Claude Code or Codex installed on this Mac. It does not use the mechanisms the companies provide for third-party apps (such as OpenAI's Sign in with ChatGPT), so changes to Anthropic's or OpenAI's terms or policies may stop it from working or lead to extra charges
+- File transcripts are not added to History and are lost when you quit Koebumi unless you save them. Subtitle times are estimates and can be off by a few seconds where music is playing
 - The interface is available in Japanese and English only
 - Screen context works only in apps that expose their text through the Accessibility API
 

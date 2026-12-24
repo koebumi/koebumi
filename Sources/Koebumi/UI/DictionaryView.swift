@@ -5,6 +5,8 @@ import UniformTypeIdentifiers
 struct DictionaryView: View {
     @EnvironmentObject var dictionary: DictionaryStore
     @EnvironmentObject var settingsStore: SettingsStore
+    @EnvironmentObject var navigation: Navigation
+    @Environment(\.pageTarget) private var target
     @State private var filter: DictionaryFilter = .all
     @State private var search = ""
     @State private var showAdd = false
@@ -52,16 +54,19 @@ struct DictionaryView: View {
                 ToggleRow(title: t("直した単語を自動で追加", "Add corrected words automatically"),
                           subtitle: t("入力してから 1 分以内に単語を直すと、その単語を辞書に追加します。", "When you fix a word within a minute of dictating, Koebumi adds it here."),
                           isOn: $settingsStore.settings.autoAddDictionary)
-                if ClaudeSkillRow.claudeCodeUsed {
+                SettingRow(title: t("読みを足すと、正しい表記で入力されます", "Add how a word is heard to get the right spelling"),
+                           subtitle: t("音声認識は、知らない単語をカタカナや別の字で書くことがあります。その書かれ方を「読み」として足すと、認識結果に出てきたときに登録した単語へ置き換えます。例: クロードコード → Claude Code",
+                                       "Speech recognition may write a word it doesn’t know in another way. Add that spelling under the word, and Koebumi replaces it when it appears. Example: cloud code → Claude Code"))
+                if DictionarySkill.claudeCodeUsed {
                     ClaudeSkillRow()
                 }
             }
 
             if let importMessage {
                 Callout(symbol: "checkmark", text: importMessage) {
-                    IconButton(symbol: "xmark", help: t("閉じる", "Dismiss")) { withAnimation { self.importMessage = nil } }
+                    IconButton(symbol: "xmark", help: t("閉じる", "Dismiss")) { withMotion(.reveal) { self.importMessage = nil } }
                 }
-                .transition(.opacity.combined(with: .move(edge: .top)))
+                .transition(.entrance())
             }
 
             HStack(spacing: 12) {
@@ -83,19 +88,23 @@ struct DictionaryView: View {
                                    message: t("検索語や絞り込みを変えてみてください。", "Try a different search or filter."))
                 }
             } else {
+                let entries = entries
                 VStack(alignment: .leading, spacing: 10) {
-                    Text(t("\(entries.count) 語", "\(entries.count) words"))
+                    Text(t("\(entries.count) 語", entries.count == 1 ? "1 word" : "\(entries.count) words"))
                         .font(.ui(12).monospacedDigit())
                         .foregroundStyle(Palette.textTertiary)
                         .padding(.horizontal, 16)
-                    SettingsGroup {
+                    LazyVStack(spacing: 0) {
                         ForEach(entries) { entry in
                             DictionaryRow(entry: entry, onEdit: { editing = entry })
+                                .cardRow(entry.id, first: entry.id == entries.first?.id, last: entry.id == entries.last?.id)
                         }
                     }
                 }
+                .motion(.page, value: entries.map(\.id))
             }
         }
+        .onChange(of: target, initial: true) { follow() }
         .sheet(isPresented: $showAdd) {
             AddWordSheet(onImport: { count in announceImport(count) })
         }
@@ -104,8 +113,26 @@ struct DictionaryView: View {
         }
     }
 
+    /// ⌘K の窓で選んだことをする
+    private func follow() {
+        guard let target else { return }
+        switch target.place {
+        case .newWord:
+            showAdd = true
+            navigation.finish(target)
+        case .importWords:
+            navigation.finish(target)
+            // 画面が出てからパネルを開く
+            DispatchQueue.main.async { importCSV() }
+        case .word:
+            filter = .all
+            search = ""
+        default: break
+        }
+    }
+
     private func announceImport(_ count: Int) {
-        withAnimation(.smooth) { importMessage = t("\(count) 語を取り込みました", "Imported \(count) words") }
+        withMotion(.reveal) { importMessage = t("\(count) 語を取り込みました", "Imported \(count) words") }
     }
 
     private func importCSV() {
@@ -131,11 +158,6 @@ struct DictionaryView: View {
 private struct ClaudeSkillRow: View {
     @State private var status = DictionarySkill.status(executable: DictionaryCommand.executablePath)
     @State private var failure: String?
-
-    /// Claude Code を使っている Mac でだけ行を出す
-    static var claudeCodeUsed: Bool {
-        FileManager.default.fileExists(atPath: NSHomeDirectory() + "/.claude")
-    }
 
     var body: some View {
         SettingRow(title: t("Claude Code から単語を追加", "Add words from Claude Code"), subtitle: subtitle) {
@@ -191,22 +213,19 @@ struct DictionaryRow: View {
     @State private var hovering = false
 
     var body: some View {
-        HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 3) {
+        HStack(alignment: .top, spacing: 12) {
+            VStack(alignment: .leading, spacing: 7) {
                 Text(entry.term)
                     .font(.ui(13.5, .medium))
                     .foregroundStyle(Palette.text)
-                if let replaced = entry.replaced, !replaced.isEmpty {
-                    HStack(spacing: 5) {
-                        Text(replaced).strikethrough()
-                        Image(systemName: "arrow.right").font(.system(size: 8.5, weight: .semibold))
-                        Text(entry.term)
-                    }
-                    .font(.ui(12))
-                    .foregroundStyle(Palette.textTertiary)
+                    .padding(.top, 3)
+                HeardChips(items: entry.aliases, help: help) { heard in
+                    dictionary.editHeard(entry, removing: heard)
+                } onAdd: { text in
+                    dictionary.editHeard(entry, adding: text)
                 }
             }
-            Spacer()
+            .frame(maxWidth: .infinity, alignment: .leading)
             HStack(spacing: 0) {
                 IconButton(symbol: "pencil", help: t("編集", "Edit"), action: onEdit)
                 IconButton(symbol: "trash", help: t("削除", "Delete")) { dictionary.delete(entry) }
@@ -215,14 +234,129 @@ struct DictionaryRow: View {
             Badge(text: entry.source == .auto ? t("自動", "Auto") : t("手動", "Manual"),
                   tone: .neutral,
                   symbol: entry.source == .auto ? "sparkles" : nil)
+                .padding(.top, 3.5)
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 11)
-        .frame(minHeight: 48)
-        .background(hovering ? Palette.hover.opacity(0.6) : .clear)
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
-        .animation(.easeOut(duration: 0.12), value: hovering)
+        .motion(.hover, value: hovering)
+        .accessibilityElement(children: .contain)
+        .accessibilityActions {
+            Button(t("編集", "Edit"), action: onEdit)
+            Button(t("削除", "Delete")) { dictionary.delete(entry) }
+        }
+    }
+
+    /// 自動で学んだ読みは、同音語がありうるものでは置き換えない（DictionaryStore.aliases）
+    private func help(_ heard: String) -> String {
+        !entry.isByHand(heard) && DictionaryStore.needsContext(heard)
+            ? t("「\(heard)」は普通の語としても使うことがあるので、AI が文脈を見て「\(entry.term)」に直します", "“\(heard)” can be an ordinary word, so AI changes it to “\(entry.term)” only when the context fits")
+            : t("認識結果の「\(heard)」を「\(entry.term)」に置き換えます", "Replaces “\(heard)” in the transcript with “\(entry.term)”")
+    }
+}
+
+/// 聞き取られ方（読み）の一覧。その場で足したり消したりする
+struct HeardChips: View {
+    var items: [String]
+    var help: (String) -> String = { $0 }
+    var onRemove: (String) -> Void
+    var onAdd: (String) -> Void
+    @State private var adding = false
+    @State private var draft = ""
+    /// Enter で足した直後。フォーカスがいったん外れても欄を閉じない
+    @State private var committing = false
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        FlowLayout(spacing: 6) {
+            ForEach(items, id: \.self) { heard in
+                HeardChip(text: heard, help: help(heard)) { withMotion(.reveal) { onRemove(heard) } }
+            }
+            if adding {
+                TextField("", text: $draft, prompt: Text(t("例: クロードコード", "e.g. cloud code")).foregroundStyle(Palette.textTertiary))
+                    .textFieldStyle(.plain)
+                    .focusEffectDisabled()
+                    .font(.ui(12))
+                    .focused($focused)
+                    .padding(.horizontal, 8)
+                    .frame(width: 150, height: 24)
+                    .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Palette.control))
+                    .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Palette.inverse.opacity(0.6)))
+                    .accessibilityLabel(t("読みを追加", "Add how it is heard"))
+                    .onAppear { focused = true }
+                    // Enter のたびに 1 つ足し、続けて書ける。空のまま Enter を押すと終わる
+                    .onSubmit(commit)
+                    .onExitCommand {
+                        draft = ""
+                        adding = false
+                    }
+                    // ほかの所を押しただけでは登録しない。書きかけは欄に残し、何も書いていなければ欄を閉じる
+                    .onChange(of: focused) { if !focused, isBlank, !committing { adding = false } }
+            } else {
+                Button { adding = true } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "plus").font(.system(size: 9, weight: .semibold))
+                        Text(t("読みを追加", "Add heard-as"))
+                    }
+                    .font(.ui(12))
+                    .foregroundStyle(Palette.textTertiary)
+                    .padding(.horizontal, items.isEmpty ? 0 : 4)
+                    .frame(height: 24)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    private var isBlank: Bool { draft.allSatisfy(\.isWhitespace) }
+
+    private func commit() {
+        guard !isBlank else {
+            draft = ""
+            adding = false
+            return
+        }
+        let text = draft
+        committing = true
+        draft = ""
+        withMotion(.reveal) { onAdd(text) }
+        // 続けて書けるように、Enter で外れたフォーカスを戻す
+        DispatchQueue.main.async {
+            focused = true
+            committing = false
+        }
+    }
+}
+
+private struct HeardChip: View {
+    var text: String
+    var help: String
+    var onRemove: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        HStack(spacing: 2) {
+            Text(text).font(.ui(12)).foregroundStyle(Palette.textSecondary).lineLimit(1)
+                .help(help)
+            Button(action: onRemove) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 8, weight: .semibold))
+                    .foregroundStyle(hovering ? Palette.text : Palette.textTertiary)
+                    .frame(width: 18, height: 24)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(t("この読みを外す", "Remove"))
+            .accessibilityLabel(t("読み「\(text)」を外す", "Remove “\(text)”"))
+        }
+        .padding(.leading, 8)
+        .padding(.trailing, 2)
+        .frame(height: 24)
+        .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Palette.hover))
+        .onHover { hovering = $0 }
+        .motion(.hover, value: hovering)
     }
 }
 
@@ -231,14 +365,15 @@ struct AddWordSheet: View {
     @EnvironmentObject var dictionary: DictionaryStore
     @Environment(\.dismiss) private var dismiss
     @State private var term = ""
-    @State private var heard = ""
+    @State private var heard: [String] = []
+    @State private var draft = ""
 
     var body: some View {
         SheetLayout(title: t("新しい単語", "New word"),
                     subtitle: t("人名・製品名・略語など、正しく書いてほしい語を登録します。", "Add names, products or acronyms you want spelled exactly."),
                     width: 460) {
             AsideTextField(placeholder: t("単語またはフレーズ", "Word or phrase"), text: $term, onSubmit: add)
-            HeardAsField(text: $heard, onSubmit: add)
+            HeardAsField(items: $heard, draft: $draft, term: term, onSubmit: add)
             Text(t("CSV は 1 列目を単語、3 列目を聞き取られ方として読み込みます。", "CSV import reads the word from the first column and “heard as” from the third."))
                 .font(.ui(12))
                 .foregroundStyle(Palette.textTertiary)
@@ -258,7 +393,7 @@ struct AddWordSheet: View {
 
     private func add() {
         guard !term.trimmingCharacters(in: .whitespaces).isEmpty else { return }
-        dictionary.add(term, source: .manual, replaced: heard)
+        dictionary.register(term, heard: DictionaryEntry.addingHeard(draft, to: heard, term: term))
         dismiss()
     }
 
@@ -278,12 +413,15 @@ struct EditWordSheet: View {
     @EnvironmentObject var dictionary: DictionaryStore
     @Environment(\.dismiss) private var dismiss
     @State private var term = ""
-    @State private var heard = ""
+    @State private var heard: [String] = []
+    @State private var draft = ""
+    /// この欄に入力した読み。自動で学んだ読みと同じものを足し直したことも、保存するときに伝える
+    @State private var typed: [String] = []
 
     var body: some View {
         SheetLayout(title: t("単語を編集", "Edit word"), width: 460) {
             AsideTextField(placeholder: t("単語またはフレーズ", "Word or phrase"), text: $term, onSubmit: save)
-            HeardAsField(text: $heard, onSubmit: save)
+            HeardAsField(items: $heard, draft: $draft, term: term, onAdd: { typed += DictionaryEntry.splitHeard($0) }, onSubmit: save)
         } buttons: {
             Spacer()
             Button(t("キャンセル", "Cancel")) { dismiss() }
@@ -295,28 +433,56 @@ struct EditWordSheet: View {
         }
         .onAppear {
             term = entry.term
-            heard = entry.replaced ?? ""
+            heard = entry.aliases
         }
     }
 
     private func save() {
-        dictionary.update(entry, term: term, replaced: heard)
+        dictionary.update(entry, term: term, heard: DictionaryEntry.addingHeard(draft, to: heard, term: term),
+                          typed: typed + DictionaryEntry.splitHeard(draft))
         dismiss()
     }
 }
 
-/// 音声認識での聞き取られ方の入力欄（Apple の音声認識は英語の語をカタカナで書くため、その表記を登録する）
+/// 音声認識での聞き取られ方（読み）の入力欄（Apple の音声認識は英語の語をカタカナで書くため、その表記を登録する）
 struct HeardAsField: View {
-    @Binding var text: String
+    @Binding var items: [String]
+    /// まだ足していない、書きかけの読み。保存するときは、これも含める
+    @Binding var draft: String
+    var term: String
+    /// 欄に入力した読みを足したとき
+    var onAdd: (String) -> Void = { _ in }
     var onSubmit: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            AsideTextField(placeholder: t("聞き取られ方（任意）例: クロードコード", "Heard as (optional), e.g. cloud code"), text: $text, onSubmit: onSubmit)
-            Text(t("認識結果にこの表記が出てきたら、上の単語に置き換えます。カンマで区切って複数書けます。",
-                   "When the transcript contains this, Koebumi replaces it with the word above. Separate several with commas."))
+        VStack(alignment: .leading, spacing: 8) {
+            FieldLabel(text: t("聞き取られ方（読み・任意）", "Heard as (optional)"))
+            HStack(spacing: 8) {
+                AsideTextField(placeholder: t("例: クロードコード", "e.g. cloud code"), text: $draft) { hasDraft ? add() : onSubmit() }
+                Button(t("読みを足す", "Add"), action: add)
+                    .buttonStyle(.aside)
+                    .disabled(!hasDraft)
+            }
+            if !items.isEmpty {
+                FlowLayout(spacing: 6) {
+                    ForEach(items, id: \.self) { heard in
+                        HeardChip(text: heard, help: heard) { withMotion(.reveal) { items.removeAll { $0 == heard } } }
+                    }
+                }
+            }
+            Text(t("認識結果にこの表記が出てきたら、上の単語に置き換えます。いくつでも足せます。",
+                   "When the transcript contains this, Koebumi replaces it with the word above. You can add several."))
                 .font(.ui(12))
                 .foregroundStyle(Palette.textTertiary)
+                .fixedSize(horizontal: false, vertical: true)
         }
+    }
+
+    private var hasDraft: Bool { !draft.trimmingCharacters(in: .whitespaces).isEmpty }
+
+    private func add() {
+        withMotion(.reveal) { items = DictionaryEntry.addingHeard(draft, to: items, term: term.trimmingCharacters(in: .whitespaces)) }
+        onAdd(draft)
+        draft = ""
     }
 }

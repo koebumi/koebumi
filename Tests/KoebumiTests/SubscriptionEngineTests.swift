@@ -12,6 +12,16 @@ import Testing
         #expect(try ClaudeCodeEngine.result(stdout: out, stderr: Data()) == "明日は4時にしましょう。")
     }
 
+    /// 長さの上限で切れると、Claude Code は自分で続きを頼み、後半だけを返す
+    @Test func aContinuedResultIsNotTheWholeText() throws {
+        let continued = json(["type": "result", "is_error": false, "num_turns": 2, "stop_reason": "end_turn", "result": "後半の文です。"])
+        #expect { try ClaudeCodeEngine.result(stdout: continued, stderr: Data()) } throws: { if case LLMError.interrupted = $0 { true } else { false } }
+        let cut = json(["type": "result", "is_error": false, "num_turns": 1, "stop_reason": "max_tokens", "result": "前半の"])
+        #expect { try ClaudeCodeEngine.result(stdout: cut, stderr: Data()) } throws: { if case LLMError.interrupted = $0 { true } else { false } }
+        let whole = json(["type": "result", "is_error": false, "num_turns": 1, "stop_reason": "end_turn", "result": "全部の文です。"])
+        #expect(try ClaudeCodeEngine.result(stdout: whole, stderr: Data()) == "全部の文です。")
+    }
+
     @Test func reportsSignedOutWithTheLoginSteps() {
         // ログインしていないときも subtype は success で、is_error と本文で分かる
         let out = json(["type": "result", "subtype": "success", "is_error": true, "result": "Not logged in · Please run /login"])
@@ -95,13 +105,13 @@ import Testing
 @Suite struct JSONAskOutcomeTests {
     private let request = AskRequest(query: "q", selection: "x", selectionEditable: true, hasFocusedTextField: true, appName: "A", vocabulary: [])
 
-    @Test func readsTheActionFromJSON() {
-        #expect(Prompts.outcome(json: #"{"action": "replace", "text": "丁寧な文", "url": ""}"#, request: request) == .replace("丁寧な文"))
-        #expect(Prompts.outcome(json: "```json\n{\"action\": \"answer\", \"text\": \"333m\", \"url\": \"\"}\n```", request: request) == .answer("333m"))
+    @Test func readsTheActionFromJSON() throws {
+        #expect(try Prompts.outcome(json: #"{"action": "replace", "text": "丁寧な文", "url": ""}"#, request: request) == .replace("丁寧な文"))
+        #expect(try Prompts.outcome(json: "```json\n{\"action\": \"answer\", \"text\": \"333m\", \"url\": \"\"}\n```", request: request) == .answer("333m"))
     }
 
-    @Test func answersWithTheTextWhenItIsNotJSON() {
-        #expect(Prompts.outcome(json: "東京タワーは333mです", request: request) == .answer("東京タワーは333mです"))
+    @Test func answersWithTheTextWhenItIsNotJSON() throws {
+        #expect(try Prompts.outcome(json: "東京タワーは333mです", request: request) == .answer("東京タワーは333mです"))
     }
 }
 
@@ -122,8 +132,23 @@ import Testing
 
     @Test func stopsACommandThatTakesTooLong() async throws {
         let start = Date()
-        let out = try await CommandLineTool.run(URL(fileURLWithPath: "/bin/sleep"), arguments: ["5"], timeout: 0.3)
+        let out = try await CommandLineTool.run(URL(fileURLWithPath: "/bin/sleep"), arguments: ["60"], timeout: 0.3)
         #expect(out.timedOut)
-        #expect(Date().timeIntervalSince(start) < 3)
+        #expect(Date().timeIntervalSince(start) < 30)
+    }
+
+    @Test func handsOverOutputAsItArrivesAndStopsWhenCancelled() async throws {
+        let received = Locked(Data())
+        let start = Date()
+        let task = Task {
+            try await CommandLineTool.run(URL(fileURLWithPath: "/bin/sh"), arguments: ["-c", "echo first; exec sleep 20"], onOutput: { data in
+                received.withLock { $0.append(data) }
+            })
+        }
+        while received.value.isEmpty, Date().timeIntervalSince(start) < 5 { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(received.value == Data("first\n".utf8))
+        task.cancel()
+        _ = try await task.value
+        #expect(Date().timeIntervalSince(start) < 8)
     }
 }

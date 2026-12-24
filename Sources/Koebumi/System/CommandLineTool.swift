@@ -62,9 +62,12 @@ enum CommandLineTool {
         return env
     }
 
-    /// コマンドを動かし、標準入力に input を渡して、終わるまで待つ。タスクを取り消すとコマンドも止める
+    /// コマンドを動かし、標準入力に input を渡して、終わるまで待つ。タスクを取り消すとコマンドも止める。
+    /// onOutput には、標準出力を届いた分から渡す（別のスレッドから、届いた順に呼ぶ）。
+    /// timeout は全体の上限。silence は、標準出力が届かないまま待つ秒数で、過ぎたら止める（onOutput を渡したときだけ使う）
     static func run(_ executable: URL, arguments: [String], input: String? = nil, directory: URL? = nil,
-                    environment: [String: String]? = nil, timeout: TimeInterval = 60) async throws -> Output {
+                    environment: [String: String]? = nil, timeout: TimeInterval = 60,
+                    silence: (@Sendable () -> TimeInterval)? = nil, onOutput: (@Sendable (Data) -> Void)? = nil) async throws -> Output {
         let process = Process()
         process.executableURL = executable
         process.arguments = arguments
@@ -80,15 +83,32 @@ enum CommandLineTool {
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Output, Error>) in
                 // 出力が多くてもパイプが詰まらないよう、終わるのを待たずに読み続ける
                 let out = Locked(Data()), err = Locked(Data())
+                // 出力が届くたびに、その時点の silence で打ち切りの時刻を決め直す（書き始めて短くなった秒数も、そこから効く）
+                let silenceTimer = DispatchSource.makeTimerSource(queue: .global())
+                silenceTimer.setEventHandler { handle.stop(timedOut: true) }
+                let restartSilence = { @Sendable in
+                    if let silence, onOutput != nil { silenceTimer.schedule(deadline: .now() + silence()) }
+                }
+                restartSilence()
+                silenceTimer.activate()
                 let reading = DispatchGroup()
                 for (pipe, box) in [(stdout, out), (stderr, err)] {
                     reading.enter()
                     DispatchQueue.global().async {
-                        box.value = pipe.fileHandleForReading.readDataToEndOfFile()
+                        if let onOutput, pipe === stdout {
+                            while case let data = pipe.fileHandleForReading.availableData, !data.isEmpty {
+                                box.withLock { $0.append(data) }
+                                onOutput(data)
+                                restartSilence()
+                            }
+                        } else {
+                            box.value = pipe.fileHandleForReading.readDataToEndOfFile()
+                        }
                         reading.leave()
                     }
                 }
                 process.terminationHandler = { p in
+                    silenceTimer.cancel()
                     reading.notify(queue: .global()) {
                         continuation.resume(returning: Output(status: p.terminationStatus, stdout: out.value, stderr: err.value, timedOut: handle.timedOut))
                     }
@@ -97,11 +117,14 @@ enum CommandLineTool {
                     try process.run()
                 } catch {
                     process.terminationHandler = nil
+                    silenceTimer.cancel()
                     try? stdout.fileHandleForWriting.close()
                     try? stderr.fileHandleForWriting.close()
                     continuation.resume(throwing: error)
                     return
                 }
+                // 起動する前に取り消されていたら、onCancel では止められていない
+                if Task.isCancelled { handle.stop(timedOut: false) }
                 if let input {
                     let writer = stdin.fileHandleForWriting
                     // 子プロセスが先に終わっても、書き込みで SIGPIPE を受けて Koebumi ごと落ちないようにする
@@ -150,7 +173,7 @@ final class Locked<Value>: @unchecked Sendable {
         set { lock.withLock { stored = newValue } }
     }
 
-    func withLock<T>(_ body: (inout Value) -> T) -> T {
-        lock.withLock { body(&stored) }
+    func withLock<T>(_ body: (inout Value) throws -> T) rethrows -> T {
+        try lock.withLock { try body(&stored) }
     }
 }

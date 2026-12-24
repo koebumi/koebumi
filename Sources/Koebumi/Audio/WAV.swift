@@ -15,8 +15,11 @@ struct RecordedAudio {
         return (sum / Float(samples.count)).squareRoot()
     }
 
+    /// これより小さい音しかなければ、声が入っていないとみなす
+    static let silentPeak: Float = 0.008
+
     /// 声が入っていないとみなす（無音・極端に短い録音）
-    var isSilent: Bool { duration < 0.3 || peak < 0.008 }
+    var isSilent: Bool { duration < 0.3 || peak < Self.silentPeak }
 
     /// ささやき声でも認識しやすいよう、ピークを -1 dBFS 付近まで持ち上げる（最大 +24 dB）。
     func normalized() -> RecordedAudio {
@@ -78,7 +81,28 @@ enum WAV {
         return data
     }
 
+    /// 音声の中身がファイルのどこにあるか
+    struct Layout: Equatable {
+        var body: Range<Int>
+        var channels: Int
+        var sampleRate: Double
+    }
+
     static func decode(_ data: Data) -> RecordedAudio? {
+        guard let layout = layout(data) else { return nil }
+        var samples: [Float] = []
+        samples.reserveCapacity(layout.body.count / 2 / layout.channels)
+        var i = layout.body.lowerBound
+        while i + 2 * layout.channels <= layout.body.upperBound {
+            let v = data[i..<i + 2].withUnsafeBytes { $0.loadUnaligned(as: Int16.self) }.littleEndian
+            samples.append(Float(v) / Float(Int16.max))
+            i += 2 * layout.channels
+        }
+        return RecordedAudio(samples: samples, sampleRate: layout.sampleRate)
+    }
+
+    /// ヘッダーだけを読む。WAV でないか、途中で切れていて中身がなければ nil
+    static func layout(_ data: Data) -> Layout? {
         guard data.count >= 44, String(decoding: data[0..<4], as: UTF8.self) == "RIFF" else { return nil }
         func u32(_ o: Int) -> UInt32 { data[o..<o + 4].withUnsafeBytes { $0.loadUnaligned(as: UInt32.self) }.littleEndian }
         func u16(_ o: Int) -> UInt16 { data[o..<o + 2].withUnsafeBytes { $0.loadUnaligned(as: UInt16.self) }.littleEndian }
@@ -89,20 +113,11 @@ enum WAV {
             let id = String(decoding: data[offset..<offset + 4], as: UTF8.self)
             let size = Int(u32(offset + 4))
             let body = offset + 8
-            if id == "fmt " {
-                channels = Int(u16(body + 2))
+            if id == "fmt ", body + 16 <= data.count {
+                channels = max(1, Int(u16(body + 2)))
                 sampleRate = Double(u32(body + 4))
             } else if id == "data" {
-                let end = min(body + size, data.count)
-                var samples: [Float] = []
-                samples.reserveCapacity((end - body) / 2 / max(channels, 1))
-                var i = body
-                while i + 2 * channels <= end {
-                    let v = data[i..<i + 2].withUnsafeBytes { $0.loadUnaligned(as: Int16.self) }.littleEndian
-                    samples.append(Float(v) / Float(Int16.max))
-                    i += 2 * channels
-                }
-                return RecordedAudio(samples: samples, sampleRate: sampleRate)
+                return Layout(body: body..<min(body + size, data.count), channels: channels, sampleRate: sampleRate)
             }
             offset = body + size + (size % 2)
         }

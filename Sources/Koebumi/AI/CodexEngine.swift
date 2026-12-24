@@ -8,15 +8,18 @@ struct CodexEngine: LLMEngine {
 
     var name: String { t("ChatGPT（サブスク）", "ChatGPT (subscription)") }
     var supportsWebSearch: Bool { false }
+    var destination: AskDestination { AskDestination(service: "codex") }
 
     func polish(_ request: PolishRequest) async throws -> String {
         let system = request.mode == .translate ? Prompts.translateSystem : Prompts.polishSystem
         return Prompts.cleanOutput(try await CodexAppServer.shared.complete(system: system, user: Prompts.polishUser(request), model: model))
     }
 
-    func ask(_ request: AskRequest) async throws -> AskOutcome {
-        let raw = try await CodexAppServer.shared.complete(system: Prompts.askSystemJSON, user: Prompts.askUser(request), model: model)
-        return Prompts.outcome(json: raw, request: request)
+    func ask(_ request: AskRequest, onAnswer: AskProgress?) async throws -> AskOutcome {
+        var request = request
+        request.history = AskHistory.fit(request.history, limit: ClaudeEngine.historyLimit)
+        let raw = try await CodexAppServer.shared.complete(system: Prompts.askSystemJSON, user: Prompts.askUser(request), model: model, onAnswer: onAnswer)
+        return try Prompts.outcome(json: raw, request: request, onAnswer: onAnswer)
     }
 
     func analyzeStyle(samples: [StyleSample], current: StyleProfile) async throws -> StyleAnalysis {
@@ -32,6 +35,11 @@ struct CodexEngine: LLMEngine {
 actor CodexAppServer {
     static let shared = CodexAppServer()
 
+    /// 動かすコマンド。nil なら、この Mac に入っている codex を探す（テストで偽のコマンドに差し替える）
+    private let executable: URL?
+
+    init(executable: URL? = nil) { self.executable = executable }
+
     struct Model: Equatable, Identifiable, Sendable {
         let id: String
         let name: String
@@ -43,6 +51,12 @@ actor CodexAppServer {
         var continuation: CheckedContinuation<String, Error>
         var deltas = ""
         var message: String?
+        var onAnswer: AskProgress?
+        /// onAnswer があるときの、書いている途中の返答
+        let reader = Locked(StreamedAskJSON())
+        var itemID: String?
+        /// 最後に何かが届いた時刻
+        var lastActivity = ContinuousClock.now
         var turnID: String?
         var timeout: Task<Void, Never>?
     }
@@ -108,7 +122,7 @@ actor CodexAppServer {
         }
     }
 
-    func complete(system: String, user: String, model: String) async throws -> String {
+    func complete(system: String, user: String, model: String, onAnswer: AskProgress? = nil) async throws -> String {
         try await start()
         idleTask?.cancel()
         defer { scheduleIdleShutdown() }
@@ -136,13 +150,23 @@ actor CodexAppServer {
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
                 let timeout = Task {
-                    try? await Task.sleep(for: Self.turnTimeout)
-                    guard !Task.isCancelled else { return }
-                    self.finish(threadID, .failure(LLMError.unavailable(t("Codex から応答がありませんでした", "Codex did not respond"))))
+                    // 書いている間は待ち続け、turnTimeout の間なにも届かなければあきらめる
+                    while let last = self.turns[threadID]?.lastActivity, case let left = Self.turnTimeout - (.now - last), left > .zero {
+                        try? await Task.sleep(for: left)
+                        guard !Task.isCancelled else { return }
+                    }
+                    let hasWritten = self.turns[threadID]?.deltas.isEmpty == false
+                    self.finish(threadID, .failure(LLMError.unavailable(hasWritten
+                        ? t("Codex の応答が途中で止まりました", "Codex stopped partway through its response")
+                        : t("Codex から応答がありませんでした", "Codex did not respond"))))
                 }
-                turns[threadID] = Turn(continuation: continuation, timeout: timeout)
+                turns[threadID] = Turn(continuation: continuation, onAnswer: onAnswer, timeout: timeout)
                 Task {
-                    do { _ = try await self.request("turn/start", turnParams) } catch { self.finish(threadID, .failure(error)) }
+                    do {
+                        let started = try await self.request("turn/start", turnParams)
+                        // 始まる前に取り消されていたら、番号が分かったここで止める
+                        if self.turns[threadID] == nil, let id = (started["turn"] as? [String: Any])?["id"] as? String { self.interrupt(threadID, id) }
+                    } catch { self.finish(threadID, .failure(error)) }
                 }
             }
         } onCancel: {
@@ -169,7 +193,7 @@ actor CodexAppServer {
 
     private func launch() async throws {
         stop()
-        guard let codex = CommandLineTool.locate("codex") else { throw LLMError.unavailable(Self.notInstalled) }
+        guard let codex = executable ?? CommandLineTool.locate("codex") else { throw LLMError.unavailable(Self.notInstalled) }
         let environment = CommandLineTool.environment(for: codex)
         // ユーザーが Codex に設定した MCP サーバーは、会話を作るたびに起動しないよう止める
         let servers = await Self.userMCPServers(codex, environment: environment)
@@ -187,9 +211,9 @@ actor CodexAppServer {
         process.standardInput = stdin
         process.standardOutput = stdout
         process.standardError = FileHandle.nullDevice
-        process.terminationHandler = { p in
+        process.terminationHandler = { [weak self] p in
             let id = ObjectIdentifier(p)
-            Task { await CodexAppServer.shared.didExit(id) }
+            Task { await self?.didExit(id) }
         }
         try process.run()
         // Codex が先に終わっても、書き込みで SIGPIPE を受けて Koebumi ごと落ちないようにする
@@ -217,7 +241,7 @@ actor CodexAppServer {
     }
 
     /// プロセスを止め、待っている呼び出しをすべて失敗させる
-    private func stop() {
+    func stop() {
         idleTask?.cancel()
         if let process {
             process.terminationHandler = nil
@@ -380,7 +404,7 @@ actor CodexAppServer {
         let threadID = params["threadId"] as? String ?? ""
         switch method {
         case "item/agentMessage/delta":
-            if let delta = params["delta"] as? String { turns[threadID]?.deltas += delta }
+            if let delta = params["delta"] as? String { receive(delta, itemID: params["itemId"] as? String, threadID: threadID) }
         case "item/completed":
             // 返答の区切りごとの全文。差分をつないだものより確か
             if let item = params["item"] as? [String: Any], item["type"] as? String == "agentMessage", let text = item["text"] as? String {
@@ -406,14 +430,33 @@ actor CodexAppServer {
         }
     }
 
+    private func receive(_ delta: String, itemID: String?, threadID: String) {
+        guard var turn = turns.removeValue(forKey: threadID) else { return }
+        defer { turns[threadID] = turn }
+        turn.deltas += delta
+        guard let onAnswer = turn.onAnswer else { return }
+        turn.lastActivity = .now
+        // 返答の前に進み具合を書くことがある。使うのは最後のまとまりだけなので、まとまりごとに読み直す
+        if turn.itemID != itemID {
+            turn.itemID = itemID
+            turn.reader.value = StreamedAskJSON()
+        }
+        let reader = turn.reader
+        reader.withLock { $0.append(delta) }
+        onAnswer { reader.withLock { $0.answer } }
+    }
+
+    /// 生成を止める（応答は待たない）
+    private func interrupt(_ threadID: String, _ turnID: String) {
+        nextID += 1
+        try? write(["id": nextID, "method": "turn/interrupt", "params": ["threadId": threadID, "turnId": turnID]])
+    }
+
     private func finish(_ threadID: String, _ result: Result<String, Error>) {
         guard let turn = turns.removeValue(forKey: threadID) else { return }
         turn.timeout?.cancel()
         // 取り消し・時間切れのときは、Codex 側の生成も止める（応答は待たない）
-        if case .failure = result, let turnID = turn.turnID {
-            nextID += 1
-            try? write(["id": nextID, "method": "turn/interrupt", "params": ["threadId": threadID, "turnId": turnID]])
-        }
+        if case .failure = result, let turnID = turn.turnID { interrupt(threadID, turnID) }
         turn.continuation.resume(with: result)
     }
 

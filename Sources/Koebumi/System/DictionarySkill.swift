@@ -16,6 +16,11 @@ enum DictionarySkill {
         case foreign
     }
 
+    /// Claude Code を使っている Mac か。使っていなければ、スキルを入れる行を出さない
+    static var claudeCodeUsed: Bool {
+        FileManager.default.fileExists(atPath: NSHomeDirectory() + "/.claude")
+    }
+
     static func file(home: String = NSHomeDirectory()) -> URL {
         URL(fileURLWithPath: home).appendingPathComponent(".claude/skills/\(name)/SKILL.md")
     }

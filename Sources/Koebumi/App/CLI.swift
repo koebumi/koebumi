@@ -9,8 +9,10 @@ enum CLI {
     static let usage = """
     usage: Koebumi (--transcribe <file> | --polish <text>) [--mode dictate|translate|ask] [--lang ja-JP] [--target en-US]
                  [--category chat] [--app Name] [--dir PATH] [--ssh HOST] [--selection TEXT] [--vocab "Term=heard|heard2,Term2~heard3"] [--json] [--prewarm] [--verbose] [--stream]
-                 [--llm appleOnDevice|claude|claudeCode|codex|openAICompatible|none] [--stt apple|local|openai|groq|custom] [--stt-model NAME] [--stt-base-url URL]
+                 [--llm appleOnDevice|claude|claudeCode|codex|openAICompatible|none] [--stt apple|local|openai|groq|elevenLabs|custom] [--stt-model NAME] [--stt-base-url URL] [--verbatim | --no-fillers]
+                 [--previous-question TEXT --previous-answer TEXT] [--stop-after SECONDS]
                  [--service openai|groq|openrouter|gemini|ollama|custom] [--base-url URL] [--model NAME]
+           Koebumi --transcribe-file <audio or video> [--srt FILE] [--txt FILE] [--from SECONDS] [--section SECONDS] [--json] [--lang ja-JP] [--vocab SPEC] [--stt ...]
     """
 
     private static var streamFinishSeconds: TimeInterval = 0
@@ -50,6 +52,9 @@ enum CLI {
             switch event {
             case .transcribing:
                 FileHandle.standardError.write(Data(String(format: "[%5.2fs] (書き起こし開始)\n", Date().timeIntervalSince(start)).utf8))
+            case .progress(let confirmed, let tentative):
+                // 確定していない部分は [ ] で囲む
+                FileHandle.standardError.write(Data(String(format: "[%5.2fs] %@[%@]\n", Date().timeIntervalSince(start), confirmed, tentative).utf8))
             case .partial(let text), .final(let text):
                 FileHandle.standardError.write(Data(String(format: "[%5.2fs] %@\n", Date().timeIntervalSince(start), text).utf8))
             }
@@ -74,6 +79,161 @@ enum CLI {
         return try await session.finish()
     }
 
+    /// 保存した設定に、音声認識の引数を重ねる
+    private static func speechSettings(_ args: [String]) -> AppSettings {
+        func value(_ flag: String) -> String? {
+            guard let i = args.firstIndex(of: flag), i + 1 < args.count else { return nil }
+            return args[i + 1]
+        }
+        var settings = SettingsStore.shared.settings
+        if let stt = value("--stt").flatMap(STTProvider.init(rawValue:)) { settings.sttProvider = stt }
+        if let url = value("--stt-base-url") { settings.sttBaseURLs[settings.sttProvider.rawValue] = url }
+        if let model = value("--stt-model") { settings.sttModels[settings.sttProvider.rawValue] = model }
+        // 「えーと」などを残すか除くか（Haas ja v1.5 と ElevenLabs）。どちらもなければ設定に従う
+        if args.contains("--verbatim") { settings.removeFillersInTranscript = false }
+        if args.contains("--no-fillers") { settings.removeFillersInTranscript = true }
+        return settings
+    }
+
+    /// 知らない名前の `--stt`・`--stt-model` は、始める前に知らせる。そのまま進むと、別のモデルで動いた結果を、頼んだモデルの結果と取り違える。
+    /// クラウドのモデルの名前は、サービスの側で増えるので確かめない
+    static func speechArgumentProblem(_ args: [String]) -> String? {
+        func value(_ flag: String) -> String? {
+            guard let i = args.firstIndex(of: flag), i + 1 < args.count else { return nil }
+            return args[i + 1]
+        }
+        if let name = value("--stt"), STTProvider(rawValue: name) == nil {
+            return "unknown --stt \(name): " + STTProvider.allCases.map(\.rawValue).joined(separator: "|")
+        }
+        guard let name = value("--stt-model"), !name.isEmpty else { return nil }
+        switch speechSettings(args).sttProvider {
+        case .apple:
+            return "--stt-model \(name): Apple speech recognition has no models to choose. Add --stt local|openai|groq|elevenLabs|custom"
+        case .local where LocalSpeechModel(rawValue: name) == nil:
+            return "unknown --stt-model \(name): " + LocalSpeechModel.allCases.map(\.rawValue).joined(separator: "|")
+        default:
+            return nil
+        }
+    }
+
+    /// `--vocab` の語。なければ保存してある辞書
+    private static func words(_ args: [String]) -> (vocabulary: [String], aliases: [String: String], hints: [String: String], dictionary: [DictionaryTerm]) {
+        guard let i = args.firstIndex(of: "--vocab"), i + 1 < args.count else {
+            let store = DictionaryStore.shared
+            return (store.terms, store.aliases, store.aliasHints, store.entries.map(DictionaryTerm.init))
+        }
+        let (vocabulary, aliases, hints) = parseVocabulary(args[i + 1])
+        let dictionary = vocabulary.map { term in
+            DictionaryTerm(term: term, heard: aliases.merging(hints) { a, _ in a }.filter { $0.value == term }.keys.sorted())
+        }
+        return (vocabulary, aliases, hints, dictionary)
+    }
+
+    /// `--transcribe-file FILE`。ファイルの書き起こしの画面と同じ処理で、音声・動画ファイルを書き起こす。進み具合は標準エラーに出す
+    static func transcribeFile(_ args: [String]) async -> Int32 {
+        func value(_ flag: String) -> String? {
+            guard let i = args.firstIndex(of: flag), i + 1 < args.count else { return nil }
+            return args[i + 1]
+        }
+        guard let path = value("--transcribe-file") else {
+            print(usage)
+            return 2
+        }
+        if let problem = speechArgumentProblem(args) {
+            print("ERROR: \(problem)")
+            return 2
+        }
+        // 長い書き起こしが終わってから保存に失敗しないように、先に確かめる
+        for output in [value("--srt"), value("--txt")].compactMap({ $0 }) {
+            guard let problem = outputProblem(output) else { continue }
+            print("ERROR: \(problem)")
+            return 1
+        }
+        let url = URL(fileURLWithPath: path)
+        let settings = speechSettings(args)
+        let words = words(args)
+        var transcriber = FileTranscriber(settings: settings, language: value("--lang") ?? settings.currentDictationLanguage,
+                                          vocabulary: words.vocabulary, dictionary: words.dictionary, aliases: words.aliases)
+        if let seconds = value("--section").flatMap(Double.init) { transcriber.maxDuration = seconds }
+        final class Result: @unchecked Sendable {
+            let lock = NSLock()
+            var sections: [TranscribedSection] = []
+            var position: TimeInterval = 0
+        }
+        let result = Result()
+        let started = Date()
+        /// 書けなかったファイルがあれば、標準エラーに理由を出して false を返す
+        func write(_ sections: [TranscribedSection]) -> Bool {
+            var written = true
+            for (path, contents) in [(value("--srt"), Subtitles.srt(sections)), (value("--txt"), Subtitles.text(sections) + "\n")] {
+                guard let path else { continue }
+                do { try contents.write(toFile: path, atomically: true, encoding: .utf8) } catch {
+                    FileHandle.standardError.write(Data("ERROR: \(error.localizedDescription)\n".utf8))
+                    written = false
+                }
+            }
+            return written
+        }
+        transcriber.onPause = { if $0 { FileHandle.standardError.write(Data("(サービスの回数制限か混雑で待っています)\n".utf8)) } }
+        do {
+            let duration = try await AudioFileReader.duration(of: url)
+            var from = value("--from").flatMap(Double.init) ?? 0, lastFailure: TimeInterval?
+            while true {
+                do {
+                    try await transcriber.run(url, from: from, lastFailure: lastFailure) { position, section in
+                        result.lock.withLock {
+                            result.position = position
+                            if let section { result.sections.append(section) }
+                        }
+                        FileHandle.standardError.write(Data("[\(playbackTime(position)) / \(playbackTime(duration))] \(section?.text ?? "")\n".utf8))
+                    }
+                    break
+                } catch AudioFileError.readFailed(let time) where lastFailure == nil {
+                    // 続きから 1 回だけやり直す。同じところで読めなければ、読めた分まで書き起こして終わる
+                    lastFailure = time
+                    from = max(from, result.lock.withLock { result.position })
+                }
+            }
+            let sections = result.sections
+            let written = write(sections)
+            let seconds = Date().timeIntervalSince(started)
+            if args.contains("--json") {
+                let fields: [String: Any] = [
+                    "duration": duration, "seconds": seconds, "engine": SpeechEngineChoice(settings).id,
+                    "sections": sections.map { section in
+                        ["start": section.start, "end": section.end, "text": section.text,
+                         "words": section.words.map { ["text": $0.text, "start": $0.start, "end": $0.end] as [String: Any] }] as [String: Any]
+                    },
+                ]
+                print(String(decoding: try JSONSerialization.data(withJSONObject: fields, options: [.sortedKeys]), as: UTF8.self))
+            } else {
+                print(Subtitles.text(sections))
+            }
+            FileHandle.standardError.write(Data(String(format: "%.1fs for %.1fs of audio\n", seconds, duration).utf8))
+            return written ? 0 : 1
+        } catch {
+            // 途中で失敗しても、できた分は書き出す。書けなければ標準出力に出す
+            if !result.sections.isEmpty, !write(result.sections) { print(Subtitles.text(result.sections)) }
+            print("ERROR: \(error.localizedDescription)")
+            return 1
+        }
+    }
+
+    /// path に書けない理由。書けそうなら nil
+    static func outputProblem(_ path: String) -> String? {
+        let url = URL(fileURLWithPath: path), files = FileManager.default
+        let folder = url.deletingLastPathComponent().path
+        var isFolder: ObjCBool = false
+        if files.fileExists(atPath: url.path, isDirectory: &isFolder) {
+            if isFolder.boolValue { return t("\(path) はフォルダです。保存するファイルの名前を付けてください。", "\(path) is a folder. Give the name of a file to save.") }
+            if !files.isWritableFile(atPath: url.path) { return t("\(path) を書き換えられません。", "\(path) can’t be overwritten.") }
+        }
+        guard files.fileExists(atPath: folder, isDirectory: &isFolder), isFolder.boolValue else {
+            return t("保存先のフォルダ \(folder) がありません。", "The folder \(folder) doesn’t exist.")
+        }
+        return files.isWritableFile(atPath: folder) ? nil : t("フォルダ \(folder) に書き込めません。", "The folder \(folder) isn’t writable.")
+    }
+
     static func run(_ args: [String]) async -> Int32 {
         func value(_ flag: String) -> String? {
             guard let i = args.firstIndex(of: flag), i + 1 < args.count else { return nil }
@@ -85,11 +245,12 @@ enum CLI {
             print(usage)
             return 2
         }
-        var settings = SettingsStore.shared.settings
+        if let problem = speechArgumentProblem(args) {
+            print("ERROR: \(problem)")
+            return 2
+        }
+        var settings = speechSettings(args)
         if let llm = value("--llm").flatMap(LLMProvider.init(rawValue:)) { settings.llmProvider = llm }
-        if let stt = value("--stt").flatMap(STTProvider.init(rawValue:)) { settings.sttProvider = stt }
-        if let url = value("--stt-base-url") { settings.sttBaseURLs[settings.sttProvider.rawValue] = url }
-        if let model = value("--stt-model") { settings.sttModels[settings.sttProvider.rawValue] = model }
         if let service = value("--service").flatMap(CompatService.init(rawValue:)) { settings.compatService = service }
         if let url = value("--base-url") { settings.compatBaseURLs[settings.compatService.rawValue] = url }
         if let model = value("--model") {
@@ -103,12 +264,7 @@ enum CLI {
         let appName = value("--app") ?? "Terminal"
         let json = args.contains("--json")
         Polisher.verbose = args.contains("--verbose")
-        var vocabulary = DictionaryStore.shared.terms
-        var aliases = DictionaryStore.shared.aliases
-        var aliasHints = DictionaryStore.shared.aliasHints
-        if let spec = value("--vocab") {
-            (vocabulary, aliases, aliasHints) = parseVocabulary(spec)
-        }
+        let (vocabulary, aliases, aliasHints, dictionary) = words(args)
 
         func report(_ fields: [String: Any]) {
             if json, let data = try? JSONSerialization.data(withJSONObject: fields, options: [.sortedKeys]) {
@@ -131,7 +287,7 @@ enum CLI {
             let raw: String
             if let path {
                 let audio = try loadAudio(URL(fileURLWithPath: path))
-                let request = TranscriptionRequest(languages: settings.sttLanguages(current: lang), vocabulary: vocabulary)
+                let request = TranscriptionRequest(languages: settings.sttLanguages(current: lang), vocabulary: vocabulary, dictionary: dictionary)
                 let transcriber = TranscriberFactory.make(settings: settings, language: lang)
                 if args.contains("--stream") {
                     // アプリはこの Mac のモデルを読み込んだままにしておくので、読み込む時間は測らない
@@ -156,14 +312,16 @@ enum CLI {
             }
             fields["raw"] = raw
 
-            // 環境変数のキーがあればキーチェーンより優先する（試験用）
+            // 環境変数のキーがあれば、キーチェーンを読まずにそれを使う（試験用）
             let env = ProcessInfo.processInfo.environment
-            var engine = LLMFactory.make(settings: settings)
+            let engine: LLMEngine?
             if settings.llmProvider == .claude, let key = env["ANTHROPIC_API_KEY"] {
                 engine = ClaudeEngine(apiKey: key, model: settings.claudeModel, webSearch: settings.webSearch)
             } else if settings.llmProvider == .openAICompatible, let key = env["OPENAI_API_KEY"] {
                 let svc = settings.compatService
                 engine = OpenAICompatibleEngine(service: svc, baseURL: settings.compatBaseURL(svc), model: settings.compatModel(svc), apiKey: key)
+            } else {
+                engine = LLMFactory.make(settings: settings)
             }
             if args.contains("--prewarm"), settings.llmProvider == .appleOnDevice {
                 // アプリでは録音中に済ませる準備を、録音時間ぶん待って再現する
@@ -172,11 +330,31 @@ enum CLI {
             }
             let t1 = Date()
             if mode == .ask {
+                // --stream: 回答を届いた分から標準エラーに出す（[取り下げ] は、出した文を消すとき）
+                let shown = Locked<String?>(nil)
+                let report: AskProgress = { read in
+                    let text = read()
+                    guard shown.withLock({ defer { $0 = text }; return $0 != text }) else { return }
+                    let line = String(format: "[%5.2fs] ", Date().timeIntervalSince(t1)) + (text ?? "[取り下げ]") + "\n"
+                    FileHandle.standardError.write(Data(line.utf8))
+                }
+                let onAnswer = args.contains("--stream") ? report : nil
                 guard let engine else { throw LLMError.unavailable("Ask anything needs an AI engine") }
                 let ask = AskRequest(query: Polisher.prepare(raw, aliases: aliases), selection: value("--selection"),
                                      selectionEditable: value("--selection") != nil,
-                                     hasFocusedTextField: false, appName: appName, vocabulary: vocabulary)
-                let outcome = try await engine.ask(ask)
+                                     hasFocusedTextField: false, appName: appName, vocabulary: vocabulary,
+                                     history: value("--previous-question").map { [AskTurn(question: $0, answer: value("--previous-answer") ?? "")] } ?? [])
+                let asking = Task { try await engine.ask(ask, onAnswer: onAnswer) }
+                // --stop-after 秒: 途中で取り消す。通信や子プロセスが止まったかを相手側で確かめられるよう、少し待ってから終わる
+                if let delay = value("--stop-after").flatMap(Double.init) {
+                    try await Task.sleep(for: .seconds(delay))
+                    asking.cancel()
+                    let result = await asking.result
+                    try await Task.sleep(for: .seconds(2))
+                    print("STOPPED: \(result)")
+                    return 0
+                }
+                let outcome = try await asking.value
                 fields["ask"] = "\(outcome)"
                 fields["ask_sec"] = Date().timeIntervalSince(t1)
                 fields["ask_engine"] = engine.name
