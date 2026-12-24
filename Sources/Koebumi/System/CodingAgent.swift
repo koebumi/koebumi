@@ -95,6 +95,11 @@ enum CodingAgent: String, CaseIterable {
         return panes.count == 1 ? permissionPrompt(in: panes[0]) : nil
     }
 
+    /// 画面のどこかの区画に、許可の確認が出ているか。答える相手を決めるのではなく、Enter を押さないために使う
+    static func showsPermissionPrompt(in screen: String) -> Bool {
+        panes(of: screen).contains { permissionPrompt(in: $0, atBottom: false) != nil }
+    }
+
     /// Claude Code 2.1 の許可の確認。1 桁下げた問い（Do you want to proceed?・Do you want to create notes.txt?）の下に、
     /// 「 ❯ 1. Yes」「   2. …」の選択肢が並び（長い選択肢は 6 桁下げて折り返す）、すぐ下に「Esc to cancel」の行がある。
     /// 会話の中に同じ文が出ても、2 桁以上下げてあるので拾わない。atBottom なら、確認は画面のいちばん下に出るので、

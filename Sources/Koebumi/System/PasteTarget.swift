@@ -38,9 +38,18 @@ struct AgentOnScreen: Equatable {
     var agents: [CodingAgent] = []
     /// herdr で選んでいる区画
     var pane: String?
+    /// 声で答えられる許可の確認。どの区画のものか分からなければ nil なので、Enter を押してよいかは promptState で決める
     var prompt: PermissionPrompt?
+    var promptState = PromptState.none
     /// 画面の文字。エージェントの印が隠れたときに、入力した文を探す
     var screen: String?
+}
+
+/// 許可の確認が出ているか。出ているときに Enter を押すと、許可してしまう
+enum PromptState {
+    case none, shown
+    /// 区画の文字を読めなかった
+    case unknown
 }
 
 /// 入力先の調べ方（テストで差し替える）
@@ -125,7 +134,8 @@ struct TargetProbe {
             return .unverified
         }
         guard agent.pane == seen.pane else { return .moved }
-        if agent.prompt != nil { return .prompt }
+        if agent.prompt != nil || agent.promptState == .shown { return .prompt }
+        if agent.promptState == .unknown { return .unverified }
         if agent.agents == seen.agents { return nil }
         guard let inserted, let screen = agent.screen, agent.agents.allSatisfy(seen.agents.contains),
               CodingAgent.showsInput(inserted, in: screen) else { return .moved }
@@ -188,11 +198,24 @@ extension AgentWorkspace {
     /// 画面に出ているエージェントだけを調べる
     static func look(pid: pid_t, windowTitle: String?) -> AgentOnScreen {
         if let pane = Herdr.focusedPane(windowTitle: windowTitle) {
-            return AgentOnScreen(agents: pane.agent.map { [$0] } ?? [], pane: pane.id,
-                                 prompt: pane.agent == .claudeCode ? permissionPrompt(pid: pid, windowTitle: windowTitle, herdrPane: pane.id) : nil,
-                                 screen: pane.agent == nil && pane.remote == nil ? Herdr.visibleText(of: pane.id, windowTitle: windowTitle) : nil)
+            let reads = pane.agent == .claudeCode || (pane.agent == nil && pane.remote == nil)
+            return onScreen(pane, text: reads ? Herdr.visibleText(of: pane.id, windowTitle: windowTitle) : nil)
         }
-        guard let screen = CodingAgent.readScreen(pid: pid) else { return AgentOnScreen() }
-        return AgentOnScreen(agents: CodingAgent.detect(in: screen), prompt: CodingAgent.permissionPrompt(in: screen), screen: screen)
+        return CodingAgent.readScreen(pid: pid).map(onScreen) ?? AgentOnScreen()
+    }
+
+    /// 左右や上下に分けた画面では、どの区画に入力するか分からないので、どこかに許可の確認があれば、出ているとみなす
+    static func onScreen(_ screen: String) -> AgentOnScreen {
+        AgentOnScreen(agents: CodingAgent.detect(in: screen), prompt: CodingAgent.permissionPrompt(in: screen),
+                      promptState: CodingAgent.showsPermissionPrompt(in: screen) ? .shown : .none, screen: screen)
+    }
+
+    /// herdr で選んでいる区画。text はその区画の文字で、読めなければ nil
+    static func onScreen(_ pane: Herdr.Pane, text: String?) -> AgentOnScreen {
+        var seen = AgentOnScreen(agents: pane.agent.map { [$0] } ?? [], pane: pane.id, screen: text)
+        guard pane.agent == .claudeCode else { return seen }
+        seen.prompt = text.flatMap { CodingAgent.permissionPrompt(in: $0.components(separatedBy: "\n"), atBottom: false) }
+        seen.promptState = text == nil ? .unknown : seen.prompt == nil ? .none : .shown
+        return seen
     }
 }
