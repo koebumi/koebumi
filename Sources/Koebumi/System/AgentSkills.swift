@@ -8,6 +8,15 @@ enum AgentSkills {
         name.range(of: #"^(?=.*[A-Za-z])[A-Za-z0-9][A-Za-z0-9_-]*(:[A-Za-z0-9_-]+)*$"#, options: .regularExpression) != nil
     }
 
+    /// そのエージェントがスキルを探すフォルダ（SSH 先で一覧を取るときは、home と directory にシェルの変数を渡す）
+    static func folders(for agent: CodingAgent, home: String, directory: String?) -> [String] {
+        switch agent {
+        case .claudeCode: return [home, directory].compactMap { $0.map { $0 + "/.claude/skills" } }
+        case .codex: return [home + "/.codex/skills", home + "/.agents/skills"] + (directory.map { [$0 + "/.agents/skills"] } ?? [])
+        case .gemini, .openCode, .cursor, .copilot, .pi, .antigravity, .kiro, .muse, .fx, .hermes, .t3Code: return []
+        }
+    }
+
     /// そのエージェントが読むフォルダにあって、利用者が呼べるスキルの名前
     static func names(for agent: CodingAgent, directory: String?, in files: any CommandFiles) -> [String] {
         switch agent {
