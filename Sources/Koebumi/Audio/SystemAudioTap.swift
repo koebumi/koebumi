@@ -113,6 +113,9 @@ final class SystemAudioTap: @unchecked Sendable {
     /// 録音用のキューから呼ばれる。2 つ目は、最初のサンプルが鳴った時刻（mach_absolute_time）。分からなければ nil
     var onSamples: (([Float], UInt64?) -> Void)?
 
+    /// ヘッドセットをつなぐと、出力装置と音の形式が変わる。Koebumi 自身は、音を使い始めたときに一覧に現れる
+    private static let changes = [address(kAudioHardwarePropertyDefaultOutputDevice), AudioProcess.list]
+
     private let target: Target
     private let queue = DispatchQueue(label: "Koebumi.SystemAudioTap", qos: .userInteractive)
     private let control = DispatchQueue(label: "Koebumi.SystemAudioTap.control")
@@ -123,7 +126,7 @@ final class SystemAudioTap: @unchecked Sendable {
     private var tap = AudioObjectID(kAudioObjectUnknown)
     private var device = AudioObjectID(kAudioObjectUnknown)
     private var ioProc: AudioDeviceIOProcID?
-    private var listener: AudioObjectPropertyListenerBlock?
+    private var listener: AudioProcess.Listener?
     private var poll: DispatchSourceTimer?
     /// 止めると決めた。control が空く前から見える
     private let isStopped = Locked(false)
@@ -137,13 +140,9 @@ final class SystemAudioTap: @unchecked Sendable {
     func start() {
         control.async { [self] in
             guard !isStopped.value else { return }
-            let listener: AudioObjectPropertyListenerBlock = { [weak self] _, _ in self?.refresh() }
+            let listener = AudioProcess.Listener { [weak self] _ in self?.control.async { self?.refresh() } }
             self.listener = listener
-            // ヘッドセットをつなぐと、出力装置と音の形式が変わる。Koebumi 自身は、音を使い始めたときに一覧に現れる
-            for selector in [kAudioHardwarePropertyDefaultOutputDevice, kAudioHardwarePropertyProcessObjectList] {
-                var changed = address(selector)
-                AudioObjectAddPropertyListenerBlock(system, &changed, control, listener)
-            }
+            listener.add(system, Self.changes)
             // 通知が届かなくても追いつけるように、ときどき見直す
             let timer = DispatchSource.makeTimerSource(queue: control)
             timer.schedule(deadline: .now() + 1, repeating: 1)
@@ -159,12 +158,7 @@ final class SystemAudioTap: @unchecked Sendable {
         control.finish(within: limit) { [self] in
             poll?.cancel()
             poll = nil
-            if let listener {
-                for selector in [kAudioHardwarePropertyDefaultOutputDevice, kAudioHardwarePropertyProcessObjectList] {
-                    var changed = address(selector)
-                    AudioObjectRemovePropertyListenerBlock(system, &changed, control, listener)
-                }
-            }
+            listener?.remove(system, Self.changes)
             listener = nil
             close()
             // もう届いている音声を渡し終えてから、止めたことにする（語尾を落とさない）
