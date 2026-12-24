@@ -29,10 +29,13 @@ struct SettingsScreenState {
     var usesClaudeCode = false
     /// ダウンロード済みか、途中のファイルがある音声認識モデル（LocalModelStore.present）
     var presentModels: Set<LocalSpeechModel> = []
+    /// 会議を録音しているか
+    var meetingPhase = MeetingController.Phase.idle
 
     @MainActor static func current(_ settings: AppSettings) -> SettingsScreenState {
         SettingsScreenState(settings: settings, updaterAvailable: Updater.shared.isAvailable,
-                            usesClaudeCode: DictionarySkill.claudeCodeUsed, presentModels: LocalModelStore.shared.present)
+                            usesClaudeCode: DictionarySkill.claudeCodeUsed, presentModels: LocalModelStore.shared.present,
+                            meetingPhase: MeetingController.shared.phase)
     }
 
     var engines: SpeechEngineSections {
@@ -152,12 +155,14 @@ struct SettingEntry {
             cleanup("Ask anything で Web 検索を使う", "Use web search in Ask anything", ["インターネット", "ウェブ", "internet"], s.llmProvider == .claude),
             cleanup("簡易整形のみ", "Basic cleanup only", [], s.llmProvider == .none),
             cleanup("接続をテスト", "Test connection", ["確認", "check"]),
+            .init(page: .engines, ja: "議事録を書く AI", en: "AI for meeting minutes", keywords: ["会議", "モデル", "Claude", "ChatGPT", "meeting", "model"]),
         ]
     }
 
     private static let privacy: [SettingEntry] = [
         .init(page: .privacy, ja: "履歴の保存期間", en: "Keep history", keywords: ["削除", "無期限", "retention"]),
         .init(page: .privacy, ja: "音声を保存する", en: "Save audio", keywords: ["録音", "recording"]),
+        .init(page: .privacy, ja: "会議の録音を残す", en: "Keep meeting recordings", keywords: ["議事録", "音声", "削除", "audio", "delete"]),
         .init(page: .privacy, ja: "入力欄と画面の文章を読む", en: "Read the text field and window", keywords: ["画面の文脈", "人名", "context"]),
         .init(page: .privacy, ja: "ペンで描いた所の画像", en: "Images from the pen", keywords: ["画面収録", "スクリーンショット", "screen recording", "screenshot"]),
         .init(page: .privacy, ja: "データフォルダ", en: "Data folder", keywords: ["保存場所", "Finder"]),
@@ -206,12 +211,15 @@ struct SettingEntry {
 
 /// ⌘K の窓から実行できる操作
 enum CommandAction: String, CaseIterable {
-    case newWord, copyLast, themeLight, themeDark, themeSystem, setup, importWords, report, dataFolder, checkUpdates
+    case meetingOnline, meetingInPerson, meetingStop, newWord, copyLast, themeLight, themeDark, themeSystem, setup, importWords, report, dataFolder, checkUpdates
 
     var id: String { "action:\(rawValue)" }
 
     var title: String {
         switch self {
+        case .meetingOnline: return t("オンライン会議の記録を始める", "Record an online meeting")
+        case .meetingInPerson: return t("対面の会議の記録を始める", "Record an in-person meeting")
+        case .meetingStop: return t("会議の記録を止める", "Stop recording the meeting")
         case .newWord: return t("新しい単語を辞書に追加", "Add a word to the dictionary")
         case .copyLast: return t("最後の結果をコピー", "Copy last result")
         case .themeLight: return t("ライトテーマにする", "Use the light theme")
@@ -227,6 +235,9 @@ enum CommandAction: String, CaseIterable {
 
     var symbol: String {
         switch self {
+        case .meetingOnline: return Meeting.Kind.online.symbol
+        case .meetingInPerson: return Meeting.Kind.inPerson.symbol
+        case .meetingStop: return "stop.circle"
         case .newWord: return "plus"
         case .copyLast: return "doc.on.doc"
         case .themeLight: return Appearance.light.symbol
@@ -242,6 +253,7 @@ enum CommandAction: String, CaseIterable {
 
     var keywords: [String] {
         switch self {
+        case .meetingOnline, .meetingInPerson, .meetingStop: return ["議事録", "録音", "ミーティング", "meeting", "minutes", "notes"]
         case .newWord: return ["単語", "用語", "登録", "word", "term"]
         case .copyLast: return ["直前", "クリップボード", "clipboard", "recent"]
         case .themeLight, .themeDark, .themeSystem: return ["外観", "見た目", "切り替え", "appearance", "mode"]
@@ -264,6 +276,8 @@ enum CommandCatalog {
         for action in CommandAction.allCases {
             switch action {
             case .checkUpdates where !state.updaterAvailable, .copyLast where lastOutput == nil: continue
+            case .meetingOnline where state.meetingPhase != .idle, .meetingInPerson where state.meetingPhase != .idle,
+                 .meetingStop where state.meetingPhase != .recording: continue
             case .themeLight where settings.appearance == .light, .themeDark where settings.appearance == .dark,
                  .themeSystem where settings.appearance == .system: continue
             default: break
@@ -327,10 +341,25 @@ enum CommandCatalog {
         return .done
     }
 
+    /// 議事録の画面を出してから始める。録音が始まると、画面がその会議を開く
+    private static func startMeeting(_ kind: Meeting.Kind) {
+        let meetings = MeetingController.shared
+        Navigation.shared.go(.meetings)
+        meetings.startError = nil
+        meetings.start(kind)
+        if let id = meetings.meetingID { Navigation.shared.open(meeting: id) }
+    }
+
     private static func perform(_ action: CommandAction) -> Outcome {
         let navigation = Navigation.shared
         let store = SettingsStore.shared
         switch action {
+        case .meetingOnline: startMeeting(.online)
+        case .meetingInPerson: startMeeting(.inPerson)
+        case .meetingStop:
+            let id = MeetingController.shared.meetingID
+            MeetingController.shared.stop()
+            if let id { navigation.open(meeting: id) } else { navigation.go(.meetings) }
         case .newWord: navigation.go(.dictionary, to: .newWord)
         case .importWords: navigation.go(.dictionary, to: .importWords)
         case .report: navigation.go(.home, to: .report)

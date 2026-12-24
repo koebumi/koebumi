@@ -840,6 +840,14 @@ struct EngineSettingsPage: View {
                 }
             }
             .environment(\.settingScope, .cleanup)
+
+            SectionLabel(t("議事録を書く AI", "AI for meeting minutes"),
+                         subtitle: t("会議が終わると、書き起こしとメモをこの AI に送って議事録を作ります。選ぶまでは、どこにも送りません。",
+                                     "When a meeting ends, the transcript and your notes are sent to this AI to write the minutes. Nothing is sent until you choose."))
+            // 中の行は議事録の画面にも出る部品なので、⌘K の窓からは見出しへ移る（行の目印を外に出さない）
+            MinutesEngineSettings()
+                .padding(.top, 4)
+                .transformPreference(SettingAnchorsKey.self) { $0 = [:] }
             Footnote(text: t("API キーは macOS のキーチェーンに保存されます。音声とテキストは選んだサービスにだけ送られます。",
                              "API keys are stored in the macOS Keychain. Audio and text are sent only to the services you choose."),
                      symbol: "key")
@@ -1049,13 +1057,14 @@ struct APIKeyField: View {
 struct PrivacySettingsPage: View {
     @EnvironmentObject var settingsStore: SettingsStore
     @EnvironmentObject var history: HistoryStore
+    @ObservedObject private var meetings = MeetingController.shared
     @State private var confirmDelete = false
 
     var body: some View {
         Page {
             PageHeader(title: t("プライバシー", "Privacy"),
-                       subtitle: t("履歴・音声・辞書・学習した文体は、この Mac の中だけに保存します。クラウドやサブスクの AI エンジンを選ぶと、処理に使う音声や文章、辞書の語、学習した文体を、そのサービスに送ります。",
-                                   "History, audio, dictionary and learned style are stored only on this Mac. If you choose a cloud or subscription AI engine, the audio or text it processes is sent to that service, along with dictionary words and your learned style."))
+                       subtitle: t("履歴・音声・会議・辞書・学習した文体は、この Mac の中だけに保存します。クラウドやサブスクの AI エンジンを選ぶと、処理に使う音声や文章、辞書の語、学習した文体を、そのサービスに送ります。",
+                                   "History, audio, meetings, dictionary and learned style are stored only on this Mac. If you choose a cloud or subscription AI engine, the audio or text it processes is sent to that service, along with dictionary words and your learned style."))
 
             SettingsGroup {
                 SettingRow(title: t("履歴の保存期間", "Keep history"), subtitle: t("期間を過ぎた履歴は自動で削除します", "Older history is deleted automatically")) {
@@ -1068,6 +1077,14 @@ struct PrivacySettingsPage: View {
             .onChange(of: settingsStore.settings.historyRetention) { _, new in
                 history.prune(retention: new)
                 if new == .never { history.deleteAll() }
+            }
+
+            SectionLabel(t("会議", "Meetings"))
+            SettingsGroup {
+                ToggleRow(title: t("会議の録音を残す", "Keep meeting recordings"),
+                          subtitle: t("オフなら、書き起こしが終わると録音を消します。書き起こし・メモ・議事録は、会議を削除するまで残ります。",
+                                      "When off, the recording is deleted once it’s transcribed. The transcript, your notes and the minutes stay until you delete the meeting."),
+                          isOn: $settingsStore.settings.keepMeetingAudio)
             }
 
             SectionLabel(t("画面の文脈", "Screen context"))
@@ -1104,14 +1121,21 @@ struct PrivacySettingsPage: View {
                         .buttonStyle(.aside)
                 }
                 SettingRow(title: t("すべてのデータを削除", "Delete all data"),
-                           subtitle: t("履歴・音声・辞書・学習内容を削除します。元に戻せません。", "Deletes history, audio, dictionary and learned style. This cannot be undone.")) {
+                           subtitle: t("履歴・音声・会議・辞書・学習内容を削除します。元に戻せません。", "Deletes history, audio, meetings, dictionary and learned style. This cannot be undone.")) {
                     Button(t("削除…", "Delete…")) { confirmDelete = true }
                         .buttonStyle(.aside(.destructive))
+                        // 録音しながら消すと、録音中の会議の行き先がなくなる
+                        .disabled(meetings.phase != .idle)
+                        .help(meetings.phase == .idle ? "" : t("会議の録音を止めてから削除してください", "Stop recording the meeting first"))
                 }
             }
-            .confirmationDialog(t("履歴・音声・辞書・学習内容をすべて削除しますか？", "Delete all history, audio, dictionary and learned style?"), isPresented: $confirmDelete) {
+            .confirmationDialog(t("履歴・音声・会議・辞書・学習内容をすべて削除しますか？", "Delete all history, audio, meetings, dictionary and learned style?"), isPresented: $confirmDelete) {
                 Button(t("すべて削除", "Delete everything"), role: .destructive) {
                     history.deleteAll()
+                    for meeting in MeetingStore.shared.meetings {
+                        MinutesCoordinator.shared.cancel(meeting.id)
+                        MeetingStore.shared.delete(meeting.id)
+                    }
                     for e in DictionaryStore.shared.entries { DictionaryStore.shared.delete(e) }
                     PersonalizationStore.shared.reset()
                 }

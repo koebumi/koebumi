@@ -256,15 +256,18 @@ struct KoebumiMark: View {
     }
 
     /// メニューバー用。テンプレート画像なので、メニューバーの明暗に合わせて色が変わる。
-    static func menuBarImage(mouth: Mouth) -> NSImage {
-        let image = NSImage(size: NSSize(width: 18, height: 18), flipped: true) { rect in
+    /// 会議の録音中は、右に丸を付ける。くちばしの開き方は音声入力の状態を表すので、同時に起きても両方が分かる
+    static func menuBarImage(mouth: Mouth, recordsMeeting: Bool = false) -> NSImage {
+        let image = NSImage(size: NSSize(width: recordsMeeting ? 26 : 18, height: 18), flipped: true) { bounds in
+            let rect = NSRect(x: 0, y: 0, width: 18, height: bounds.height)
             guard let context = NSGraphicsContext.current?.cgContext else { return false }
             context.addPath(ParrotShape(mouth: mouth).path(in: rect.insetBy(dx: 1, dy: 1)).cgPath)
             context.fillPath()
+            if recordsMeeting { context.fillEllipse(in: CGRect(x: 19.5, y: 6, width: 6, height: 6)) }
             return true
         }
         image.isTemplate = true
-        image.accessibilityDescription = "Koebumi"
+        image.accessibilityDescription = recordsMeeting ? t("Koebumi、会議を録音中", "Koebumi, recording a meeting") : "Koebumi"
         return image
     }
 }
@@ -917,6 +920,8 @@ struct ProgressBar: View {
 /// 1 ページ分のスクロール領域。上下の端はフェードさせる。
 /// ⌘K の窓から設定の項目を選んで来たときは、その行まで進めて一瞬だけ色を付ける
 struct Page<Content: View>: View {
+    /// 上に固定の見出しを置く画面では、空きを狭くする
+    var top: CGFloat = 46
     @ViewBuilder var content: Content
     @Environment(\.pageTarget) private var target
     @State private var highlighted: AnyHashable?
@@ -927,7 +932,7 @@ struct Page<Content: View>: View {
                 VStack(alignment: .leading, spacing: 22) { content }
                     .frame(maxWidth: Metrics.contentWidth, alignment: .leading)
                     .padding(.horizontal, 44)
-                    .padding(.top, 46)
+                    .padding(.top, top)
                     .padding(.bottom, 72)
                     .frame(maxWidth: .infinity)
             }
