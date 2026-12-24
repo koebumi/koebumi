@@ -57,6 +57,10 @@ private struct Failure: LocalizedError { var errorDescription: String? { "つな
         let capture = FakeCapture()
         let isFailing = Locked(false)
         let recognized = Locked(0)
+        /// 何度試しても認識できない文の番号
+        let bad = Locked<Set<Int>>([])
+        /// 同時に認識している区間の数と、その最大
+        let running = Locked((now: 0, most: 0))
         let free = Locked<Int64>(10_000_000_000)
         var obstacle: String?
         var isDictating = false
@@ -78,12 +82,16 @@ private struct Failure: LocalizedError { var errorDescription: String? { "つな
             dependencies.store = { store }
             dependencies.settings = { [settings] in settings }
             dependencies.makeCapture = { [capture] in capture }
-            dependencies.transcriber = { [isFailing, recognized] settings in
+            dependencies.transcriber = { [isFailing, recognized, bad, running] settings in
                 let engine = settings.sttProvider == .local ? "L" : ""
                 return FileTranscriber(recognize: { audio in
-                    if isFailing.value { throw Failure() }
+                    running.withLock { $0 = ($0.now + 1, max($0.most, $0.now + 1)) }
+                    defer { running.withLock { $0.now -= 1 } }
+                    try await Task.sleep(for: .milliseconds(5))
+                    let number = Int((audio.peak * 10).rounded())
+                    if isFailing.value || bad.value.contains(number) { throw Failure() }
                     recognized.withLock { $0 += 1 }
-                    return .text("\(engine)文\(Int((audio.peak * 10).rounded()))")
+                    return .text("\(engine)文\(number)")
                 })
             }
             dependencies.obstacle = { [unowned self] _ in obstacle }
@@ -158,6 +166,7 @@ private struct Failure: LocalizedError { var errorDescription: String? { "つな
         await bench.controller.finishWork(id)
         #expect(bench.store.meeting(id)?.stage == .transcribing && bench.store.meeting(id)?.problem == "つながりません")
         #expect(bench.hasAudio(id) && bench.finished.isEmpty)
+        #expect(bench.store.meeting(id)?.missed == [], "サービス全体の問題なら、飛ばさない")
         bench.isFailing.value = false
         bench.controller.retryTranscription(id)
         #expect(bench.store.meeting(id)?.problem == nil)
@@ -268,9 +277,116 @@ private struct Failure: LocalizedError { var errorDescription: String? { "つな
         bench.controller.stop()
         #expect(bench.controller.phase == .idle)
         bench.capture.isSlow.value = false
-        #expect(await bench.wait { bench.capture.isStopped.value })
-        #expect(bench.controller.phase == .idle && bench.controller.startError == nil && bench.store.meetings.isEmpty)
+        #expect(await bench.wait { bench.capture.isStopped.value && bench.store.meetings.isEmpty })
+        #expect(bench.controller.phase == .idle && bench.controller.startError == nil)
         #expect(await bench.wait { (try? FileManager.default.contentsOfDirectory(atPath: bench.root.appendingPathComponent("Meetings").path))?.isEmpty ?? true })
+    }
+
+    @Test func theWarningGoesAwayEvenIfThatSideStaysSilent() async throws {
+        let bench = Bench()
+        bench.obstacle = "モデルがありません"
+        let id = try await bench.start()
+        #expect(await bench.wait { bench.controller.warnings.contains(.transcription("モデルがありません")) })
+        bench.obstacle = nil
+        // 自分は黙っていて、相手だけが話す
+        bench.capture.feed(talk(8, [:]), talk(8, [1: 1]))
+        #expect(await bench.wait { bench.lines(id) == ["others 文1 1"] && bench.controller.warnings.isEmpty })
+        bench.controller.stop()
+        await bench.controller.finishWork(id)
+    }
+
+    /// 文 2 と 3 は、何度試しても認識できない。前に認識できた文がないとき（最初）、続きがないとき（最後）、続けて 2 つあるときも先へ進む
+    @Test(arguments: [[2, 1, 4], [1, 2, 4], [1, 4, 2], [2, 3, 1], [1, 2, 3]]) func aSectionThatAlwaysFailsIsSkipped(_ numbers: [Int]) async throws {
+        let bench = Bench(keepsAudio: false), id = try await bench.start()
+        bench.bad.value = [2, 3]
+        let times = [1.0, 7, 13]
+        bench.capture.feed(talk(20, Dictionary(uniqueKeysWithValues: zip(times, numbers))), talk(20, [4: 5]))
+        bench.controller.stop()
+        await bench.controller.finishWork(id)
+        func expected(_ isIncluded: (Int) -> Bool) -> [String] {
+            (zip(times, numbers).filter { isIncluded($1) }.map { ($0, "me 文\($1) \(Int($0))") } + [(4, "others 文5 4")]).sorted { $0.0 < $1.0 }.map(\.1)
+        }
+        #expect(bench.lines(id) == expected { ![2, 3].contains($0) })
+        var meeting = try #require(bench.store.meeting(id))
+        #expect(meeting.stage == .finished && meeting.problem == nil && bench.finished == [id])
+        #expect(meeting.missed.map { Int($0.start.rounded()) } == zip(times, numbers).filter { [2, 3].contains($1) }.map { Int($0.0) })
+        #expect(meeting.missed.allSatisfy { $0.speaker == .me && abs($0.end - $0.start - 1) < 0.2 })
+        #expect(meeting.hasAudio && bench.hasAudio(id), "まだ書き起こせていない録音は消さない")
+        // まだ直っていなければ、何も変わらない
+        bench.controller.retryTranscription(id)
+        await bench.controller.finishWork(id)
+        #expect(bench.store.meeting(id) == meeting)
+        bench.bad.value = []
+        let before = bench.recognized.value
+        bench.controller.retryTranscription(id)
+        await bench.controller.finishWork(id)
+        meeting = try #require(bench.store.meeting(id))
+        #expect(bench.lines(id) == expected { _ in true })
+        #expect(bench.recognized.value - before == numbers.filter { [2, 3].contains($0) }.count, "飛ばした区間だけを認識する")
+        #expect(meeting.missed.isEmpty && meeting.stage == .finished && !meeting.hasAudio && !bench.hasAudio(id))
+        #expect(Set(bench.store.content(id).utterances.map(\.id)).count == 4)
+    }
+
+    @Test func theOtherSideShowsThatOnlyThisSectionFails() async throws {
+        let bench = Bench(), id = try await bench.start()
+        bench.bad.value = [2]
+        bench.capture.feed(talk(60, [1: 2]), talk(60, [50: 5]))
+        bench.controller.stop()
+        await bench.controller.finishWork(id)
+        #expect(bench.lines(id) == ["others 文5 50"])
+        #expect(bench.store.meeting(id)?.stage == .finished && bench.store.meeting(id)?.missed.count == 1)
+    }
+
+    @Test func aSkipCutOffByACrashIsTriedAgain() async throws {
+        let bench = Bench()
+        // 飛ばしたことを書いた直後（済んだ位置を書く前）に落ちた
+        var meeting = Meeting(kind: .inPerson)
+        meeting.missed = [.init(speaker: .room, start: 1, end: 2)]
+        bench.store.save(meeting)
+        let file = MeetingFiles.audio(in: try #require(bench.store.folder(meeting.id)))[0]
+        try MeetingTrackWriter.encode(talk(8, [1: 1])[...]).write(to: file)
+        bench.controller.resumeUnfinished()
+        await bench.controller.finishWork(meeting.id)
+        #expect(bench.lines(meeting.id) == ["room 文1 1"])
+        #expect(bench.store.meeting(meeting.id)?.missed == [], "書き起こせたら、記録から外す")
+    }
+
+    @Test func aMissingMicrophoneFileDoesNotDeleteTheOtherSide() async throws {
+        let bench = Bench(keepsAudio: false)
+        let meeting = Meeting(kind: .online)
+        bench.store.save(meeting)
+        let files = MeetingFiles.audio(in: try #require(bench.store.folder(meeting.id)))
+        try MeetingTrackWriter.encode(talk(8, [1: 1])[...]).write(to: files[1])
+        bench.controller.resumeUnfinished()
+        await bench.controller.finishWork(meeting.id)
+        #expect(bench.lines(meeting.id) == ["others 文1 1"])
+        #expect(bench.store.meeting(meeting.id)?.stage == .finished && bench.store.meeting(meeting.id)?.problem != nil)
+    }
+
+    @Test func aMeetingIsListedBeforeTheDevicesOpen() async throws {
+        let bench = Bench()
+        bench.capture.isSlow.value = true
+        bench.controller.start(.online)
+        #expect(await bench.wait { bench.store.meetings.count == 1 }, "ここで落ちても、一覧から消せる")
+        // 準備中の会議を、前回の途中と取り違えない
+        bench.controller.resumeUnfinished()
+        #expect(bench.store.meetings.first?.stage == .recording)
+        // 準備中に消したら、録音を始めない
+        let id = try #require(bench.store.meetings.first?.id)
+        bench.store.delete(id)
+        bench.capture.isSlow.value = false
+        #expect(await bench.wait { bench.controller.phase == .idle && bench.capture.isStopped.value })
+        #expect(bench.store.meetings.isEmpty && !FileManager.default.fileExists(atPath: bench.store.folder(id)!.path))
+    }
+
+    @Test func onlyOneSectionIsRecognizedAtATime() async throws {
+        let bench = Bench(), id = try await bench.start()
+        let voices = Dictionary(uniqueKeysWithValues: (0..<9).map { (Double($0) * 3 + 1, $0 + 1) })
+        bench.capture.feed(talk(30, voices), talk(30, voices))
+        bench.controller.stop()
+        await bench.controller.finishWork(id)
+        #expect(bench.lines(id).count == 18)
+        #expect(bench.running.value.most == 1)
     }
 
     /// 書くのが遅れて待っている音声を、届いていないとみなして無音で埋めると、後から書くときに捨ててしまう
@@ -320,5 +436,37 @@ extension VoiceBarFlowTests {
         #expect(uses == [true])
         c.cancel()
         #expect(uses == [true, false])
+    }
+
+    @Test func startingAMeetingBringsTheSoundBack() async throws {
+        let c = controller(.idle)
+        c.settingsStore.settings.muteWhileDictating = true
+        defer { c.settingsStore.settings.muteWhileDictating = false }
+        var isMeeting = false, muted = 0, restored = 0
+        c.microphoneUse = { _ in }
+        c.stopRecorder = { RecordedAudio(samples: []) }
+        c.isMeetingRunning = { isMeeting }
+        c.muteOutput = {
+            muted += 1
+            return AudioDevices.MuteToken(device: 0, previousMute: 0, previousVolume: nil)
+        }
+        c.restoreOutput = { _ in restored += 1 }
+        c.startEngines = { [unowned c] _ in c.muteOthers() }
+        func until(_ condition: () -> Bool) async -> Bool {
+            for _ in 0..<500 where !condition() { try? await Task.sleep(for: .milliseconds(10)) }
+            return condition()
+        }
+        c.begin(.dictate)
+        #expect(await until { muted == 1 })
+        #expect(restored == 0)
+        isMeeting = true
+        #expect(await until { restored == 1 })
+        c.cancel()
+        #expect(restored == 1, "2 回戻さない")
+        // 会議中に始めた音声入力では、消さない
+        c.begin(.dictate)
+        try await Task.sleep(for: .seconds(Sounds.startLength + 0.3))
+        #expect(muted == 1)
+        c.cancel()
     }
 }

@@ -74,6 +74,8 @@ final class MeetingController: ObservableObject {
     /// 録音を始めた時刻。経過時間はここから数える
     @Published private(set) var startedAt: Date?
     @Published private(set) var warnings: [Warning] = []
+    /// 飛ばした区間（Meeting.missed）だけを、もう一度書き起こしている会議
+    @Published private(set) var retryingMissed: Set<UUID> = []
     /// 始められなかった理由
     @Published var startError: String?
     /// 自分で止めていないのに、録音が止まった理由（空きがない、スリープした）。録れた分は残っている
@@ -91,6 +93,9 @@ final class MeetingController: ObservableObject {
     private var startToken = UUID()
     private var jobs: [UUID: Job] = [:]
     private var closing: [UUID: Task<Void, Never>] = [:]
+    /// 装置を開いている会議。一覧にはあるが、まだ録音していない（meetingID は nil）
+    @Published private(set) var opening: Set<UUID> = []
+    private let turn = SectionTurn()
     private var isDictating = false
     private var storeChange: AnyCancellable?
 
@@ -170,9 +175,18 @@ final class MeetingController: ObservableObject {
         guard let folder = store.folder(meeting.id) else { throw CancellationError() }
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         var isStarted = false
-        defer { if !isStarted { try? FileManager.default.removeItem(at: folder) } }
+        defer {
+            opening.remove(meeting.id)
+            if !isStarted {
+                store.delete(meeting.id)
+                try? FileManager.default.removeItem(at: folder)
+            }
+        }
         if let free = dependencies.freeSpace(folder), free < MeetingHealth.fullDisk { throw StartError(errorDescription: Self.diskFull) }
 
+        // 装置を開く前に一覧に入れる。開いている間に落ちても、残った録音を画面から消せる
+        opening.insert(meeting.id)
+        store.save(meeting)
         let capture = dependencies.makeCapture()
         let recorder = try MeetingRecorder(folder: folder, kind: kind, now: { capture.now })
         recorder.muteMicrophone(isDictating)
@@ -180,6 +194,8 @@ final class MeetingController: ObservableObject {
         do {
             try await capture.start(kind) { [weak recorder] in recorder?.receive($0, $1, at: $2) }
             try Task.checkCancellation()
+            // 開いている間に、一覧から消された
+            if store.meeting(meeting.id) == nil { throw CancellationError() }
         } catch {
             await capture.stop()
             throw error
@@ -187,7 +203,6 @@ final class MeetingController: ObservableObject {
         isStarted = true
         // 画面が隠れている間に動きを遅くされたり、操作しない間に Mac がスリープしたりしないようにする
         let activity = ProcessInfo.processInfo.beginActivity(options: .userInitiated, reason: "Recording a meeting")
-        store.save(meeting)
         active = Active(id: meeting.id, kind: kind, capture: capture, recorder: recorder, folder: folder, activity: activity)
         // 準備の間に、音声入力の状態が変わっていることがある
         recorder.muteMicrophone(isDictating)
@@ -316,10 +331,10 @@ final class MeetingController: ObservableObject {
 
     // MARK: - 書き起こし
 
-    /// previous は、終わるのを待つ書き起こし
-    private func transcribe(_ id: UUID, kind: Meeting.Kind, microphone: MeetingTrack, system: MeetingTrack?, after previous: Task<Void, Never>? = nil) {
+    /// previous は、終わるのを待つ書き起こし。missing は、録音の片方がなくて書き起こせないところがあるときの理由
+    private func transcribe(_ id: UUID, kind: Meeting.Kind, microphone: MeetingTrack?, system: MeetingTrack?, missing: String? = nil, after previous: Task<Void, Never>? = nil) {
         let token = UUID()
-        let transcription = MeetingTranscription(id, kind: kind, microphone: microphone, system: system, store: store, dependencies: dependencies,
+        let transcription = MeetingTranscription(id, kind: kind, microphone: microphone, system: system, store: store, dependencies: dependencies, turn: turn,
                                                  isRecording: { [weak self] in self?.active?.id == id }) { [weak self] problem in
             guard let self, jobs[id]?.token == token else { return }
             // 録音中は知らせに出す。止めた後は、一覧と会議の画面に出す
@@ -336,19 +351,20 @@ final class MeetingController: ObservableObject {
             await closing[id]?.value
             guard !Task.isCancelled, jobs[id]?.token == token else { return }
             jobs[id] = nil
-            if let problem { store.update(id) { $0.problem = problem } } else { finish(id) }
+            if let problem { store.update(id) { $0.problem = problem } } else { finish(id, problem: missing) }
         }
         jobs[id] = Job(token: token, transcription: transcription, task: task)
     }
 
-    private func finish(_ id: UUID) {
-        guard store.meeting(id) != nil else { return }
+    private func finish(_ id: UUID, problem: String? = nil) {
+        guard let meeting = store.meeting(id) else { return }
         let settings = dependencies.settings().settings
-        // 録音を先に消す。逆の順では、間で落ちたときに、消すはずの録音が残り続ける
-        if !settings.keepMeetingAudio { store.deleteAudio(id) }
+        // 録音を先に消す。逆の順では、間で落ちたときに、消すはずの録音が残り続ける。
+        // 書き起こせなかったところがあれば、後でやり直せるように残す
+        if !settings.keepMeetingAudio, meeting.missed.isEmpty { store.deleteAudio(id) }
         store.update(id) {
             $0.stage = .finished
-            $0.problem = nil
+            $0.problem = problem
         }
         dependencies.onFinished(id, settings)
     }
@@ -358,20 +374,45 @@ final class MeetingController: ObservableObject {
         watchStore()
         // 1 つずつ、新しい会議から始める
         var previous: Task<Void, Never>?
-        for meeting in store.meetings where meeting.stage != .finished && meeting.id != meetingID && jobs[meeting.id] == nil {
+        for meeting in store.meetings where meeting.stage != .finished && meeting.id != meetingID && !opening.contains(meeting.id) && jobs[meeting.id] == nil {
             transcribeRecorded(meeting, after: previous)
             previous = jobs[meeting.id]?.task ?? previous
         }
     }
 
-    /// 書き起こしが止まった会議を、残っている録音からやり直す。済んだところは書き起こし直さず、続きから始める
+    /// 書き起こしが止まった会議を、残っている録音からやり直す。済んだところは書き起こし直さず、続きから始める。
+    /// 終わった会議では、飛ばした区間（Meeting.missed）だけをやり直す
     func retryTranscription(_ id: UUID) {
-        guard let meeting = store.meeting(id), meeting.stage != .finished, id != meetingID, closing[id] == nil else { return }
+        guard let meeting = store.meeting(id), id != meetingID, !opening.contains(id), closing[id] == nil else { return }
         watchStore()
+        if meeting.stage == .finished { return retryMissed(meeting) }
         let old = jobs[id]?.task
         old?.cancel()
         jobs[id] = nil
         transcribeRecorded(meeting, after: old)
+    }
+
+    private func retryMissed(_ meeting: Meeting) {
+        let id = meeting.id
+        guard !meeting.missed.isEmpty, jobs[id] == nil, let folder = store.folder(id) else { return }
+        let tracks = Self.tracks(MeetingFiles.audio(in: folder), meeting.kind)
+        let transcription = MeetingTranscription(id, kind: meeting.kind, microphone: tracks.microphone, system: tracks.system, store: store,
+                                                 dependencies: dependencies, turn: turn, isRecording: { false }, onProblem: { _ in })
+        let token = UUID()
+        retryingMissed.insert(id)
+        jobs[id] = Job(token: token, transcription: transcription, task: Task {
+            defer { retryingMissed.remove(id) }
+            await transcription.retryMissed()
+            guard !Task.isCancelled, jobs[id]?.token == token else { return }
+            jobs[id] = nil
+            if store.meeting(id)?.missed.isEmpty == true, !dependencies.settings().settings.keepMeetingAudio { store.deleteAudio(id) }
+        })
+    }
+
+    /// 残っている録音
+    private static func tracks(_ files: [URL], _ kind: Meeting.Kind) -> (microphone: MeetingTrack?, system: MeetingTrack?) {
+        func track(_ url: URL) -> MeetingTrack? { MeetingFiles.samples(url) == nil ? nil : MeetingTrack(recorded: url) }
+        return (track(files[0]), kind == .online ? track(files[1]) : nil)
     }
 
     private func transcribeRecorded(_ meeting: Meeting, after previous: Task<Void, Never>?) {
@@ -379,24 +420,29 @@ final class MeetingController: ObservableObject {
         guard let folder = store.folder(id) else { return }
         let files = MeetingFiles.audio(in: folder)
         let lengths = files.map { MeetingFiles.samples($0).map { Double($0) / MeetingTimeline.rate } }
-        let recorded = lengths.compactMap { $0 }.max()
+        // 録音中に落ちた会議では、長さがまだ書かれていない
+        let duration = max(meeting.duration, lengths.compactMap { $0 }.max() ?? 0)
         store.update(id) {
             $0.stage = .transcribing
-            $0.duration = max($0.duration, recorded ?? 0)
+            $0.duration = duration
             $0.problem = nil
         }
-        guard lengths[0] != nil else {
-            // 録音は、書き起こしが終わってから消す。もう最後まで済んでいれば、消した直後に終わっただけ
-            let speakers: [Utterance.Speaker] = meeting.kind == .online ? [.me, .others] : [.room]
-            if speakers.allSatisfy({ store.transcribed($0, in: id) >= meeting.duration - 1 }) { return finish(id) }
+        // 録音は、書き起こしが終わってから消す。もう最後まで済んでいれば、消した直後に終わっただけ
+        let speakers: [Utterance.Speaker] = meeting.kind == .online ? [.me, .others] : [.room]
+        let isUnread = zip(speakers, lengths).contains { speaker, length in
+            length == nil && (duration == 0 || store.transcribed(speaker, in: id) < duration - 1)
+        }
+        let missing = isUnread ? t("録音のファイルがないので、続きを書き起こせません", "The recording is missing, so the rest can’t be transcribed") : nil
+        let tracks = Self.tracks(files, meeting.kind)
+        guard tracks.microphone != nil || tracks.system != nil else {
+            guard let missing else { return finish(id) }
             return store.update(id) {
                 $0.hasAudio = false
                 $0.stage = .finished
-                $0.problem = t("録音のファイルがないので、続きを書き起こせません", "The recording is missing, so the rest can’t be transcribed")
+                $0.problem = missing
             }
         }
-        transcribe(id, kind: meeting.kind, microphone: MeetingTrack(recorded: files[0]),
-                   system: meeting.kind == .online && lengths[1] != nil ? MeetingTrack(recorded: files[1]) : nil, after: previous)
+        transcribe(id, kind: meeting.kind, microphone: tracks.microphone, system: tracks.system, missing: missing, after: previous)
     }
 
     /// 録音のファイルを閉じて、書き起こしが終わるか止まるのを待つ（CLI とテスト用）

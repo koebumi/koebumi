@@ -1,5 +1,34 @@
 import Foundation
 
+/// 会議の区間を、1 つずつ認識に渡す順番。この Mac のモデルは 1 本の列で動くので、2 系統の区間が続けて並ぶと、後から来た音声入力が両方を待つ
+@MainActor
+final class SectionTurn {
+    private var isTaken = false
+    private var waiting: [(id: UUID, continuation: CheckedContinuation<Void, Error>)] = []
+
+    func take() async throws {
+        try Task.checkCancellation()
+        guard isTaken else {
+            isTaken = true
+            return
+        }
+        let id = UUID()
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { waiting.append((id, $0)) }
+        } onCancel: {
+            Task { @MainActor in
+                // もう順番が来ていれば、受け取った側が次へ渡す
+                guard let i = self.waiting.firstIndex(where: { $0.id == id }) else { return }
+                self.waiting.remove(at: i).continuation.resume(throwing: CancellationError())
+            }
+        }
+    }
+
+    func give() {
+        if waiting.isEmpty { isTaken = false } else { waiting.removeFirst().continuation.resume() }
+    }
+}
+
 /// 会議 1 つ分の書き起こし。マイクと Mac の音を、録音中のファイルから別々に書き起こして MeetingStore に足す。
 /// 録音中に書き起こせなくなったら（モデルがない、サービスにつながらないなど）、直るまで待って続きから始める
 @MainActor
@@ -28,10 +57,16 @@ final class MeetingTranscription {
         var errorDescription: String?
     }
 
-    /// 録音が終わった後に、続けて失敗したらあきらめる回数。録音は残るので、後でやり直せる
+    /// 録音が終わった後に、続けて失敗したらあきらめる回数。録音は残るので、後でやり直せる。
+    /// 同じ区間が続けてこれだけ失敗したら、その区間だけの問題かを確かめる（isWorking）
     private static let maxFailures = 3
     /// 発言がないところを読み終えた位置を、ファイルに残す間隔（秒）
     private static let progressInterval: TimeInterval = 60
+
+    /// その区間だけの問題かを確かめるのに、先の区間をいくつまで試すか。続けて 2 つまで認識できない区間があっても、先へ進める
+    private static let probes = 3
+    /// 先の区間を探す長さ（秒）
+    private static let probeRange: TimeInterval = 600
 
     private struct Track {
         var speaker: Utterance.Speaker
@@ -44,6 +79,7 @@ final class MeetingTranscription {
     private let store: MeetingStore
     private let dependencies: MeetingController.Dependencies
     private let tracks: [Track]
+    private let turn: SectionTurn
     /// 録音しているか。録音中は、何度失敗してもあきらめない
     private let isRecording: () -> Bool
     /// 止まっている理由が変わった。nil なら書き起こせている
@@ -52,21 +88,27 @@ final class MeetingTranscription {
     private var positions: [Utterance.Speaker: TimeInterval] = [:]
     private var problems: [Utterance.Speaker: String] = [:]
     private var saveFailure: [Utterance.Speaker: Error] = [:]
+    /// 始められない理由（Blocked）を出しているもの
+    private var blocked: Set<Utterance.Speaker> = []
+    /// 認識に失敗して止まった区間
+    private var failed: [Utterance.Speaker: AudioSection] = [:]
 
     var problem: String? { tracks.lazy.compactMap { self.problems[$0.speaker] }.first }
 
-    init(_ id: UUID, kind: Meeting.Kind, microphone: MeetingTrack, system: MeetingTrack?, store: MeetingStore,
-         dependencies: MeetingController.Dependencies, isRecording: @escaping () -> Bool, onProblem: @escaping (String?) -> Void) {
+    /// microphone と system は、ファイルが残っているものだけを渡す
+    init(_ id: UUID, kind: Meeting.Kind, microphone: MeetingTrack?, system: MeetingTrack?, store: MeetingStore,
+         dependencies: MeetingController.Dependencies, turn: SectionTurn, isRecording: @escaping () -> Bool, onProblem: @escaping (String?) -> Void) {
         self.id = id
         self.store = store
         self.dependencies = dependencies
+        self.turn = turn
         self.isRecording = isRecording
         self.onProblem = onProblem
         switch kind {
         case .online:
-            tracks = [Track(speaker: .me, audio: microphone, echo: system)] + (system.map { [Track(speaker: .others, audio: $0)] } ?? [])
+            tracks = (microphone.map { [Track(speaker: .me, audio: $0, echo: system)] } ?? []) + (system.map { [Track(speaker: .others, audio: $0)] } ?? [])
         case .inPerson:
-            tracks = [Track(speaker: .room, audio: microphone)]
+            tracks = microphone.map { [Track(speaker: .room, audio: $0)] } ?? []
         }
     }
 
@@ -78,6 +120,10 @@ final class MeetingTranscription {
                 group.addTask { await self.run(track) }
             }
         }
+        // 片方だけが止まったのなら、もう片方の文で、区間だけの問題かを確かめられるようになっている（pass）
+        for track in tracks where problems[track.speaker] != nil && !Task.isCancelled && tracks.contains(where: { problems[$0.speaker] == nil }) {
+            await run(track)
+        }
         return problem
     }
 
@@ -85,11 +131,16 @@ final class MeetingTranscription {
         let speaker = track.speaker
         positions[speaker] = store.transcribed(speaker, in: id)
         var retries = 0, failures = 0
+        // 同じ区間が続けて失敗した回数
+        var stuck: (voice: Range<Int>, count: Int)?
         while !Task.isCancelled {
             let settings = dependencies.settings().settings
             let engine = Engine(settings), start = positions[speaker] ?? 0
+            failed[speaker] = nil
             do {
                 if let obstacle = dependencies.obstacle(settings) { throw Blocked(errorDescription: obstacle) }
+                // 次の声を待たずに、知らせを消す
+                if blocked.remove(speaker) != nil { setProblem(nil, speaker) }
                 try await transcriber(settings, engine, track).run(track.audio.url, from: start) { [weak self] position, section in
                     await self?.advance(speaker, position, section)
                 }
@@ -97,13 +148,25 @@ final class MeetingTranscription {
                 try store.setTranscribed(speaker, until: Double(track.audio.count) / MeetingTimeline.rate, in: id)
                 return setProblem(nil, speaker)
             } catch is EngineChanged {
-                (retries, failures) = (0, 0)
+                (retries, failures, stuck) = (0, 0, nil)
             } catch {
                 if Task.isCancelled { return }
+                // 保存できないのは、区間のせいではない
+                let section = saveFailure[speaker] == nil ? failed[speaker] : nil
                 saveFailure[speaker] = nil
                 if positions[speaker] ?? 0 > start { (retries, failures) = (0, 0) }
                 setProblem(error.localizedDescription, speaker)
                 let isBlocked = error is Blocked
+                if isBlocked { blocked.insert(speaker) }
+                stuck = section.map { section in
+                    // 読み始める位置が変わると、声の範囲も少し変わることがある
+                    (section.voice, stuck.map { $0.voice.overlaps(section.voice) ? $0.count + 1 : 1 } ?? 1)
+                }
+                if let section, let count = stuck?.count, count >= Self.maxFailures, await pass(section, track, settings, engine) {
+                    (retries, failures, stuck) = (0, 0, nil)
+                    continue
+                }
+                if Task.isCancelled { return }
                 if !isRecording(), !isBlocked {
                     failures += 1
                     if failures >= Self.maxFailures { return }
@@ -121,8 +184,141 @@ final class MeetingTranscription {
         transcriber.open = { _, start in
             try MeetingAudioSource(source.value.0, from: start, system: source.value.1?.0, reducer: source.value.1?.1)
         }
-        transcriber.waitForTurn = { [weak self] in try await self?.waitForTurn(engine, track.speaker) }
+        let recognize = transcriber.recognize, speaker = track.speaker
+        transcriber.recognize = { [weak self, turn] audio in
+            try await turn.take()
+            do {
+                // もう片方を待っている間に、音声入力が始まっていることがある
+                try await self?.waitForTurn(engine, speaker)
+                let recognized = try await recognize(audio)
+                await turn.give()
+                await self?.recognized(speaker)
+                return recognized
+            } catch {
+                await turn.give()
+                throw error
+            }
+        }
+        transcriber.onFailure = { [weak self] in await self?.stopped(at: $0, speaker) }
         return transcriber
+    }
+
+    private func stopped(at section: AudioSection, _ speaker: Utterance.Speaker) { failed[speaker] = section }
+
+    /// 何も聞き取れなくても、認識はできている
+    private func recognized(_ speaker: Utterance.Speaker) {
+        if !Task.isCancelled, saveFailure[speaker] == nil { setProblem(nil, speaker) }
+    }
+
+    // MARK: - 認識できない区間
+
+    /// 続けて失敗した区間から先へ進む。ほかの区間も認識できないなら全体の問題（接続・モデル・キー・利用上限など）なので、進まずに false を返す。
+    /// 失敗の種類では決めない。同じ 400 でも、その音声だけのこともキーや設定のこともあり、サービスごとに違う
+    private func pass(_ section: AudioSection, _ track: Track, _ settings: AppSettings, _ engine: Engine) async -> Bool {
+        let transcriber = transcriber(settings, engine, track), speaker = track.speaker
+        let resume = Double(section.resume) / MeetingTimeline.rate
+        do {
+            guard try await isWorking(around: section, track, transcriber) else { return false }
+            let result: TranscribedSection?
+            // 確かめている間に、サービスが直ったのかもしれない
+            do { result = try await transcriber.transcribe(section) } catch {
+                if error is EngineChanged || Task.isCancelled { throw error }
+                let voice = section.voice
+                try store.skip(.init(speaker: speaker, start: Double(voice.lowerBound) / MeetingTimeline.rate, end: Double(voice.upperBound) / MeetingTimeline.rate),
+                               resume: resume, in: id)
+                positions[speaker] = resume
+                setProblem(nil, speaker)
+                return true
+            }
+            advance(speaker, resume, result)
+            defer { saveFailure[speaker] = nil }
+            return saveFailure[speaker] == nil
+        } catch {
+            // エンジンが変わったら、新しいエンジンで同じ区間からやり直す
+            return error is EngineChanged && !Task.isCancelled
+        }
+    }
+
+    /// 今、ほかの区間なら認識できるか。この会議で前に認識できた文があれば、まずそれを試す。
+    /// 先の区間だけに頼ると、録音中は次に話すまで、最後の区間ではずっと、確かめられない
+    private func isWorking(around section: AudioSection, _ track: Track, _ transcriber: FileTranscriber) async throws -> Bool {
+        func works(_ sections: [AudioSection]) async throws -> Bool {
+            for section in sections {
+                do {
+                    _ = try await transcriber.transcribe(section)
+                    return true
+                } catch {
+                    if error is EngineChanged || Task.isCancelled { throw error }
+                }
+            }
+            return false
+        }
+        let utterances = store.content(id).utterances
+        if let known = utterances.last(where: { $0.speaker == track.speaker }) ?? utterances.last, let source = tracks.first(where: { $0.speaker == known.speaker }),
+           let sample = try? await sections(source, from: known.start, to: known.end, maxDuration: transcriber.maxDuration).first,
+           try await works([sample]) { return true }
+        let ahead = (try? await sectionsAhead(of: section, track, maxDuration: transcriber.maxDuration)) ?? []
+        return try await works(ahead)
+    }
+
+    /// 今までに録れたところだけを読む。録音中でも、続きを待たない
+    private func recorded(_ track: Track, from start: TimeInterval) throws -> MeetingAudioSource {
+        try MeetingAudioSource(MeetingTrack(recorded: track.audio.url), from: start, system: track.echo.map { MeetingTrack(recorded: $0.url) },
+                               reducer: track.echo.map { _ in dependencies.makeEchoReducer() })
+    }
+
+    private func sectionsAhead(of section: AudioSection, _ track: Track, maxDuration: TimeInterval) async throws -> [AudioSection] {
+        let source = try recorded(track, from: Double(section.resume) / MeetingTimeline.rate), queue = DispatchQueue(label: "Koebumi.MeetingProbe", qos: .userInitiated)
+        let end = source.position + Int(Self.probeRange * MeetingTimeline.rate)
+        var sectioner = AudioSectioner(from: source.position, maxDuration: maxDuration), found: [AudioSection] = []
+        while found.count < Self.probes, source.position < end, let samples = try await FileTranscriber.read(source, on: queue) { found += sectioner.append(samples) }
+        if found.count < Self.probes { found += sectioner.finish() }
+        return Array(found.prefix(Self.probes))
+    }
+
+    /// 声の範囲（秒）を読み直して、認識に渡す区間にする。前後の無音も、隣の発言にかからない分だけ付ける
+    private func sections(_ track: Track, from start: TimeInterval, to end: TimeInterval, maxDuration: TimeInterval) async throws -> [AudioSection] {
+        let around = store.content(id).utterances.filter { $0.speaker == track.speaker }.map { ($0.start, $0.end) }
+            + (store.meeting(id)?.missed ?? []).filter { $0.speaker == track.speaker }.map { ($0.start, $0.end) }
+        let from = max(0, start - AudioSectioner.padding, around.map(\.1).filter { $0 <= start }.max() ?? 0)
+        let to = min(end + AudioSectioner.padding, around.map(\.0).filter { $0 >= end }.min() ?? .infinity)
+        let source = try recorded(track, from: from), queue = DispatchQueue(label: "Koebumi.MeetingProbe", qos: .userInitiated)
+        var offset = source.position
+        let count = Int(to * MeetingTimeline.rate) - offset
+        var samples: [Float] = []
+        while samples.count < count, let more = try await FileTranscriber.read(source, on: queue) { samples += more }
+        let voice = Int(start * MeetingTimeline.rate)..<Int(end * MeetingTimeline.rate)
+        // エンジンが変わって、区間の上限が短くなっていることがある
+        return RecordedAudio(samples: Array(samples.prefix(count))).split(maxDuration: maxDuration).compactMap { part in
+            defer { offset += part.samples.count }
+            let range = voice.clamped(to: offset..<offset + part.samples.count)
+            return range.isEmpty ? nil : AudioSection(samples: part.samples, offset: offset, voice: range, resume: range.upperBound)
+        }
+    }
+
+    /// 飛ばした区間だけを、もう一度書き起こす。できなかった区間は、記録に残したままにする
+    func retryMissed() async {
+        for missed in store.meeting(id)?.missed ?? [] {
+            guard let track = tracks.first(where: { $0.speaker == missed.speaker }) else { continue }
+            var isDone = false
+            while !isDone, !Task.isCancelled {
+                let settings = dependencies.settings().settings
+                if dependencies.obstacle(settings) != nil { return }
+                let transcriber = transcriber(settings, Engine(settings), track)
+                do {
+                    var found: [TranscribedSection] = []
+                    for section in try await sections(track, from: missed.start, to: missed.end, maxDuration: transcriber.maxDuration) {
+                        if let transcribed = try await transcriber.transcribe(section) { found.append(transcribed) }
+                    }
+                    guard !Task.isCancelled else { return }
+                    try store.recover(missed, with: found, in: id)
+                    isDone = true
+                } catch {
+                    // エンジンを変えたら、新しいエンジンで同じ区間をやり直す
+                    isDone = !(error is EngineChanged)
+                }
+            }
+        }
     }
 
     /// 区間を認識する前に呼ばれる。音声入力の録音とその後の処理の間は、同じ認識のプロセスを使わずに待つ
@@ -154,6 +350,9 @@ final class MeetingTranscription {
         do {
             if let section {
                 try store.append(speaker, start: section.start, end: section.end, text: section.text, resume: position, to: id)
+                // 飛ばしたことを記録した直後に落ちて、やり直したら書き起こせた
+                let isRecovered: (Meeting.Missed) -> Bool = { $0.overlaps(speaker, section.start, section.end) }
+                if store.meeting(id)?.missed.contains(where: isRecovered) == true { store.update(id) { $0.missed.removeAll(where: isRecovered) } }
             } else if position - store.transcribed(speaker, in: id) >= Self.progressInterval {
                 try store.setTranscribed(speaker, until: position, in: id)
             }
