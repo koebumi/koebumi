@@ -82,7 +82,8 @@ struct MinutesView: View {
         guard !parts.isEmpty else { return nil }
         let text = parts.enumerated().reduce(Text("")) { text, part in
             let (value, isUnconfirmed) = part.element
-            return text + Text(part.offset > 0 ? "  ·  " : "") + Text(value) + (isUnconfirmed ? Text("\u{00A0}\u{00A0}" + t("要確認", "Check")).font(.ui(11.5, .medium)).foregroundColor(Palette.warning) : Text(""))
+            let mark = isUnconfirmed ? Text("\u{00A0}\u{00A0}" + t("要確認", "Check")).font(.ui(11.5, .medium)).foregroundStyle(Palette.warning) : Text(verbatim: "")
+            return Text("\(text)\(part.offset > 0 ? "  ·  " : "")\(value)\(mark)")
         }
         guard parts.contains(where: \.1) else { return MinutesDetails(text: text) }
         let reason = t("会議の文に見つかりませんでした。元の発言を確かめてください", "Not found in what was said. Check the transcript")
