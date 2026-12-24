@@ -359,30 +359,18 @@ enum CLI {
                 fields["ask_sec"] = Date().timeIntervalSince(t1)
                 fields["ask_engine"] = engine.name
             } else {
-                // --app "Claude Code"・"T3 Code" などでは送信・スラッシュコマンドを扱う（--dir の作業フォルダの .claude にある自作のコマンドも探す。
+                // --app "Claude Code"・"T3 Code" などではスラッシュコマンドを扱う（--dir の作業フォルダの .claude にある自作のコマンドも探す。
                 // --ssh を付けると、その SSH 先で探す）
                 let agent = CodingAgent.allCases.first { $0.name == appName }
-                let (spoken, submit) = agent != nil && mode == .dictate ? AgentInput.splitSubmit(raw) : (raw, false)
-                if submit { fields["submit"] = true }
-                // --screen FILE: 保存した端末の画面に Claude Code の許可の確認が出ていれば、どれを選ぶかを表示する
-                if agent == .claudeCode, mode == .dictate,
-                   let prompt = value("--screen").flatMap({ try? String(contentsOfFile: $0, encoding: .utf8) }).flatMap(CodingAgent.permissionPrompt(in:)) {
-                    let answer = AgentInput.answer(spoken, to: prompt)
-                    fields["options"] = prompt.options
-                    fields["choice"] = answer.map { "\($0.choice + 1). \(prompt.options[$0.choice])" } ?? "(none)"
-                    if let rest = answer?.rest { fields["rest"] = rest }
-                    report(fields)
-                    return 0
-                }
                 if let agent, mode == .dictate,
-                   let command = AgentInput.slashCommand(spoken, commands: commands(for: agent, directory: value("--dir"), ssh: value("--ssh"))) {
-                    fields["out"] = agent == .t3Code ? T3Code.textToInsert(command, isCommand: true, submit: submit) : command
+                   let command = AgentInput.slashCommand(raw, commands: commands(for: agent, directory: value("--dir"), ssh: value("--ssh"))) {
+                    fields["out"] = agent == .t3Code ? T3Code.textToInsert(command) : command
                     report(fields)
                     return 0
                 }
                 // --dir・--ssh の作業フォルダにあるファイルの名前に直す
                 let files = agent == nil ? ProjectFiles() : projectFiles(directory: value("--dir"), ssh: value("--ssh"))
-                let named = FileNameFixer.fix(spoken, files: files)
+                let named = FileNameFixer.fix(raw, files: files)
                 if !files.paths.isEmpty { fields["project_files"] = files.paths.count }
                 if !named.names.isEmpty { fields["file_names"] = named.names }
                 let style = PersonalizationStore.shared.profile.promptDescription(for: category)
@@ -400,7 +388,7 @@ enum CLI {
                     styleKeepsShortText: trial.flatMap { PersonalizationStore.shared.styleKeepsShortText($0.key) } == true
                 )
                 let out = try await Polisher.run(polish, engine: engine)
-                fields["out"] = agent == .t3Code ? T3Code.textToInsert(out.text, isCommand: false, submit: submit) : out.text
+                fields["out"] = out.text
                 fields["out_sec"] = Date().timeIntervalSince(t1)
                 fields["out_engine"] = engine?.name ?? "basic"
                 if let w = out.warning { fields["warning"] = w }

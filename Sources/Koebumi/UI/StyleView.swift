@@ -405,9 +405,9 @@ struct AppAssignmentSection: View {
                                   "When a terminal shows Claude Code or Codex, or you dictate into T3 Code, Koebumi treats it as AI chat and keeps file names and commands as spoken. Apps assigned below keep their category."),
                       isOn: $settingsStore.settings.detectCodingAgents)
             if settingsStore.settings.detectCodingAgents {
-                ToggleRow(title: t("「送信」・スラッシュコマンド・許可の確認", "“Send”, slash commands and permission prompts"),
-                          subtitle: t("文の最後に「送信」と言うと、入力してから Enter を押します。「スラッシュ コンパクト」と話すと /compact と入力します。端末の Claude Code が許可を求めていたら、「はい」「いいえ」「2番」と話して答えます。",
-                                      "Say “submit” at the end to press Return after typing. Say “slash compact” to type /compact. When Claude Code asks for permission in a terminal, answer with “yes”, “no” or “option 2”."),
+                ToggleRow(title: t("スラッシュコマンド", "Slash commands"),
+                          subtitle: t("「スラッシュ コンパクト」と話すと /compact と入力します。Enter は自分で押します。",
+                                      "Say “slash compact” to type /compact. Press Return yourself to send it."),
                           isOn: $settingsStore.settings.agentVoiceCommands)
             }
         }

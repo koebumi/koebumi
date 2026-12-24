@@ -67,7 +67,7 @@ struct AppSettings: Codable, Equatable {
     var appCategoryOverrides: [String: AppCategory] = [:]  // bundle ID → category
     /// 端末で Claude Code・Codex が動いていたら、AI チャットとして整形する
     var detectCodingAgents = true
-    /// エージェントに「送信」と言うと Enter を押し、「スラッシュ 〜」はスラッシュコマンドにする
+    /// エージェントに「スラッシュ 〜」と話したら、スラッシュコマンドを入力する
     var agentVoiceCommands = true
     var japaneseNotation = JapaneseNotation()
     /// 「チャット」に分類したアプリでの句読点（どの言語にも使う）

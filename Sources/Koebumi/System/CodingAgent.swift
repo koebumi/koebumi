@@ -1,15 +1,6 @@
 import Foundation
 import ApplicationServices
 
-/// Claude Code の許可の確認（Bash は Yes / Yes, and always allow … / Yes, and switch to auto mode / No の 4 つ、
-/// ファイルの作成は Yes / Yes, and switch to accept edits … / No の 3 つ）
-struct PermissionPrompt: Equatable {
-    /// 選択肢の文（番号を除く。折り返した行はつなぐ）。1 番から順に並ぶ
-    var options: [String]
-    /// いま「❯」で選んでいる選択肢（0 から数える）
-    var selected: Int
-}
-
 /// 話しかける相手のコーディングエージェント。見つかったら、話した内容をエージェントへの指示として整形する。
 /// 端末の Claude Code・Codex は画面から、T3 Code（Claude Code や Codex を動かすデスクトップアプリ）は bundle ID で見分ける。
 /// herdr や tmux の中、SSH 先で動いていると端末アプリの子プロセスからは見つからないので、画面に出る入力欄や表示で見分ける。
@@ -80,7 +71,7 @@ enum CodingAgent: String, CaseIterable {
     /// 行の先頭から始まる入力欄だけを見る。Claude Code は許可の確認を出している間は入力欄を消すので、確認の形でも見分ける
     private func isShown(in rows: [String]) -> Bool {
         switch self {
-        case .claudeCode: return Self.hasClaudeInputBox(rows) || Self.permissionPrompt(in: rows) != nil
+        case .claudeCode: return Self.hasClaudeInputBox(rows) || Self.showsPermissionPrompt(in: rows)
         case .codex: return Self.hasCodexComposer(rows)
         case .t3Code: return false  // 端末では動かない
         }
@@ -88,50 +79,33 @@ enum CodingAgent: String, CaseIterable {
 
     // MARK: - 許可の確認
 
-    /// 画面に出ている Claude Code の許可の確認。答えるには矢印と Enter を押すので、画面を左右に分けていれば nil
-    /// （どの区画に入力するかわからず、シェルの区画で ↑ と Enter を押すと、前のコマンドをもう一度実行してしまう）
-    static func permissionPrompt(in screen: String) -> PermissionPrompt? {
-        let panes = panes(of: screen)
-        return panes.count == 1 ? permissionPrompt(in: panes[0]) : nil
-    }
-
-    /// 画面のどこかの区画に、許可の確認が出ているか。答える相手を決めるのではなく、Enter を押さないために使う
+    /// Claude Code の許可の確認が出ていて、そこに文を入力してしまうか。画面を左右に分けていれば、どの区画に入力するかわからないので false
     static func showsPermissionPrompt(in screen: String) -> Bool {
-        panes(of: screen).contains { permissionPrompt(in: $0, atBottom: false) != nil }
+        let panes = panes(of: screen)
+        return panes.count == 1 && showsPermissionPrompt(in: panes[0])
     }
 
-    /// Claude Code 2.1 の許可の確認。1 桁下げた問い（Do you want to proceed?・Do you want to create notes.txt?）の下に、
-    /// 「 ❯ 1. Yes」「   2. …」の選択肢が並び（長い選択肢は 6 桁下げて折り返す）、すぐ下に「Esc to cancel」の行がある。
+    /// Claude Code 2.1 の許可の確認。1 桁下げた問い（Do you want to proceed?・Do you want to create notes.txt?。幅が狭いと折り返す）の下に、
+    /// 「 ❯ 1. Yes」「   2. …」の選択肢が並び（長い選択肢は 6 桁下げて折り返す）、すぐ下に「Esc to cancel」
+    /// （2.1.357 では「tab to amend · esc to cancel」）の行がある。
     /// 会話の中に同じ文が出ても、2 桁以上下げてあるので拾わない。atBottom なら、確認は画面のいちばん下に出るので、
-    /// その下に 2 行以上続いていれば（上下に分けた画面の別の区画）答えない。1 行までは tmux の状態の行とみなす。
+    /// その下に 2 行以上続いていれば（上下に分けた画面の別の区画）数えない。1 行までは tmux の状態の行とみなす。
     /// herdr から読んだ区画は、選んでいる区画だけなので atBottom にしない
-    private static let optionRow = try! Regex(#" (❯| ) (\d)\. (.+)"#)
-
-    static func permissionPrompt(in rows: [String], atBottom: Bool = true) -> PermissionPrompt? {
+    static func showsPermissionPrompt(in rows: [String], atBottom: Bool = true) -> Bool {
         let rows = rows.map(droppingLeftovers)
-        for (i, row) in rows.enumerated() where row.hasPrefix(" Do you want ") && row.hasSuffix("?") {
-            var prompt = PermissionPrompt(options: [], selected: 0)
-            var next = i + 1
-            for line in rows.dropFirst(i + 1) {
-                if let option = line.wholeMatch(of: optionRow), let number = option[2].substring.flatMap({ Int($0) }),
-                   number == prompt.options.count + 1, let label = option[3].substring {
-                    if option[1].substring == "❯" { prompt.selected = prompt.options.count }
-                    prompt.options.append(String(label))
-                } else if !prompt.options.isEmpty, line.prefix(while: { $0 == " " }).count == 6 {
-                    prompt.options[prompt.options.count - 1] += " " + line.trimmingCharacters(in: .whitespaces)
-                } else {
-                    break
-                }
-                next += 1
-            }
-            guard prompt.options.count >= 2, prompt.options[0].hasPrefix("Yes"),
-                  let footer = rows.dropFirst(next).prefix(3).firstIndex(where: { $0.contains("Esc to cancel") }),
-                  !atBottom || rows.dropFirst(footer + 1).filter({ !$0.isEmpty }).count <= 1
-            else { continue }
-            return prompt
+        return rows.indices.contains { i in
+            guard rows[i].hasPrefix(" Do you want "), let end = rows[i...].prefix(4).firstIndex(where: { $0.hasSuffix("?") }),
+                  rows[i...end].allSatisfy({ indent($0) == 1 }) else { return false }
+            let options = rows[(end + 1)...].prefix { isOption($0) || indent($0) == 6 }
+            guard let first = options.first, first.contains(" 1. Yes"), options.filter(isOption).count >= 2,
+                  let footer = rows[options.endIndex...].prefix(3).firstIndex(where: { $0.lowercased().contains("esc to cancel") })
+            else { return false }
+            return !atBottom || rows[(footer + 1)...].filter { !$0.isEmpty }.count <= 1
         }
-        return nil
     }
+
+    private static func isOption(_ row: String) -> Bool { row.range(of: #"^ [❯ ] \d\. "#, options: .regularExpression) != nil }
+    private static func indent(_ row: String) -> Int { row.prefix(while: { $0 == " " }).count }
 
     /// 行の右に残った、前に表示していた文字を除く。herdr から読んだ区画では、日本語の多い会話のあとに短くなった行の右に
     /// 前の文字が残る（「 Do you want to proceed?      」だけを話すと…」）。確認の文と選択肢には空白が 2 つ続かないので、そこで切る

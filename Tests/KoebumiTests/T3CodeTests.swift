@@ -59,23 +59,10 @@ import Testing
         }
     }
 
-    /// 候補の一覧が開いたままだと、Enter は送信ではなく候補の選択になる
-    @Test func closesTheMenuBeforeReturn() {
-        #expect(T3Code.textToInsert("/compact", isCommand: true, submit: true) == "/compact ")
-        #expect(T3Code.textToInsert("/compact", isCommand: true, submit: false) == "/compact ")
+    /// 候補の一覧が開いたままだと、利用者が押した Enter は送信ではなく候補の選択になる
+    @Test func closesTheMenuAfterCommands() {
+        #expect(T3Code.textToInsert("/compact") == "/compact ")
         // モデルの選択は、一覧から選んだときだけ開く
-        #expect(T3Code.textToInsert("/model", isCommand: true, submit: true) == "/model")
-        for text in ["直すのは @README.md", "見てほしいのは、@src", "関連は #123", "/context", "使うのは $review", "確認は :review", "¥review"] {
-            #expect(T3Code.textToInsert(text, isCommand: false, submit: true) == text + " ", "\(text)")
-            #expect(T3Code.textToInsert(text, isCommand: false, submit: false) == text)
-        }
-        for text in ["README を直して。", "@README.md を直して", "テストして\n"] {
-            #expect(T3Code.textToInsert(text, isCommand: false, submit: true) == text)
-        }
-    }
-
-    @Test func splitsSubmitLikeTheTerminal() {
-        #expect(AgentInput.splitSubmit("テストを足して。送信。") == ("テストを足して。", true))
-        #expect(AgentInput.splitSubmit("フォームのデータを送信") == ("フォームのデータを送信", false))
+        #expect(T3Code.textToInsert("/model") == "/model")
     }
 }

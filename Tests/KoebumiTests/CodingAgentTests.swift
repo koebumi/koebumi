@@ -130,23 +130,19 @@ import Testing
             + marked + ["", " Esc to cancel · Tab to amend"]
     }
 
-    @Test func findsClaudeCodeWhileItAsksForPermission() throws {
+    @Test func findsClaudeCodeWhileItAsksForPermission() {
         #expect(CodingAgent.detect(in: screen([bashPrompt(), shell])) == [.claudeCode])
-        let prompt = try #require(CodingAgent.permissionPrompt(in: (["% claude"] + bashPrompt()).joined(separator: "\n")))
-        #expect(prompt.options.count == 4)
-        #expect(prompt.options[1] == "Yes, and always allow access to ~/workspace/sp eak from this project")
-        #expect(prompt.options[3] == "No")
-        #expect(prompt.selected == 0)
-        // 矢印で選択肢を動かしていれば、その位置
-        #expect(CodingAgent.permissionPrompt(in: bashPrompt(selected: 3))?.selected == 3)
+        #expect(CodingAgent.showsPermissionPrompt(in: (["% claude"] + bashPrompt()).joined(separator: "\n")))
+        // 矢印で選択肢を動かしている
+        #expect(CodingAgent.showsPermissionPrompt(in: bashPrompt(selected: 3)))
         // ファイルの作成は 3 つ
         let write = [rule, " Create file", " notes.txt", " Do you want to create notes.txt?", " ❯ 1. Yes",
                      "   2. Yes, and switch to accept edits (auto-approve file edits and common file commands) for this",
                      "      session (shift+tab)", "   3. No", "", " Esc to cancel · Tab to amend"]
-        #expect(CodingAgent.permissionPrompt(in: write)?.options.last == "No")
+        #expect(CodingAgent.showsPermissionPrompt(in: write))
     }
 
-    @Test func readsPromptsWithLeftoverTextFromHerdr() throws {
+    @Test func readsPromptsWithLeftoverTextFromHerdr() {
         // herdr から読んだ区画では、日本語の多い会話のあと、短くなった行の右に前の文字が残る（実際に読んだもの）
         let leftover = "      」だけを話すと、入力欄にある文を送ります。「"
         let rows = [" Bash command" + leftover, " Create test-dir in the repo", "",
@@ -154,21 +150,124 @@ import Testing
                     "   2. Yes, and always allow access to speak/ from this project", "   3. No" + leftover,
                     String(repeating: " ", count: 40) + "+、確認の形（1 桁下げた", " Esc to cancel · Tab to amend" + leftover,
                     String(repeating: " ", count: 50) + "claude` にある自作のコマンドを探すのに使います"]
-        let prompt = try #require(CodingAgent.permissionPrompt(in: rows, atBottom: false))
-        #expect(prompt.options == ["Yes", "Yes, and always allow access to speak/ from this project", "No"])
+        #expect(CodingAgent.showsPermissionPrompt(in: rows, atBottom: false))
     }
 
-    @Test func ignoresPermissionPromptsItCannotAnswer() {
+    /// Claude Code 2.1.357 の実際の画面（会話より下）。案内の行が「tab to amend · esc to cancel」になり、幅が狭いと問いの文を折り返す
+    private static let write100 = """
+        ────────────────────────────────────────────────────────────────────────────────────────────────────
+         Create file
+         DictationControllerSampleTests.swift
+
+        ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+          1 let a = 1
+        ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+         Do you want to create DictationControllerSampleTests.swift?
+         ❯ 1. Yes
+           2. Yes, and switch to accept edits (auto-approve file edits and common file commands) for this
+              session (shift+tab)
+           3. No
+
+         tab to amend · esc to cancel
+        """
+    private static let write56 = """
+        ────────────────────────────────────────────────────────
+         Create file
+         DictationControllerSampleTests.swift
+
+        ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+          1 let a = 1
+        ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+         Do you want to create
+         DictationControllerSampleTests.swift?
+         ❯ 1. Yes
+           2. Yes, and switch to accept edits (auto-approve
+              file edits and common file commands) for this
+              session (shift+tab)
+           3. No
+
+         tab to amend · esc to cancel
+        """
+    private static let bash50 = """
+        ──────────────────────────────────────────────────
+         Bash command
+         Create sample-dir
+
+        ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+         mkdir sample-dir
+        ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+         Do you want to proceed?
+         ❯ 1. Yes
+           2. Yes, and always allow access to
+              /private/tmp/kyreview-claude/proj from this
+              project
+           3. Yes, and switch to auto mode · auto mode
+              handles these prompts for you
+           4. No
+
+         tab to amend · esc to cancel
+        """
+
+    @Test func readsPromptsOfNewerClaudeCode() {
+        let screens = [Self.write100, Self.write56, Self.bash50]
+        // 狭い幅では、古い版も問いの文を折り返す
+        for screen in screens + screens.map({ $0.replacingOccurrences(of: "tab to amend · esc to cancel", with: "Esc to cancel · Tab to amend") }) {
+            #expect(CodingAgent.showsPermissionPrompt(in: screen))
+            #expect(CodingAgent.detect(in: screen) == [.claudeCode])
+            // herdr から読んだ区画
+            #expect(CodingAgent.showsPermissionPrompt(in: screen.components(separatedBy: "\n"), atBottom: false))
+        }
+    }
+
+    /// プランモードを抜ける確認と質問も「esc to cancel」と出すが、許可の確認ではない
+    @Test func otherDialogsAreNotPermissionPrompts() {
+        let plan = """
+        ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+           Exit plan mode?
+
+           Claude wants to exit plan mode
+
+           ❯ 1. Yes, and switch to default (ask each time) for this session
+             2. No
+
+           enter to confirm · esc to cancel
+        """
+        let ask = """
+        ────────────────────────────────────────────────────────────────────────────────────────────────────
+          Ask · Color
+
+          Which color?
+          ❯ 1. Blue
+               blue
+            2. Red
+               red
+            3. Type something else
+
+          ↑/↓ to navigate · enter to select · esc to cancel
+        """
+        for screen in [plan, ask] {
+            #expect(!CodingAgent.showsPermissionPrompt(in: screen))
+            #expect(!CodingAgent.showsPermissionPrompt(in: screen.components(separatedBy: "\n"), atBottom: false))
+        }
+        // 折り返した問いは、選択肢のすぐ上まで続くものだけ
+        let broken = Self.write56.replacingOccurrences(of: " DictationControllerSampleTests.swift?\n", with: " DictationControllerSampleTests.swift?\n\n 別の文\n")
+        #expect(!CodingAgent.showsPermissionPrompt(in: broken))
+    }
+
+    @Test func ignoresPromptsThatWouldNotGetTheText() {
         // 会話の中に出てきた確認の文は字下げされている
         let quoted = ["⏺ 次のように聞かれます。", "  Do you want to proceed?", "  ❯ 1. Yes", "    2. No", "", "  Esc to cancel"]
-        #expect(CodingAgent.permissionPrompt(in: claude(transcript: quoted)) == nil)
+        #expect(!CodingAgent.showsPermissionPrompt(in: claude(transcript: quoted)))
         // 「Esc to cancel」の案内がなければ確認ではない
-        #expect(CodingAgent.permissionPrompt(in: Array(bashPrompt().dropLast())) == nil)
-        // 左右に分けた画面では、どの区画に入力するかわからない（シェルの区画で ↑ と Enter を押すと、前のコマンドを実行してしまう）
-        #expect(CodingAgent.permissionPrompt(in: screen([bashPrompt(), shell])) == nil)
-        // 上下に分けた画面で、確認の下に別の区画が続いている。tmux の状態の行 1 行だけなら答える
-        #expect(CodingAgent.permissionPrompt(in: (bashPrompt() + ["─────", "❯ git status", "On branch main"]).joined(separator: "\n")) == nil)
-        #expect(CodingAgent.permissionPrompt(in: (bashPrompt() + ["", "[0] 0:claude*"]).joined(separator: "\n")) != nil)
+        #expect(!CodingAgent.showsPermissionPrompt(in: Array(bashPrompt().dropLast())))
+        // 左右に分けた画面では、どの区画に入力するかわからない
+        #expect(!CodingAgent.showsPermissionPrompt(in: screen([bashPrompt(), shell])))
+        // 上下に分けた画面で、確認の下に別の区画が続いている。tmux の状態の行 1 行だけなら、確認に入力することになる
+        #expect(!CodingAgent.showsPermissionPrompt(in: (bashPrompt() + ["─────", "❯ git status", "On branch main"]).joined(separator: "\n")))
+        #expect(CodingAgent.showsPermissionPrompt(in: (bashPrompt() + ["", "[0] 0:claude*"]).joined(separator: "\n")))
     }
 
     /// 長い文を入力して入力欄が高くなっても、エージェントを見失わない

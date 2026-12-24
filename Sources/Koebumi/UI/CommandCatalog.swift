@@ -190,8 +190,8 @@ struct SettingEntry {
             .init(page: .style, ja: "アプリの種類", en: "App categories", keywords: ["分類", "category"]),
             .init(page: .style, ja: "Claude Code・Codex・T3 Code を見分ける", en: "Detect Claude Code, Codex and T3 Code",
                   keywords: ["ターミナル", "エージェント", "terminal", "agent"]),
-            .init(page: .style, ja: "「送信」・スラッシュコマンド・許可の確認", en: "“Send”, slash commands and permission prompts",
-                  keywords: ["Claude Code", "Codex", "T3 Code", "Enter", "ターミナル", "terminal"], isShown: state.settings.detectCodingAgents),
+            .init(page: .style, ja: "スラッシュコマンド", en: "Slash commands",
+                  keywords: ["Claude Code", "Codex", "T3 Code", "ターミナル", "terminal"], isShown: state.settings.detectCodingAgents),
         ]
     }
 

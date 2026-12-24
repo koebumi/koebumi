@@ -172,25 +172,6 @@ enum TextInserter {
         NSWorkspace.shared.frontmostApplication?.bundleIdentifier != "com.apple.finder" || hasFocusedTextField()
     }
 
-    /// 貼り付けた文が入力欄に入るまで待つ時間
-    nonisolated static let pasteDelay = Duration.milliseconds(200)
-
-    /// Enter を押す（端末のエージェントに送信する）。貼り付けた文がエージェントの入力欄に入るのを待ってから押す
-    static func pressReturn(after delay: Duration = pasteDelay) async {
-        try? await Task.sleep(for: delay)
-        postKey(KeyNames.returnKey, flags: [])
-    }
-
-    /// 選択肢を上下の矢印で steps だけ動かしてから Enter を押す（Claude Code の許可の確認に答える）。
-    /// 数字のキーは、日本語入力がオンだと変換中の文字になって届かないので使わない
-    static func choose(moving steps: Int) async {
-        for _ in 0..<abs(steps) {
-            postKey(steps > 0 ? KeyNames.downArrow : KeyNames.upArrow, flags: [])
-            try? await Task.sleep(for: .milliseconds(40))
-        }
-        postKey(KeyNames.returnKey, flags: [])
-    }
-
     /// 貼り付けに使っている間も含めた、ユーザーのクリップボードの文字列
     static var clipboardText: String? {
         guard let savedClipboard else { return NSPasteboard.general.string(forType: .string) }
