@@ -63,6 +63,39 @@ private func decisions(_ texts: [String], notes: [Int] = []) -> MinutesDraft {
         #expect(kept?.due == due && kept?.isDueUnconfirmed == true)
     }
 
+    /// 「まで・前」と「以降・後」が、会議と逆になっている
+    @Test(arguments: [
+        ("Send it by Friday", "after Friday"), ("Let's not do it before Friday", "after the 3rd"), ("Not before Friday", "by Friday"), ("Don't send it until Friday", "by Friday"), ("no later than Friday", "after Friday"), ("MTG前に送ります", "MTG後"), ("launchの前に送ります", "after the launch"), ("before the launch", "after the launch"), ("金曜以降に送ります", "金曜まで"), ("金曜までに送ります", "金曜以降"),
+        ("リリースの前に確認します。後で連絡します", "リリース後"), ("上半期にやります", "下半期"), ("今年度中にやります", "来年度中"), ("年末までにやります。来週また話します", "来年末"), ("来年度末までに", "今年度末"),
+    ]) func aDueInTheOtherDirectionIsMarked(said: String, due: String) {
+        let kept = check([said], action(due: due)).actions.first
+        #expect(kept?.due == due && kept?.isDueUnconfirmed == true)
+    }
+
+    /// 向きが片方にしかないときや、書き方だけが違うときは、印を付けない
+    @Test(arguments: [
+        ("Send it by Friday", "Friday"), ("Let's do it Friday", "by Friday"), ("before the product launch", "until the launch"), ("After the launch, we review it", "after launch"), ("金曜に送ります", "金曜まで"), ("金曜以降に送ります", "金曜"),
+        ("リリースの前に確認します。リリースの後も見ます", "リリース後"), ("リリースの話です", "リリース前"), ("上期にやります", "上半期中"), ("今年度中にやります", "今年度中"), ("年末までに", "今年末"), ("月末までに", "今月末まで"),
+        ("来週の定例の後に話しましょう。それまでに、見ておいてください", "来週の定例まで"), ("金曜以降に話しましょう。それまでに見ます", "金曜まで"), ("リリースの後に見ます。それまでに直します", "リリースまで"), ("それまでに直します。リリースは金曜です", "金曜以降"),
+        ("15時に集まります", "午後3時"), ("午後3時に集まります", "15時"), ("MTGは2、3日で返します", "2、3日"), ("Send it by Dec. 28", "December 28"), ("December 28 is fine", "by Dec. 28"),
+        ("Let's meet at half past five", "5:30"), ("Send it ASAP", "as soon as possible"), ("as soon as possible, please", "ASAP"), ("なるべく早く送ります", "できるだけ早く"), ("年末頃です", "年末"), ("年末です", "年末頃"),
+    ]) func aDueInTheSameDirectionIsConfirmed(said: String, due: String) {
+        let kept = check([said], action(due: due)).actions.first
+        #expect(kept?.due == due && kept?.isDueUnconfirmed == false)
+    }
+
+    /// 根拠の番号があれば、その前後だけを見る。遠くの別の話の日付では、確かめたことにならない
+    @Test func aDateFarFromTheSourceDoesNotConfirmADue() {
+        let said = ["資料は田中さんが来週の金曜までに出します"] + Array(repeating: "はい", count: 60) + ["12月3日は祝日です"]
+        #expect(check(said, action(due: "12月3日")).actions.first?.isDueUnconfirmed == true)
+        #expect(check(said, action(due: "来週の金曜")).actions.first?.isDueUnconfirmed == false)
+        #expect(check(said, action(due: "12月3日", sources: [57])).actions.first?.isDueUnconfirmed == false)
+        #expect(check(said, action(due: "12月3日", sources: [])).actions.first?.isDueUnconfirmed == false)
+        #expect(check(said, notes: "資料は12月3日まで", action(due: "12月3日")).actions.first?.isDueUnconfirmed == false)
+        // 名前は、始めに一度だけ出ることが多い
+        #expect(check(said, action(owner: "田中さん", sources: [60])).actions.first?.isOwnerUnconfirmed == false)
+    }
+
     @Test(arguments: ["未定", "なし", "TBD", "Not specified", "undecided", ""]) func aPlaceholderIsStillEmpty(written: String) {
         #expect(check(["はい"], action(owner: written, due: written)).actions == [.init(task: "資料を確認する", sources: [0])])
     }
@@ -72,14 +105,17 @@ private func decisions(_ texts: [String], notes: [Int] = []) -> MinutesDraft {
     @Test(arguments: [
         ("That's the right time", "Tim"), ("the same as before", "Sam"), ("the market is slow", "Mark"), ("planning the event", "Ann"), ("planning the event", "Eve"),
         ("小林さん、お願いします", "林さん"), ("大森さんが来ます", "森"), ("田中さん、お願いします", "鈴木さん"), ("はい、木島です", "木島、相手側の担当者"), ("Ask Tim", "Tim and Ann"), ("田中さんで", "田中さんと鈴木さん"),
+        ("We will do it", "Will"), ("Will you do it?", "Will"), ("Let me mark this", "Mark"), ("It may rain", "May"), ("リンクを送ります", "リンさん"), ("アンケートを作ります", "アンさん"), ("そのつもりです", "もりさん"), ("小野寺さんがやります", "小野さん"),
     ]) func anOwnerNobodyMentionedIsKeptAndMarked(said: String, owner: String) {
         let kept = check([said], action(owner: owner)).actions.first
         #expect(kept?.owner == owner && kept?.isOwnerUnconfirmed == true)
     }
 
     @Test(arguments: [
-        ("Ask Tim about it", "Tim"), ("That's Tim's job", "Tim"), ("tim, can you do it?", "Tim"), ("Ann and Tim will do it", "Tim and Ann"), ("Mary Ann will do it", "Mary Ann"), ("the design team takes it", "Design team"),
-        ("Timさん、お願いします", "Tim"), ("林さん、お願いします", "林さん"), ("では林さん、お願いします", "林"), ("小林さんと林さんで", "林さん"),
+        ("Ask Tim about it", "Tim"), ("That's Tim's job", "Tim"), ("Tim, can you do it?", "Tim"), ("Thanks. Tim is on it.", "Tim"), ("The build is Mark's job", "Mark"), ("Will, can you do it?", "Will"), ("Ann and Tim will do it", "Tim and Ann"), ("Mary Ann will do it", "Mary Ann"), ("the design team takes it", "Design team"),
+        ("everyone should read it", "Everyone"), ("timさん、お願いします", "Tim"), ("Timさん、お願いします", "Tim"), ("林さん、お願いします", "林さん"), ("では林さん、お願いします", "林"), ("小林さんと林さんで", "林さん"),
+        ("来週林さんが作ります", "林さん"), ("じゃあ林がやります", "林"), ("リンさん、お願いします", "リンさん"), ("アンケートはアンが見ます", "アン"), ("もりさんがやります", "もりさん"), ("では、もり、お願い", "もり"),
+        ("小野さんと小野寺さんで", "小野さん"), ("田中部長が決めます", "田中さん"), ("田中明日来ます", "田中"), ("田中 太郎です", "田中太郎"), ("ジョン・スミスです", "ジョン スミス"),
     ]) func aMentionedOwnerIsConfirmed(said: String, owner: String) {
         let kept = check([said], action(owner: owner)).actions.first
         #expect(kept?.owner?.isEmpty == false && kept?.isOwnerUnconfirmed == false)
@@ -100,6 +136,8 @@ private func decisions(_ texts: [String], notes: [Int] = []) -> MinutesDraft {
         ("価格は値上げ", "価格は値下げ"), ("この案に賛成", "この案に反対"), ("300万円から500万円に増やす", "500万円から300万円に増やす"), ("人を増やす", "人を減らす"), ("記事は公開", "記事は非公開"), ("参加は可能", "参加は不可能"),
         ("予算は $100", "予算は ¥100"), ("C++ で書く", "C# で書く"), ("在庫 >5 個で発注", "在庫 <5 個で発注"), ("田中社長に送る", "田中部長に送る"),
         ("Raise the price", "Lower the price"), ("Ask Alice to book the room", "Ask Bob to book the room"), ("Ship on Friday", "Ship on Monday"),
+        ("サーバーをAWSからGCPに移す", "サーバーをGCPからAWSに移す"), ("担当を田中さんから佐藤さんに変更", "担当を佐藤さんから田中さんに変更"), ("Move from AWS to GCP", "Move from GCP to AWS"), ("通知をオンにする", "通知をオフにする"),
+        ("100個以上で注文", "100個以下で注文"), ("有料で提供", "無料で提供"), ("公開を早める", "公開を遅らせる"), ("リリース前に確認", "リリース後に確認"), ("Turn on the alerts", "Turn off the alerts"), ("Hire two engineers", "Hire three engineers"),
     ]) func aReversedNoteIsKept(note: String, line: String) {
         for numbers in [[], [1]] {
             #expect(check(["はい"], notes: note, decisions([line], notes: numbers)).topics.last?.points.map(\.text) == [note])
@@ -109,6 +147,7 @@ private func decisions(_ texts: [String], notes: [Int] = []) -> MinutesDraft {
     @Test(arguments: [
         ("Ask venue about power outlets", "Check with the venue about the power outlets"), ("Book the big room for Monday", "The big room will be booked for Monday"), ("Send invoices to finance", "Finance will be sent the invoices"),
         ("予算は未確定", "予算はまだ未確定のまま"), ("300万円から500万円に増やす", "予算を 300 万円から 500 万円へ増やした"), ("不具合を直す", "ログインの不具合を直す"), ("予算は300万", "予算は300万円で確定"), ("Xcode を更新する", "Xcode の更新を行う"),
+        ("サーバーをAWSからGCPに移す", "AWSからGCPへサーバーを移すと決めた"), ("Move from AWS to GCP", "The team will move to GCP from AWS"), ("Hire two engineers", "2 engineers will be hired"), ("リリース前に確認", "リリースの前に確認する"),
     ]) func aRewordedNoteIsNotRepeated(note: String, line: String) {
         #expect(check(["はい"], notes: note, decisions([line], notes: [1])).topics.isEmpty)
     }

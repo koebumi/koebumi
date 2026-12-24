@@ -7,11 +7,13 @@ struct EnglishDates {
     private(set) var text = ""
     /// 日付として読めなかった英単語（launch、q3）。by や the は除く
     private(set) var words: [String] = []
+    /// 英単語に付いた向き（before the launch、launch 前）
+    private(set) var bounds: [(word: String, bound: DueBound)] = []
 
     /// 空白を除いても残り、日付にも語にも当たらない文字
     private static let gap = "ǀ"
 
-    private enum Token: Equatable {
+    private enum Token: Hashable {
         case word(String), number(String), comma, stop, other(Character)
     }
 
@@ -27,22 +29,41 @@ struct EnglishDates {
             return
         }
         tokens = Self.tokens(plain.lowercased())
-        var i = 0
+        // 向きは、後に続く 3 語までにかかる（before the new product launch）
+        var i = 0, bound: DueBound?, reach = 0
         while i < tokens.count {
             if let (found, length) = date(at: i) {
                 text += found
-                i += length
+                (i, bound) = (i + length, nil)
+                continue
+            }
+            if let found = self.bound(at: i) {
+                text += found.mark
+                (i, bound, reach) = (i + 1, found, 3)
                 continue
             }
             switch tokens[i] {
             case .number(let n): text += n
             case .other(let c): text.append(c)
-            case .stop: text += Self.gap
-            case .comma: break
+            case .stop:
+                text += Self.gap
+                bound = nil
+            // 「2、3日」が 23 日にならないように残す
+            case .comma:
+                text += ","
+                bound = nil
             case .word(let word) where Self.joining.contains(word): break
             case .word(let word):
                 text += Self.gap
                 words.append(word)
+                if let found = bound, reach > 0 { bounds.append((word, found)) }
+                reach -= 1
+                // launch 前、launch の後
+                let j = tokens.indices.contains(i + 1) && tokens[i + 1] == .other("の") ? i + 2 : i + 1
+                if tokens.indices.contains(j), let found = [.other("前"): DueBound.before, .other("後"): .after][tokens[j]] {
+                    bounds.append((word, found))
+                    i = j
+                }
             }
             i += 1
         }
@@ -59,6 +80,8 @@ struct EnglishDates {
             guard isWord(i) else {
                 switch chars[i] {
                 case ",", "、": out.append(.comma)
+                // Dec. 28 のピリオドは、文の終わりではない
+                case "." where chars[(i + 1)...].first { $0 != " " }.map({ $0.isASCII && $0.isNumber }) == true && out.last.map(isShortMonth) == true: break
                 case ".", "!", "?", ";", "\n", "。": out.append(.stop)
                 case "-" where isWord(i - 1) && isWord(i + 1) && !isDigit(i + 1): break
                 case let c where !c.isWhitespace: out.append(.other(c))
@@ -89,6 +112,24 @@ struct EnglishDates {
         }
         return out
     }
+
+    private static func isShortMonth(_ token: Token) -> Bool {
+        if case .word(let word) = token { months[word] != nil && word.count < 5 && !["may", "june", "july"].contains(word) } else { false }
+    }
+
+    /// by Friday、no later than Friday、not until Friday（金曜より後）
+    private func bound(at i: Int) -> DueBound? {
+        let isDenied = word(i - 1) == "not"
+        switch word(i) {
+        case "until", "till": return (i - 4..<i).contains { word($0).map { $0 == "not" || $0.hasSuffix("nt") && Self.denials.contains($0) } == true } ? .after : .before
+        case "by", "before": return isDenied ? .after : .before
+        case "after": return isDenied ? .before : .after
+        case "than" where word(i - 1) == "later": return ["no", "not"].contains(word(i - 2)) ? .before : .after
+        default: return nil
+        }
+    }
+
+    private static let denials: Set<String> = ["dont", "wont", "cant", "doesnt", "isnt", "shouldnt"]
 
     private func word(_ i: Int) -> String? {
         if tokens.indices.contains(i), case .word(let word) = tokens[i] { word } else { nil }
@@ -138,6 +179,8 @@ struct EnglishDates {
         case "eod", "cob": return ("終業", 1)
         case "eow": return ("週末", 1)
         case "eom": return ("月末", 1)
+        case "asap": return ("至急", 1)
+        case "as" where word(i + 1) == "soon" && word(i + 2) == "as" && word(i + 3) == "possible": return ("至急", 4)
         case "day" where word(i + 1) == "after" && word(i + 2) == "tomorrow": return ("明後日", 3)
         case "week" where word(i + 1) == "after" && word(i + 2) == "next": return ("再来週", 3)
         case "month" where word(i + 1) == "after" && word(i + 2) == "next": return ("再来月", 3)
@@ -215,23 +258,37 @@ struct EnglishDates {
         return ("\(count.value)\(unit)\(tail)", end - i)
     }
 
-    /// 3 PM、3:30 p.m.、ten o'clock、at 10
+    /// 3 PM、3:30 p.m.、ten o'clock、at 10、half past five
     private func time(at i: Int) -> (String, Int)? {
         let isAt = word(i) == "at", j = isAt ? i + 1 : i
         var clock: (text: String, length: Int)?
         if let hour = integer(at: j), hour.value <= 24 { clock = ("\(hour.value)時", hour.length) }
         if tokens.indices.contains(j), case .number(let n) = tokens[j], n.wholeMatch(of: Self.minutes) != nil { clock = (n, 1) }
+        if let past = ["half": "30", "quarter": "15"][word(j) ?? ""], word(j + 1) == "past", let hour = integer(at: j + 2), hour.value <= 12 {
+            clock = ("\(hour.value):\(past)", 2 + hour.length)
+        }
         guard let clock else { return nil }
         let end = j + clock.length
         switch word(end) {
         case "am": return ("午前" + clock.text, end + 1 - i)
         case "pm": return ("午後" + clock.text, end + 1 - i)
         case "oclock": return (clock.text, end + 1 - i)
+        case _ where word(j + 1) == "past": return (clock.text, end - i)
         case let next: return isAt && next.map(Self.joining.contains) ?? isAt ? (clock.text, end - i) : nil
         }
     }
 
     private static let minutes = #/\d{1,2}:\d{2}/#
+
+    /// two engineers → 2 engineers。one は「this one」のように数でないことが多いので、そのままにする
+    static func withDigits(_ text: String) -> String {
+        text.replacing(spelled) { m in
+            let parts = m.output.lowercased().split(whereSeparator: { !$0.isLetter }).compactMap { numbers[String($0)] }
+            return String(parts.reduce(0, +))
+        }
+    }
+
+    private static let spelled = #/\b(?:(?:twenty|thirty)[ \-](?:one|two|three|four|five|six|seven|eight|nine)|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty)\b/#.ignoresCase()
 
     private static func singular(_ word: String) -> String { word.hasSuffix("s") ? String(word.dropLast()) : word }
 

@@ -56,8 +56,8 @@ struct MinutesEngineSettings: View {
             }
             MinutesKeyRow(title: service.requiresKey ? t("API キー", "API key") : t("API キー（任意）", "API key (optional)"),
                           account: AppSettings.minutesAccount(service), required: service.requiresKey,
-                          note: t("接続先が同じなら、「文章の整形」や音声認識と共通です。ここで消すと、議事録でだけ使わなくなります",
-                                  "Shared with Cleanup and speech recognition when they use the same address. Removing it here only stops minutes from using it"))
+                          note: t("接続先が同じなら、「文章の整形」や音声認識と共通です。ここで消すと、議事録でだけ使わなくなり、次に入れるキーは議事録だけのものになります。共通に戻すには、共通と同じキーを入れてください",
+                                  "Shared with Cleanup and speech recognition when they use the same address. Removing it here only stops minutes from using it, and the next key you enter is for minutes only. To share again, enter the same key"))
                 // キーは接続先ごとに別なので、接続先を変えたら読み直す
                 .id(s.minutesKeyAccount(service))
             SettingRow(title: t("モデル", "Model"), subtitle: t("空なら \(MinutesModels.defaultModel(provider, s)) を使います", "Leave empty to use \(MinutesModels.defaultModel(provider, s))")) {
