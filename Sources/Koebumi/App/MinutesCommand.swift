@@ -77,14 +77,14 @@ enum MinutesCommand {
         }
         if let name = value("--service") {
             guard let service = CompatService(rawValue: name) else { return fail("unknown --service \(name)") }
-            settings.compatService = service
+            settings.minutesCompatService = service
         }
-        if let url = value("--base-url") { settings.compatBaseURLs[settings.compatService.rawValue] = url }
+        if let url = value("--base-url") { settings.minutesCompatBaseURLs[settings.minutesService.rawValue] = url }
         if let model = value("--model"), let provider = settings.minutesProvider { settings.minutesModels[MinutesModels.key(provider, settings)] = model }
         guard let policy = MinutesCheck.Unsupported(rawValue: value("--unsupported") ?? MinutesCheck.Unsupported.standard.rawValue) else { return fail("unknown --unsupported") }
 
         if let folder = value("--minutes-eval"), let results = value("--regrade") {
-            return regrade(folder: URL(fileURLWithPath: folder), results: URL(fileURLWithPath: results))
+            return regrade(folder: URL(fileURLWithPath: folder), results: URL(fileURLWithPath: results), policy: policy)
         }
         let environment = ProcessInfo.processInfo.environment
         guard var model = MinutesModels.make(settings, effort: value("--effort"), key: { account in
@@ -96,6 +96,8 @@ enum MinutesCommand {
         if let limit = value("--part-limit").flatMap(Int.init) { model = PartLimited(base: model, partLimit: limit) }
         let modelID = MinutesModels.model(settings.minutesProvider ?? .none, settings)
         let writer = MinutesWriter(model: model, policy: policy)
+        // 接続先は設定からも決まるので、どこへ送るかを先に出す
+        FileHandle.standardError.write(Data("sending to: \(MinutesModels.destination(settings) ?? "") model: \(modelID)\n".utf8))
 
         do {
             if let folder = value("--minutes-eval") {
@@ -174,6 +176,7 @@ enum MinutesCommand {
         var cost: Double?
         var error: String?
         var minutes: Minutes?
+        var draft: MinutesDraft?
         var report: MinutesCheck.Report?
         var grade: MinutesEval.Grade?
     }
@@ -189,14 +192,17 @@ enum MinutesCommand {
                     let result = try await writer.write(c.transcript.input)
                     row.minutes = result.minutes
                     row.report = result.report
+                    row.draft = result.draft
                     row.parts = result.parts
                     row.retries = result.retries
                     row.usage = result.usage
                     row.cost = cost(result.usage, model: model)
-                    row.grade = MinutesEval.grade(result.minutes, c)
+                } catch MinutesError.empty {
+                    row.minutes = Minutes(title: "")
                 } catch {
                     row.error = MinutesCoordinator.explain(error, model: writer.model.name)
                 }
+                row.grade = MinutesEval.grade(row.minutes ?? Minutes(title: ""), c, report: row.report)
                 row.seconds = Date().timeIntervalSince(start)
                 rows.append(row)
                 // 途中で止めても残るように、1 件ごとに書く
@@ -215,16 +221,27 @@ enum MinutesCommand {
         if let minutes = row.minutes { try text(minutes).write(to: folder.appendingPathComponent(name + ".md"), atomically: true, encoding: .utf8) }
     }
 
-    private static func regrade(folder: URL, results: URL) -> Int32 {
+    /// 確かめる前の議事録（draft）が残っていれば、確かめるところからやり直す。なければ、採点だけをやり直す
+    private static func regrade(folder: URL, results: URL, policy: MinutesCheck.Unsupported) -> Int32 {
         do {
             let cases = Dictionary(try readCases(folder).map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
             let decoder = JSONDecoder()
             decoder.dateDecodingStrategy = .iso8601
             var rows: [Row] = []
             for url in try FileManager.default.contentsOfDirectory(at: results, includingPropertiesForKeys: nil).sorted(by: { $0.path < $1.path }) where url.pathExtension == "json" {
-                var row = try decoder.decode(Row.self, from: Data(contentsOf: url))
+                // 前の成績は作り直すので読まない（項目が増えると、古い成績は読めない）
+                var json = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any] ?? [:]
+                json["grade"] = nil
+                var row = try decoder.decode(Row.self, from: JSONSerialization.data(withJSONObject: json))
                 guard let c = cases[row.id] else { continue }
-                row.grade = row.minutes.map { MinutesEval.grade($0, c) }
+                if let draft = row.draft, let old = row.minutes {
+                    var (minutes, report) = MinutesCheck(MinutesPrompt(c.transcript.input), policy: policy).minutes(draft, engine: old.engine)
+                    (minutes.isJoinedOnly, minutes.date) = (old.isJoinedOnly, old.date)
+                    // 番号の数は、分けて書いたときの途中の分も入っているので、前のものを使う
+                    (report.sources, report.invalidSources) = (row.report?.sources ?? report.sources, row.report?.invalidSources ?? report.invalidSources)
+                    (row.minutes, row.report) = (minutes, report)
+                }
+                row.grade = MinutesEval.grade(row.minutes ?? Minutes(title: ""), c, report: row.report)
                 try save(row, to: results)
                 rows.append(row)
                 print(line(row))
@@ -238,8 +255,8 @@ enum MinutesCommand {
     }
 
     private static func line(_ row: Row) -> String {
-        guard let grade = row.grade else { return "[\(row.id) #\(row.trial)] ERROR \(row.error ?? "") " + String(format: "%.1fs", row.seconds) }
-        var out = "[\(row.id) #\(row.trial)] \(grade.line)  " + String(format: "%.1fs", row.seconds) + "  parts \(row.parts ?? 1) retries \(row.retries ?? 0)"
+        let grade = row.grade ?? .init()
+        var out = "[\(row.id) #\(row.trial)] " + (row.error.map { "ERROR \($0)  " } ?? "") + "\(grade.line)  " + String(format: "%.1fs", row.seconds) + "  parts \(row.parts ?? 1) retries \(row.retries ?? 0)"
         if let usage = row.usage { out += "  in \(usage.input) out \(usage.output)" }
         if let cost = row.cost { out += String(format: "  $%.5f", cost) }
         if let report = row.report { out += "  bad ids \(report.invalidSources)/\(report.sources) unsupported \(report.unsupported.count)" }
@@ -251,7 +268,7 @@ enum MinutesCommand {
         let grades = rows.compactMap(\.grade)
         let sum = grades.reduce(into: MinutesEval.Grade()) { $0.add($1) }
         let seconds = rows.map(\.seconds).sorted()
-        return "\nTOTAL \(grades.count)/\(rows.count) written  \(sum.line)"
+        return "\nTOTAL \(rows.count { $0.error == nil })/\(rows.count) written  \(sum.line)"
             + (seconds.isEmpty ? "" : String(format: "  median %.1fs max %.1fs", seconds[seconds.count / 2], seconds.last!))
             + String(format: "  $%.5f", rows.compactMap(\.cost).reduce(0, +))
     }

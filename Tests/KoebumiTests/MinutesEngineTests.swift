@@ -171,9 +171,9 @@ import Testing
         #expect(MinutesModels.model(.openAICompatible, settings) == "gpt-6-luna")
         settings.minutesModels["openai"] = "minutes-model"
         #expect(MinutesModels.model(.openAICompatible, settings) == "minutes-model")
-        // 手元のサービスでは、整形で動いているモデルを使う
-        settings.compatService = .ollama
+        // 手元のサービスを初めて選んだときは、整形で動いているモデルを写す
         settings.compatModels["ollama"] = "local"
+        settings.minutesCompatService = .ollama
         #expect(MinutesModels.model(.openAICompatible, settings) == "local")
     }
 
@@ -183,14 +183,15 @@ import Testing
         func info(_ provider: LLMProvider) -> MinutesEngineInfo { MinutesEngineInfo(provider, settings) }
         #expect(info(.openAICompatible).leavesMac && info(.openAICompatible).destination.contains("OpenAI"))
         #expect(info(.claudeCode).leavesMac && info(.codex).leavesMac && info(.claude).leavesMac && !info(.none).leavesMac)
-        settings.compatBaseURLs["openai"] = "https://proxy.example.com/v1"
+        settings.minutesCompatService = .openai
+        settings.minutesCompatBaseURLs["openai"] = "https://proxy.example.com/v1"
         #expect(info(.openAICompatible).destination.contains("proxy.example.com"))
-        settings.compatService = .ollama
+        settings.minutesCompatService = .ollama
         #expect(!info(.openAICompatible).leavesMac)
         settings.minutesModels["ollama"] = "gpt-oss:120b-cloud"
         #expect(info(.openAICompatible).leavesMac)
-        settings.compatService = .custom
-        settings.compatBaseURLs["custom"] = "http://127.0.0.1.example.com/v1"
+        settings.minutesCompatService = .custom
+        settings.minutesCompatBaseURLs["custom"] = "http://127.0.0.1.example.com/v1"
         #expect(info(.openAICompatible).leavesMac)
     }
 }

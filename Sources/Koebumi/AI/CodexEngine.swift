@@ -159,9 +159,7 @@ actor CodexAppServer {
                         guard !Task.isCancelled else { return }
                     }
                     let hasWritten = self.turns[threadID]?.deltas.isEmpty == false
-                    self.finish(threadID, .failure(LLMError.unavailable(hasWritten
-                        ? t("Codex の応答が途中で止まりました", "Codex stopped partway through its response")
-                        : t("Codex から応答がありませんでした", "Codex did not respond"))))
+                    self.finish(threadID, .failure(Self.timedOut(hasWritten: hasWritten)))
                 }
                 turns[threadID] = Turn(continuation: continuation, onAnswer: onAnswer, timeout: timeout)
                 Task {
@@ -293,6 +291,14 @@ actor CodexAppServer {
         }
     }
 
+    static func timedOut(hasWritten: Bool) -> LLMError {
+        .unavailable(hasWritten ? t("Codex の応答が途中で止まりました", "Codex stopped partway through its response")
+            : t("Codex から応答がありませんでした", "Codex did not respond"))
+    }
+
+    /// 送り先が OpenAI ではなく、ユーザーが Codex に設定したプロバイダーか。account/read の結果から決める
+    static func usesOwnProvider(_ response: [String: Any]) -> Bool { !(response["account"] is [String: Any]) && response["requiresOpenaiAuth"] as? Bool == false }
+
     /// account/read の結果を、設定画面に出す説明にする。ログインしていなければ nil
     static func access(from response: [String: Any]) -> String? {
         if let account = response["account"] as? [String: Any] {
@@ -306,7 +312,7 @@ actor CodexAppServer {
                      "Signed in with \(plan). Usage counts toward the same limits as Codex.")
         }
         // Codex に自分のプロバイダーを設定していると、ログインは要らない
-        if response["requiresOpenaiAuth"] as? Bool == false {
+        if usesOwnProvider(response) {
             return t("Codex に設定したプロバイダーを使います。", "Uses the provider configured in Codex.")
         }
         return nil
@@ -371,7 +377,7 @@ actor CodexAppServer {
             // Codex が止まっても待ち続けない（応答そのものは turn/completed で受け取るので、ここは短くてよい）
             Task {
                 try? await Task.sleep(for: Self.requestTimeout)
-                pending.removeValue(forKey: id)?.resume(throwing: LLMError.unavailable(t("Codex から応答がありませんでした", "Codex did not respond")))
+                pending.removeValue(forKey: id)?.resume(throwing: Self.timedOut(hasWritten: false))
             }
         }
     }

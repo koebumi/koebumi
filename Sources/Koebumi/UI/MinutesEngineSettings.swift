@@ -93,7 +93,7 @@ struct MinutesEngineInfo {
         }
         switch provider {
         case .openAICompatible:
-            let service = settings.compatService, url = settings.compatBaseURL(service)
+            let service = settings.minutesService, url = settings.minutesBaseURL(service)
             title = t("OpenAI 互換", "OpenAI-compatible")
             let host = URLComponents(string: url.trimmingCharacters(in: .whitespaces))?.host ?? url
             let engine = OpenAICompatibleEngine(service: service, baseURL: url, model: MinutesModels.model(provider, settings), apiKey: "")
@@ -104,7 +104,7 @@ struct MinutesEngineInfo {
                 // Ollama のクラウドのモデルは、手元の Ollama を通って外に出る
                 destination = sent("Ollama Cloud")
             } else {
-                destination = sent(settings.usesDefaultBaseURL(service) && service != .custom ? service.title : host)
+                destination = sent(AppSettings.isSameURL(url, service.defaultBaseURL) && service != .custom ? service.title : host)
                     + t("。外に出したくないときは、サービスで Ollama などを選べます", ". To keep it on this Mac, choose Ollama or similar as the service")
             }
         case .claude:

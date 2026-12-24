@@ -57,6 +57,8 @@ struct StreamedResponse: Sendable {
     var status: Int
     var isEventStream: Bool
     var chunks: AsyncThrowingStream<Data, Error>
+    /// サービスが「これだけ待ってから」と伝えてきた秒数（Retry-After）
+    var retryAfter: Double?
 
     /// 最後まで待って、まとめて受け取る
     func data() async throws -> Data {
@@ -103,9 +105,9 @@ struct StreamedResponse: Sendable {
 extension HTTP {
     /// postJSON と同じ送り方で、応答を届いた分から受け取る。timeout は、次のデータが届くまで待つ時間
     static func streamJSON(url: URL, headers: [String: String], body: [String: Any], timeout: TimeInterval = 90,
-                           retriesServerErrors: Bool = true) async throws -> StreamedResponse {
+                           retriesServerErrors: Bool = true, retries: Int = 2) async throws -> StreamedResponse {
         let request = try jsonRequest(url: url, headers: headers, body: body, timeout: timeout)
-        let (bytes, http) = try await retrying(serverErrors: retriesServerErrors) {
+        let (bytes, http) = try await retrying(serverErrors: retriesServerErrors, limit: retries) {
             let (bytes, response) = try await URLSession.shared.bytes(for: request)
             return (bytes, response as? HTTPURLResponse)
         } discard: { $0.task.cancel() }
@@ -132,6 +134,17 @@ extension HTTP {
             }
         }
         let type = http?.value(forHTTPHeaderField: "Content-Type")?.lowercased() ?? ""
-        return StreamedResponse(status: http?.statusCode ?? 0, isEventStream: type.contains("event-stream"), chunks: chunks)
+        return StreamedResponse(status: http?.statusCode ?? 0, isEventStream: type.contains("event-stream"), chunks: chunks,
+                                retryAfter: http?.value(forHTTPHeaderField: "Retry-After").flatMap { seconds(retryAfter: $0) })
+    }
+
+    /// Retry-After は、秒数か日時で届く
+    static func seconds(retryAfter value: String, now: Date = Date()) -> Double? {
+        if let seconds = Double(value.trimmingCharacters(in: .whitespaces)) { return seconds >= 0 ? seconds : nil }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(identifier: "GMT")
+        formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss zzz"
+        return formatter.date(from: value).map { max(0, $0.timeIntervalSince(now)) }
     }
 }

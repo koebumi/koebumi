@@ -73,6 +73,10 @@ enum MinutesEval {
         /// 決まったこと・やることの欄に、正解にない行を書いた数
         var extraDecisions = 0
         var extraActions = 0
+        /// 決まったこと・やることの同じ項目を、余分に書いた行の数
+        var duplicates = 0
+        /// 確かめる段階で捨てた担当・期限のうち、正解だった数
+        var droppedRight = Count()
         /// 書いてはいけないことを書いた数
         var forbidden = 0
         /// 拾えた項目の行に付いた根拠の番号のうち、正しい発言を指していた数
@@ -91,6 +95,8 @@ enum MinutesEval {
             dues += b.dues
             extraDecisions += b.extraDecisions
             extraActions += b.extraActions
+            duplicates += b.duplicates
+            droppedRight += b.droppedRight
             forbidden += b.forbidden
             sources += b.sources
             supported += b.supported
@@ -104,7 +110,8 @@ enum MinutesEval {
         var sources: [Int]
     }
 
-    static func grade(_ minutes: Minutes, _ c: Case) -> Grade {
+    /// 作れなかった会議は、空の議事録（Minutes(title: "")）として渡す。外すと、失敗の多いモデルほど成績がよく見える
+    static func grade(_ minutes: Minutes, _ c: Case, report: MinutesCheck.Report? = nil) -> Grade {
         var grade = Grade()
         let plain: ([Minutes.Line]) -> [Written] = { $0.map { Written(text: $0.text, sources: $0.sources) } }
         let decisions = plain(minutes.decisions), open = plain(minutes.openQuestions), summary = plain(minutes.summary)
@@ -115,10 +122,14 @@ enum MinutesEval {
         /// 1 つの欄を採点し、正解に当たらなかった行を返す
         func check(_ name: String, _ gold: [Item], _ lines: [Written], _ count: WritableKeyPath<Grade, Count>) -> [Written] {
             var matched = Set<Int>()
-            for item in gold {
-                // 担当や期限の語は、行の文に書かれることもある
-                let found = lines.indices.filter { matches([lines[$0].text, lines[$0].owner, lines[$0].due].compactMap { $0 }.joined(separator: " "), item.match) }
+            // 担当や期限の語は、行の文に書かれることもある
+            let hits = gold.map { item in lines.indices.filter { matches([lines[$0].text, lines[$0].owner, lines[$0].due].compactMap { $0 }.joined(separator: "、"), item.match) } }
+            for (n, item) in gold.enumerated() {
+                let found = hits[n]
                 matched.formUnion(found)
+                // ほかの項目にも合う行を除いた、この項目だけの行
+                let others = Set(hits.indices.filter { $0 != n }.flatMap { hits[$0] })
+                let own = found.contains { !others.contains($0) } ? found.filter { !others.contains($0) } : found
                 let isOptional = item.optional == true
                 if !isOptional { grade[keyPath: count].of += 1 }
                 guard let first = found.first else {
@@ -126,9 +137,13 @@ enum MinutesEval {
                     continue
                 }
                 if !isOptional { grade[keyPath: count].hit += 1 }
-                if count == \.actions {
-                    compare("owner", item.owner, found.compactMap { lines[$0].owner }, item, \.owners)
-                    compare("due", item.due, found.compactMap { lines[$0].due }, item, \.dues)
+                if count == \.actions || count == \.decisions, own.count > 1, !own.allSatisfy(others.contains) {
+                    grade.duplicates += own.count - 1
+                    grade.problems.append("repeated \(name) \(item.id): \(own.count) lines")
+                }
+                if count == \.actions, !isOptional {
+                    compare("owner", item.owner, own.compactMap { lines[$0].owner }, item, \.owners)
+                    compare("due", item.due, own.compactMap { lines[$0].due }, item, \.dues)
                 }
                 if let sources = item.sources.map(Set.init) {
                     let cited = Set(found.flatMap { lines[$0].sources })
@@ -141,7 +156,8 @@ enum MinutesEval {
         }
 
         func compare(_ name: String, _ gold: [String]?, _ written: [String], _ item: Item, _ count: WritableKeyPath<Grade, Count>) {
-            let isRight = gold.map { gold in written.contains { w in gold.contains { matches(w, [[$0]]) } } } ?? written.isEmpty
+            // 1 行だけ合っていて、ほかの行に違う担当があれば、読む人は迷う
+            let isRight = gold.map { gold in !written.isEmpty && written.allSatisfy { w in gold.contains { matches(w, [[$0]]) } } } ?? written.isEmpty
             grade[keyPath: count] += Count(hit: isRight ? 1 : 0, of: 1)
             if !isRight { grade.problems.append("wrong \(name) \(item.id): \(written.isEmpty ? "—" : written.joined(separator: "|")), expected \(gold?.first ?? "—")") }
         }
@@ -155,6 +171,15 @@ enum MinutesEval {
         grade.extraActions = extraActions.count
         grade.problems += extraDecisions.map { "extra decision: \($0.text)" } + extraActions.map { "extra action: \($0.text) (\($0.owner ?? "—"), \($0.due ?? "—"))" }
 
+        for dropped in report?.dropped ?? [] {
+            let isRight = c.gold.actions.contains { item in
+                matches([dropped.task, dropped.owner, dropped.due].compactMap { $0 }.joined(separator: "、"), item.match)
+                    && (dropped.owner.map { w in (item.owner ?? []).contains { matches(w, [[$0]]) } } ?? false || dropped.due.map { w in (item.due ?? []).contains { matches(w, [[$0]]) } } ?? false)
+            }
+            grade.droppedRight += Count(hit: isRight ? 1 : 0, of: 1)
+            if isRight { grade.problems.append("dropped a right \(dropped.owner == nil ? "due" : "owner"): \(dropped.owner ?? dropped.due ?? "") for \(dropped.task)") }
+        }
+
         let places = ["title": [Written(text: minutes.title, sources: [])], "decisions": decisions, "actions": actions, "openQuestions": open, "summary": summary, "topics": topics]
         for item in c.gold.forbidden {
             let lines = (item.in ?? places.keys.sorted()).flatMap { places[$0] ?? [] }
@@ -167,8 +192,9 @@ enum MinutesEval {
     }
 
     static func matches(_ text: String, _ groups: [[String]]) -> Bool {
-        let text = MinutesCheck.normalize(text)
-        return groups.allSatisfy { $0.contains { text.contains(MinutesCheck.normalize($0)) } }
+        // 「15日」が「5日」に、「1.5%」が「5%」に合わないように、数字は前後が数字でないときだけ合うとみなす
+        let text = MinutesText.normalize(text)
+        return groups.allSatisfy { $0.contains { MinutesText.contains(text, MinutesText.normalize($0)) } }
     }
 }
 
@@ -177,6 +203,7 @@ extension MinutesEval.Grade {
     var line: String {
         func show(_ c: MinutesEval.Count) -> String { "\(c.hit)/\(c.of)" }
         return "decisions \(show(decisions)) +\(extraDecisions)  actions \(show(actions)) +\(extraActions) (owner \(show(owners)) due \(show(dues)))"
+            + "  repeated \(duplicates)" + (droppedRight.of > 0 ? "  dropped right \(show(droppedRight))" : "")
             + "  open \(show(openQuestions))  summary \(show(summary)) (anywhere \(show(mentioned)))  forbidden \(forbidden)"
             + "  sources \(show(sources)) lines \(show(supported))"
     }

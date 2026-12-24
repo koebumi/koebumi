@@ -57,11 +57,22 @@ struct AppSettings: Codable, Equatable {
 
     // 議事録
     /// 議事録を書く AI。nil なら、まだ選んでいない（会議の文をどこにも送らない）。.none なら書き起こしだけ
-    var minutesProvider: LLMProvider?
+    var minutesProvider: LLMProvider? {
+        didSet { adoptMinutesService() }
+    }
+    /// 議事録に使う OpenAI 互換のサービス。整形とは別に持ち、整形の設定を変えても、会議の文の送り先が変わらないようにする
+    var minutesCompatService: CompatService? {
+        didSet { adoptMinutesConnection() }
+    }
+    /// 議事録で使う接続先（service → base URL）。空なら、そのサービスの既定
+    var minutesCompatBaseURLs: [String: String] = [:]
     /// 議事録に使うモデル。空なら既定（provider か、OpenAI 互換ではサービスの名前 → モデル）
     var minutesModels: [String: String] = [:]
     /// 書き起こした後も、会議の録音を残す
     var keepMeetingAudio = false
+    /// 共通の API キーを入れたときの接続先（キーの名前 → https://host:port）。"" なら、決められなかった。
+    /// 議事録の接続先がこれと違えば、そのキーを使わない
+    var apiKeyOrigins: [String: String] = [:]
 
     // 履歴・プライバシー
     var historyRetention: Retention = .forever
@@ -189,9 +200,66 @@ struct AppSettings: Codable, Equatable {
 
     func usesDefaultBaseURL(_ s: CompatService) -> Bool { Self.isSameURL(compatBaseURL(s), s.defaultBaseURL) }
 
-    private static func isSameURL(_ a: String, _ b: String) -> Bool {
+    static func isSameURL(_ a: String, _ b: String) -> Bool {
         let slash = CharacterSet(charactersIn: "/")
         return a.trimmingCharacters(in: slash) == b.trimmingCharacters(in: slash)
+    }
+
+    // MARK: 議事録の接続先とキー
+
+    /// OpenAI 互換を初めて選んだとき、整形の今の設定を写す。その後は別々に変わる
+    private mutating func adoptMinutesService() {
+        guard minutesProvider == .openAICompatible else { return }
+        if minutesCompatService == nil { minutesCompatService = compatService }
+        adoptMinutesConnection()
+    }
+
+    /// サービスを初めて選んだとき、整形で使っている接続先を写す。手元やカスタムの接続先では、決まった既定より、整形で動いているモデルの方が見込みがある
+    private mutating func adoptMinutesConnection() {
+        guard let service = minutesCompatService, minutesCompatBaseURLs[service.rawValue] == nil else { return }
+        minutesCompatBaseURLs[service.rawValue] = compatBaseURLs[service.rawValue] ?? ""
+        if !service.requiresKey || !usesDefaultBaseURL(service), minutesModels[service.rawValue] == nil { minutesModels[service.rawValue] = compatModel(service) }
+    }
+
+    var minutesService: CompatService { minutesCompatService ?? compatService }
+
+    func minutesBaseURL(_ s: CompatService) -> String {
+        let v = (minutesCompatBaseURLs[s.rawValue] ?? "").trimmingCharacters(in: .whitespaces)
+        return v.isEmpty ? s.defaultBaseURL : v
+    }
+
+    /// 設定の画面のキーの欄（APIKeyField）に渡す、議事録のキーの名前。どこに置くかは SettingsStore が決める
+    static func minutesAccount(_ service: CompatService) -> String { "minutes:" + service.rawValue }
+
+    static func minutesService(ofAccount account: String) -> CompatService? {
+        account.hasPrefix("minutes:") ? CompatService(rawValue: String(account.dropFirst("minutes:".count))) : nil
+    }
+
+    /// 接続先を見分ける形（https://host:port）。読めない URL は ""
+    static func origin(_ url: String) -> String {
+        guard let c = URLComponents(string: url.trimmingCharacters(in: .whitespaces)), let scheme = c.scheme?.lowercased(), let host = c.host?.lowercased(), !host.isEmpty else { return "" }
+        return "\(scheme)://\(host):\(c.port ?? (scheme == "https" ? 443 : 80))"
+    }
+
+    /// 共通のキーを使う、整形と音声認識の接続先。食い違っていれば ""
+    func sharedKeyOrigin(_ account: String) -> String {
+        let origins = Set(CompatService.allCases.filter { $0.keyAccount == account }.map { Self.origin(compatBaseURL($0)) }
+            + STTProvider.allCases.filter { $0.keyAccount == account }.map { Self.origin(sttBaseURL($0)) })
+        return origins.count == 1 ? origins.first! : ""
+    }
+
+    /// 議事録だけのキーの置き場所。接続先ごとに分ける
+    func minutesKeyAccount(_ service: CompatService) -> String { service.keyAccount + "@" + Self.origin(minutesBaseURL(service)) }
+
+    /// 共通のキーを議事録でも使ってよいか。キーを入れたときと違う接続先には送らない
+    func canShareKey(_ service: CompatService) -> Bool {
+        let origin = Self.origin(minutesBaseURL(service))
+        return !origin.isEmpty && apiKeyOrigins[service.keyAccount] ?? sharedKeyOrigin(service.keyAccount) == origin
+    }
+
+    func minutesAPIKey(_ service: CompatService, read: (String) -> String) -> String {
+        let own = read(minutesKeyAccount(service))
+        return own.isEmpty && canShareKey(service) ? read(service.keyAccount) : own
     }
 
     /// 学習した文体を見本の文で試す AI（StyleTrial）。オンデバイスのモデルは macOS と一緒に新しくなるので、版が変わったら試し直す。
@@ -251,7 +319,10 @@ struct AppSettings: Codable, Equatable {
         compatBaseURLs = v(.compatBaseURLs, d.compatBaseURLs)
         webSearch = v(.webSearch, d.webSearch)
         minutesProvider = (try? c.decodeIfPresent(LLMProvider.self, forKey: .minutesProvider)) ?? nil
+        minutesCompatService = (try? c.decodeIfPresent(CompatService.self, forKey: .minutesCompatService)) ?? nil
+        minutesCompatBaseURLs = v(.minutesCompatBaseURLs, d.minutesCompatBaseURLs)
         minutesModels = v(.minutesModels, d.minutesModels)
+        apiKeyOrigins = v(.apiKeyOrigins, d.apiKeyOrigins)
         keepMeetingAudio = v(.keepMeetingAudio, d.keepMeetingAudio)
         historyRetention = v(.historyRetention, d.historyRetention)
         keepAudio = v(.keepAudio, d.keepAudio)
@@ -269,6 +340,10 @@ struct AppSettings: Codable, Equatable {
         snippets = v(.snippets, d.snippets)
         modelDefaultsGeneration = v(.modelDefaultsGeneration, 0)
         ModelDefaults.migrate(&self)
+        // 読み込みでは didSet が動かない
+        adoptMinutesService()
+        // 接続先を控えていなかった版で入れたキーは、今の整形と音声認識の接続先のものとみなす
+        for service in CompatService.allCases where apiKeyOrigins[service.keyAccount] == nil { apiKeyOrigins[service.keyAccount] = sharedKeyOrigin(service.keyAccount) }
     }
 
     /// チャットの句読点は、以前は日本語の表記ルールの中にあった。その前は「チャットでは文末の「。」を付けない」のオン・オフだった
@@ -301,6 +376,15 @@ final class SettingsStore: ObservableObject {
 
     /// `--snapshot` で決まった設定の画面を描くためのもの。ファイルに書かない
     private let isPreview: Bool
+    /// キーの読み書き。テストでは、本物のキーチェーンに触らないように差し替える
+    private var readKey: (String) -> String = { Keychain.get($0) ?? "" }
+    private var writeKey: (_ value: String, _ account: String) -> Void = { Keychain.set($0, for: $1) }
+
+    convenience init(preview settings: AppSettings, readKey: @escaping (String) -> String, writeKey: @escaping (_ value: String, _ account: String) -> Void) {
+        self.init(preview: settings)
+        self.readKey = readKey
+        self.writeKey = writeKey
+    }
 
     init(preview settings: AppSettings) {
         isPreview = true
@@ -315,10 +399,29 @@ final class SettingsStore: ObservableObject {
     }
 
     // API キーはキーチェーンに保存する
-    func apiKey(_ account: String) -> String { Keychain.get(account) ?? "" }
+    func apiKey(_ account: String) -> String {
+        if let service = AppSettings.minutesService(ofAccount: account) { return settings.minutesAPIKey(service, read: readKey) }
+        return readKey(account)
+    }
 
     func setAPIKey(_ value: String, for account: String) {
         objectWillChange.send()
-        Keychain.set(value.trimmingCharacters(in: .whitespacesAndNewlines), for: account)
+        let value = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let service = AppSettings.minutesService(ofAccount: account) else {
+            writeKey(value, account)
+            settings.apiKeyOrigins[account] = settings.sharedKeyOrigin(account)
+            return
+        }
+        let shared = service.keyAccount, own = settings.minutesKeyAccount(service), origin = AppSettings.origin(settings.minutesBaseURL(service))
+        if !origin.isEmpty, settings.sharedKeyOrigin(shared) == origin {
+            // 整形も音声認識も同じ接続先を使っているので、キーは 1 つでよい
+            writeKey(value, shared)
+            writeKey("", own)
+            settings.apiKeyOrigins[shared] = origin
+        } else {
+            writeKey(value, own)
+            // 消したのに、共通のキーが使われ続けないようにする
+            if value.isEmpty, settings.canShareKey(service) { writeKey("", shared) }
+        }
     }
 }
