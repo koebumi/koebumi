@@ -204,9 +204,14 @@ private struct FixedTranscriber: Transcriber {
         c.settingsStore.settings.contextAwareness = .always
         let transcriber = FixedTranscriber(text: "テストを足して")
         c.makeTranscriber = { _ in transcriber }
-        c.begin(.dictate)
-        #expect(await eventually { transcriber.hints.value?.contains("AgentInput") == true })
-        c.cancel()
+        // T3 Code では 0.5 秒しか待たないので、テストが重なって遅れたときのために 3 回まで試す
+        for _ in 0..<3 where transcriber.hints.value?.contains("AgentInput") != true {
+            transcriber.hints.value = nil
+            c.begin(.dictate)
+            #expect(await eventually { transcriber.hints.value != nil })
+            c.cancel()
+        }
+        #expect(transcriber.hints.value?.contains("AgentInput") == true)
     }
 
     /// T3 Code のスレッドを調べ終わらなくても、ヒントなしで認識を始める（録音中の文字を遅らせない）。端末では今までどおり待つ

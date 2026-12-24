@@ -17,7 +17,9 @@ enum AgentInput {
         guard !spoken.isEmpty else { return nil }
         if spoken.allSatisfy({ $0.isASCII }) {
             let key = latinKey(spoken)
-            if let exact = commands.first(where: { names($0).contains { latinKey($0) == key } }) { return "/" + exact }
+            if let exact = commands.first(where: { latinKey($0) == key }) ?? commands.first(where: { names($0).contains { latinKey($0) == key } }) {
+                return "/" + exact
+            }
             // 音声認識が英語の名前を崩して書いたもの（grill me → Grealmi・Giri me）は、英語として読んだ音とローマ字として読んだ音で比べる。
             // 子音が 1 つだけの音（hogehoge → s）は、短いコマンド（usage）に一致しやすいので使わない
             let sounds = [Phonetic.key(english: spoken), Phonetic.key(romaji: key)].filter { $0.count >= 2 }
@@ -28,7 +30,12 @@ enum AgentInput {
         guard !tokens.isEmpty, tokens.allSatisfy({ !$0.reading.isEmpty || $0.surface.allSatisfy(\.isASCII) }) else { return nil }
         let romaji = latinKey(tokens.map { $0.reading.isEmpty ? $0.surface : $0.reading }.joined())
         let sound = Phonetic.key(romaji: romaji)
-        let match = { closest(romaji: romaji, sounds: [sound], vowels: Phonetic.vowels(romaji: romaji), commands: $0) }
+        // ひらがなと漢字だけの文は、子音の並びが偶然そろいやすい（消して → exit、いらない → run）。読みの綴りも名前に近いとき（読みやす・もでる）だけ拾う
+        let isJapanese = !spoken.unicodeScalars.contains { (0x30A1...0x30FA).contains($0.value) || ($0.isASCII && $0.properties.isAlphabetic) }
+        let match = { (commands: [String]) -> Match? in
+            closest(romaji: romaji, sounds: [sound], vowels: Phonetic.vowels(romaji: romaji), commands: commands)
+                .flatMap { isJapanese && $0.spelling > 0.5 ? nil : $0 }
+        }
         let startsWithParticle = particles.contains(tokens[0].surface)
         if startsWithParticle || !common.isEmpty,
            let exact = commands.first(where: { names($0).contains { latinKey($0) == romaji } }) { return "/" + exact }
@@ -41,7 +48,7 @@ enum AgentInput {
             return "/" + found.command
         }
         let kana = kanaKey(spoken)
-        if let command = common.first(where: { readings[$0].map(kanaKey) == kana }) { return "/" + command }
+        if let command = commands.first(where: { readings[$0].map(kanaKey) == kana }) { return "/" + command }
         return nearest(commands, common, match)
     }
 
@@ -49,7 +56,7 @@ enum AgentInput {
     private static let particles: Set = ["を", "の", "が", "は", "で", "に", "も", "と", "へ", "や", "から", "まで", "より", "だけ", "って", "とか",
                                          "には", "では", "など"]
 
-    /// common に入るコマンドの、ふつうの言い方。音の近いスキル（サイドと wizard は、子音がどちらも s d）が増えても、必ずこのコマンドにする
+    /// よく使うコマンドの、ふつうの言い方。音の近いスキル（サイドと wizard は、子音がどちらも s d）が増えても、ひらがなで書かれても、必ずこのコマンドにする
     private static let readings = ["compact": "コンパクト", "clear": "クリア", "fork": "フォーク", "goal": "ゴール", "model": "モデル",
                                    "side": "サイド", "usage-limits": "ユーセージリミッツ"]
 

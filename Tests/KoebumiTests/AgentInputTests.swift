@@ -75,13 +75,17 @@ import Testing
         let commands = AgentWorkspace.builtInCommands(for: .claudeCode)
             + ["to-tickets", "debug", "deploy", "notes", "handan", "touroku", "nihongo", "haiku", "gazou", "yomiyasu"]
         for text in ["を付けて", "をつけて", "を消して", "のテスト", "のノート", "が抜けている", "は要らない", "で区切って", "に変えて", "も付けて", "と書いて",
-                     "とかいて", "から始める", "まで消して", "、を付けて", " を付けて", "コマンドを付けて", "で", "を"] {
+                     "とかいて", "から始める", "まで消して", "、を付けて", " を付けて", "コマンドを付けて", "で", "を",
+                     // 助詞とその後がつながって見えるもの（はいら＋ない）と、助詞を省いたもの
+                     "はいらない", "はいれないで", "はいりません", "要らない", "いらない", "いりません", "消して", "けして", "つけて", "付けて", "外して", "抜いて",
+                     "書いて", "変えて", "使わない", "じゃない", "ですか", "だよ", "ない", "文字"] {
             #expect(AgentInput.slashCommand("スラッシュ" + text, commands: commands) == nil, "\(text)")
         }
         // 名前の頭が助詞に見えるだけのもの
         for (text, command) in [("でバッグ", "/debug"), ("でプロイ", "/deploy"), ("もでる", "/model"), ("はんだん", "/handan"),
                                 ("とうろく", "/touroku"), ("にほんご", "/nihongo"), ("はいく", "/haiku"), ("がぞう", "/gazou"), ("と tickets", "/to-tickets"),
-                                ("よみやす", "/yomiyasu")] {
+                                ("よみやす", "/yomiyasu"), ("読みやす", "/yomiyasu"), ("らん", "/run"), ("へるぷ", "/help"), ("くりあ", "/clear"),
+                                ("こんぱくと", "/compact")] {
             #expect(AgentInput.slashCommand("スラッシュ" + text, commands: commands) == command, "\(text)")
         }
     }

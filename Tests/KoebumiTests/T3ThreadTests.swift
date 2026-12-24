@@ -140,10 +140,10 @@ private struct FakeFiles: CommandFiles {
     @Test func findsAndRemembersTheProjectFolder() throws {
         let id = projectID(), project = try folder("project"), other = try folder("other")
         let answer = Self.shown(project: id), calls = Locked([[String]]())
-        #expect(locator(answer, projects: [root: id, project: id, other: "p-other"], running: [other, project, project], calls: calls)
+        #expect(locator(answer, projects: [project: id, other: "p-other"], running: [other, project, project], calls: calls)
             .locate(pid: 1).directory == project)
-        // 聞くのは、動いているスレッドのフォルダだけ（上のフォルダにはたどらない）
-        #expect(Set(calls.value.dropFirst().map { $0[3] }) == [project, other] && calls.value.count == 3)
+        // 聞くのは、動いているスレッドのフォルダと、見つけたフォルダの 1 つ上だけ
+        #expect(Set(calls.value.dropFirst().map { $0[3] }) == [project, other, root] && calls.value.count == 4)
         calls.value = []
         #expect(locator(answer, calls: calls).locate(pid: 1).directory == project)
         #expect(calls.value.count == 1)
@@ -164,6 +164,23 @@ private struct FakeFiles: CommandFiles {
         #expect(T3Projects().folder(of: id) == nil)
         #expect(locator(answer, projects: [project: id], running: [project, tracked]).locate(pid: 1).directory == project)
         #expect(T3Projects().folder(of: id) == nil)
+        // エージェントが、プロジェクトの下のフォルダに移っている
+        let inside = try folder("project/a")
+        #expect(locator(answer, projects: [project: id, inside: id], running: [inside]).locate(pid: 1).directory == nil)
+        #expect(T3Projects().folder(of: id) == nil)
+    }
+
+    /// 失敗や中断で終わった長いスレッドでは t3 thread show が遅いので、長めに待つ
+    @Test func waitsLongerForTheThread() {
+        let limits = Locked([String: TimeInterval]())
+        var slow = locator(nil)
+        slow.t3 = { arguments, limit in
+            limits.withLock { $0[arguments[1]] = limit }
+            return arguments[1] == "show" ? Self.shown(project: "p-slow") : nil
+        }
+        slow.agentDirectories = { _ in [NSTemporaryDirectory()] }
+        #expect(slow.locate(pid: 1).directory == nil)
+        #expect(limits.value == ["show": 5, "list": 2])
     }
 
     @Test func recognizesTheAgentsOfThreads() {

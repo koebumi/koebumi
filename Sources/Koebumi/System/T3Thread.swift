@@ -98,6 +98,8 @@ struct T3ThreadLocator {
         }
         let matches = candidates.filter { answers.value[$0] == project }
         guard matches.count == 1 else { return nil }
+        // 上のフォルダも同じプロジェクトなら、エージェントが下のフォルダに移っている。覚えると違うフォルダを使い続けるので、使わない
+        guard projectID(at: (matches[0] as NSString).deletingLastPathComponent) != project else { return nil }
         // 確かめられなかったフォルダが残っていれば、食い違いに気づけないので、覚えずに今回だけ使う
         if answers.value.count == candidates.count { projects.remember(matches[0], for: project) }
         return matches[0]
