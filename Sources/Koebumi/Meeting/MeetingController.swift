@@ -83,6 +83,8 @@ final class MeetingController: ObservableObject {
     /// 自分で止めていないのに、録音が止まった理由（空きがない、スリープした）。録れた分は残っている
     @Published var stopReason: String?
     let levels = Levels()
+    /// 最後に始めた会議の種類。phase が変わる前に決まる
+    private(set) var kind: Meeting.Kind?
 
     /// アプリを終了すると、録音が途中で終わるか
     var losesWorkOnQuit: Bool { phase != .idle }
@@ -151,6 +153,7 @@ final class MeetingController: ObservableObject {
     /// 録音を始める。書き起こせた発言は MeetingStore に足していく
     func start(_ kind: Meeting.Kind) {
         guard phase == .idle else { return }
+        self.kind = kind
         phase = .starting
         startError = nil
         stopReason = nil

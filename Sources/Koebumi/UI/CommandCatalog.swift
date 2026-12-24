@@ -156,6 +156,8 @@ struct SettingEntry {
             cleanup("簡易整形のみ", "Basic cleanup only", [], s.llmProvider == .none),
             cleanup("接続をテスト", "Test connection", ["確認", "check"]),
             .init(page: .engines, ja: "議事録を書く AI", en: "AI for meeting minutes", keywords: ["会議", "モデル", "Claude", "ChatGPT", "meeting", "model"]),
+            .init(page: .engines, ja: "会議の始まりと終わりを知らせる", en: "Tell me when meetings start and end",
+                  keywords: ["議事録", "検知", "自動", "通知", "Zoom", "Meet", "Teams", "detect", "notify", "auto stop"]),
         ]
     }
 

@@ -851,6 +851,7 @@ struct EngineSettingsPage: View {
             Footnote(text: t("API キーは macOS のキーチェーンに保存されます。音声とテキストは選んだサービスにだけ送られます。",
                              "API keys are stored in the macOS Keychain. Audio and text are sent only to the services you choose."),
                      symbol: "key")
+            MeetingDetectionSettings()
         }
     }
 

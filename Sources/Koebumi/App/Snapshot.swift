@@ -540,6 +540,28 @@ enum Snapshot {
             codex.minutesProvider = .codex
             await renderMain("meeting-engine-settings-codex", settings: codex)
 
+            // 会議の検知。設定と、始まり・終わりの知らせ
+            let detection = t("会議の始まりと終わりを知らせる", "Tell me when meetings start and end")
+            var silenced = ready
+            silenced.silencedMeetingApps = ["com.apple.FaceTime": "FaceTime", "com.example.unknown": ""]
+            var undetected = silenced
+            undetected.detectMeetings = false
+            for (name, settings) in [("meeting-detection-settings", ready), ("meeting-detection-settings-silenced", silenced), ("meeting-detection-settings-off", undetected)] {
+                Navigation.shared.go(.engines, to: .setting(detection))
+                await renderMain(name, settings: settings)
+            }
+            let zoom = MeetingApp(id: "com.apple.FaceTime", name: "Zoom")
+            let notices: [(String, MeetingDetector.Notice)] = [
+                ("meeting-notice-started", .started(zoom)),
+                ("meeting-notice-started-long", .started(MeetingApp(id: "com.example.long", name: "Example Conference for Enterprise (Beta)"))),
+                ("meeting-notice-started-unknown", .started(MeetingApp(id: "com.example.unknown"))),
+                ("meeting-notice-ending", .ending(Date().addingTimeInterval(43))),
+            ]
+            for (name, notice) in notices {
+                await render(MeetingNoticeView(notice: notice, settings: SettingsStore(preview: ready)).frame(width: 380, height: 170).background(SnapshotWallpaper()),
+                             name, size: NSSize(width: 380, height: 170))
+            }
+
             // 録音中の小さな窓と、メニューバーの印
             func indicator(_ controller: MeetingController, reason: String? = nil) -> some View {
                 let notice = MeetingIndicatorNotice()
