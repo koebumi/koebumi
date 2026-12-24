@@ -90,6 +90,35 @@ import Testing
         }
     }
 
+    /// プラグインのスキルは、「:」の後ろの名前だけでも呼べる。端末（common なし）と T3 Code の両方で同じ
+    @Test(arguments: [[], T3Code.commands]) func callsPluginSkillsByTheirShortNames(common: [String]) {
+        func call(_ text: String, _ names: [String]) -> String? {
+            AgentInput.slashCommand("スラッシュ " + text, commands: common + ["paseo", "run"] + names, common: common)
+        }
+        #expect(call("よみやす", ["yomiyasu:yomiyasu"]) == "/yomiyasu:yomiyasu")
+        #expect(call("yomiyasu", ["yomiyasu:yomiyasu"]) == "/yomiyasu:yomiyasu")
+        #expect(call("よみやす", ["yomiyasu:yomiyasu", "yomiyasui"]) == "/yomiyasu:yomiyasu")
+        #expect(call("セットアップ", ["claude-hud:setup"]) == "/claude-hud:setup")
+        // 短い名前が重なったら、「:」のないほう
+        for spoken in ["review", "レビュー"] { #expect(call(spoken, ["prompts:review", "review"]) == "/review", "\(spoken)") }
+        for spoken in ["loop", "ループ"] { #expect(call(spoken, ["foo:loop", "loop"]) == "/loop", "\(spoken)") }
+        for spoken in ["draw", "ドロー"] { #expect(call(spoken, ["a:draw", "draw"]) == "/draw", "\(spoken)") }
+        #expect(call("prompts review", ["prompts:review", "review"]) == "/prompts:review")
+        // 短い名前が同じものが 2 つあれば、プラグイン名も付けて話したときだけ
+        for spoken in ["draw", "ドロー"] {
+            #expect(call(spoken, ["a:draw", "b:draw"]) == nil, "\(spoken)")
+            #expect(call(spoken, ["toolbox:draw", "canvas:draw"]) == nil, "\(spoken)")
+        }
+        #expect(call("a draw", ["a:draw", "b:draw"]) == "/a:draw")
+        #expect(call("ツールボックスドロー", ["toolbox:draw", "canvas:draw"]) == "/toolbox:draw")
+    }
+
+    /// ほかの候補より優先するコマンドも、候補になければ入力しない
+    @Test func usesOnlyListedCommonCommands() {
+        #expect(AgentInput.slashCommand("スラッシュ ゴール", commands: ["clear"], common: ["clear", "goal"]) == nil)
+        #expect(AgentInput.slashCommand("スラッシュ クリア", commands: ["clear"], common: ["clear", "goal"]) == "/clear")
+    }
+
     @Test func comparesKatakanaAndEnglishBySound() {
         for (katakana, english) in [("コンパクト", "compact"), ("コードレビュー", "code review"), ("セキュリティレビュー", "security review"),
                                      ("ステータスライン", "statusline"), ("エージェント", "agent"), ("グリルミー", "grill me")] {
