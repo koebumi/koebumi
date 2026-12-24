@@ -162,6 +162,11 @@ final class DictationController: ObservableObject {
     var replaceInserted = TextInserter.replace
     var pasteImages: (PenDelivery) async -> (arrived: Bool, message: String?) = { await $0.paste() }
     var pressReturn: (Duration) async -> Void = { await TextInserter.pressReturn(after: $0) }
+    /// 許可の確認を読み直して、選択肢を選び、続きを貼り付ける処理（テストで差し替える）
+    var readPrompt: @Sendable (pid_t, String?, String?) -> PermissionPrompt? = { AgentWorkspace.permissionPrompt(pid: $0, windowTitle: $1, herdrPane: $2) }
+    var chooseOption = TextInserter.choose
+    var pasteText = TextInserter.paste
+    var copyText = TextInserter.copyToClipboard
     /// 文を入力した場所にまだいるかを調べる処理（テストで差し替える）
     var probe = TargetProbe()
     /// T3 Code でフォーカス中の要素のクラスと、端末で動いているエージェントを調べる処理（テストで差し替える）
@@ -910,18 +915,26 @@ final class DictationController: ObservableObject {
         // 話している間にキーボードで答えていたら押さない。選択肢を矢印で動かしていることもあるので、選んでいる位置は読み直したものを使う
         let title = job.context.windowTitle
         guard let pid = job.context.pid,
-              let current = await Task.detached(operation: {
-                  AgentWorkspace.permissionPrompt(pid: pid, windowTitle: title, herdrPane: agent.herdrPane)
-              }).value,
+              let current = await Task.detached(operation: { [readPrompt] in readPrompt(pid, title, agent.herdrPane) }).value,
               current.options == prompt.options
         else { throw AgentInput.PromptError.closed }
-        await TextInserter.choose(moving: answer.choice - current.selected)
+        try Task.checkCancellation()
+        // 確認は、録音を始めた端末から読む。話している間に別のアプリへ移っていたら、そこに矢印と Enter を送らない
+        let isThere = { [unowned self] in probe.place()?.pid == pid }
+        guard isThere() else { throw AgentInput.PromptError.moved }
+        await chooseOption(answer.choice - current.selected)
         var output = "\(answer.choice + 1). \(prompt.options[answer.choice])"
         if let instruction, !instruction.isEmpty {
             // No を選ぶと、Claude Code は「What should Claude do instead?」と聞いて入力欄に戻る
-            try? await Task.sleep(for: .milliseconds(300))
-            await TextInserter.paste(instruction, keepInClipboard: settings.keepResultInClipboard)
-            await TextInserter.pressReturn()
+            try await Task.sleep(for: .milliseconds(300))
+            guard isThere() else {
+                copyText(instruction)
+                throw AgentInput.PromptError.restCopied
+            }
+            await pasteText(instruction, settings.keepResultInClipboard)
+            try await Task.sleep(for: TextInserter.pasteDelay)
+            guard isThere() else { throw AgentInput.PromptError.restNotSent }
+            await pressReturn(.zero)
             output += "\n" + instruction
         }
         return output

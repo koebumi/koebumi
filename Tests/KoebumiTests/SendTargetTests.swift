@@ -151,6 +151,26 @@ private func place(pid: pid_t = getpid(), app: String = ghostty, element: Int32?
         }
     }
 
+    /// 許可の確認に答える矢印と Enter も、移った先には送らない。moves は、入力先を何回目に調べたときから別のアプリにいるか
+    @Test(arguments: [
+        (moves: 1, events: [String](), error: AgentInput.PromptError.moved),
+        (moves: 2, events: ["choose 1", "copy ビルドしてください"], error: .restCopied),
+        (moves: 3, events: ["choose 1", "paste ビルドしてください"], error: .restNotSent),
+        (moves: 4, events: ["choose 1", "paste ビルドしてください", "return"], error: nil),
+    ])
+    func permissionAnswersStayInTheTerminal(moves: Int, events: [String], error: AgentInput.PromptError?) async {
+        let log = Log(), reads = Reads(), prompt = PermissionPrompt(options: ["Yes", "No"], selected: 0)
+        let c = controller("いいえ、ビルドしてください。", log, agent: AgentTarget(agents: [.claudeCode], prompt: prompt))
+        c.probe.place = { reads.next() < moves ? place() : place(pid: 900_002, app: "com.tinyspeck.slackmacgap") }
+        c.readPrompt = { _, _, _ in prompt }
+        c.chooseOption = { log.events.append("choose \($0)") }
+        c.pasteText = { text, _ in log.events.append("paste \(text)") }
+        c.copyText = { log.events.append("copy \($0)") }
+        await record(c)
+        #expect(log.events == events)
+        #expect(c.phase == (error.map { .message($0.localizedDescription, isError: true) } ?? .done))
+    }
+
     // MARK: - 移っていない
 
     @Test func returnIsPressedInTheSamePlace() async {

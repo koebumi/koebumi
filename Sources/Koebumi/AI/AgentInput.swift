@@ -75,6 +75,10 @@ enum AgentInput {
 
     enum PromptError: LocalizedError {
         case noMatchingChoice, closed
+        /// 話している間に、別のアプリへ移った
+        case moved
+        /// 選択肢を選んだ後に、別のアプリへ移った（続きを貼り付ける前と、貼り付けた後）
+        case restCopied, restNotSent
 
         var errorDescription: String? {
             switch self {
@@ -83,6 +87,14 @@ enum AgentInput {
                          "That didn't match a permission choice (answer with “yes”, “no”, or “option 2”)")
             case .closed:
                 return t("許可の確認が閉じていたので、何もしませんでした", "The permission prompt was closed, so nothing was pressed")
+            case .moved:
+                return t("入力先が別の場所に変わったので、許可の確認には答えていません", "The focus moved somewhere else, so the permission prompt wasn't answered")
+            case .restCopied:
+                return t("許可の確認には答えましたが、入力先が別の場所に変わったので、続きの文はクリップボードにコピーしました",
+                         "The permission prompt was answered, but the focus moved somewhere else, so the rest was copied to the clipboard")
+            case .restNotSent:
+                return t("許可の確認には答えましたが、入力先が別の場所に変わったので、続きの文はまだ送信していません",
+                         "The permission prompt was answered, but the focus moved somewhere else, so the rest wasn't sent yet")
             }
         }
     }
