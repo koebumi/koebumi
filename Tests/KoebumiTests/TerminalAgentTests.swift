@@ -356,9 +356,14 @@ import Testing
             try write(folder + "/SKILL.md", "---\n" + (name.map { "name: \($0)\n" } ?? "") + "description: 例\n\(fields)---\n本文 name: body\n")
         }
 
-        func read(_ agent: CodingAgent, directory: String? = nil, shell: String = "/bin/sh") throws -> RemoteFiles {
-            let output = try #require(Subprocess.run("/usr/bin/env", ["-i", "HOME=" + root, "PATH=\(root)/bin:/usr/bin:/bin", shell, "-s"],
+        /// home は、書き出したパスのホームを置き換えるもの（この Mac にないパスにして、手元のリンクをたどっていないことを確かめる）
+        func read(_ agent: CodingAgent, directory: String? = nil, shell: String = "/bin/sh", home: String? = nil) throws -> RemoteFiles {
+            var output = try #require(Subprocess.run("/usr/bin/env", ["-i", "HOME=" + root, "PATH=\(root)/bin:/usr/bin:/bin", shell, "-s"],
                                                      input: Data(RemoteFiles.script(for: agent, directory: directory).utf8), timeout: 5))
+            if let home {
+                let text = String(decoding: output, as: UTF8.self)
+                output = Data(text.replacingOccurrences(of: "/private" + root, with: home).replacingOccurrences(of: root, with: home).utf8)
+            }
             return try #require(RemoteFiles.parse(output))
         }
     }
@@ -440,26 +445,153 @@ import Testing
         #expect(config?.contains("disabled") == true && config?.contains("secret") == false)
     }
 
-    /// この Mac で読んだときと同じ一覧になる
-    @Test func remoteSkillsMatchLocalOnes() throws {
-        struct Local: CommandFiles {
-            let home: String
-            func list(_ path: String) -> [String] { LocalFiles().list(path) }
-            func read(_ path: String) -> Data? { LocalFiles().read(path) }
+    /// 使い捨てのホームを、この Mac のファイルとして読む
+    private struct Local: CommandFiles {
+        let home: String
+        func list(_ path: String) -> [String] { LocalFiles().list(path) }
+        func read(_ path: String) -> Data? { LocalFiles().read(path) }
+    }
+
+    /// 同じフォルダを、この Mac のファイルとして読んでも、SSH 先でスクリプトを流して読んでも、同じ一覧になる。
+    /// 違ってよいのは、SSH 先では 10 段より深いフォルダを探さないことだけ（3 秒の時間切れに収めるため）
+    @Test(arguments: ["/bin/sh", "/bin/dash"]) func remoteSkillsMatchLocalOnes(shell: String) throws {
+        let agents: [CodingAgent] = [.codex, .gemini, .openCode, .cursor, .copilot, .pi, .antigravity, .hermes, .kiro]
+        let machine = try Machine(), project = machine.project, plain = machine.root + "/plain"
+        func link(_ path: String, _ target: String) throws {
+            let path = path.hasPrefix(machine.root) ? path : machine.root + path
+            try FileManager.default.createDirectory(atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+            try FileManager.default.createSymbolicLink(atPath: path, withDestinationPath: target)
         }
-        let machine = try Machine(), project = machine.project
         try machine.write(project + "/.git/HEAD", "ref")
-        for (i, agent) in CodingAgent.allCases.enumerated() where agent != .fx {
-            for (j, folder) in AgentSkills.folders(for: agent, home: machine.root, directory: project + "/app").enumerated() {
-                try machine.skill("\(folder)/skill-\(i)-\(j)", name: "skill-\(i)-\(j)")
-                try machine.skill("\(folder)/group/nested-\(i)-\(j)", name: "nested-\(i)-\(j)")
+        try machine.write("/plain/app/README.md", "リポジトリではない")
+
+        // どのエージェントも読む場所に、形の違うスキルを置く。Hermes は ~/.agents を読まないので、自分のフォルダにも置く
+        for root in ["/.agents/skills", "/.hermes/skills"] {
+            let id = root.contains("hermes") ? "h" : "a"
+            func skill(_ path: String, _ name: String, _ fields: String = "") throws { try machine.skill(root + path, name: "\(name)-\(id)", fields) }
+            // 1: まとめたフォルダの中を指すリンクと、上のフォルダへ戻るリンク
+            try skill("/pack/zeta", "zeta")
+            try link(root + "/zeta", "pack/zeta")
+            try link(root + "/aaa-loop", ".")
+            try link(root + "/pack/loop", "..")
+            // 2: 同じスキルを指す、名前の違うリンク。SKILL.md だけがリンクのもの
+            try skill("/../store/twin", "twin")
+            try link(root + "/twin-one", "../store/twin")
+            try link(root + "/twin-two", "../store/twin")
+            try link(root + "/file-one/SKILL.md", "../../store/twin/SKILL.md")
+            // 4: 分類のフォルダ、深いフォルダ、隠しフォルダ、除くフォルダ、スキルの中のスキル
+            for depth in [2, 4, 5, 6, 7, 9, 10] {
+                try skill("/" + (1..<depth).map { "d\($0)" }.joined(separator: "/") + "/deep\(depth)", "deep\(depth)")
+            }
+            try skill("/.dot/hidden", "hidden")
+            try skill("/.dotted", "dotted")
+            try skill("/node_modules/dep", "dep")
+            try skill("/.venv/lib", "venv")
+            try skill("/outer", "outer")
+            try skill("/outer/inner", "inner")
+            try skill("/outer/references/reference", "reference")
+            // 7: 読めない SKILL.md と、その中のフォルダ。SKILL.md という名前のフォルダ
+            try skill("/locked", "locked")
+            try skill("/locked/below", "below")
+            try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: machine.root + root + "/locked/SKILL.md")
+            try machine.write(root + "/folder/SKILL.md/x", "")
+            // 名前と、先頭の項目の書き方
+            try skill("/with space", "with space")
+            try skill("/it's [a] $HOME *", "symbols")
+            try machine.skill(root + "/no-name-\(id)")
+            try machine.skill(root + "/日本語のスキル", name: "日本語-\(id)")
+            try skill("/uninvocable", "uninvocable", "user-invocable: false\n")
+            try skill("/no-slash", "no-slash", "disable-slash-command: true\n")
+            try machine.write(root + "/crlf/SKILL.md", "---\r\nname: crlf-\(id)\r\ndescription: 例\r\n---\r\n")
+            try machine.write(root + "/unclosed/SKILL.md", "---\nname: unclosed-\(id)\ndescription: 例\n" + String(repeating: "本文\n", count: 100))
+            try machine.write(root + "/no-header/SKILL.md", "name: no-header\n")
+            try machine.write(root + "/empty/SKILL.md", "")
+            try skill("/long", "long", "note: |\n" + String(repeating: "  長い。\n", count: 100))
+            // 引用符のない長い説明の後ろに「: 」があると、Cursor と Pi は読めない
+            try machine.write(root + "/colon/SKILL.md", "---\nname: colon-\(id)\ndescription: \(String(repeating: "x", count: 900)) use: this\n---\n")
+        }
+        // Cursor は、外を指すリンクの中は探さない。ほかの場所から見て中にあるものは探す
+        try machine.skill("/src/outside/deep/skill", name: "outside-deep")
+        try machine.skill("/src/outside", name: "outside")
+        try link("/.agents/skills/outside", "../../src/outside")
+        try link("/.cursor/skills/to-agents", "../../.agents/skills/d1")
+        // フォルダごとリンクにしたもの
+        try link("/.claude/skills", "../.agents/skills")
+        // 3: プラグインの形のフォルダ。中のスキル、外を指すリンク、名前が空のもの、読めない plugin.json
+        try machine.write("/.agents/skills/plug/.codex-plugin/plugin.json", #"{"author": {"name": "nobody"}, "name": "acme"}"#)
+        try machine.skill("/.agents/skills/plug", name: "plug")
+        try machine.write("/src/kit/.codex-plugin/plugin.json", "{\r\n  \"name\": \"kit\"\r\n}\r\n")
+        try machine.skill("/src/kit/skills/x", name: "x")
+        try link("/.agents/skills/x", machine.root + "/src/kit/skills/x")
+        try link("/.agents/skills/file-link/SKILL.md", machine.root + "/src/kit/skills/x/SKILL.md")
+        try machine.write("/src/blank/.cursor-plugin/plugin.json", #"{"name": " "}"#)
+        try machine.write("/src/blank/skills/y/.claude-plugin/plugin.json", "{")
+        try machine.skill("/src/blank/skills/y", name: "y")
+        try link("/.codex/skills/y", "../../src/blank/skills/y")
+        try machine.skill("/.codex/skills/.system/imagegen", name: "imagegen")
+        // 6: 改行が CRLF の config.toml
+        try machine.skill("/.codex/skills/off-one", name: "off-one")
+        try machine.skill("/.codex/skills/off-two", name: "off-two")
+        try machine.write("/.codex/config.toml", "[[skills.config]]\r\nname = \"off-one\"\r\nenabled = false\r\n\r\n"
+                          + "[[skills.config]]\r\npath = \"\(machine.root)/.codex/skills/off-two/SKILL.md\"\r\nenabled = false\r\n[mcp]\r\nkey = \"secret\"\r\n")
+        // それぞれのエージェントのフォルダと、作業フォルダ、その上のフォルダ、リポジトリの外、リポジトリでない場所
+        for (i, agent) in agents.enumerated() {
+            let folders = AgentSkills.folders(for: agent, home: "", directory: nil) + AgentSkills.folders(for: agent, home: "", directory: "").filter { !$0.hasPrefix("/.hermes") }
+            for base in [machine.root, project, project + "/app", project + "/app/sub", plain, plain + "/app"] {
+                for (j, folder) in Set(folders).sorted().enumerated() where !(base == machine.root && folder == "/.claude/skills") {
+                    let id = "\((base as NSString).lastPathComponent.filter(\.isLetter).lowercased().prefix(4))-\(base == plain + "/app" ? "p" : "")\(i)-\(j)"
+                    try machine.skill("\(base)\(folder)/own-\(id)", name: "own-\(id)")
+                    try machine.skill("\(base)\(folder)/group/nested-\(id)", name: "nested-\(id)")
+                }
             }
         }
-        for agent in CodingAgent.allCases where agent != .t3Code && agent != .fx {
-            let files = try machine.read(agent, directory: project + "/app")
-            let local = AgentWorkspace.commands(for: agent, directory: project + "/app", in: Local(home: machine.root))
-            #expect(AgentWorkspace.commands(for: agent, directory: files.directory, in: files).sorted() == local.sorted(), "\(agent)")
+
+        for agent in agents {
+            for directory in [nil, project, project + "/app/sub", plain + "/app", machine.root, machine.root + "/.agents/skills"] {
+                let files = try machine.read(agent, directory: directory, shell: shell, home: "/ssh/me")
+                let local = AgentSkills.names(for: agent, directory: directory, in: Local(home: machine.root))
+                let remote = AgentSkills.names(for: agent, directory: files.directory, in: files)
+                #expect(Set(local).subtracting(remote).sorted() == [], "\(agent) \(directory ?? "")：SSH 先で足りない")
+                #expect(Set(remote).subtracting(local).sorted() == [], "\(agent) \(directory ?? "")：SSH 先で余計")
+                #expect(local.count > 5, "\(agent)")
+            }
         }
+        // 比べる相手がどちらも空では意味がないので、手元の名前も確かめる
+        func local(_ agent: CodingAgent) -> Set<String> { Set(AgentSkills.names(for: agent, directory: nil, in: Local(home: machine.root))) }
+        #expect(local(.gemini).isSuperset(of: ["zeta-a", "twin-a", "crlf-a"]) && local(.gemini).isDisjoint(with: ["locked-a", "unclosed-a", "deep2-a"]))
+        #expect(local(.codex).isSuperset(of: ["zeta-a", "twin-a", "acme:plug", "kit:x", "blank:y", "imagegen"]))
+        #expect(local(.codex).isDisjoint(with: ["off-one", "off-two", "plug", "x"]))
+        #expect(local(.cursor).isSuperset(of: ["deep10", "hidden", "inner", "outside"]) && local(.cursor).isDisjoint(with: ["skill", "colon", "locked"]))
+        #expect(local(.openCode).isSuperset(of: ["deep6", "twin-one"]) && local(.pi).isSuperset(of: ["deep10-a", "outside"]))
+        #expect(local(.hermes).isSuperset(of: ["deep10-h", "hidden-h", "inner-h", "with-space-h"]))
+        #expect(local(.hermes).isDisjoint(with: ["venv-h", "reference-h", "dep-h", "locked-h"]))
+
+        // 違いが残るもの
+        for depth in [11, 12] { try machine.skill("/.hermes/skills/" + (1..<depth).map { "e\($0)" }.joined(separator: "/") + "/very\(depth)", name: "very\(depth)") }
+        #expect(local(.hermes).isSuperset(of: ["very11", "very12"]))
+        #expect(Set(AgentSkills.names(for: .hermes, directory: nil, in: try machine.read(.hermes, shell: shell))).isDisjoint(with: ["very11", "very12"]))
+    }
+
+    /// 「/」で始まらない作業フォルダは、どこから見たものか分からないので使わない。「~」はホームに直す
+    @Test(arguments: ["/bin/sh", "/bin/dash"]) func ignoresRelativeRemoteDirectories(shell: String) throws {
+        let machine = try Machine()
+        try machine.skill("/work/.agents/skills/here", name: "here")
+        for (directory, expected) in [("work/app", nil), (".", nil), ("~", ""), ("~/work", "/work"), (machine.root + "/work/../work//", "/work")] as [(String, String?)] {
+            for agent in [CodingAgent.codex, .pi, .claudeCode] {
+                #expect(try machine.read(agent, directory: directory, shell: shell).directory == expected.map { machine.root + $0 }, "\(directory)")
+            }
+        }
+        #expect(AgentSkills.names(for: .pi, directory: machine.root + "/work", in: try machine.read(.pi, directory: "~/work", shell: shell)) == ["here"])
+    }
+
+    /// SSH 先のパスに、この Mac のリンク（/home・/tmp など）を当てはめない
+    @Test func resolvesRemoteLinksFromTheListing() throws {
+        let output = "\u{2}/home/me\n\u{2}\n\u{5}/home/me/.agents/skills\u{6}/tmp/store\n\u{1}/tmp/store\na/\n\u{5}/tmp/store/a\u{6}/var/x\n\u{4}/var/x/SKILL.md\n---\nname: a\n---\n\u{3}\n"
+        let files = try #require(RemoteFiles.parse(Data(output.utf8)))
+        #expect(files.resolved("/home/me/.agents/skills/a/b") == "/var/x/b")
+        #expect(files.resolved("/tmp/other") == "/tmp/other")
+        #expect(files.list("/home/me/.agents/skills") == ["a/"])
+        #expect(AgentSkills.codex(directory: nil, in: files) == ["a"])
     }
 
     /// 1 回に読む量には上限がある

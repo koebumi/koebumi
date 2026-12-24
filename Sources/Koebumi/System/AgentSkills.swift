@@ -7,8 +7,8 @@ enum AgentSkills {
         name.range(of: #"^(?=.*[A-Za-z])[A-Za-z0-9][A-Za-z0-9_-]*(:[A-Za-z0-9_-]+)*$"#, options: .regularExpression) != nil
     }
 
-    /// エージェントごとの、スキルの探し方の違い。根拠は docs/research/2026-12-dictation/sources（t3code と agent-skills）
-    private struct Rule {
+    /// エージェントごとの、スキルの探し方の違い（SSH 先で読むものも、これから決める。RemoteFiles.swift）。根拠は docs/research/2026-12-dictation/sources（t3code と agent-skills）
+    struct Rule {
         /// 名前の決まり。SKILL.md の name を使うエージェントには、name がないとフォルダの名前にするものと、読まないものがある
         enum Name { case folder, field, requiredField }
         /// 作業フォルダのほかに、どこまで上のフォルダを見るか。repositoryOrTop は、リポジトリでなければいちばん上まで見る
@@ -41,10 +41,11 @@ enum AgentSkills {
         var hidden: (field: String, value: Bool)?
     }
 
-    private static func rule(for agent: CodingAgent, inT3Code: Bool) -> Rule? {
+    static func rule(for agent: CodingAgent, inT3Code: Bool = false) -> Rule? {
         switch agent {
         case .claudeCode: return Rule(user: [".claude/skills"], project: [".claude/skills"])
-        case .codex: return Rule(user: [".codex/skills", ".agents/skills"], project: [".agents/skills"])
+        case .codex:
+            return Rule(user: [".codex/skills", ".agents/skills"], project: [".agents/skills"], name: .field, reach: .repository)
         case .cursor:
             let folders = [".cursor/skills", ".agents/skills", ".codex/skills", ".claude/skills"]
             return Rule(user: folders + [".cursor/skills-cursor"], project: folders, reach: .repository, depth: 10, insideSkills: true,
@@ -81,7 +82,7 @@ enum AgentSkills {
         }
     }
 
-    /// そのエージェントがスキルを探すフォルダ（SSH 先で一覧を取るときは、home と directory にシェルの変数を渡す）。
+    /// そのエージェントがスキルを探すフォルダ。
     /// inT3Code は、T3 Code のスレッドで使えるものだけにするとき
     static func folders(for agent: CodingAgent, home: String, directory: String?, inT3Code: Bool = false) -> [String] {
         guard let rule = rule(for: agent, inT3Code: inT3Code) else { return [] }
@@ -111,7 +112,7 @@ enum AgentSkills {
         }
         // ~/.claude/skills が ~/.agents/skills へのリンクになっているときなどに、同じフォルダを 2 度探さない
         var seen = Set<String>()
-        let found = folders.filter { seen.insert(resolved($0)).inserted }.flatMap { skills(in: $0, rule, files) }
+        let found = folders.filter { seen.insert(files.resolved($0)).inserted }.flatMap { skills(in: $0, rule, files) }
         let names = found.map { skill -> String? in
             let fields = frontmatter(skill.data) ?? [:]
             if let hidden = rule.hidden, let value = fields[hidden.field], isTrue(value) == hidden.value { return nil }
@@ -138,20 +139,17 @@ enum AgentSkills {
         return chosen.values.map(\.name).sorted()
     }
 
-    /// リンクをたどった先のパス。同じフォルダかを比べるためだけに使う（SSH 先のパスは、この Mac では意味を持たないので読まない）
-    private static func resolved(_ path: String) -> String { URL(fileURLWithPath: path).resolvingSymlinksInPath().path }
-
     /// フォルダの下のスキル。リンクが輪になっていても止まるように、同じ実体のフォルダは 1 度だけ見る
     private static func skills(in root: String, _ rule: Rule, _ files: any CommandFiles) -> [(folder: String, data: Data, depth: Int)] {
-        let inside = resolved(root) + "/"
-        var found: [(folder: String, data: Data, depth: Int)] = [], visited: Set = [resolved(root)]
+        let start = files.resolved(root), inside = start + "/"
+        var found: [(folder: String, data: Data, depth: Int)] = [], visited: Set = [start]
         func search(_ folder: String, depth: Int, inSkill: Bool) {
             for entry in files.list(folder).sorted() where entry.hasSuffix("/") {
                 let name = String(entry.dropLast()), path = "\(folder)/\(name)"
                 // T3 Code と同じく、1 万フォルダでやめる
                 guard visited.count <= 10_000, rule.hiddenFolders || !name.hasPrefix("."), !rule.ignored.contains(name),
                       !(inSkill && rule.ignoredInSkills.contains(name)) else { continue }
-                let real = resolved(path)
+                let real = files.resolved(path)
                 guard visited.insert(real).inserted else { continue }
                 let data = files.read(path + "/SKILL.md")
                 if let data { found.append((name, data, depth)) }
@@ -243,6 +241,11 @@ enum AgentSkills {
 
     // MARK: - Codex
 
+    /// Codex に最初から入っているスキルのフォルダ
+    static let bundledCodexFolder = ".codex/skills/.system"
+    /// プラグインの形のフォルダで、plugin.json を置く場所（先のものを使う）
+    static let pluginFolders = [".codex-plugin", ".claude-plugin", ".cursor-plugin"]
+
     /// 最初から入っているスキルのうち、Codex 0.179.0 の app-server の一覧に出るもの。~/.codex/skills/.system には、
     /// ほかの版の Codex が置いた、ここでは使えないものもある
     private static let bundledCodexSkills: Set = ["create-statusline", "imagegen", "openai-docs", "review-agent", "skill-creator", "skill-installer"]
@@ -251,7 +254,7 @@ enum AgentSkills {
     /// 名前は SKILL.md の name。プラグインの形をしたフォルダの中なら「プラグイン名:名前」になる。
     /// 同じ名前が 2 つあると Codex はどちらも使わないので除く。Codex の設定で入れたプラグインのスキルは入れない
     static func codex(directory: String?, in files: any CommandFiles) -> [String] {
-        let system = files.home + "/.codex/skills/.system"
+        let system = files.home + "/" + bundledCodexFolder
         let user = [files.home + "/.codex/skills", files.home + "/.agents/skills", system]
         let disabled = disabledCodexSkills(files.read(files.home + "/.codex/config.toml"))
         let repository = directory.map { repositoryFolders($0, files) ?? [$0] } ?? []
@@ -269,7 +272,7 @@ enum AgentSkills {
             for entry in files.folders(in: folder) where folder != system || bundledCodexSkills.contains(entry) {
                 let skill = "\(folder)/\(entry)"
                 guard let fields = frontmatter(files.read(skill + "/SKILL.md")) else { continue }
-                let path = URL(fileURLWithPath: skill + "/SKILL.md").resolvingSymlinksInPath().path
+                let path = files.resolved(skill + "/SKILL.md")
                 let base = fields["name"].flatMap { $0.isEmpty ? nil : $0 } ?? entry
                 let name = plugin(above: (path as NSString).deletingLastPathComponent).map { "\($0):\(base)" } ?? base
                 guard !disabled.contains(name), !disabled.contains(skill + "/SKILL.md"), !disabled.contains(path) else { continue }
@@ -290,7 +293,7 @@ enum AgentSkills {
     /// フォルダの plugin.json にある名前。空ならフォルダの名前。plugin.json がないか読めなければ nil
     private static func pluginName(_ folder: String, _ files: any CommandFiles) -> String? {
         struct Manifest: Decodable { var name: String? }
-        guard let data = [".codex-plugin", ".claude-plugin", ".cursor-plugin"].lazy.compactMap({ files.read("\(folder)/\($0)/plugin.json") }).first,
+        guard let data = pluginFolders.lazy.compactMap({ files.read("\(folder)/\($0)/plugin.json") }).first,
               let manifest = try? JSONDecoder().decode(Manifest.self, from: data) else { return nil }
         let name = manifest.name ?? ""
         return name.allSatisfy(\.isWhitespace) ? (folder as NSString).lastPathComponent : name
