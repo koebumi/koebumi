@@ -36,6 +36,12 @@ if ["--eval", "--read-context", "--detect-agent", "--context-demo", "--stt-terms
     dispatchMain()
 }
 
+// 開発用: `Koebumi --minutes <書き起こしの JSON>` / `--minutes-eval <フォルダ>`（App/MinutesCommand.swift）
+if CommandLine.arguments.contains("--minutes") || CommandLine.arguments.contains("--minutes-eval") {
+    Task { @MainActor in exit(await MinutesCommand.run(CommandLine.arguments)) }
+    dispatchMain()
+}
+
 if CommandLine.arguments.contains("--snapshot") {
     MainActor.assumeIsolated {
         NSApplication.shared.setActivationPolicy(.prohibited)

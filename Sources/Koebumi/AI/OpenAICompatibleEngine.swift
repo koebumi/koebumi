@@ -91,7 +91,7 @@ struct OpenAICompatibleEngine: LLMEngine {
         return try Self.reply(status, data)
     }
 
-    private func endpoint() throws -> URL {
+    func endpoint() throws -> URL {
         if service.requiresKey && apiKey.isEmpty { throw LLMError.missingKey(service.title) }
         guard let url = URL(string: baseURL.trimmingCharacters(in: CharacterSet(charactersIn: "/")) + "/chat/completions") else {
             throw LLMError.unavailable(t("ベース URL が正しくありません", "Invalid base URL"))
@@ -99,7 +99,7 @@ struct OpenAICompatibleEngine: LLMEngine {
         return url
     }
 
-    private var headers: [String: String] {
+    var headers: [String: String] {
         var headers: [String: String] = [:]
         if !apiKey.isEmpty { headers["Authorization"] = "Bearer \(apiKey)" }
         if service == .openrouter { headers["X-Title"] = "Koebumi" }
@@ -116,7 +116,7 @@ struct OpenAICompatibleEngine: LLMEngine {
     }
 
     /// まとめて届いた応答から本文を取り出す
-    private static func reply(_ status: Int, _ data: Data) throws -> Reply {
+    static func reply(_ status: Int, _ data: Data) throws -> Reply {
         guard status == 200 else { throw LLMError.http(status, HTTP.errorMessage(data)) }
         guard let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any],
               let choices = obj["choices"] as? [[String: Any]],
@@ -173,6 +173,8 @@ struct OpenAIStream {
     private var finishReason: String?
     /// [DONE] まで届いたか
     private(set) var isDone = false
+    /// 使ったトークン数。stream_options で頼んだときだけ、最後に届く
+    private(set) var usage: [String: Any]?
 
     /// イベント 1 つを読み、増えた本文を返す
     mutating func receive(_ data: String) throws -> String {
@@ -186,6 +188,7 @@ struct OpenAIStream {
             let code = (error as? [String: Any])?["code"] as? Int
             throw LLMError.http(code ?? 500, HTTP.errorMessage(Data(data.utf8)))
         }
+        if let usage = event["usage"] as? [String: Any] { self.usage = usage }
         guard let choice = (event["choices"] as? [[String: Any]])?.first else { return "" }
         if let reason = choice["finish_reason"] as? String { finishReason = reason }
         let delta = choice["delta"] as? [String: Any]

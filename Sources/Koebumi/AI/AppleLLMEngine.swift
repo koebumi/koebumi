@@ -56,7 +56,7 @@ struct AppleLLMEngine: LLMEngine {
         SystemLanguageModel(useCase: .general, guardrails: .permissiveContentTransformations)
     }
 
-    private func makeSession(instructions: String) throws -> LanguageModelSession {
+    func makeSession(instructions: String) throws -> LanguageModelSession {
         if let status = Self.onDeviceStatus { throw LLMError.unavailable(status) }
         return LanguageModelSession(model: Self.model(), instructions: instructions)
     }
@@ -181,7 +181,7 @@ struct AppleLLMEngine: LLMEngine {
         }
     }
 
-    private func mapErrors<T>(_ body: () async throws -> T) async throws -> T {
+    func mapErrors<T>(_ body: () async throws -> T) async throws -> T {
         do {
             return try await body()
         } catch let error as LanguageModelSession.GenerationError {

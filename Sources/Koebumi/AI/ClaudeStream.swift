@@ -75,6 +75,10 @@ struct ClaudeStream {
         case "message_delta":
             // stop_reason・stop_details・container など
             message.merge(event["delta"] as? [String: Any] ?? [:]) { _, new in new }
+            // 書いた分のトークン数は、message_start ではなく、ここに届く
+            if let usage = event["usage"] as? [String: Any] {
+                message["usage"] = (message["usage"] as? [String: Any] ?? [:]).merging(usage) { _, new in new }
+            }
         case "message_stop":
             isFinished = true
         case "error":

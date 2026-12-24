@@ -42,9 +42,9 @@ struct ClaudeCodeEngine: LLMEngine {
     }
 
     /// streams なら、書いている途中の文も 1 行ずつの JSON で受け取る（-p の stream-json には --verbose が要る）
-    static func arguments(model: String, system: String, streams: Bool = false) -> [String] {
+    static func arguments(model: String, system: String, streams: Bool = false, effort: String = "low") -> [String] {
         ["-p", "--model", model, "--output-format"] + (streams ? ["stream-json", "--include-partial-messages", "--verbose"] : ["json"]) + [
-            "--effort", "low",
+            "--effort", effort,
             "--system-prompt", system,
             // ユーザーの設定・フック・プラグイン・MCP サーバーを読まず、会話も残さない（起動が速くなり、Koebumi の指示だけで動く）
             "--setting-sources", "", "--strict-mcp-config", "--no-session-persistence", "--disable-slash-commands",
@@ -53,14 +53,16 @@ struct ClaudeCodeEngine: LLMEngine {
         ]
     }
 
-    private func complete(system: String, user: String, onAnswer: AskProgress? = nil) async throws -> String {
+    /// patience は、書き始めるまで何も届かずに待つ秒数。onResult には、使ったトークン数も入っている結果の JSON を渡す
+    func complete(system: String, user: String, effort: String = "low", patience: TimeInterval = 90,
+                  onAnswer: AskProgress? = nil, onResult: ((Data) -> Void)? = nil) async throws -> String {
         guard let claude = CommandLineTool.locate("claude") else { throw LLMError.unavailable(Self.notInstalled) }
         let reader = onAnswer.map { onAnswer in (reader: Locked(ClaudeCodeStream()), onAnswer: onAnswer) }
         let out = try await CommandLineTool.run(
-            claude, arguments: Self.arguments(model: model, system: system, streams: onAnswer != nil), input: user, directory: Self.workspace,
+            claude, arguments: Self.arguments(model: model, system: system, streams: onAnswer != nil, effort: effort), input: user, directory: Self.workspace,
             environment: CommandLineTool.environment(for: claude, removing: Self.apiKeyVariables), timeout: onAnswer == nil ? 90 : 600,
             // 届き続けている間は待つ。書き始めるまでは、考える時間の長いモデルのために長めに待つ
-            silence: reader.map { r in { @Sendable in r.reader.withLock { $0.hasWritten } ? 60 : 90 } },
+            silence: reader.map { r in { @Sendable in r.reader.withLock { $0.hasWritten } ? 60 : patience } },
             onOutput: reader.map { r in { @Sendable data in
                 if r.reader.withLock({ $0.receive(data) }) { r.onAnswer { r.reader.withLock { $0.answer } } }
             } }
@@ -76,6 +78,7 @@ struct ClaudeCodeEngine: LLMEngine {
             if stream.hasStarted { throw LLMError.interrupted }
             throw Self.failure(String(decoding: out.stderr.isEmpty ? out.stdout : out.stderr, as: UTF8.self))
         }
+        onResult?(result)
         return try Self.result(stdout: result, stderr: out.stderr)
     }
 

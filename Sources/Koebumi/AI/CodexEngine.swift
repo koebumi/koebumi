@@ -62,7 +62,7 @@ actor CodexAppServer {
     }
 
     private static let idleShutdown: Duration = .seconds(600)
-    private static let turnTimeout: Duration = .seconds(60)
+    static let turnTimeout: Duration = .seconds(60)
     private static let requestTimeout: Duration = .seconds(30)
 
     /// 文章の整形に要らない Codex の機能（コマンド実行・プラグイン・メモリ・フックなど）と、コーディング用の指示を止める。
@@ -122,7 +122,9 @@ actor CodexAppServer {
         }
     }
 
-    func complete(system: String, user: String, model: String, onAnswer: AskProgress? = nil) async throws -> String {
+    /// silence は、何も届かないまま待つ時間（onAnswer がないときは、始めてからの時間）。schema を渡すと、返答をその形の JSON にする
+    func complete(system: String, user: String, model: String, effort preferred: String? = nil, schema: [String: Any]? = nil,
+                  silence: Duration = turnTimeout, onAnswer: AskProgress? = nil) async throws -> String {
         try await start()
         idleTask?.cancel()
         defer { scheduleIdleShutdown() }
@@ -144,14 +146,15 @@ actor CodexAppServer {
         let thread = try await request("thread/start", threadParams)
         guard let threadID = (thread["thread"] as? [String: Any])?["id"] as? String else { throw LLMError.badResponse }
         var turnParams: [String: Any] = ["threadId": threadID, "input": [["type": "text", "text": user]]]
-        if let effort = effort(for: model) { turnParams["effort"] = effort }
+        if let effort = effort(for: model, preferred: preferred) { turnParams["effort"] = effort }
+        if let schema { turnParams["outputSchema"] = schema }
 
         try Task.checkCancellation()
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
                 let timeout = Task {
-                    // 書いている間は待ち続け、turnTimeout の間なにも届かなければあきらめる
-                    while let last = self.turns[threadID]?.lastActivity, case let left = Self.turnTimeout - (.now - last), left > .zero {
+                    // 書いている間は待ち続け、silence の間なにも届かなければあきらめる
+                    while let last = self.turns[threadID]?.lastActivity, case let left = silence - (.now - last), left > .zero {
                         try? await Task.sleep(for: left)
                         guard !Task.isCancelled else { return }
                     }
@@ -175,9 +178,9 @@ actor CodexAppServer {
     }
 
     /// 速さを優先して、モデルが受け付けるうちで軽い推論の深さを使う
-    private func effort(for model: String?) -> String? {
+    private func effort(for model: String?, preferred: String?) -> String? {
         let info = model.flatMap { id in models.first { $0.id == id } } ?? models.first { $0.isDefault }
-        return ["low", "minimal", "none"].first { info?.efforts.contains($0) == true }
+        return ([preferred].compactMap { $0 } + ["low", "minimal", "none"]).first { info?.efforts.contains($0) == true }
     }
 
     // MARK: - 起動と終了
