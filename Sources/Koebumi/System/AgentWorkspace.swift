@@ -480,7 +480,15 @@ struct LocalFiles: CommandFiles {
         }
     }
 
-    func read(_ path: String) -> Data? { FileManager.default.contents(atPath: path) }
+    /// 読むファイルの大きさの上限。作業フォルダは、よそから取ってきたリポジトリのこともある
+    static let sizeLimit = 4 << 20
+
+    func read(_ path: String) -> Data? {
+        // リンクなら、その先のファイルの大きさを見る
+        var info = stat()
+        guard stat(path, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_size <= Self.sizeLimit else { return nil }
+        return FileManager.default.contents(atPath: path)
+    }
 }
 
 /// herdr（AI エージェント向けの端末の分割ツール）に、選んでいる区画を聞く

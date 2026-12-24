@@ -473,6 +473,27 @@ import Testing
         func read(_ path: String) -> Data? { LocalFiles().read(path) }
     }
 
+    /// よそから取ってきたリポジトリに、大きすぎるファイルやデバイスへのリンクがあっても、読み込まない
+    @Test func doesNotReadHugeFiles() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("koebumi-huge-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        // 中身を書かずに、大きさだけを決める
+        func file(_ name: String, size: Int) throws -> String {
+            let path = folder.appendingPathComponent(name).path
+            #expect(FileManager.default.createFile(atPath: path, contents: nil))
+            #expect(truncate(path, off_t(size)) == 0)
+            return path
+        }
+        let huge = try file("huge", size: LocalFiles.sizeLimit + 1), link = folder.appendingPathComponent("link").path
+        try FileManager.default.createSymbolicLink(atPath: link, withDestinationPath: huge)
+        let pipe = folder.appendingPathComponent("pipe").path
+        #expect(mkfifo(pipe, 0o600) == 0)
+        for path in [huge, link, pipe, "/dev/zero", folder.path] { #expect(LocalFiles().read(path) == nil, "\(path)") }
+        #expect(LocalFiles().read(try file("limit", size: LocalFiles.sizeLimit))?.count == LocalFiles.sizeLimit)
+        #expect(LocalFiles().read(try file("empty", size: 0)) == Data())
+    }
+
     /// 同じフォルダを、この Mac のファイルとして読んでも、SSH 先でスクリプトを流して読んでも、同じ一覧になる。
     /// 違ってよいのは、SSH 先では 10 段より深いフォルダを探さないことだけ（3 秒の時間切れに収めるため）
     @Test(arguments: ["/bin/sh", "/bin/dash", "/bin/ksh"]) func remoteSkillsMatchLocalOnes(shell: String) throws {
