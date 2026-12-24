@@ -451,9 +451,14 @@ protocol CommandFiles {
     /// フォルダの中身。フォルダは名前の最後に「/」を付ける
     func list(_ path: String) -> [String]
     func read(_ path: String) -> Data?
+    /// リンクをたどった先のパス。同じフォルダやファイルかを比べるのと、実体より上のフォルダを見るのに使う
+    func resolved(_ path: String) -> String
 }
 
 extension CommandFiles {
+    /// この Mac のファイルとして、リンクをたどる
+    func resolved(_ path: String) -> String { URL(fileURLWithPath: path).resolvingSymlinksInPath().path }
+
     func folders(in path: String) -> [String] {
         list(path).filter { $0.hasSuffix("/") && !$0.hasPrefix(".") }.map { String($0.dropLast()) }
     }
