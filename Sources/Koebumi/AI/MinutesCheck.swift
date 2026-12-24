@@ -30,15 +30,15 @@ struct MinutesCheck {
     /// 発言ごとに比べる形にしたもの（話した順）と、メモ
     private let remarks: [String]
     private let spoken: String
-    /// 書かれたままの文と、英単語の列。normalize した文では空白と句読点が消え、語の切れ目が分からない（time の中の Tim）
-    private let raw: String
+    /// 発言（話した順）とメモの、書かれたままの文。normalize した文では空白と句読点が消え、語の切れ目が分からない（time の中の Tim）
+    private let said: [String]
+    private let written: [String]
     private let latin: String
-    private let phrases: [[MinutesDue.Phrase]]
-    private let notePhrases: [MinutesDue.Phrase]
-    private let allPhrases: [MinutesDue.Phrase]
-    /// 期限を比べる形にした、会議とメモのすべての文と、英単語
-    private let dates: String
-    private let words: Set<String>
+    private let names: MinutesNames
+    /// 期限を比べる形にした、発言とメモと、その全部
+    private let dates: [MinutesDue]
+    private let noteDates: [MinutesDue]
+    private let allDates: MinutesDue.Spoken
     private let notes: [MinutesText]
     private let speakers: Set<String>
     /// 辞書の語（normalize した形）と、聞き取られた形
@@ -55,16 +55,15 @@ struct MinutesCheck {
         order = Dictionary(utterances.enumerated().map { ($0.element.id, $0.offset) }, uniquingKeysWith: { a, _ in a })
         // 全部をつなげてから数字をそろえると、前の発言の終わりと次の発言の頭の数字がくっつく
         remarks = utterances.map { MinutesText.normalize($0.text) }
-        let written = prompt.input.notes.split(whereSeparator: \.isNewline).map(String.init)
+        said = utterances.map(\.text)
+        written = prompt.input.notes.split(whereSeparator: \.isNewline).map(String.init)
         spoken = (remarks + written.map(MinutesText.normalize)).joined(separator: "\n")
-        raw = (utterances.map(\.text) + written).joined(separator: "\n").precomposedStringWithCompatibilityMapping.lowercased()
+        let raw = (said + written).joined(separator: "\n")
         latin = MinutesText.latinWords(raw)
-        let remarkDates = utterances.map { MinutesDue($0.text) }, noteDates = written.map { MinutesDue($0) }
-        phrases = remarkDates.map(\.phrases)
-        notePhrases = noteDates.flatMap(\.phrases)
-        allPhrases = phrases.flatMap { $0 } + notePhrases
-        dates = (remarkDates + noteDates).map(\.text).joined(separator: "\n")
-        words = Set((remarkDates + noteDates).flatMap(\.words).flatMap { [$0, MinutesText.stem($0)] })
+        names = MinutesNames(raw)
+        dates = said.map { MinutesDue($0) }
+        noteDates = written.map { MinutesDue($0) }
+        allDates = MinutesDue.Spoken(dates + noteDates)
         heard = Dictionary(prompt.input.dictionary.map { (MinutesText.normalize($0.term), $0.heard) }, uniquingKeysWith: +)
         notes = prompt.noteLines.map(MinutesText.init)
         speakers = Set(utterances.compactMap { prompt.label($0.speaker) })
@@ -265,19 +264,17 @@ struct MinutesCheck {
         return heard[MinutesText.normalize(name.replacing(Self.honorifics, with: ""))]?.contains { MinutesText.normalize($0).count > 1 && isSaid($0) } == true
     }
 
+    /// 期限と違い、会議の全体から探す。名前は始めの自己紹介で一度だけ出て、その後は「私がやります」と言うことが多く、近くに限ると正しい担当に印が付く
     private func isSaid(_ name: String) -> Bool {
         let bare = name.replacing(Self.honorifics, with: "").trimmingCharacters(in: .whitespaces)
         if !bare.contains(where: { $0.isLetter && $0.unicodeScalars.first!.value >= 0x2E80 }), bare.contains(where: \.isLetter) {
             let words = MinutesText.latinWords(bare).split(whereSeparator: \.isWhitespace).drop { ["the", "mr", "ms", "mrs", "dr"].contains($0) }
+            // 1 語の名前は、普通の語と重なる（will、mark）。小文字で書かれた担当（everyone）は、名前ではないのでそのまま比べる
+            if words.count == 1, let word = words.first, bare.contains(where: \.isUppercase) { return names.isEnglishName(String(word)) }
             return !words.isEmpty && latin.contains(" \(words.joined(separator: " ")) ")
         }
-        let person = Self.withoutTitle(name)
-        if person.count == 1, let first = person.first {
-            // 林さんは、小林さんではない。句読点の残っている文で、すぐ前の字を見る
-            guard MinutesText.isHan(first) else { return false }
-            let endings = bare == person ? ["さん", "さま", "様", "くん", "君", "ちゃん", "氏", "部長", "課長", "社長", "です"].map { person + $0 } : [bare]
-            return endings.contains { ending in raw.ranges(of: ending).contains { $0.lowerBound == raw.startIndex || !MinutesText.isHan(raw[raw.index(before: $0.lowerBound)]) } }
-        }
+        // 「第二営業部」と「第2営業部」は、数字をそろえて比べる
+        guard bare.contains(where: \.isNumber) else { return names.contains(bare) }
         let normal = MinutesText.normalize(bare)
         return normal.count > 1 && MinutesText.contains(spoken, normal)
     }
@@ -286,14 +283,15 @@ struct MinutesCheck {
     func due(_ written: String, sources: [Int] = []) -> Found? {
         let text = Self.tidy(written)
         guard !Self.isUndecided(text) else { return nil }
-        let places = sources.compactMap { order[$0] }
-        let near = places.isEmpty ? allPhrases
-            : Set(places.flatMap { max(0, $0 - Self.nearby)...min(phrases.count - 1, $0 + Self.nearby) }).flatMap { phrases[$0] } + notePhrases
+        // 根拠があれば、その近くとメモだけを見る。遠くの別の話の日付（「12月3日は祝日です」）で、確かめたことにしない
+        let places = Set(sources.compactMap { order[$0] }.flatMap { max(0, $0 - Self.nearby)...min(dates.count - 1, $0 + Self.nearby) }).sorted()
+        let spoken = places.isEmpty ? allDates : MinutesDue.Spoken(places.map { dates[$0] } + noteDates)
+        let latin = places.isEmpty ? self.latin : MinutesText.latinWords((places.map { said[$0] } + self.written).joined(separator: "\n"))
         func isSpoken(_ text: String) -> Bool {
-            if MinutesDue(text, isDue: true).isSpoken(near: near, all: allPhrases, said: dates, words: words) { return true }
+            if MinutesDue(text, isDue: true).isSpoken(in: spoken) { return true }
             // 英語の決まった言い方（the third）が、そのまま出てくる。1 語だけでは、may や march のように別の意味のことがある
-            let latin = MinutesText.latinWords(text)
-            return latin.contains(where: \.isLetter) && !latin.contains("\n") && latin.split(separator: " ").count > 1 && !text.contains { $0.isLetter && !$0.isASCII } && self.latin.contains(latin)
+            let words = MinutesText.latinWords(text)
+            return words.contains(where: \.isLetter) && !words.contains("\n") && words.split(separator: " ").count > 1 && !text.contains { $0.isLetter && !$0.isASCII } && latin.contains(words)
         }
         if isSpoken(text) { return (text, true) }
         // AI が足した日付（今週の金曜（1/12））だけを外す

@@ -20,11 +20,15 @@ struct MinutesText {
     private let rejected: Set<String>
     /// 反対の意味になる語の組のうち、どちら側が出てくるか
     private let poles: (one: Set<Int>, other: Set<Int>)
+    /// 「AからB」の順番と、「リリース前」の向き
+    private let moves: Set<[String]>
+    private let bounds: [(word: String, isAfter: Bool)]
 
     init(_ raw: String) {
-        text = Self.normalize(raw)
+        // 英語の数の語（two engineers）は、数字にそろえる
+        let plain = EnglishDates.withDigits(raw.precomposedStringWithCompatibilityMapping)
+        text = Self.normalize(plain)
         numbers = Self.numbers(text)
-        let plain = raw.precomposedStringWithCompatibilityMapping
         marks = Self.marks(plain.lowercased())
         // 会社と役職は、付いた形で比べる（田中社長と田中部長）
         names = Set(text.matches(of: Pattern.names).map { String($0.output.2 == nil ? $0.output.0 : $0.output.1) })
@@ -39,10 +43,15 @@ struct MinutesText {
         days = Set(text.matches(of: Pattern.days).map { $0.output == "本日" ? "今日" : String($0.output) }).union(spelled)
         isNegative = Self.isNegative(text, raw: raw)
         rejected = Set(text.matches(of: Pattern.rejected).map { String($0.output.1) })
-        poles = Self.poles(text, english)
         let chars = Array(text)
         pairs = Set(zip(chars, chars.dropFirst()).map { String([$0, $1]) })
         words = Set(text.matches(of: Pattern.words).map { String($0.output) })
+        // on と off は、on Friday の on と分けるために、turn と組で見る
+        poles = Self.poles(text, words, english.union(plain.matches(of: Pattern.switched).map { Self.stem("switch-" + $0.output.1.lowercased()) }))
+        moves = Set(text.matches(of: Pattern.moved).map { [String($0.output.1), String($0.output.2)] }
+            + plain.matches(of: Pattern.movedFrom).map { [$0.output.1.lowercased(), $0.output.2.lowercased()] }
+            + plain.matches(of: Pattern.movedTo).map { [$0.output.2.lowercased(), $0.output.1.lowercased()] })
+        bounds = text.matches(of: Pattern.bounds).map { (String($0.output.1), $0.output.2 == nil) }
     }
 
     /// note の内容が、この行に入っているか。違うのに「入っている」とすると、メモが黙って消える。迷ったら入っていないとする。
@@ -84,15 +93,18 @@ struct MinutesText {
     private static let opposites = [
         ("上げ", "下げ"), ("上が", "下が"), ("賛成", "反対"), ("増や", "減ら"), ("増え", "減"), ("増加", "減少"), ("増額", "減額"), ("可決", "否決"), ("開始", "終了"), ("承認", "却下"), ("延長", "短縮"),
         ("前倒し", "後ろ倒し"), ("追加", "削除"), ("有効", "無効"), ("拡大", "縮小"), ("許可", "禁止"), ("成功", "失敗"), ("必要", "不要"),
+        ("オン", "オフ"), ("以上", "以下"), ("以上", "未満"), ("有料", "無料"), ("早め", "遅ら"), ("早く", "遅く"),
     ]
     private static let englishOpposites = [
         ("raise", "lower"), ("increase", "decrease"), ("accept", "reject"), ("approve", "reject"), ("agree", "disagree"), ("start", "stop"), ("earlier", "later"), ("before", "after"),
-        ("add", "remove"), ("enable", "disable"), ("open", "close"), ("buy", "sell"), ("more", "less"), ("more", "fewer"), ("include", "exclude"),
+        ("add", "remove"), ("enable", "disable"), ("open", "close"), ("buy", "sell"), ("more", "less"), ("more", "fewer"), ("include", "exclude"), ("switch-on", "switch-off"),
     ].map { (stem($0.0), stem($0.1)) }
 
-    private static func poles(_ text: String, _ english: Set<String>) -> (Set<Int>, Set<Int>) {
+    private static func poles(_ text: String, _ words: Set<String>, _ english: Set<String>) -> (Set<Int>, Set<Int>) {
+        // カタカナの語は、丸ごと同じときだけ（オンラインはオンではない）
+        func isFound(_ word: String) -> Bool { word.first == "オ" ? words.contains(word) : text.contains(word) }
         func found(_ side: (((String, String)) -> String)) -> Set<Int> {
-            Set(opposites.indices.filter { text.contains(side(opposites[$0])) } + englishOpposites.indices.filter { english.contains(side(englishOpposites[$0])) }.map { $0 + opposites.count })
+            Set(opposites.indices.filter { isFound(side(opposites[$0])) } + englishOpposites.indices.filter { english.contains(side(englishOpposites[$0])) }.map { $0 + opposites.count })
         }
         return (found(\.0), found(\.1))
     }
@@ -103,6 +115,11 @@ struct MinutesText {
             // 片方だけが「未確定」で、もう片方が「確定」
             for m in a.text.matches(of: Pattern.denied) where !["未来", "非常"].contains(m.output.0) && !b.text.contains(m.output.0) && b.text.contains(m.output.1) { return true }
             if !a.poles.one.subtracting(a.poles.other).isDisjoint(with: b.poles.other.subtracting(b.poles.one)) { return true }
+            if a.moves.contains(where: { b.moves.contains([$0[1], $0[0]]) && !b.moves.contains($0) }) { return true }
+            for (word, isAfter) in a.bounds {
+                let same = b.bounds.filter { $0.word.hasSuffix(word) }
+                if !same.isEmpty, !same.contains(where: { $0.isAfter == isAfter }) { return true }
+            }
         }
         return !rejected.isEmpty && !other.rejected.isEmpty && !rejected.isSuperset(of: other.rejected) && !other.rejected.isSuperset(of: rejected)
     }
@@ -168,6 +185,11 @@ struct MinutesText {
     private enum Pattern {
         static let names = #/([\p{Han}\p{Katakana}ーa-z]{1,12}?)(?:(さん|さま|様|氏|くん|君)|社(?!長)|部長|課長|係長|室長|社長|専務|常務|主任|店長|先生)/#
         static let latin = #/[A-Za-z]+/#
+        static let switched = #/\b(?:turn|switch)(?:s|ed|ing|es)?\b[^.\n]{0,40}?\b(on|off)\b/#.ignoresCase()
+        static let moved = #/([\p{Han}\p{Katakana}ーa-z0-9]{1,12})(?:さん|さま|くん)?から([\p{Han}\p{Katakana}ーa-z0-9]{1,12})/#
+        static let movedFrom = #/\bfrom (?:the )?(\w{1,30}) to (?:the )?(\w{1,30})/#.ignoresCase()
+        static let movedTo = #/\bto (?:the )?(\w{1,30}) from (?:the )?(\w{1,30})/#.ignoresCase()
+        static let bounds = #/([\p{Han}\p{Katakana}ーa-z0-9]{1,12}?)の?(?:(まで|以前|前(?![後半回提日倒]))|以降|以後|後(?![ろ半日任倒]))/#
         static let days = #/[月火水木金土日]曜|再来週|来週|今週|先週|再来月|来月|今月|先月|明後日|明日|今日|本日|昨日|午前|午後/#
         static let words = #/\p{Han}|[\p{Katakana}ー]+/#
         /// 長さを決めておく。決めないと、数字だけが続く長い行で、長さの 2 乗の時間がかかる

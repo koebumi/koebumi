@@ -442,7 +442,11 @@ final class SettingsStore: ObservableObject {
             if settings.canShareKey(service), !readKey(shared).isEmpty { settings.minutesKeysOff.insert(own) }
             return
         }
-        settings.minutesKeysOff.remove(own)
+        if settings.minutesKeysOff.contains(own) {
+            // 一度消したら、次のキーは議事録だけのもの。共通に書くと、整形のキーまで変わる。共通と同じキーを入れたときだけ、共通に戻す
+            guard value == readKey(shared) else { return writeKey(value, own) }
+            settings.minutesKeysOff.remove(own)
+        }
         if !origin.isEmpty, settings.sharedKeyOrigin(shared) == origin {
             // 整形も音声認識も同じ接続先を使っているので、キーは 1 つでよい
             writeKey(value, shared)

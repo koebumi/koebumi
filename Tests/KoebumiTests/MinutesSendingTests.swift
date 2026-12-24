@@ -407,7 +407,13 @@ private func talk(_ count: Int) -> MinutesInput {
         store.settings = try JSONDecoder().decode(AppSettings.self, from: JSONEncoder().encode(store.settings))
         #expect(key(store) == "")
         store.setAPIKey("k2", for: AppSettings.minutesAccount(.openai))
-        #expect(key(store) == "k2" && store.apiKey("openai") == "k2")
+        #expect(key(store) == "k2" && store.apiKey("openai") == "k", "整形のキーは変わらない")
+        // 専用のキーを消しても、共通のキーには戻らない。戻すには、共通と同じキーを入れる
+        store.setAPIKey("", for: AppSettings.minutesAccount(.openai))
+        #expect(key(store) == "" && store.apiKey("openai") == "k")
+        store.setAPIKey("k", for: AppSettings.minutesAccount(.openai))
+        store.setAPIKey("k3", for: "openai")
+        #expect(key(store) == "k3")
     }
 
     /// 整形が別の接続先に移った後で、議事録のキーを消す

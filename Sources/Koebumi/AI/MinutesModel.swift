@@ -57,7 +57,13 @@ struct MinutesRateLimited: Error, Equatable {
     var isOutOfQuota: Bool {
         if !["insufficient_quota", "insufficient_balance", "insufficient_credits", "billing_hard_limit_reached", "billing_not_active", "billing_error"].filter(codes.contains).isEmpty { return true }
         return retryAfter == nil && !codes.contains { $0.contains("rate_limit") || $0 == "resource_exhausted" }
-            && ["quota", "billing", "credit", "balance"].contains { message.lowercased().contains($0) }
+            && Self.mentionsBalance(message)
+    }
+
+    /// 残高や支払いのことを言っている文か。load balancer は残高ではない
+    static func mentionsBalance(_ message: String) -> Bool {
+        let message = message.lowercased().replacing("balancer", with: "")
+        return ["quota", "billing", "credit", "balance"].contains { message.replacing("credential", with: "").contains($0) }
     }
 }
 
