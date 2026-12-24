@@ -198,7 +198,7 @@ extension AgentWorkspace {
     /// 画面に出ているエージェントだけを調べる
     static func look(pid: pid_t, windowTitle: String?) -> AgentOnScreen {
         if let pane = Herdr.focusedPane(windowTitle: windowTitle) {
-            let reads = pane.agent == .claudeCode || (pane.agent == nil && pane.remote == nil)
+            let reads = pane.agent != nil || pane.remote == nil
             return onScreen(pane, text: reads ? Herdr.visibleText(of: pane.id, windowTitle: windowTitle) : nil)
         }
         return CodingAgent.readScreen(pid: pid).map(onScreen) ?? AgentOnScreen()
@@ -210,12 +210,18 @@ extension AgentWorkspace {
                       promptState: CodingAgent.showsPermissionPrompt(in: screen) ? .shown : .none, screen: screen)
     }
 
-    /// herdr で選んでいる区画。text はその区画の文字で、読めなければ nil
+    /// herdr で選んでいる区画。text はその区画の文字で、読めなければ nil。
+    /// herdr はプロセスでエージェントを見分けるので、許可の確認が出ていてもエージェントがいると答える。区画の中で tmux が画面を分けていることもある。
+    /// Codex の確認は形で見分けられないので、入力欄が見えているときだけ Codex がいるとみなす（文で隠れたときは、terminalProblem が文を探す）
     static func onScreen(_ pane: Herdr.Pane, text: String?) -> AgentOnScreen {
         var seen = AgentOnScreen(agents: pane.agent.map { [$0] } ?? [], pane: pane.id, screen: text)
-        guard pane.agent == .claudeCode else { return seen }
-        seen.prompt = text.flatMap { CodingAgent.permissionPrompt(in: $0.components(separatedBy: "\n"), atBottom: false) }
-        seen.promptState = text == nil ? .unknown : seen.prompt == nil ? .none : .shown
+        guard let text else {
+            seen.promptState = .unknown
+            return seen
+        }
+        if pane.agent == .claudeCode { seen.prompt = CodingAgent.permissionPrompt(in: text.components(separatedBy: "\n"), atBottom: false) }
+        if seen.prompt != nil || CodingAgent.showsPermissionPrompt(in: text) { seen.promptState = .shown }
+        if pane.agent == .codex, !CodingAgent.detect(in: text).contains(.codex) { seen.agents = [] }
         return seen
     }
 }
