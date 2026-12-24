@@ -48,7 +48,7 @@ import Testing
         #expect(reply.text == Self.json && !reply.isCut)
         #expect(reply.usage == MinutesUsage(calls: 1, input: 900, cached: 500, output: 80, reasoning: 20))
         let body = try #require(server.requests.first)
-        #expect(body["store"] as? Bool == false && body["reasoning_effort"] as? String == "low")
+        #expect(body["store"] as? Bool == false && body["reasoning_effort"] as? String == "medium")
         #expect((body["response_format"] as? [String: Any])?["type"] as? String == "json_schema")
     }
 

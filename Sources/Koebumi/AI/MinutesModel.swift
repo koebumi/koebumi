@@ -92,7 +92,8 @@ struct OpenAIMinutesModel: MinutesModel {
     }
 
     let engine: OpenAICompatibleEngine
-    var effort = "low"
+    /// gpt-6-luna で、聞き取りの誤りが多い会議と 1 on 1 を測ると、担当の正解は low で 20/25、medium で 23/24。費用は 1.3 倍（1 回 0.3 セント）で、時間は 7 秒ほど延びた
+    var effort: String
     /// 次のデータが届くまで 180 秒待つ。考えている間は何も届かないサービスと、読むのに時間のかかる手元のモデルがある。
     /// 送り直しは MinutesWriter が数えるので、ここではしない
     var stream: @Sendable (_ url: URL, _ headers: [String: String], _ body: [String: Any]) async throws -> StreamedResponse = {
@@ -101,7 +102,7 @@ struct OpenAIMinutesModel: MinutesModel {
     /// 受け付けられた指定。長い会議の次の部分では、断られると分かっている送り方を繰り返さない
     private let accepted = Locked<Options?>(nil)
 
-    init(engine: OpenAICompatibleEngine, effort: String = "low") {
+    init(engine: OpenAICompatibleEngine, effort: String = "medium") {
         self.engine = engine
         self.effort = effort
     }
