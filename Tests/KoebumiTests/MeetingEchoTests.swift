@@ -156,8 +156,9 @@ import Testing
         #expect(Self.level(rest, 24...28) < Self.level(mine, 24...28) - 30)
     }
 
-    /// 途中で遅れが変わる。装置の時計のずれを直すときの 20 ミリ秒の飛びには約 2 秒、出力先を変えたときの大きな変化には約 5 秒で追いつく
-    @Test(arguments: [(0.06, 0.08, 2.0), (0.06, 0.2, 6.0)])
+    /// 途中で遅れが変わる。装置の時計のずれを直すときの 20 ミリ秒の飛びには約 2 秒、出力先を変えたときの大きな変化には約 7 秒で追いつく
+    /// （約 5 秒だったのが、相手より小さい自分の声を残すために延びた。-55 dB を超えた時間は 4.1 秒から 6.5 秒）
+    @Test(arguments: [(0.06, 0.08, 2.0), (0.06, 0.2, 8.0)])
     func followsAChangeInTheDelay(from: Double, to: Double, settles: Double) {
         let system = Self.voice([1...12, 14...26], seconds: 32, pitch: 210, seed: 15), half = 13 * Self.rate
         let mine = Self.mix(Self.voice([27...31], seconds: 32, pitch: 120, seed: 16), Self.noise(system.count, level: 0.001, seed: 17))
@@ -199,7 +200,8 @@ import Testing
         let out = Self.reduce(mic, system)
         #expect(out[from..<to].allSatisfy { $0 == 0 })
         let after = Double(to) / Double(Self.rate)
-        for t in stride(from: 6, to: 30.9, by: 0.1) where t < 14 || t > after + 0.05 {
+        // 相手が話し始めて 6 秒までは、響き方を覚えている途中。相手より小さい自分の声を残すようにしてから、5.2 秒後まで漏れる（前は 5 秒まで）
+        for t in stride(from: 7, to: 30.9, by: 0.1) where t < 14 || t > after + 0.05 {
             #expect(Self.level(out, t...t + 0.1) < -55, "\(t) 秒")
         }
         #expect(Self.level(Self.difference(out, mine), 32...35) < Self.level(mine, 32...35) - 20)
@@ -212,6 +214,63 @@ import Testing
         var mic = Self.mix(Self.echo(system, delay: 0.06, gain: 0.3), mine)
         for i in 8 * Self.rate..<13 * Self.rate { mic[i] = 0 }
         #expect(Self.level(Self.difference(Self.reduce(mic, system), mine), 13...20) < Self.level(mine, 13...20) - 20)
+    }
+
+    // MARK: 相手の声より小さい自分の声
+
+    /// 自分の声が残った割合。40 ミリ秒ごとに、返ってきた音に自分の声が半分より大きく入っているかを見る。マイクが 0 のところは数えない
+    private static func kept(_ out: [Float], _ mine: [Float], _ microphone: [Float], _ span: ClosedRange<Double>) -> Double {
+        var own: [Float] = [], share: [Float] = []
+        for at in stride(from: Int(span.lowerBound * Double(rate)), to: Int(span.upperBound * Double(rate)) - 640, by: 640) {
+            var whole: Float = 0, found: Float = 0
+            for i in at..<at + 640 where microphone[i] != 0 {
+                whole += mine[i] * mine[i]
+                found += mine[i] * out[i]
+            }
+            own.append(whole)
+            share.append(whole > 0 ? found / whole : 0)
+        }
+        let loud = own.indices.filter { own[$0] > own.max()! * 0.01 }
+        return Double(loud.filter { share[$0] > 0.5 }.count) / Double(max(1, loud.count))
+    }
+
+    /// 相手がずっと話している（回り込みは -28 dB）中で、spans だけ自分が level の大きさで話す。muted の時刻のマイクは 0。発言ごとに、残った割合を返す
+    private static func kept(_ spans: [ClosedRange<Double>], level own: Float, pitch: Float = 120, muted: (Double) -> Bool = { _ in false }) -> [Double] {
+        let seconds = spans.last!.upperBound + 4
+        let system = voice([0.5...seconds], seconds: seconds, pitch: 210, seed: 31)
+        let heard = echo(system, delay: 0.06, gain: 0.3), echoGain = pow(10, (-28 - level(heard, 0.5...seconds)) / 20)
+        let raw = voice(spans, seconds: seconds, pitch: pitch, seed: 33), gain = pow(10, (own - level(raw, spans[0])) / 20)
+        let mine = raw.map { $0 * gain }
+        var mic = mix(heard.map { $0 * echoGain }, mine, noise(system.count, level: 0.0008, seed: 34))
+        for i in mic.indices where muted(Double(i) / Double(rate)) { mic[i] = 0 }
+        let out = reduce(mic, system)
+        return spans.map { kept(out, mine, mic, $0) }
+    }
+
+    /// 1.8 秒おきの 7 つの発言
+    private static let replies = (0..<7).map { 3 + Double($0) * 3.4...4.6 + Double($0) * 3.4 }
+
+    /// 同時に話した時間が長いと、自分の声が引き残しの見積もりに入り、後の発言が丸ごと消えた（0%）
+    @Test func keepsQuietRepliesThroughALongOverlap() {
+        #expect(Self.kept(Self.replies, level: -34).allSatisfy { $0 > 0.8 })
+    }
+
+    /// 0 が 9 秒続いた直後の短い返事。処理の区切りの直前に話し始めると、返事だけから雑音を見積もって、丸ごと消えた（0%）
+    @Test(arguments: [18.09, 18.18])
+    func keepsAShortReplyRightAfterNothingWasRecorded(start: Double) {
+        #expect(Self.kept([start...start + 0.6], level: -36) { $0 >= start - 9 && $0 < start }[0] > 0.8)
+    }
+
+    /// 自分が話している間だけ音を通す雑音除去。同時に話した音しか届かない（消えた発言は 0%）
+    @Test func keepsMyVoiceWhenOnlyMyVoiceIsLetThrough() {
+        let kept = Self.kept(Self.replies, level: -34) { t in !Self.replies.contains { $0.contains(t) } }
+        #expect(kept.allSatisfy { $0 > 0.8 })
+    }
+
+    /// マイクが 100 ミリ秒ごとに 50 ミリ秒ずつ 0 になる（消えた発言は 0%）
+    @Test func keepsMyVoiceWhenTheMicrophoneKeepsCuttingOut() {
+        let kept = Self.kept([9...9.6, 12...14, 16...18], level: -30) { $0 > 4 && Int($0 * 1000) % 100 < 50 }
+        #expect(kept.allSatisfy { $0 > 0.8 })
     }
 
     // MARK: おかしな入力
