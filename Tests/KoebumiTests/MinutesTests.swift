@@ -66,24 +66,24 @@ private func reply(decisions: String = "[]", actions: String = "[]", summary: St
     }
 
     @Test(arguments: [
-        ("原田さん", "原田さん"), ("原田", "原田"), ("自分", "自分"), ("相手", "相手"), ("佐藤さん", nil), ("担当者", nil), ("", nil), ("未定", nil),
-        ("原田さん、佐藤さん", "原田さん"), ("原田・自分", "原田、自分"),
-    ] as [(String, String?)]) func ownersMustAppearInTheMeeting(written: String, expected: String?) throws {
+        ("原田さん", "原田さん"), ("原田", "原田"), ("自分", "自分"), ("相手", "相手"), ("佐藤さん", "佐藤さん"), ("担当者", nil), ("", nil), ("未定", nil),
+        ("原田さん、佐藤さん", "原田さん、佐藤さん"), ("原田・自分", "原田、自分"),
+    ] as [(String, String?)]) func ownersOutsideTheMeetingAreMarked(written: String, expected: String?) throws {
         let (minutes, _) = try check(reply(actions: #"[{"task": "案内の文を書く", "owner": "\#(written)", "due": "", "sources": [3]}]"#))
-        #expect(minutes.actions.first?.owner == expected)
+        #expect(minutes.actions.first?.owner == expected && minutes.actions.first?.isOwnerUnconfirmed == written.contains("佐藤"))
     }
 
     /// 対面の会議では話者を分けていないので、「自分」「相手」は当て推量になる
-    @Test func anInPersonMeetingHasNoMeOrThem() throws {
+    @Test func anInPersonMeetingCannotConfirmMeOrThem() throws {
         let room = sampleMeeting.map { Utterance(id: $0.id, speaker: .room, start: $0.start, end: $0.end, text: $0.text) }
         let (minutes, _) = try check(reply(actions: #"[{"task": "案内の文を書く", "owner": "自分", "due": "", "sources": [3]}]"#), utterances: room)
-        #expect(minutes.actions.first?.owner == nil)
+        #expect(minutes.actions.first?.owner == "自分" && minutes.actions.first?.isOwnerUnconfirmed == true)
     }
 
-    @Test(arguments: [("金曜", "金曜"), ("金曜まで", "金曜まで"), ("10月10日", "10月10日"), ("10月17日", nil), ("来週の水曜", nil), ("未定", nil)] as [(String, String?)])
-    func dueDatesMustBeSpoken(written: String, expected: String?) throws {
+    @Test(arguments: [("金曜", "金曜"), ("金曜まで", "金曜まで"), ("10月10日", "10月10日"), ("10月17日", "10月17日"), ("来週の水曜", "来週の水曜"), ("未定", nil)] as [(String, String?)])
+    func dueDatesNobodySaidAreMarked(written: String, expected: String?) throws {
         let (minutes, _) = try check(reply(actions: #"[{"task": "案内の文を書く", "owner": "", "due": "\#(written)", "sources": [3]}]"#))
-        #expect(minutes.actions.first?.due == expected)
+        #expect(minutes.actions.first?.due == expected && minutes.actions.first?.isDueUnconfirmed == ["10月17日", "来週の水曜"].contains(written))
     }
 
     /// 辞書で直した名前は、書き起こしには聞き取られた形でしか出てこない

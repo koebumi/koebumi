@@ -76,20 +76,37 @@ struct MinutesView: View {
         }
     }
 
-    private static func details(_ action: Minutes.Action) -> String? {
-        let parts = [action.owner.map { t("担当: ", "Owner: ") + $0 }, action.due.map { t("期限: ", "Due: ") + $0 }].compactMap { $0 }
-        return parts.isEmpty ? nil : parts.joined(separator: "  ·  ")
+    /// 担当と期限を 1 つの文につなぐ。印だけが次の行に離れないように、欄ごとに分けずに折り返す
+    private static func details(_ action: Minutes.Action) -> MinutesDetails? {
+        let parts = [action.owner.map { (t("担当: ", "Owner: ") + $0, action.isOwnerUnconfirmed) }, action.due.map { (t("期限: ", "Due: ") + $0, action.isDueUnconfirmed) }].compactMap { $0 }
+        guard !parts.isEmpty else { return nil }
+        let text = parts.enumerated().reduce(Text("")) { text, part in
+            let (value, isUnconfirmed) = part.element
+            return text + Text(part.offset > 0 ? "  ·  " : "") + Text(value) + (isUnconfirmed ? Text("\u{00A0}\u{00A0}" + t("要確認", "Check")).font(.ui(11.5, .medium)).foregroundColor(Palette.warning) : Text(""))
+        }
+        guard parts.contains(where: \.1) else { return MinutesDetails(text: text) }
+        let reason = t("会議の文に見つかりませんでした。元の発言を確かめてください", "Not found in what was said. Check the transcript")
+        return MinutesDetails(text: text, help: reason, spoken: parts.map { $0.0 + ($0.1 ? t("（要確認。\(reason)）", " (\(reason))") : "") }.joined(separator: t("、", ", ")))
     }
 
-    private func line(_ id: String, _ text: String, details: String? = nil, sources: [Int], fromNotes: Bool, symbol: String? = nil) -> some View {
+    private func line(_ id: String, _ text: String, details: MinutesDetails? = nil, sources: [Int], fromNotes: Bool, symbol: String? = nil) -> some View {
         MinutesLineView(text: text, details: details, symbol: symbol, sources: document.sources(sources), fromNotes: fromNotes,
                         isOpen: opened.contains(id), toggle: { withMotion(.reveal) { opened.formSymmetricDifference([id]) } }, show: show)
     }
 }
 
+/// やることの行の下に出す、担当と期限
+private struct MinutesDetails {
+    var text: Text
+    /// 「要確認」の理由。印がなければ ""
+    var help = ""
+    /// 印があるときに、VoiceOver が読む文
+    var spoken: String?
+}
+
 private struct MinutesLineView: View {
     var text: String
-    var details: String?
+    var details: MinutesDetails?
     /// 行頭の記号。nil なら点
     var symbol: String?
     var sources: [Utterance]
@@ -118,7 +135,14 @@ private struct MinutesLineView: View {
                         .lineSpacing(4)
                         .textSelection(.enabled)
                         .fixedSize(horizontal: false, vertical: true)
-                    if let details { Text(details).font(.ui(12.5)).foregroundStyle(Palette.textSecondary) }
+                    if let details {
+                        details.text
+                            .font(.ui(12.5))
+                            .foregroundStyle(Palette.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .help(details.help)
+                            .accessibilityLabel(details.spoken.map { Text($0) } ?? details.text)
+                    }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 origin

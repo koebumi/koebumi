@@ -277,6 +277,14 @@ private final class SilentCapture: MeetingCapture, @unchecked Sendable {
         #expect(transcript.components(separatedBy: "\n\n").filter { !$0.isEmpty }.map { $0.contains(meeting.missed[0].label) } == [false, true, false])
     }
 
+    /// 「要確認」は、書き出した先でも、担当と期限のどちらに付いているか分かる
+    @Test func markdownMarksWhatCouldNotBeConfirmed() {
+        let minutes = Minutes(title: "", actions: [.init(task: "連絡", owner: "佐藤", due: "金曜", sources: [0], isDueUnconfirmed: true), .init(task: "印刷", owner: "田村", sources: [0], isOwnerUnconfirmed: true)])
+        let text = MeetingMarkdown.text(Meeting(title: "題", kind: .online, stage: .finished), MeetingContent(utterances: [utterance(0, .me, 0)], minutes: minutes), includesTranscript: false)
+        #expect(text.contains(t("- [ ] 連絡（担当: 佐藤、期限: 金曜〔要確認〕）", "- [ ] 連絡 (Owner: 佐藤, Due: 金曜 [unconfirmed])")))
+        #expect(text.contains(t("- [ ] 印刷（担当: 田村〔要確認〕）", "- [ ] 印刷 (Owner: 田村 [unconfirmed])")))
+    }
+
     // MARK: すべて消す
 
     /// 一覧に出ない会議（途中で切れた meeting.json）も残さない。ほかのデータには触らない

@@ -150,7 +150,7 @@ enum MinutesCommand {
         func section(_ title: String, _ lines: [String]) -> String { lines.isEmpty ? "" : "\n## \(title)\n" + lines.map { "- \($0)\n" }.joined() }
         func plain(_ lines: [Minutes.Line]) -> [String] { lines.map { $0.text + mark($0.sources, $0.fromNotes) } }
         return "# \(minutes.title)\n" + section("要点", plain(minutes.summary)) + section("決まったこと", plain(minutes.decisions))
-            + section("やること", minutes.actions.map { "\($0.task)（担当: \($0.owner ?? "—")、期限: \($0.due ?? "—")）" + mark($0.sources, $0.fromNotes) })
+            + section("やること", minutes.actions.map { "\($0.task)（担当: \($0.owner ?? "—")\($0.isOwnerUnconfirmed ? "［要確認］" : "")、期限: \($0.due ?? "—")\($0.isDueUnconfirmed ? "［要確認］" : "")）" + mark($0.sources, $0.fromNotes) })
             + section("決まらなかったこと", plain(minutes.openQuestions)) + minutes.topics.map { section($0.heading, plain($0.points)) }.joined()
     }
 
@@ -202,7 +202,7 @@ enum MinutesCommand {
                 } catch {
                     row.error = MinutesCoordinator.explain(error, model: writer.model.name)
                 }
-                row.grade = MinutesEval.grade(row.minutes ?? Minutes(title: ""), c, report: row.report)
+                row.grade = MinutesEval.grade(row.minutes ?? Minutes(title: ""), c)
                 row.seconds = Date().timeIntervalSince(start)
                 rows.append(row)
                 // 途中で止めても残るように、1 件ごとに書く
@@ -241,7 +241,7 @@ enum MinutesCommand {
                     (report.sources, report.invalidSources) = (row.report?.sources ?? report.sources, row.report?.invalidSources ?? report.invalidSources)
                     (row.minutes, row.report) = (minutes, report)
                 }
-                row.grade = MinutesEval.grade(row.minutes ?? Minutes(title: ""), c, report: row.report)
+                row.grade = MinutesEval.grade(row.minutes ?? Minutes(title: ""), c)
                 try save(row, to: results)
                 rows.append(row)
                 print(line(row))

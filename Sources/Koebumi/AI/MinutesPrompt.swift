@@ -190,8 +190,9 @@ struct MinutesPrompt {
 
     /// 書き起こしかメモに、その語か聞き取られ方が出てくるものを先に渡し、残りは入るだけ渡す
     private func relevantTerms(limit: Int) -> [String] {
-        let text = input.utterances.map(\.text).joined(separator: "\n") + input.notes
-        let sorted = input.dictionary.map { term in (term, ([term.term] + term.heard).contains { !$0.isEmpty && text.localizedCaseInsensitiveContains($0) }) }
+        // 辞書の 1,000 語を 1 時間の会議から探すので、大文字と小文字をそろえるのは 1 回だけにする
+        let text = (input.utterances.map(\.text).joined(separator: "\n") + "\n" + input.notes).lowercased() as NSString
+        let sorted = input.dictionary.map { term in (term, ([term.term] + term.heard).contains { !$0.isEmpty && text.range(of: $0.lowercased(), options: .literal).location != NSNotFound }) }
         var rest = limit, out: [String] = []
         for (term, _) in sorted.filter(\.1) + sorted.filter({ !$0.1 }) {
             let line = Self.plain(term.term) + (term.heard.isEmpty ? "" : "（聞き取りの例: \(Self.plain(term.heard.prefix(3).joined(separator: "、")))）")

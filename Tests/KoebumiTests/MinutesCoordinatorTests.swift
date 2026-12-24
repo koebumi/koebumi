@@ -175,6 +175,26 @@ import Testing
         #expect(coordinator.states[meeting.id] != .writing)
     }
 
+    /// キーを消したか変えたら、残りの部分を前のキーで送らない。関係のないキーなら止めない
+    @Test(arguments: ["", "new"]) func changingTheKeyStopsTheJob(value: String) async {
+        let keys = Locked(["anthropic": "k", "groq": "g"])
+        let settings = SettingsStore(preview: settings, readKey: { a in keys.withLock { $0[a] ?? "" } }, writeKey: { v, a in keys.withLock { $0[a] = v } }), coordinator = watching(settings)
+        coordinator.write(meeting.id, settings: settings.settings)
+        #expect(await wait { model.calls.count == 1 })
+        settings.setAPIKey("other", for: "groq")
+        settings.setAPIKey("k", for: "anthropic")
+        #expect(coordinator.states[meeting.id] == .writing)
+        settings.setAPIKey(value, for: "anthropic")
+        guard case .failed(let reason) = coordinator.states[meeting.id] else {
+            Issue.record("expected a reason")
+            return
+        }
+        #expect(reason.contains(t("キー", "key")))
+        gate.pass()
+        try? await Task.sleep(for: .milliseconds(50))
+        #expect(minutes == nil && model.calls.count == 1)
+    }
+
     /// 議事録を作らない設定にしたら、黙って止める
     @Test func turningMinutesOffStopsQuietly() async {
         let settings = SettingsStore(preview: settings), coordinator = watching(settings)

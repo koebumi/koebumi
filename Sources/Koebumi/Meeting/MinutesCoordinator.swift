@@ -44,6 +44,7 @@ final class MinutesCoordinator: ObservableObject {
         settingsStore = settings
         // 変える前の値が残っているうちに届くので、届いた値で比べる
         settings?.$settings.sink { [weak self] in self?.stopJobs(notSentTo: MinutesModels.destination($0)) }.store(in: &watching)
+        settings?.minutesKeyChanged.sink { [weak self] in self?.stopJobsAfterKeyChange() }.store(in: &watching)
         self.store.$meetings.sink { [weak self] meetings in
             guard let self, !progress.isEmpty else { return }
             let known = Set(meetings.map(\.id))
@@ -101,6 +102,16 @@ final class MinutesCoordinator: ObservableObject {
         }
     }
 
+    /// キーを消したか変えたら、前のキーでこれ以上送らない。送り先は同じなので、書けた部分は残し、次は続きから送る
+    private func stopJobsAfterKeyChange() {
+        for (id, job) in jobs {
+            cancel(id)
+            guard !job.isRewriting else { continue }
+            states[id] = .failed(t("議事録に使う API キーが変わったので、作るのをやめました。キーを確かめてから、もう一度作ってください",
+                                   "Stopped because the API key used for minutes changed. Check the key, then write them again"))
+        }
+    }
+
     /// 作るのをやめる。前に作った議事録があれば、そのまま残る
     func cancel(_ id: UUID) {
         jobs.removeValue(forKey: id)?.task.cancel()
@@ -147,21 +158,34 @@ final class MinutesCoordinator: ObservableObject {
         }
     }
 
+    /// 残高切れと、時間がたてば使える上限を、別の文にする
+    private static func explain(_ limited: MinutesRateLimited, model: String) -> String {
+        if limited.isOutOfQuota {
+            return t("\(model) の残高か利用枠がなくなっています。サービスの支払いの画面を確かめるか、別の AI を選んでください",
+                     "Your balance or quota for \(model) has run out. Check billing with the service, or choose another AI")
+        }
+        guard let seconds = limited.retryAfter, seconds >= 60 else {
+            return t("\(model) の利用上限に達しました。数分待ってから、もう一度作ってください", "\(model) is rate-limiting requests. Wait a few minutes, then try again")
+        }
+        let minutes = Int((seconds / 60).rounded(.up)), hours = Int((seconds / 3_600).rounded(.up))
+        return minutes < 90
+            ? t("\(model) の利用上限に達しました。あと約 \(minutes) 分で使えます。その後で作り直すか、別の AI を選んでください", "You reached the usage limit for \(model). It resets in about \(minutes) minutes. Try again then, or choose another AI")
+            : t("\(model) の利用上限に達しました。あと約 \(hours) 時間で使えます。その後で作り直すか、別の AI を選んでください", "You reached the usage limit for \(model). It resets in about \(hours) hours. Try again then, or choose another AI")
+    }
+
     /// 失敗の理由を、次に何をすればよいかが分かる文にする
     static func explain(_ error: Error, model: String) -> String {
         switch error {
         case LLMError.missingKey(let name):
             return t("\(name) の API キーがありません。議事録に使う AI の設定で、キーを入れてください",
                      "There is no \(name) API key. Enter it in the settings for the AI that writes minutes")
+        case let limited as MinutesRateLimited: return explain(limited, model: model)
+        case LLMError.http(429, let message): return explain(MinutesRateLimited(message: message), model: model)
         case LLMError.http(let status, let message):
             switch status {
             case 401, 403:
                 return t("\(model) に API キーを断られました。議事録に使う AI の設定で、キーを確かめてください", "\(model) rejected the API key. Check it in the settings for the AI that writes minutes") + " (\(status))"
-            case 402 where !message.isEmpty, 429 where message.lowercased().contains("quota") || message.lowercased().contains("billing"):
-                return t("\(model) の残高か利用枠がなくなっています。サービスの支払いの画面を確かめるか、別の AI を選んでください",
-                         "Your balance or quota for \(model) has run out. Check billing with the service, or choose another AI")
-            case 429:
-                return t("\(model) の利用上限に達しました。数分待ってから、もう一度作ってください", "\(model) is rate-limiting requests. Wait a few minutes, then try again")
+            case 402 where !message.isEmpty: return explain(MinutesRateLimited(message: message, codes: ["insufficient_balance"]), model: model)
             case 404:
                 return t("\(model) が見つかりません。議事録に使う AI の設定で、モデルの名前と接続先を確かめてください",
                          "\(model) was not found. Check the model name and base URL in the settings for the AI that writes minutes")
