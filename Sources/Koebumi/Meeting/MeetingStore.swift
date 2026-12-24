@@ -9,6 +9,8 @@ final class MeetingStore: ObservableObject {
 
     /// 新しい順
     @Published private(set) var meetings: [Meeting] = []
+    /// 書き起こしか議事録が変わった会議。中身は @Published にせず、開いている画面だけがこれを受けて読み直す（ほかの画面を描き直さない）
+    let contentChanges = PassthroughSubject<UUID, Never>()
     private var contents: [UUID: MeetingContent] = [:]
 
     init() {}
@@ -38,6 +40,7 @@ final class MeetingStore: ObservableObject {
         var content = content(id)
         content.utterances.insert(utterance, at: content.utterances.firstIndex { $0.start > utterance.start } ?? content.utterances.count)
         contents[id] = content
+        contentChanges.send(id)
     }
 
     func saveNotes(_ notes: String, for id: UUID) {
@@ -46,6 +49,7 @@ final class MeetingStore: ObservableObject {
 
     func saveMinutes(_ minutes: Minutes, for id: UUID) {
         contents[id, default: MeetingContent()].minutes = minutes
+        contentChanges.send(id)
         guard var meeting = meeting(id) else { return }
         meeting.hasMinutes = true
         // 自分で付けた名前は変えない
