@@ -26,8 +26,8 @@ final class AudioRecorder: NSObject, AVCaptureAudioDataOutputSampleBufferDelegat
 
     private var session: AVCaptureSession?
     private let queue = DispatchQueue(label: "Koebumi.AudioRecorder", qos: .userInteractive)
-    /// queue でだけ使う（届いたバッファの形式が変わったら作り直す。Bluetooth のマイクは録音を始めると形式が変わる）
-    private var converter: AVAudioConverter?
+    /// queue でだけ使う
+    private var resampler = Resampler16k()
     private let lock = NSLock()
     private var samples: [Float] = []
     private(set) var isRecording = false
@@ -53,7 +53,7 @@ final class AudioRecorder: NSObject, AVCaptureAudioDataOutputSampleBufferDelegat
         guard session.canAddInput(input), session.canAddOutput(output) else { throw RecorderError.noInput }
         session.addInput(input)
         session.addOutput(output)
-        queue.sync { converter = nil }
+        queue.sync { resampler = Resampler16k() }
         session.startRunning()
         guard session.isRunning else { throw RecorderError.noInput }
         self.session = session
@@ -82,49 +82,12 @@ final class AudioRecorder: NSObject, AVCaptureAudioDataOutputSampleBufferDelegat
     }
 
     func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
-        guard let description = sampleBuffer.formatDescription else { return }
-        let format = AVAudioFormat(cmAudioFormatDescription: description)
-        let frames = AVAudioFrameCount(sampleBuffer.numSamples)
-        guard frames > 0, let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames) else { return }
-        buffer.frameLength = frames
-        guard CMSampleBufferCopyPCMDataIntoAudioBufferList(
-            sampleBuffer, at: 0, frameCount: Int32(frames), into: buffer.mutableAudioBufferList
-        ) == noErr else { return }
-        process(buffer)
-    }
-
-    private func process(_ buffer: AVAudioPCMBuffer) {
-        if converter == nil || converter?.inputFormat != buffer.format {
-            converter = AVAudioConverter(from: buffer.format, to: Self.format)
-        }
-        guard let converter else { return }
-        let ratio = Self.format.sampleRate / buffer.format.sampleRate
-        let capacity = AVAudioFrameCount(Double(buffer.frameLength) * ratio) + 32
-        guard let out = AVAudioPCMBuffer(pcmFormat: Self.format, frameCapacity: capacity) else { return }
-
-        var consumed = false
-        var error: NSError?
-        converter.convert(to: out, error: &error) { _, status in
-            if consumed {
-                status.pointee = .noDataNow
-                return nil
-            }
-            consumed = true
-            status.pointee = .haveData
-            return buffer
-        }
-        guard error == nil, out.frameLength > 0, let channel = out.floatChannelData?[0] else { return }
-
-        let chunk = Array(UnsafeBufferPointer(start: channel, count: Int(out.frameLength)))
+        guard let buffer = Resampler16k.buffer(sampleBuffer), let out = resampler.convert(buffer) else { return }
+        let chunk = Resampler16k.samples(out)
         lock.withLock { samples.append(contentsOf: chunk) }
         onBuffer?(out)
-
-        var sum: Float = 0
-        for s in chunk { sum += s * s }
-        let rms = (sum / Float(chunk.count)).squareRoot()
-        // 声の大きさを見やすい 0...1 に変換（約 -50 dB を 0 とする）
-        let db = 20 * log10(max(rms, 1e-6))
-        let level = max(0, min(1, (db + 50) / 45))
+        // 声の大きさを見やすい 0...1 に変換
+        let level = Resampler16k.level(chunk)
         DispatchQueue.main.async { [weak self] in self?.onLevel?(level) }
     }
 }

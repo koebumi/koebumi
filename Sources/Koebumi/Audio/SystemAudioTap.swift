@@ -1,0 +1,253 @@
+import AVFoundation
+import CoreAudio
+
+// この Mac で鳴っている音を録る（Core Audio の tap）。会議にボットは入れない。
+// システム音声の録音の許可を調べる公開の API はない。許可がないと、失敗ではなく無音が届く
+
+private func address(_ selector: AudioObjectPropertySelector) -> AudioObjectPropertyAddress {
+    AudioObjectPropertyAddress(mSelector: selector, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+}
+
+private let system = AudioObjectID(kAudioObjectSystemObject)
+
+private func read<T>(_ object: AudioObjectID, _ selector: AudioObjectPropertySelector, _ initial: T) -> T? {
+    var address = address(selector), value = initial, size = UInt32(MemoryLayout<T>.size)
+    let status = withUnsafeMutablePointer(to: &value) { AudioObjectGetPropertyData(object, &address, 0, nil, &size, $0) }
+    return status == noErr ? value : nil
+}
+
+struct SystemAudioError: LocalizedError {
+    var step: String
+    var status: OSStatus
+    var errorDescription: String? { t("この Mac の音を録れません（\(step) \(status)）", "Could not record this Mac’s audio (\(step) \(status))") }
+}
+
+private func check(_ status: OSStatus, _ step: String) throws {
+    if status != noErr { throw SystemAudioError(step: step, status: status) }
+}
+
+/// Core Audio が知っているプロセス
+enum AudioProcess {
+    static func all() -> [AudioObjectID] {
+        var address = address(kAudioHardwarePropertyProcessObjectList), size: UInt32 = 0
+        guard AudioObjectGetPropertyDataSize(system, &address, 0, nil, &size) == noErr, size > 0 else { return [] }
+        var ids = [AudioObjectID](repeating: 0, count: Int(size) / MemoryLayout<AudioObjectID>.size)
+        guard AudioObjectGetPropertyData(system, &address, 0, nil, &size, &ids) == noErr else { return [] }
+        return Array(ids.prefix(Int(size) / MemoryLayout<AudioObjectID>.size))
+    }
+
+    static func pid(_ object: AudioObjectID) -> pid_t? { read(object, kAudioProcessPropertyPID, pid_t(-1)).flatMap { $0 > 0 ? $0 : nil } }
+    static func isPlaying(_ object: AudioObjectID) -> Bool { read(object, kAudioProcessPropertyIsRunningOutput, UInt32(0)) == 1 }
+
+    static func objects(pids: Set<pid_t>) -> [AudioObjectID] { all().filter { pid($0).map(pids.contains) ?? false } }
+
+    /// Koebumi 自身。まだ音を使っていなければ空
+    static func own() -> [AudioObjectID] { objects(pids: [getpid()]) }
+
+    /// Koebumi のほかに、音の出力を動かしているアプリがあるか。鳴らしているのが無音でも true になる
+    static func isAnyOtherPlaying() -> Bool { all().contains { isPlaying($0) && pid($0) != getpid() } }
+}
+
+/// 録り方を変えるかを決める。Core Audio を呼ばないので、テストで確かめられる
+struct TapPlan {
+    /// 録音の前提。変わったら、録り直すか、対象のプロセスを変える
+    struct Source: Equatable {
+        /// 録るプロセスか、除くプロセス
+        var processes: [AudioObjectID]
+        /// 既定の出力装置
+        var output: AudioObjectID?
+        /// tap のサンプルレート。古い値のまま変換すると、音の高さと速さが狂う
+        var sampleRate: Double?
+    }
+    enum Action: Equatable { case none, retarget, reopen }
+
+    /// 録れているときの前提。開くのに失敗したら nil のままにして、次の見直しでやり直す
+    private(set) var opened: Source?
+
+    func action(for now: Source) -> Action {
+        guard let opened, opened.output == now.output, opened.sampleRate == now.sampleRate else { return .reopen }
+        return opened.processes == now.processes ? .none : .retarget
+    }
+
+    mutating func succeeded(_ source: Source) { opened = source }
+    mutating func closed() { opened = nil }
+}
+
+/// この Mac で鳴っている音を混ぜて録り、16 kHz モノラルで渡す。出力装置やサンプルレートが変わったら、録り直す
+final class SystemAudioTap: @unchecked Sendable {
+    enum Target {
+        /// Koebumi 自身を除くすべて
+        case everythingElse
+        /// 指定したプロセスだけを、スピーカーには出さずに録る。録れることを、音を鳴らさずに確かめるためだけに使う
+        case silenced(() -> [AudioObjectID])
+    }
+
+    /// 録音用のキューから呼ばれる。2 つ目は、最初のサンプルが鳴った時刻（mach_absolute_time）。分からなければ nil
+    var onSamples: (([Float], UInt64?) -> Void)?
+
+    private let target: Target
+    private let queue = DispatchQueue(label: "Koebumi.SystemAudioTap", qos: .userInteractive)
+    private let control = DispatchQueue(label: "Koebumi.SystemAudioTap.control")
+    // ここから下は control でだけ使う
+    private var plan = TapPlan()
+    private var lastError: String?
+    private var description: CATapDescription?
+    private var tap = AudioObjectID(kAudioObjectUnknown)
+    private var device = AudioObjectID(kAudioObjectUnknown)
+    private var ioProc: AudioDeviceIOProcID?
+    private var listener: AudioObjectPropertyListenerBlock?
+    private var poll: DispatchSourceTimer?
+    /// 止めると決めた。control が空く前から見える
+    private let isStopped = Locked(false)
+
+    init(_ target: Target = .everythingElse) { self.target = target }
+
+    /// 裏で録り始めて、すぐ戻る。録れなければ 1 秒ごとにやり直す。
+    /// 初めてのときは、録音の許可に答えるまで Core Audio から戻らないので、その間は onSamples が呼ばれない
+    func start() {
+        control.async { [self] in
+            guard !isStopped.value else { return }
+            let listener: AudioObjectPropertyListenerBlock = { [weak self] _, _ in self?.refresh() }
+            self.listener = listener
+            // ヘッドセットをつなぐと、出力装置と音の形式が変わる。Koebumi 自身は、音を使い始めたときに一覧に現れる
+            for selector in [kAudioHardwarePropertyDefaultOutputDevice, kAudioHardwarePropertyProcessObjectList] {
+                var changed = address(selector)
+                AudioObjectAddPropertyListenerBlock(system, &changed, control, listener)
+            }
+            // 通知が届かなくても追いつけるように、ときどき見直す
+            let timer = DispatchSource.makeTimerSource(queue: control)
+            timer.schedule(deadline: .now() + 1, repeating: 1)
+            timer.setEventHandler { [weak self] in self?.refresh() }
+            timer.resume()
+            poll = timer
+            refresh()
+        }
+    }
+
+    /// 許可を待っている間は control が空かない。片付けは空いたときに行い、limit 秒より長くは待たない
+    func stop(waiting limit: TimeInterval = 2) {
+        let done = DispatchSemaphore(value: 0)
+        control.async { [self] in
+            poll?.cancel()
+            poll = nil
+            if let listener {
+                for selector in [kAudioHardwarePropertyDefaultOutputDevice, kAudioHardwarePropertyProcessObjectList] {
+                    var changed = address(selector)
+                    AudioObjectRemovePropertyListenerBlock(system, &changed, control, listener)
+                }
+            }
+            listener = nil
+            close()
+            // もう届いている音声を渡し終えてから、止めたことにする（語尾を落とさない）
+            queue.sync {}
+            isStopped.value = true
+            done.signal()
+        }
+        if done.wait(timeout: .now() + limit) == .timedOut { isStopped.value = true }
+    }
+
+    private var processes: [AudioObjectID] {
+        switch target {
+        case .everythingElse: return AudioProcess.own().sorted()
+        case .silenced(let list): return list().sorted()
+        }
+    }
+
+    private func source(_ processes: [AudioObjectID]) -> TapPlan.Source {
+        TapPlan.Source(processes: processes, output: read(system, kAudioHardwarePropertyDefaultOutputDevice, AudioObjectID(kAudioObjectUnknown)),
+                       sampleRate: tap == kAudioObjectUnknown ? nil : read(tap, kAudioTapPropertyFormat, AudioStreamBasicDescription())?.mSampleRate)
+    }
+
+    private func refresh() {
+        guard !isStopped.value, poll != nil else { return }
+        let now = processes
+        // 録る相手がまだいない
+        if case .silenced = target, now.isEmpty { return }
+        switch plan.action(for: source(now)) {
+        case .none:
+            return
+        case .retarget:
+            if let description {
+                // tap を張り直さずに、対象だけを変える（録音が途切れない）
+                description.processes = now
+                var changed = address(kAudioTapPropertyDescription)
+                var value: Unmanaged<CATapDescription> = .passUnretained(description)
+                if AudioObjectSetPropertyData(tap, &changed, 0, nil, UInt32(MemoryLayout<Unmanaged<CATapDescription>>.size), &value) == noErr {
+                    return plan.succeeded(source(now))
+                }
+            }
+            reopen(now)
+        case .reopen:
+            reopen(now)
+        }
+    }
+
+    /// 失敗したら、1 秒ごとの見直しでやり直す
+    private func reopen(_ now: [AudioObjectID]) {
+        close()
+        var failure: String?
+        do { try open(now) } catch { failure = error.localizedDescription }
+        guard failure != lastError else { return }
+        lastError = failure
+        if let failure { NSLog("Koebumi: system audio capture failed: \(failure)") }
+    }
+
+    private func open(_ processes: [AudioObjectID]) throws {
+        let description: CATapDescription
+        switch target {
+        case .everythingElse:
+            description = CATapDescription(monoGlobalTapButExcludeProcesses: processes)
+            // 会議の音を、利用者にも聞こえるままにする
+            description.muteBehavior = .unmuted
+        case .silenced:
+            description = CATapDescription(monoMixdownOfProcesses: processes)
+            description.muteBehavior = .muted
+        }
+        description.name = "Koebumi"
+        description.isPrivate = true
+        try check(AudioHardwareCreateProcessTap(description, &tap), "tap")
+        self.description = description
+        do {
+            guard var stream = read(tap, kAudioTapPropertyFormat, AudioStreamBasicDescription()),
+                  let format = AVAudioFormat(streamDescription: &stream) else { throw SystemAudioError(step: "format", status: 0) }
+            // 出力の装置は入れず、tap だけの集約デバイスにする。装置を入れると、ヘッドセットのマイクの音まで混ざることがある
+            let aggregate: [String: Any] = [
+                kAudioAggregateDeviceNameKey: "Koebumi",
+                kAudioAggregateDeviceUIDKey: UUID().uuidString,
+                kAudioAggregateDeviceIsPrivateKey: true,
+                kAudioAggregateDeviceTapAutoStartKey: false,
+                kAudioAggregateDeviceTapListKey: [[kAudioSubTapUIDKey: description.uuid.uuidString, kAudioSubTapDriftCompensationKey: true]],
+            ]
+            try check(AudioHardwareCreateAggregateDevice(aggregate as CFDictionary, &device), "aggregate")
+            let resampler = Resampler16k()
+            try check(AudioDeviceCreateIOProcIDWithBlock(&ioProc, device, queue) { [weak self] _, input, time, _, _ in
+                guard let self, !isStopped.value, let buffer = AVAudioPCMBuffer(pcmFormat: format, bufferListNoCopy: input, deallocator: nil),
+                      buffer.frameLength > 0, let out = resampler.convert(buffer) else { return }
+                let isValid = time.pointee.mFlags.contains(.hostTimeValid) && time.pointee.mHostTime > 0
+                onSamples?(Resampler16k.samples(out), isValid ? time.pointee.mHostTime : nil)
+            }, "io")
+            // 初めてのときは、許可のダイアログに答えるまで戻らない。1 分ほどで時間切れ（0x10004003）になり、次の見直しでやり直す
+            try check(AudioDeviceStart(device, ioProc), "start")
+            plan.succeeded(source(processes))
+        } catch {
+            close()
+            throw error
+        }
+    }
+
+    private func close() {
+        plan.closed()
+        if device != kAudioObjectUnknown {
+            if let ioProc {
+                AudioDeviceStop(device, ioProc)
+                AudioDeviceDestroyIOProcID(device, ioProc)
+            }
+            AudioHardwareDestroyAggregateDevice(device)
+        }
+        if tap != kAudioObjectUnknown { AudioHardwareDestroyProcessTap(tap) }
+        ioProc = nil
+        description = nil
+        device = AudioObjectID(kAudioObjectUnknown)
+        tap = AudioObjectID(kAudioObjectUnknown)
+    }
+}
