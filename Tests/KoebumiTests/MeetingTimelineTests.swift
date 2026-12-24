@@ -124,6 +124,37 @@ private let rate = 16000
         #expect(plan.action(for: source) == .reopen, "開くのに失敗したら、次の見直しでやり直す")
     }
 
+    @Test func theTapIsReopenedWhenNothingArrivesWhileAnotherAppPlays() {
+        var plan = TapPlan()
+        plan.succeeded(.init(processes: [], output: 1, sampleRate: 48000))
+        func isStalled(arrived: TimeInterval, isPlaying: Bool, now: TimeInterval) -> Bool { plan.isStalled(arrived: arrived, isPlaying: isPlaying, now: now) }
+        // 誰も鳴らしていないので届かない
+        for now in 0..<100 { #expect(!isStalled(arrived: 0, isPlaying: false, now: Double(now))) }
+        // 相手が黙っていて、無音が届いている
+        for now in 100..<200 { #expect(!isStalled(arrived: Double(now), isPlaying: true, now: Double(now))) }
+        #expect(!isStalled(arrived: 199, isPlaying: true, now: 203))
+        #expect(isStalled(arrived: 199, isPlaying: true, now: 204))
+        // 開き直したら、また 5 秒待つ
+        plan.closed()
+        plan.succeeded(.init(processes: [], output: 1, sampleRate: 48000))
+        #expect(!isStalled(arrived: 199, isPlaying: true, now: 205))
+        #expect(isStalled(arrived: 199, isPlaying: true, now: 210))
+    }
+
+    @Test func closingADeviceThatHangsDoesNotBlockTheEnd() {
+        let queue = DispatchQueue(label: "test"), hang = DispatchSemaphore(value: 0), isClosed = Locked(false)
+        let start = ContinuousClock.now
+        #expect(!queue.finish(within: 0.1) {
+            hang.wait()
+            isClosed.value = true
+        })
+        #expect(.now - start < .seconds(2))
+        // 遅れて戻ってきたら、閉じ終える
+        hang.signal()
+        #expect(queue.finish(within: 5) {})
+        #expect(isClosed.value)
+    }
+
     @Test func warningsWaitUntilTheyAreCertain() {
         typealias Status = MeetingRecorder.Status
         var health = MeetingHealth()
@@ -137,7 +168,11 @@ private let rate = 16000
         #expect(warnings(heard, 100) == [])
         #expect(warnings(heard, 101, playing: true) == [])
         #expect(warnings(Status(microphoneHeard: 116), 116, playing: true) == [.noSystemAudio])
-        #expect(warnings(Status(microphoneHeard: 116, systemHeard: 3), 116, playing: true) == [], "一度でも届いていれば許可はある")
+        #expect(warnings(Status(microphoneHeard: 116, systemHeard: 3, systemArrived: 116), 116, playing: true) == [], "相手が黙っているだけ")
+        // 前に聞こえていても、鳴っているはずの音が届かなくなったら知らせる
+        #expect(warnings(Status(microphoneHeard: 200, systemHeard: 3, systemArrived: 50), 200) == [], "鳴らしているアプリがなければ、無音も届かないことがある")
+        #expect(warnings(Status(microphoneHeard: 200, systemHeard: 3, systemArrived: 50), 200, playing: true) == [])
+        #expect(warnings(Status(microphoneHeard: 216, systemHeard: 3, systemArrived: 50), 216, playing: true) == [.noSystemAudio])
         #expect(warnings(Status(microphoneHeard: 116), 116, free: 500_000_000, kind: .inPerson) == [.lowDisk])
     }
 }

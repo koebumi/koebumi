@@ -1,5 +1,18 @@
 import AVFoundation
 
+extension DispatchQueue {
+    /// body を行い、終わるまで limit 秒を限りに待つ。装置を閉じる処理が戻らなくても、呼んだ側は先へ進める。過ぎても body は裏で続く
+    @discardableResult
+    func finish(within limit: TimeInterval, _ body: @escaping () -> Void) -> Bool {
+        let done = DispatchSemaphore(value: 0)
+        async {
+            body()
+            done.signal()
+        }
+        return done.wait(timeout: .now() + limit) == .success
+    }
+}
+
 /// 会議のマイク。AudioRecorder と同じ選び方のマイクで録り、録れた時刻を付けて渡す。音声はためない。
 /// マイクが外れたり、既定のマイクが変わったりしたら、つなぎ直す
 final class TimedMicrophone: NSObject, AVCaptureAudioDataOutputSampleBufferDelegate, @unchecked Sendable {
@@ -15,6 +28,8 @@ final class TimedMicrophone: NSObject, AVCaptureAudioDataOutputSampleBufferDeleg
     private let selected = Locked<String?>(nil)
     /// 最後に音声が届いたか、つなぎ直した時刻
     private let lastArrival = Locked(ContinuousClock.now)
+    /// 止めると決めた。閉じる処理が遅れて戻ってきても、もう音声を渡さず、つなぎ直さない
+    private let isStopped = Locked(false)
     /// queue でだけ使う
     private var resampler = Resampler16k()
     /// 届く時刻の元になる時計を持つセッション。queue でだけ使う
@@ -42,12 +57,14 @@ final class TimedMicrophone: NSObject, AVCaptureAudioDataOutputSampleBufferDeleg
         }
     }
 
-    func stop() {
-        control.sync {
+    /// limit 秒より長くは待たない。録音ごとに作り直すので、遅れて閉じても次の録音には触れない
+    func stop(waiting limit: TimeInterval = 2) {
+        control.finish(within: limit) { [self] in
             poll?.cancel()
             poll = nil
             close()
         }
+        isStopped.value = true
     }
 
     /// AudioRecorder と同じ選び方。選んだマイクが外れている間は、ほかのマイクで録る
@@ -58,7 +75,7 @@ final class TimedMicrophone: NSObject, AVCaptureAudioDataOutputSampleBufferDeleg
 
     /// 1 秒ごとに、使うマイクが変わったか、音声が止まっていないかを確かめる
     private func refresh() {
-        guard poll != nil else { return }
+        guard poll != nil, !isStopped.value else { return }
         let device = Self.device(selected.value)
         let isStalled = session?.isRunning != true || .now - lastArrival.value > .seconds(Self.stall)
         guard device?.uniqueID != current || isStalled else { return }
@@ -96,6 +113,7 @@ final class TimedMicrophone: NSObject, AVCaptureAudioDataOutputSampleBufferDeleg
     }
 
     func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
+        guard !isStopped.value else { return }
         lastArrival.value = .now
         guard let buffer = Resampler16k.buffer(sampleBuffer), let out = resampler.convert(buffer) else { return }
         // 時刻はセッションの時計で届く。音声だけのセッションではマイクの時計のことがあるので、Mac の音と比べられるように、この Mac の時計に直す
