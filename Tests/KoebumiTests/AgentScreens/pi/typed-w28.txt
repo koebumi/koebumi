@@ -1,0 +1,24 @@
+
+
+ Warning: No models
+ available. Use /login to
+ log into a provider via
+ OAuth or API key. See:
+
+ /Users/exampleusr/.pi/agen
+ t/install/releases/1.11.0/
+ node_modules/@earendil-wor
+ ks/pi-coding-agent/docs/pr
+ oviders.md
+
+ /Users/exampleusr/.pi/agen
+ t/install/releases/1.11.0/
+ node_modules/@earendil-wor
+ ks/pi-coding-agent/docs/mo
+ dels.md
+
+────────────────────────────
+テストを直して hello
+────────────────────────────
+/private/var/folders/jq/k...
+0.0%/0 (auto)        unknown

@@ -1,7 +1,7 @@
 import Foundation
 @testable import Koebumi
 
-/// 端末の Claude Code と Codex の、実物の画面（AgentScreens フォルダ。撮り方は SOURCE.md）
+/// 端末のエージェントの、実物の画面（AgentScreens フォルダ。撮り方は SOURCE.md）
 enum AgentScreens {
     static let folder = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("AgentScreens")
 
@@ -11,7 +11,7 @@ enum AgentScreens {
     }
 
     static func names() throws -> Set<String> {
-        try Set(["claude", "codex"].flatMap { agent in
+        try Set(["claude", "codex", "copilot", "opencode", "pi", "login"].flatMap { agent in
             try FileManager.default.contentsOfDirectory(atPath: folder.appendingPathComponent(agent).path)
                 .filter { $0.hasSuffix(".txt") }.map { agent + "/" + $0.dropLast(4) }
         })

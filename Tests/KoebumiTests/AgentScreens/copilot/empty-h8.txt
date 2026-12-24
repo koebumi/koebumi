@@ -1,0 +1,8 @@
+Please use /login to sign in to use Copilot
+ /private/var/folders/jq/xxxxxxxxxxxxxxxxxxxxxxxx0000gn/T/tmp.XXXXXXXXXX/run/copilot/work [⎇ main]
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ / commands · ? help
+
+
