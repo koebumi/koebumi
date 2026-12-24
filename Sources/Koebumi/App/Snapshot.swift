@@ -104,6 +104,57 @@ enum Snapshot {
             controller.setPreviewState(.idle, mode: .dictate)
         }
 
+        /// ペンを出した所、線を描いた所、許可がないとき。本物の画面は撮らず、見本の画面に重ねて描く
+        func renderPen() async {
+            let size = NSSize(width: 900, height: 560)
+            let pen = controller.pen
+            func ring(_ center: CGPoint, _ rx: CGFloat, _ ry: CGFloat) -> [CGPoint] {
+                (0...40).map { i in
+                    let a = CGFloat(i) / 40 * 2.08 * .pi - 1.4, wobble = 1 + 0.03 * sin(a * 3)
+                    return CGPoint(x: center.x + rx * wobble * cos(a), y: center.y + ry * wobble * sin(a))
+                }
+            }
+            let lines = [ring(CGPoint(x: 610, y: 238), 120, 48),
+                         (0...20).map { CGPoint(x: 150 + CGFloat($0) * 9, y: 400 + 4 * sin(CGFloat($0) / 2)) }]
+            let strokes = lines.enumerated().map { PenStroke(id: $0, display: 0, screen: size, points: $1) }
+            let states: [(String, Bool, [PenStroke], PenSession.Note?, Bool)] = [
+                ("pen-out", true, [], nil, true),
+                ("pen-drawn", true, strokes, nil, false),
+                ("pen-full", true, strokes, .full, false),
+                ("pen-kept", false, strokes, nil, true),
+                ("pen-not-allowed", false, [], .notAllowed, false),
+            ]
+            for (name, isOut, strokes, note, hover) in states {
+                controller.setPreviewState(.recording, mode: .dictate, notice: name == "pen-kept" ? .elapsed(23) : .none)
+                pen.setPreview(isOut: isOut, strokes: strokes, note: note)
+                let view = ZStack(alignment: .bottom) {
+                    PenSampleScreen()
+                    if isOut {
+                        PenCanvasPreview(strokes: strokes.map(\.points))
+                        PenHintView(pen: pen).frame(maxHeight: .infinity, alignment: .top).padding(.top, 14)
+                    }
+                    VoiceBarView(controller: controller, settings: SettingsStore.shared).environment(\.previewsBarControls, hover).padding(.bottom, 12)
+                }.frame(width: size.width, height: size.height)
+                await render(view, name, size: size)
+            }
+            // 貼り付ける画像。見本の画面を撮ったことにして、本物と同じ処理で線を入れる
+            let screen = NSHostingView(rootView: PenSampleScreen().frame(width: size.width, height: size.height))
+            screen.frame = NSRect(origin: .zero, size: size)
+            screen.appearance = NSAppearance(named: args.contains("--dark") ? .darkAqua : .aqua)
+            if let rep = screen.bitmapImageRepForCachingDisplay(in: screen.bounds) {
+                screen.cacheDisplay(in: screen.bounds, to: rep)
+                for (i, shot) in PenLayout.shots(strokes).enumerated() {
+                    let scale = CGFloat(rep.pixelsWide) / size.width
+                    let crop = shot.crop.applying(CGAffineTransform(scaleX: scale, y: scale))
+                    if let image = rep.cgImage?.cropping(to: crop) {
+                        try? ScreenCapture.compose(image, shot: shot)?.write(to: dir.appendingPathComponent("pen-image-\(i + 1).png"))
+                    }
+                }
+            }
+            pen.setPreview()
+            controller.setPreviewState(.idle, mode: .dictate)
+        }
+
         /// 音声バーの動きの途中を、同じ画面のまま順に撮る（名前の数字は、状態を変えてからのミリ秒）
         func renderVoiceBarMotion() async {
             let size = NSSize(width: 560, height: 150)
@@ -286,6 +337,10 @@ enum Snapshot {
             await renderAnswerCard()
             return 0
         }
+        if only == "pen" {
+            await renderPen()
+            return 0
+        }
         if only == "mail" {
             await renderMail()
             return 0
@@ -444,6 +499,7 @@ enum Snapshot {
         await renderMail()
         await renderVoiceBar()
         await renderVoiceBarMotion()
+        await renderPen()
         await renderAnswerCard()
         print("snapshots written to \(dir.path)")
         return 0
@@ -484,6 +540,37 @@ enum Snapshot {
 
     人口はおおよその数です。
     """
+}
+
+/// ペンの見た目を確かめるための、見本のアプリの画面
+private struct PenSampleScreen: View {
+    var body: some View {
+        ZStack {
+            SnapshotWallpaper()
+            VStack(alignment: .leading, spacing: 18) {
+                Text(t("今月の予定", "This month")).font(.ui(22, .semibold)).foregroundStyle(Palette.text)
+                HStack(spacing: 60) {
+                    ForEach(0..<3, id: \.self) { i in
+                        RoundedRectangle(cornerRadius: 12).fill(Palette.card).frame(height: 110)
+                            .overlay(Text(t("カード \(i + 1)", "Card \(i + 1)")).font(.ui(14)).foregroundStyle(Palette.textSecondary))
+                    }
+                }
+                Text(t("金曜までに、見積もりと進め方を確かめます。", "We will confirm the estimate and plan by Friday.")).font(.ui(15)).foregroundStyle(Palette.text)
+                    .padding(.top, 60)
+                Spacer()
+            }
+            .padding(30)
+            .background(RoundedRectangle(cornerRadius: 12).fill(Palette.panel))
+            .padding(EdgeInsets(top: 80, leading: 60, bottom: 90, trailing: 60))
+        }
+    }
+}
+
+/// 本物の層と同じ部品で、線を描く
+private struct PenCanvasPreview: NSViewRepresentable {
+    var strokes: [[CGPoint]]
+    func makeNSView(context: Context) -> PenCanvas { PenCanvas(display: 0) }
+    func updateNSView(_ view: PenCanvas, context: Context) { view.strokes = strokes }
 }
 
 /// 音声バーにポインタを載せたり外したりしたことにする

@@ -61,6 +61,9 @@ private struct FixedTranscriber: Transcriber {
             return inserts
         }
         c.pressReturn = { _ in result.events.append("⏎") }
+        // 本物の前面のアプリを調べない
+        c.probe = TargetProbe(place: { FocusedPlace(pid: ProcessInfo.processInfo.processIdentifier, bundleID: app) }, text: { nil },
+                              agent: { _, _ in AgentOnScreen(agents: located.agents) }, retry: .zero)
         c.focusedClasses = {
             defer { result.reads += 1 }
             return classes[min(result.reads, classes.count - 1)]
@@ -95,7 +98,7 @@ private struct FixedTranscriber: Transcriber {
     func doesNotPressReturnElsewhere(classes: [String]) async {
         let r = await dictate("テストを足して。送信", app: t3Code, classes: [classes])
         #expect(r.events == ["テストを足して。"])
-        #expect(r.message == DictationController.notSentMessage)
+        #expect(r.message == ImagePasteProblem.notComposer.notSentMessage)
         #expect(r.history == ["テストを足して。"])
         #expect(r.reads == 1)
     }
@@ -103,7 +106,7 @@ private struct FixedTranscriber: Transcriber {
     @Test func doesNotPressReturnWhenTheFocusIsUnreadable() async {
         let r = await dictate("テストを足して。送信", app: t3Code, classes: [nil])
         #expect(r.events == ["テストを足して。"])
-        #expect(r.message == DictationController.notSentMessage)
+        #expect(r.message == ImagePasteProblem.notComposer.notSentMessage)
         #expect(r.reads == 4)
     }
 
@@ -118,7 +121,7 @@ private struct FixedTranscriber: Transcriber {
         for classes in [["t3-ghostty-input"], nil] {
             let r = await dictate("送信", app: t3Code, classes: [classes])
             #expect(r.events.isEmpty)
-            #expect(r.message == DictationController.notSentMessage)
+            #expect(r.message == ImagePasteProblem.notComposer.notSentMessage)
         }
     }
 
@@ -148,7 +151,7 @@ private struct FixedTranscriber: Transcriber {
     @Test func doesNotPressReturnWhenNothingWasInserted() async {
         let r = await dictate("テストを足して。送信", app: t3Code, inserts: false)
         #expect(r.events == ["テストを足して。"])
-        #expect(r.message != nil && r.message != DictationController.notSentMessage)
+        #expect(r.message != nil && r.message != ImagePasteProblem.notComposer.notSentMessage)
     }
 
     /// 「アプリの種類」を指定したアプリと、エージェントの機能を切ったときは、「送信」もふつうの文にする

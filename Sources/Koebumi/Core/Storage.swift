@@ -2,7 +2,18 @@ import Foundation
 
 /// アプリのローカルデータ置き場。すべて ~/Library/Application Support/Koebumi 以下に保存する。
 enum Storage {
-    static var rootOverride: URL?
+    /// 置き場所の差し替え。テストでは、差し替えを忘れても利用者の履歴・統計・録音を書き換えないように、最初から一時フォルダにしておく
+    static var rootOverride: URL? = isTesting ? temporaryRoot() : nil
+
+    private static var isTesting: Bool {
+        ["swiftpm-testing-helper", "xctest"].contains(ProcessInfo.processInfo.processName)
+    }
+
+    private static func temporaryRoot() -> URL {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("koebumi-tests-\(UUID().uuidString)", isDirectory: true)
+        try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        return url
+    }
 
     static var root: URL {
         if let rootOverride { return rootOverride }

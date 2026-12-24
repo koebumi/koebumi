@@ -252,12 +252,17 @@ import Testing
 
 /// 設定・履歴・最近使ったものを、本物のフォルダに読み書きしない
 enum TestHome {
-    private static let folder: URL = {
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("koebumi-tests-\(UUID().uuidString)")
-        try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
-        return url
-    }()
-    static func use() { if Storage.rootOverride == nil { Storage.rootOverride = folder } }
+    /// 置き場所は、テストでは最初から一時フォルダになっている（Storage.rootOverride）。そうなっていなければ、ここで止める
+    static func use() { precondition(Storage.rootOverride != nil, "テストが利用者のデータを書き換えます") }
+}
+
+struct TestHomeTests {
+    /// 差し替えを忘れたテストがあっても、利用者の履歴・統計・録音を書き換えない
+    @Test func testsNeverUseTheRealFolder() {
+        let real = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].path
+        #expect(!Storage.root.path.hasPrefix(real) && !Storage.audioDir.path.hasPrefix(real))
+        #expect(Storage.root.path.hasPrefix(FileManager.default.temporaryDirectory.path))
+    }
 }
 
 @MainActor

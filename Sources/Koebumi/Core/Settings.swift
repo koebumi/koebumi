@@ -25,6 +25,8 @@ struct AppSettings: Codable, Equatable {
     var askShortcuts: [Shortcut] = [.fnSpace]
     var pasteLastShortcuts: [Shortcut] = [.commandOptionV]
     var revertLastShortcuts: [Shortcut] = [.commandOptionZ]
+    /// ディクテーションの録音中に、ペンを出し入れする
+    var penShortcuts: [Shortcut] = [.fnP]
 
     // オーディオ
     var microphoneUID: String?  // nil = 自動検出（システムの既定マイク。既定が Bluetooth なら内蔵マイク）
@@ -211,6 +213,11 @@ struct AppSettings: Codable, Equatable {
         askShortcuts = v(.askShortcuts, d.askShortcuts)
         pasteLastShortcuts = v(.pasteLastShortcuts, d.pasteLastShortcuts)
         revertLastShortcuts = v(.revertLastShortcuts, d.revertLastShortcuts)
+        penShortcuts = v(.penShortcuts, d.penShortcuts)
+        // ペンのなかった設定で Fn + P をほかの操作に使っていたら、その操作を残し、ペンのショートカットは空にする（音声バーのボタンは使える）
+        if !c.contains(.penShortcuts), !Set(penShortcuts).isDisjoint(with: Mode.allCases.flatMap(shortcuts(for:)) + pasteLastShortcuts + revertLastShortcuts) {
+            penShortcuts = []
+        }
         microphoneUID = v(.microphoneUID, d.microphoneUID)
         interactionSounds = v(.interactionSounds, d.interactionSounds)
         muteWhileDictating = v(.muteWhileDictating, d.muteWhileDictating)

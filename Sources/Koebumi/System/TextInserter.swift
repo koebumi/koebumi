@@ -16,7 +16,7 @@ struct SelectionInfo: @unchecked Sendable {
 /// 入力はクリップボード経由の ⌘V で行い、終わったら元のクリップボードを戻す。
 @MainActor
 enum TextInserter {
-    private static let transientType = NSPasteboard.PasteboardType("org.nspasteboard.TransientType")
+    nonisolated static let transientType = NSPasteboard.PasteboardType("org.nspasteboard.TransientType")
     /// 貼り付け後に戻す予定の、ユーザーの元のクリップボード
     private static var savedClipboard: [[NSPasteboard.PasteboardType: Data]]?
     private static var restoreTask: Task<Void, Never>?
@@ -29,6 +29,7 @@ enum TextInserter {
     static func paste(_ text: String, keepInClipboard: Bool) async {
         let pb = NSPasteboard.general
         restoreTask?.cancel()
+        restoreTask = nil
         if keepInClipboard {
             savedClipboard = nil
         } else if savedClipboard == nil {
@@ -51,6 +52,7 @@ enum TextInserter {
                 restore(pb, saved)
             }
             savedClipboard = nil
+            restoreTask = nil
         }
     }
 
@@ -283,6 +285,28 @@ enum TextInserter {
         var value: CFTypeRef?
         guard AXUIElementCopyAttributeValue(element, kAXValueAttribute as CFString, &value) == .success else { return nil }
         return value as? String
+    }
+
+    // MARK: - 画像の貼り付け（ImagePaster）で使う、クリップボードの退避
+
+    /// 貼り付けた文をアプリが読み終え、元のクリップボードに戻るまで待つ
+    static func waitForTextPaste() async {
+        if let restoreTask { await restoreTask.value } else { try? await Task.sleep(for: .milliseconds(600)) }
+    }
+
+    /// 元のクリップボードを退避する。この後に文の貼り付けが来ても、paste はここで退避した内容を使い回す
+    static func saveClipboard(_ pb: NSPasteboard) {
+        if savedClipboard == nil { savedClipboard = snapshot(pb) }
+    }
+
+    static func restoreSavedClipboard(_ pb: NSPasteboard) {
+        if let savedClipboard { restore(pb, savedClipboard) }
+        savedClipboard = nil
+    }
+
+    static func forgetSavedClipboard() {
+        // 文の貼り付けが来ていたら、戻すのはそちらに任せる
+        if restoreTask == nil { savedClipboard = nil }
     }
 
     // MARK: - 修飾キー

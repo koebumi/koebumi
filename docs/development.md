@@ -84,6 +84,7 @@ ANTHROPIC_API_KEY=sk-... .build/debug/Koebumi --transcribe /tmp/t.aiff --llm cla
 .build/debug/Koebumi --snapshot /tmp/koebumi-snapshots
 .build/debug/Koebumi --snapshot /tmp/koebumi-snapshots --dark --en --only home   # ダーク・英語・1 画面だけ（--width 900 で最小幅）
 .build/debug/Koebumi --snapshot /tmp/koebumi-snapshots --only voicebar          # 音声バーの各状態だけ
+.build/debug/Koebumi --snapshot /tmp/koebumi-snapshots --only pen               # ペンの各状態と、貼り付ける画像の見本だけ
 .build/debug/Koebumi --snapshot /tmp/koebumi-snapshots --only mail              # 定型文のシートと、履歴の AI の変更の表示だけ
 .build/debug/Koebumi --snapshot /tmp/koebumi-snapshots --only palette           # ⌘K の窓の各状態だけ
 .build/debug/Koebumi --snapshot /tmp/koebumi-snapshots --only onboarding        # セットアップの各段階だけ

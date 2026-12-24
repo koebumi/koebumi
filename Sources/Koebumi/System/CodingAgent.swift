@@ -142,7 +142,7 @@ enum CodingAgent: String, CaseIterable {
     static func hasClaudeInputBox(_ rows: [String]) -> Bool {
         for (i, row) in rows.enumerated() where isRule(row) {
             guard let prompt = rows[safe: i + 1], prompt.hasPrefix("❯") || prompt.hasPrefix(">") else { continue }
-            for next in rows.dropFirst(i + 2).prefix(10) {
+            for next in rows.dropFirst(i + 2).prefix(40) {
                 if isRule(next) { return true }
                 guard next.isEmpty || next.hasPrefix("  ") else { break }
             }
@@ -161,6 +161,9 @@ enum CodingAgent: String, CaseIterable {
         for (i, row) in rows.enumerated() where row.hasPrefix("› ") || row == "›" {
             if row == "› Ask Codex to do anything" { return true }
             if rows.dropFirst(i + 1).prefix(8).contains(where: isCodexFooter) { return true }
+            // 長い文を入力していると案内の行は離れるが、間は続きの行（2 桁下げ）だけになる
+            let input = rows.dropFirst(i + 1).prefix(40).prefix { ($0.isEmpty || $0.hasPrefix("  ")) }
+            if input.contains(where: isCodexFooter) { return true }
         }
         return false
     }

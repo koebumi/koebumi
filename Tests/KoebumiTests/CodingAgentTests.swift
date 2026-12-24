@@ -171,6 +171,15 @@ import Testing
         #expect(CodingAgent.permissionPrompt(in: (bashPrompt() + ["", "[0] 0:claude*"]).joined(separator: "\n")) != nil)
     }
 
+    /// 長い文を入力して入力欄が高くなっても、エージェントを見失わない
+    @Test func longInputStillShowsTheAgent() {
+        let rule = String(repeating: "─", count: 80), lines = Array(repeating: "  続きの行", count: 20)
+        #expect(CodingAgent.hasClaudeInputBox([rule, "❯ 長い文"] + lines + [rule]))
+        #expect(CodingAgent.hasCodexComposer(["› 長い文"] + lines + ["", "  gpt-5 · Context 12% used"]))
+        // 字下げしていない行（会話）を挟んだら、入力欄とみなさない
+        #expect(!CodingAgent.hasCodexComposer(["› 前の指示", "", "• 返事"] + lines + ["  Context 12% used"]))
+    }
+
     @Test func detectionIsOnByDefault() throws {
         let s = try JSONDecoder().decode(AppSettings.self, from: Data(#"{"llmProvider": "claude"}"#.utf8))
         #expect(s.detectCodingAgents)

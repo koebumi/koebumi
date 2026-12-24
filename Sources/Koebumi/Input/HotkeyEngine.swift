@@ -19,6 +19,8 @@ enum HotkeyCommand: Equatable {
     case cancel  // Esc
     case abort  // Fn + 矢印など、ショートカット以外のキーと組み合わされた誤操作
     case pasteLast  // 最後の結果を貼り付け
+    case togglePen  // ペンを出し入れする（ディクテーションの録音中だけ）
+    case penEscape  // ペンを出しているときの Esc
     case revertLast  // 直前に入力した文の AI の整形を元に戻す（もう一度で AI の文に戻す）
 }
 
@@ -34,11 +36,14 @@ struct HotkeyResult: Equatable {
 ///   （Fn → Fn + Shift で翻訳、Fn → Fn + Space で Ask）。
 /// - ディクテーションのキーを長押しして離すとプッシュトゥトーク、短く押すとハンズフリー（もう一度押して確定）。
 /// - 録音中の押下は離した時点で判定する（Fn + Shift の途中で Fn だけが一致して確定しないように）。
+/// - ペンのショートカットは押した瞬間に効き、録音を続ける。Fn + P のように録音のキーを含んでいても、
+///   Fn を押し続けて話しているなら離したときに確定し、ハンズフリーで押したのなら確定しない。
 /// - 最後の結果の貼り付けと、AI の整形の取り消しは、キーをすべて離してから行う（押したままの修飾キーが ⌘V に混ざらないように）。
 final class HotkeyEngine {
     var bindings: [(Mode, Shortcut)] = []
     var pasteBindings: [Shortcut] = []
     var revertBindings: [Shortcut] = []
+    var penBindings: [Shortcut] = []
     var holdThreshold: TimeInterval = 0.45
     var comboHoldThreshold: TimeInterval = 1.0
     var now: () -> Date = Date.init
@@ -54,6 +59,8 @@ final class HotkeyEngine {
         var maxMatch: Mode?
         var maxMatchHasKey = false
         var hadForeignKey = false
+        /// ペンの出し入れに使った
+        var usedPen = false
         /// キーを離したときに行う、録音以外の操作（貼り付け・取り消し）
         var action: HotkeyCommand?
     }
@@ -64,12 +71,13 @@ final class HotkeyEngine {
         gesture = nil
     }
 
-    func handle(_ event: HotkeyEvent, state: EngineState) -> HotkeyResult {
+    /// penIsOut は、ペンを出しているか。出している間の Esc は、録音を取り消さずにペンに渡す
+    func handle(_ event: HotkeyEvent, state: EngineState, penIsOut: Bool = false) -> HotkeyResult {
         switch event {
         case .flags(let newMods):
             return handleFlags(newMods, state: state)
         case .keyDown(let code, let isRepeat):
-            return handleKeyDown(code, isRepeat: isRepeat, state: state)
+            return handleKeyDown(code, isRepeat: isRepeat, state: state, penIsOut: penIsOut)
         case .keyUp(let code):
             return handleKeyUp(code, state: state)
         }
@@ -96,6 +104,7 @@ final class HotkeyEngine {
             if let command = action(mods: newMods, key: keysDown.first), let result = request(command, state: state) {
                 return result
             }
+            if let result = pen(mods: newMods, key: keysDown.first, state: state) { return result }
             if gesture == nil { gesture = Gesture(start: now()) }
             guard let m = match(mods: newMods, key: keysDown.first) else { return HotkeyResult() }
             return matched(m, hasKey: false, state: state)
@@ -107,17 +116,23 @@ final class HotkeyEngine {
         return HotkeyResult()
     }
 
-    private func handleKeyDown(_ code: UInt16, isRepeat: Bool, state: EngineState) -> HotkeyResult {
+    private func handleKeyDown(_ code: UInt16, isRepeat: Bool, state: EngineState, penIsOut: Bool) -> HotkeyResult {
         if keysDown.contains(code) {
             return HotkeyResult(swallow: true)  // オートリピート
         }
 
         if code == KeyNames.escape, state != .idle {
             keysDown.insert(code)  // 対になる keyUp も入力先アプリに届けない
-            return HotkeyResult(commands: [.cancel], swallow: true)
+            return HotkeyResult(commands: [penIsOut ? .penEscape : .cancel], swallow: true)
         }
 
         if !isRepeat, let command = action(mods: mods, key: code), var result = request(command, state: state) {
+            keysDown.insert(code)
+            result.swallow = true
+            return result
+        }
+
+        if !isRepeat, var result = pen(mods: mods, key: code, state: state) {
             keysDown.insert(code)
             result.swallow = true
             return result
@@ -193,6 +208,17 @@ final class HotkeyEngine {
         }
     }
 
+    /// ペンのショートカットなら、録音を続けたまま出し入れする。翻訳と Ask anything ではペンを使えないが、
+    /// 録音を止めたり、入力先に文字を打ったりしないように、押したことだけを受け取る
+    private func pen(mods: Set<ModKey>, key: UInt16?, state: EngineState) -> HotkeyResult? {
+        guard case .recording(let mode) = state,
+              penBindings.contains(where: { $0.mods == mods && $0.keyCode == key && !$0.isEmpty }) else { return nil }
+        var g = gesture ?? Gesture(start: now())
+        g.usedPen = true
+        gesture = g
+        return HotkeyResult(commands: mode == .dictate ? [.togglePen] : [])
+    }
+
     private func endGesture(state: EngineState) -> [HotkeyCommand] {
         guard let g = gesture else { return [] }
         gesture = nil
@@ -207,6 +233,8 @@ final class HotkeyEngine {
             return held >= threshold ? [.finish] : []
         }
 
+        // Fn + P の Fn を、録音を確定する Fn とみなさない
+        if g.usedPen { return [] }
         guard let m = g.maxMatch else { return [] }
         if m == .dictate || m == current { return [.finish] }
         return [.switchMode(m)]
