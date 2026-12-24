@@ -32,7 +32,7 @@ struct MinutesResult: Sendable {
 /// 書き起こしとメモから議事録を書く
 struct MinutesWriter: Sendable {
     let model: MinutesModel
-    var policy = MinutesCheck.Unsupported.drop
+    var policy = MinutesCheck.Unsupported.standard
 
     /// 区切りの前の発言を、続きが分かるように次の部分にも渡す数
     static let overlap = 3

@@ -234,7 +234,8 @@ enum MinutesModels {
         let model = model(provider, settings)
         switch provider {
         case .none: return nil
-        case .appleOnDevice: return AppleMinutesModel()
+        // 試した 30 分の会議では、決まったこと 7 件のうち 1 件しか拾えなかった。多くが抜けた議事録は、ない方が安全なので使わない
+        case .appleOnDevice: return nil
         case .claude: return ClaudeMinutesModel(engine: ClaudeEngine(apiKey: key("anthropic"), model: model, webSearch: false), effort: effort ?? "medium")
         case .claudeCode: return ClaudeCodeMinutesModel(engine: ClaudeCodeEngine(model: model), effort: effort ?? "medium")
         case .codex: return CodexMinutesModel(model: model, effort: effort ?? "low")

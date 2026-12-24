@@ -3,7 +3,12 @@ import Foundation
 /// AI が書いた議事録を、書き起こしとメモに照らして確かめる
 struct MinutesCheck {
     /// 根拠の番号もメモの番号もない行の扱い
-    enum Unsupported: String, CaseIterable, Sendable { case drop, keep }
+    enum Unsupported: String, CaseIterable, Sendable {
+        case drop, keep
+
+        /// 普段の扱い。残した行は sources が空のままなので、画面で根拠がないと分かる。ここだけを変えれば、アプリと評価の両方が変わる
+        static let standard = keep
+    }
 
     /// 確かめて直したこと。評価で数える
     struct Report: Codable, Equatable, Sendable {
@@ -19,14 +24,14 @@ struct MinutesCheck {
     }
 
     let prompt: MinutesPrompt
-    var policy = Unsupported.drop
+    let policy: Unsupported
 
     private let ids: Set<Int>
     private let order: [Int: Int]
     private let spoken: String
     private let speakers: Set<String>
 
-    init(_ prompt: MinutesPrompt, policy: Unsupported = .drop) {
+    init(_ prompt: MinutesPrompt, policy: Unsupported = .standard) {
         self.prompt = prompt
         self.policy = policy
         let utterances = prompt.input.utterances
@@ -171,11 +176,12 @@ struct MinutesCheck {
         isUndecided(text.trimmingCharacters(in: CharacterSet(charactersIn: "。.")))
     }
 
-    /// 行の頭の箇条書きの記号と、行の終わりに書いてしまった番号を外す
+    /// 行の頭の箇条書きの記号と、行の終わりに書いてしまった番号を外す。
+    /// 番号の間には必ず区切りを求める（省けるようにすると、長い数字の列の分け方を総当たりして、終わらなくなる）
     static func tidy(_ text: String) -> String {
         text.split(whereSeparator: \.isNewline).joined(separator: " ")
             .replacing(#/^\s*[-*・•]\s*/#, with: "")
-            .replacing(#/\s*(?:[\[［【](?:\s*N?\d+\s*[,、]?)+[\]］】])+\s*(?=[。.]?$)/#, with: "")
+            .replacing(#/\s*(?:[\[［【]\s*N?\d+(?:[\s,、]+N?\d+)*[\s,、]*[\]］】]\s*)+(?=[。.]?$)/#, with: "")
             .trimmingCharacters(in: .whitespaces)
     }
 

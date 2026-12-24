@@ -9,7 +9,7 @@ import Foundation
 enum MinutesCommand {
     static let usage = """
     usage: Koebumi (--minutes <transcript.json> [--notes FILE] | --minutes-eval <folder> [--out DIR] [--only id,id] [--trials N] [--regrade DIR])
-                 [--llm appleOnDevice|claude|claudeCode|codex|openAICompatible] [--service openai|groq|openrouter|gemini|ollama|custom] [--model NAME] [--base-url URL]
+                 [--llm claude|claudeCode|codex|openAICompatible] [--service openai|groq|openrouter|gemini|ollama|custom] [--model NAME] [--base-url URL]
                  [--effort low|medium|high] [--part-limit N] [--unsupported drop|keep] [--json]
     """
 
@@ -72,6 +72,7 @@ enum MinutesCommand {
         var settings = SettingsStore.shared.settings
         if let name = value("--llm") {
             guard let llm = LLMProvider(rawValue: name) else { return fail("unknown --llm \(name)") }
+            guard llm != .appleOnDevice else { return fail(MinutesCoordinator.appleUnusable) }
             settings.minutesProvider = llm
         }
         if let name = value("--service") {
@@ -80,7 +81,7 @@ enum MinutesCommand {
         }
         if let url = value("--base-url") { settings.compatBaseURLs[settings.compatService.rawValue] = url }
         if let model = value("--model"), let provider = settings.minutesProvider { settings.minutesModels[MinutesModels.key(provider, settings)] = model }
-        guard let policy = MinutesCheck.Unsupported(rawValue: value("--unsupported") ?? "drop") else { return fail("unknown --unsupported") }
+        guard let policy = MinutesCheck.Unsupported(rawValue: value("--unsupported") ?? MinutesCheck.Unsupported.standard.rawValue) else { return fail("unknown --unsupported") }
 
         if let folder = value("--minutes-eval"), let results = value("--regrade") {
             return regrade(folder: URL(fileURLWithPath: folder), results: URL(fileURLWithPath: results))

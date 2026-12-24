@@ -6,6 +6,8 @@ import Foundation
 /// 呼ぶたびに起動するので、API より 1 秒ほど遅い（Haiku で 2〜3 秒）。
 struct ClaudeCodeEngine: LLMEngine {
     let model: String
+    /// 動かすコマンド。nil なら、この Mac に入っている claude を探す（テストで偽のコマンドに差し替える）
+    var executable: URL? = nil
 
     var name: String { t("Claude（サブスク）", "Claude (subscription)") }
     var supportsWebSearch: Bool { false }
@@ -56,7 +58,7 @@ struct ClaudeCodeEngine: LLMEngine {
     /// patience は、書き始めるまで何も届かずに待つ秒数。onResult には、使ったトークン数も入っている結果の JSON を渡す
     func complete(system: String, user: String, effort: String = "low", patience: TimeInterval = 90,
                   onAnswer: AskProgress? = nil, onResult: ((Data) -> Void)? = nil) async throws -> String {
-        guard let claude = CommandLineTool.locate("claude") else { throw LLMError.unavailable(Self.notInstalled) }
+        guard let claude = executable ?? CommandLineTool.locate("claude") else { throw LLMError.unavailable(Self.notInstalled) }
         let reader = onAnswer.map { onAnswer in (reader: Locked(ClaudeCodeStream()), onAnswer: onAnswer) }
         let out = try await CommandLineTool.run(
             claude, arguments: Self.arguments(model: model, system: system, streams: onAnswer != nil, effort: effort), input: user, directory: Self.workspace,

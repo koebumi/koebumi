@@ -37,8 +37,18 @@ final class MinutesCoordinator: ObservableObject {
         self.states = states
     }
 
-    /// 議事録に使う AI を選んであるか。選ぶまでは、会議の文をどこにも送らない
-    static func isReady(_ settings: AppSettings) -> Bool { settings.minutesProvider.map { $0 != .none } ?? false }
+    /// 議事録に使える AI を選んであるか。選ぶまでは、会議の文をどこにも送らない
+    static func isReady(_ settings: AppSettings) -> Bool {
+        switch settings.minutesProvider {
+        case nil, .some(.none), .appleOnDevice: return false
+        case .claude, .claudeCode, .codex, .openAICompatible: return true
+        }
+    }
+
+    nonisolated static var appleUnusable: String {
+        t("Apple オンデバイスは、決まったことの多くが抜けるため、議事録には使えません。別の AI を選んでください",
+          "Apple on-device misses too many decisions to write minutes. Choose another AI")
+    }
 
     /// 書き起こしが終わったときに呼ぶ。AI を選んでいなければ何もしない
     func writeAfterMeeting(_ id: UUID, settings: AppSettings) {
@@ -49,7 +59,7 @@ final class MinutesCoordinator: ObservableObject {
     func write(_ id: UUID, settings: AppSettings) {
         guard jobs[id] == nil, let meeting = store.meeting(id) else { return }
         guard Self.isReady(settings), let model = makeModel(settings) else {
-            states[id] = .failed(t("議事録に使う AI が選ばれていません。AI を選んでから、もう一度作ってください", "No AI is chosen for minutes. Choose one, then try again"))
+            states[id] = .failed(settings.minutesProvider == .appleOnDevice ? Self.appleUnusable : t("議事録に使う AI が選ばれていません。AI を選んでから、もう一度作ってください", "No AI is chosen for minutes. Choose one, then try again"))
             return
         }
         lastNumber += 1
