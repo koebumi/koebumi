@@ -1,12 +1,12 @@
 import Foundation
 
-/// T3 Code（Claude Code や Codex を動かすデスクトップアプリ）の入力欄の決まり。
+/// T3 Code（Claude Code や Codex などのエージェントを動かすデスクトップアプリ）の入力欄の決まり。
 /// 0.1.18-nightly.20261223.6656 のアプリと、同じ版の公開ソース（github.com/pingdotgg/t3code）で確かめた。
 enum T3Code {
     /// 安定版と Nightly は同じ ID。開発版は後ろに「.dev.〜」が付くので、先頭一致で比べる
     static let bundleID = "com.t3tools.t3code"
 
-    /// Claude Code と Codex のどちらを選んでいても、T3 Code が受け付けるコマンド。片方だけのものとスキルは、
+    /// どのスレッドでも候補にするコマンド。エージェントごとのコマンドとスキルは、
     /// 開いているスレッドのエージェントが分かったときに足す（T3Thread.swift）。秘密の値を入れる欄を開く /secret は候補にしない
     static let commands = ["btw", "clear", "compact", "fork", "goal", "model", "side", "usage-limits"]
 

@@ -31,7 +31,7 @@ struct T3ThreadLocator {
 
     struct Thread: Equatable {
         var projectID: String
-        /// Claude Code か Codex だと確かに分かるときだけ入れる
+        /// 接続の ID から種類が分かるときだけ入れる
         var agent: CodingAgent?
         var worktree: String?
     }
@@ -67,13 +67,15 @@ struct T3ThreadLocator {
         return Thread(projectID: shown.projectId, agent: agent(providerInstance: shown.providerInstanceId), worktree: shown.worktreePath)
     }
 
-    /// 最初からある接続の ID だけを見分ける。足した接続の ID は利用者が決められるので（codex_work など）、名前からは判断しない
+    /// T3 Code の接続の種類。ACP の一覧から足した接続（acpRegistry）は、中のエージェントを ID から決められないので入れない
+    private static let providers: [(kind: String, agent: CodingAgent)] = [
+        ("claudeAgent", .claudeCode), ("antigravity", .antigravity), ("opencode", .openCode), ("cursor", .cursor),
+        ("codex", .codex), ("kiro", .kiro), ("muse", .muse), ("fx", .fx), ("pi", .pi),
+    ]
+
+    /// T3 Code が作る接続の ID は「種類」か「種類_名前」（codex_2 など）
     static func agent(providerInstance id: String) -> CodingAgent? {
-        switch id {
-        case "claudeAgent": return .claudeCode
-        case "codex": return .codex
-        default: return nil
-        }
+        providers.first { id == $0.kind || id.hasPrefix($0.kind + "_") }?.agent
     }
 
     // MARK: - 作業フォルダ
@@ -85,12 +87,14 @@ struct T3ThreadLocator {
         return findFolder(of: thread.projectID, pid: pid)
     }
 
-    /// 動いているスレッドの作業フォルダのうち、同じプロジェクトのもの。T3 Code は、worktree のないスレッドのエージェントを、
-    /// プロジェクトのフォルダそのもので動かす。違うフォルダが 2 つ見つかったら、どちらとも決めない
+    /// 動いているスレッドの作業フォルダと、Codex で開いたことのあるフォルダのうち、同じプロジェクトのもの。T3 Code は、
+    /// worktree のないスレッドのエージェントを、プロジェクトのフォルダそのもので動かす。違うフォルダが 2 つ見つかったら、どちらとも決めない
     private func findFolder(of project: String, pid: pid_t) -> String? {
         // git の worktree は、元のリポジトリのプロジェクトとして返ってくる。プロジェクトのフォルダではないので外す
-        let folders = agentDirectories(pid).filter { !Self.isLinkedWorktree($0) }.map { ($0 as NSString).standardizingPath }
-        let candidates = Array(AgentWorkspace.unique(folders).prefix(Self.maxCandidates))
+        let opened = AgentSkills.codexProjects(commandFiles.read(commandFiles.home + "/.codex/config.toml")).filter(Self.hasT3Checkpoints)
+        let folders = AgentWorkspace.unique((agentDirectories(pid).filter { !Self.isLinkedWorktree($0) } + opened)
+            .map { ($0 as NSString).standardizingPath })
+        let candidates = Array(folders.prefix(Self.maxCandidates))
         let answers = Locked([String: String]())
         DispatchQueue.concurrentPerform(iterations: candidates.count) { i in
             let id = projectID(at: candidates[i])
@@ -101,12 +105,16 @@ struct T3ThreadLocator {
         // 上のフォルダも同じプロジェクトなら、エージェントが下のフォルダに移っている。覚えると違うフォルダを使い続けるので、使わない
         guard projectID(at: (matches[0] as NSString).deletingLastPathComponent) != project else { return nil }
         // 確かめられなかったフォルダが残っていれば、食い違いに気づけないので、覚えずに今回だけ使う
-        if answers.value.count == candidates.count { projects.remember(matches[0], for: project) }
+        if answers.value.count == folders.count { projects.remember(matches[0], for: project) }
         return matches[0]
     }
 
-    /// t3 は 1 回に 0.3 秒ほどかかり、同時に動かすので、数を区切る
-    private static let maxCandidates = 6
+    /// t3 は 1 回に 0.3 秒ほどかかり、同時に動かすのは 6 個までなので、数を区切る
+    private static let maxCandidates = 12
+
+    /// T3 Code は、スレッドの変更を戻せるように、リポジトリの refs/t3 に記録を残す。Codex で開いたフォルダは何十個もあり、
+    /// 全部を t3 に聞くと 10 秒以上かかるので、この記録があるものだけに絞る（中身は読まない）
+    static func hasT3Checkpoints(_ folder: String) -> Bool { T3Projects.isFolder(folder + "/.git/refs/t3") }
 
     private func projectID(at folder: String) -> String? {
         t3(["thread", "list", "--project", folder, "--json"], 2).flatMap(Self.parseProject)
@@ -322,22 +330,28 @@ extension T3Code {
         "simplify", "update-config", "verify",
     ]
 
-    /// 入力欄で使えるコマンドとスキル。Claude Code のスキルは「/名前」、Codex のスキルは「$名前」で働く。
+    /// 入力欄で使えるコマンドとスキル。スキルは、どのエージェントでも「$名前」で入れると、T3 Code が送るときにそのエージェントの形に変える。
+    /// Claude Code の commands フォルダのコマンドと最初から入っているスキルは、T3 Code がスキルとして扱わないので「/名前」のままにする。
     /// Codex の ~/.codex/prompts は、T3 Code が使う app-server では働かないので入れない
     static func target(for agent: CodingAgent?, directory: String?, in files: any CommandFiles) -> AgentTarget {
-        var target = anyThread
+        var target = anyThread, skills: [String] = []
         target.directory = directory
         switch agent {
         case .claudeCode:
-            target.commands = AgentWorkspace.unique(commands + claudeCommands + AgentSkills.claude(directory: directory, in: files))
+            let found = AgentSkills.claude(directory: directory, in: files)
+            target.commands += claudeCommands + found.commands
+            skills = found.skills
         case .codex:
             target.commands.append("feedback")
-            let skills = AgentSkills.codex(directory: directory, in: files).filter { !target.commands.contains($0) }
-            target.typedForms = Dictionary(uniqueKeysWithValues: skills.map { ($0, "$" + $0) })
-            target.commands += skills
-        case .gemini, .openCode, .cursor, .copilot, .pi, .antigravity, .kiro, .muse, .fx, .hermes, .t3Code, nil:
-            break
+            skills = AgentSkills.codex(directory: directory, in: files)
+        // T3 Code は、Kiro と Muse Code のスキルを扱わない
+        case .kiro, .muse, nil: break
+        case let agent?: skills = AgentSkills.names(for: agent, directory: directory, in: files)
         }
+        // コマンドと同じ名前のスキルは、コマンドとして入れる
+        skills.removeAll(where: target.commands.contains)
+        target.commands = AgentWorkspace.unique(target.commands + skills)
+        target.typedForms = Dictionary(skills.map { ($0, "$" + $0) }) { first, _ in first }
         return target
     }
 }
