@@ -21,6 +21,11 @@ enum MeetingMarkdown {
             blocks.append(lines.joined(separator: "\n"))
         }
         if let minutes = content.minutes {
+            // 受け取った人には、画面の知らせが見えない
+            if minutes.isJoinedOnly {
+                blocks.append(t("この議事録は、部分ごとに書いたものをつないだだけです。途中で変わった決定の、前のほうが残っていることがあります。",
+                                "These minutes were written in parts and just joined together. A decision that changed later may still appear in its earlier form."))
+            }
             section(MinutesSection.summary.title, minutes.summary.map(item))
             section(MinutesSection.decisions.title, minutes.decisions.map(item))
             section(MinutesSection.actions.title, minutes.actions.map { action($0) + unsupported($0.sources, $0.fromNotes) })

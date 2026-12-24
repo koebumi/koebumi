@@ -127,6 +127,14 @@ import Testing
         #expect(full.hasSuffix("**\(Utterance.Speaker.me.title) 1:05** 始めます\n"))
     }
 
+    /// 受け取った人にも、まとめきれなかった議事録だと分かるようにする
+    @Test func joinedMinutesSaySoInMarkdown() {
+        var minutes = Minutes(title: "", summary: [.init(text: "要点", sources: [])])
+        #expect(!MeetingMarkdown.text(meeting(), MeetingContent(minutes: minutes), includesTranscript: false).contains("つないだだけ"))
+        minutes.isJoinedOnly = true
+        #expect(MeetingMarkdown.text(meeting(), MeetingContent(minutes: minutes), includesTranscript: false).contains("つないだだけ"))
+    }
+
     @Test func markdownItemsDoNotTurnIntoOtherMarkup() {
         let minutes = Minutes(title: "", summary: [.init(text: "# 見出しではない", fromNotes: true), .init(text: "-5 度", fromNotes: true), .init(text: "- 項目", fromNotes: true)])
         let text = MeetingMarkdown.text(meeting(), MeetingContent(minutes: minutes), includesTranscript: false)
