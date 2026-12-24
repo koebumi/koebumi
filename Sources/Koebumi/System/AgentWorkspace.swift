@@ -12,8 +12,6 @@ struct AgentTarget: Equatable {
     var runsHere = true
     /// 声で入力できるスラッシュコマンド（「/」なし）
     var commands: [String] = []
-    /// Claude Code が許可の確認を出しているか。出ている間は、文を入力しない
-    var asksPermission = false
     /// herdr で選んでいる、Claude Code の区画
     var herdrPane: String?
     /// 作業フォルダのファイル。話したファイル名を、この表記に直す
@@ -27,7 +25,7 @@ enum AgentWorkspace {
         let target = find(pid: pid, windowTitle: windowTitle)
         // どの方法で何を取れたか（うまくいかなかったときに原因を追えるように。フォルダの名前や画面の文字は残さない）
         NSLog("Koebumi: agent=\(target.agents.map(\.name)) directory=\(target.directory != nil) hosts=\(target.hosts.count) "
-              + "commands=\(target.commands.count) files=\(target.files.paths.count) prompt=\(target.asksPermission) ms=\(Int(Date().timeIntervalSince(start) * 1000))")
+              + "commands=\(target.commands.count) files=\(target.files.paths.count) ms=\(Int(Date().timeIntervalSince(start) * 1000))")
         return target
     }
 
@@ -37,10 +35,7 @@ enum AgentWorkspace {
         if let pane = Herdr.focusedPane(windowTitle: windowTitle) {
             // herdr はどの区画を選んでいるかを知っているので、画面の文字より確か（左右に分けたシェルの区画も見分けられる）
             target.agents = pane.agent.map { [$0] } ?? []
-            if pane.agent == .claudeCode {
-                target.herdrPane = pane.id
-                target.asksPermission = asksPermission(inHerdrPane: pane.id, windowTitle: windowTitle) == true
-            }
+            if pane.agent == .claudeCode { target.herdrPane = pane.id }
             if let remote = pane.remote {
                 target.runsHere = false
                 target.hosts = [RemoteHost(arguments: remote, directory: pane.directory)]
@@ -49,9 +44,7 @@ enum AgentWorkspace {
                 target.directory = pane.directory
             }
         } else {
-            let screen = CodingAgent.readScreen(pid: pid)
-            target.agents = screen.map(CodingAgent.detect) ?? []
-            target.asksPermission = screen.map(CodingAgent.showsPermissionPrompt(in:)) == true
+            target.agents = CodingAgent.readScreen(pid: pid).map(CodingAgent.detect) ?? []
             guard target.agents.count == 1 else { return target }
             if let machine = Herdr.remoteMachine(windowTitle) {
                 // herdr が SSH 先の区画を答えなかった

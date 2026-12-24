@@ -37,7 +37,7 @@ Haas ja と Kanaria は speech.cpp の `speech` コマンドで動かします�
 
 ```sh
 swift build
-swift test                       # ショートカット判定、辞書の自動学習、表記の統一、出力の検証、プロンプト、画面の文脈、音声認識モデルの選択と読み込み、文体の学習、Claude Code・Codex の判定、スラッシュコマンド・許可の確認・ファイル名の扱い、SSH 先のコマンドの読み込み、サブスクのエンジンの呼び出し、メールの返信先と定型文、AI の整形の取り消し、辞書のコマンドと Claude Code のスキル、録音しながらの書き起こし、speech.cpp のワーカーとのやりとり、Granite の特徴量と CTC の復号、モデルの置き場所の移動、既定のモデル名の移行、クラウドの音声認識に送る項目、Claude の応答の扱い、ダウンロードの取り消しと、終わってからのエンジンの切り替え、ファイルの書き起こし（読み込み、区切り、字幕、雑音の中の声の見分け、音声入力への譲り、続きから、サービスの回数制限の待ち方）、Ask anything の回答を届いた分から出すことと続けての質問、セットアップの段階、モデルがないときの代わりの認識と取り直し、ペンの画像と貼り付け先の確認、AI を待たずに入力する短い文の見分けなど 772 件のテスト
+swift test                       # ショートカット判定、辞書の自動学習、表記の統一、出力の検証、プロンプト、画面の文脈、音声認識モデルの選択と読み込み、文体の学習、Claude Code・Codex の判定、スラッシュコマンド・許可の確認・ファイル名の扱い、SSH 先のコマンドの読み込み、サブスクのエンジンの呼び出し、メールの返信先と定型文、AI の整形の取り消し、辞書のコマンドと Claude Code のスキル、録音しながらの書き起こし、speech.cpp のワーカーとのやりとり、Granite の特徴量と CTC の復号、モデルの置き場所の移動、既定のモデル名の移行、クラウドの音声認識に送る項目、Claude の応答の扱い、ダウンロードの取り消しと、終わってからのエンジンの切り替え、ファイルの書き起こし（読み込み、区切り、字幕、雑音の中の声の見分け、音声入力への譲り、続きから、サービスの回数制限の待ち方）、Ask anything の回答を届いた分から出すことと続けての質問、セットアップの段階、モデルがないときの代わりの認識と取り直し、ペンの画像と貼り付け先の確認、AI を待たずに入力する短い文の見分けなど 769 件のテスト
 KOEBUMI_E2E_GRANITE=1 swift test --filter GraniteSpeech   # Granite の重み（約 0.95 GB）をダウンロードして、実際に書き起こす
 
 # メニューバーアプリを起動せずに、音声ファイルで認識と整形を試す
@@ -66,7 +66,7 @@ ANTHROPIC_API_KEY=sk-... .build/debug/Koebumi --transcribe /tmp/t.aiff --llm cla
 # --app は最前面でないアプリを読む。--masked は文字を種類（漢・あ・カ・a・0）に置き換え、挨拶・敬称などの手がかりの語だけを残す（メールの中身を見せずに、読み取りの不具合を調べるとき）
 .build/debug/Koebumi --read-context --app com.apple.mail --masked
 .build/debug/Koebumi --context-demo "えーと、わたなべさんに共有しておきます" --delay 3 --category chat
-# 最前面の端末で Claude Code・Codex が動いているかと、作業フォルダ・ファイル数・スラッシュコマンド、許可の確認が出ているか（prompt）を表示する（--screen は保存した画面の文字列で試す）
+# 最前面の端末で Claude Code・Codex が動いているかと、作業フォルダ・ファイル数・スラッシュコマンドを表示する（--screen は保存した画面の文字列で試し、許可の確認が出ているか（prompt）も表示する）
 .build/debug/Koebumi --detect-agent --delay 3
 .build/debug/Koebumi --detect-agent --screen /tmp/screen.txt
 .build/debug/Koebumi --polish "1+1 は?" --mode ask --stream   # Ask anything。回答を届いた分から標準エラーに出す（--stop-after 2 で 2 秒後に取り消す）

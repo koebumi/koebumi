@@ -161,7 +161,6 @@ final class DictationController: ObservableObject {
     var replaceSelection = TextInserter.replaceSelection
     var replaceInserted = TextInserter.replace
     var pasteImages: (PenDelivery) async -> String? = { await $0.paste() }
-    var copyText = TextInserter.copyToClipboard
     /// 文を入力した場所にまだいるかを調べる処理（テストで差し替える）
     var probe = TargetProbe()
     /// 端末で動いているエージェントを調べる処理（テストで差し替える）
@@ -690,17 +689,10 @@ final class DictationController: ObservableObject {
                 guard !output.isEmpty else { throw TranscriptionError.empty }
                 // 画像を待つ間に別の場所へ移ったら、そこに画像を貼り付けない
                 let target = job.drawings == nil ? nil : await probe.capture(startedIn: job.context.pid, with: agent)
-                let problem = await probe.promptProblem(startedWith: agent, title: job.context.windowTitle)
                 try Task.checkCancellation()
-                let inserted: Bool
-                if problem == nil {
-                    // T3 Code では、候補の一覧が開いたままだと Enter が送信にならないので、閉じる形で入力する
-                    let typed = command != nil && agent.agents == [.t3Code] ? T3Code.textToInsert(output) : output
-                    inserted = await insertText(typed, s.keepResultInClipboard)
-                } else {
-                    copyText(output)
-                    inserted = false
-                }
+                // T3 Code では、候補の一覧が開いたままだと Enter が送信にならないので、閉じる形で入力する
+                let typed = command != nil && agent.agents == [.t3Code] ? T3Code.textToInsert(output) : output
+                let inserted = await insertText(typed, s.keepResultInClipboard)
                 item.output = output
                 if !plain.isEmpty, plain != output { item.plainOutput = plain }
                 item.wordCount = StatsStore.wordCount(output)
@@ -713,9 +705,9 @@ final class DictationController: ObservableObject {
                     // 入力している間に次の録音が始まっていたら、学習を始めてその整形を待たせない
                     personalization.addSample(StyleSample(category: ctx.category, text: raw), engine: isCurrent() ? makeEngine() : nil)
                 }
-                let copied = inserted ? nil : problem?.notTypedMessage ?? Self.copiedMessage
+                let copied = inserted ? nil : Self.copiedMessage
                 let note = await deliver(job, agent: agent, target: target, text: inserted ? output : nil, uninserted: inserted ? nil : output,
-                                         problem: problem, isCurrent: isCurrent) ?? copied
+                                         isCurrent: isCurrent) ?? copied
                 if mode == .dictate, s.autoAddDictionary, inserted, isCurrent() { watcher.start(inserted: output) }
                 if isCurrent() {
                     if let warning {

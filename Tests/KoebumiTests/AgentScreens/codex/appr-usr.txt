@@ -1,0 +1,30 @@
+
+  >_ OpenAI Codex (v0.179.0)
+     /private/tmp/kyreview-codex/proj
+
+
+› 見本の文を直してください
+
+
+    ▸ Running mkdir sample-dir
+
+
+
+
+
+
+
+  Would you like to run the following command?
+
+  Environment: local
+
+  Reason: make a folder
+
+  $ mkdir sample-dir
+
+
+› 1. Yes, proceed (y)
+  2. Yes, and don't ask again for commands that start with `mkdir sample-dir` (p)
+  3. No, and tell Codex what to do differently (esc)
+
+  Press enter to confirm or esc to cancel

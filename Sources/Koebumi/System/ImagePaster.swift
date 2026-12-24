@@ -17,8 +17,6 @@ enum ImagePasteRoute: Equatable {
         guard !agent.agents.isEmpty else { return .clipboard(.shell) }
         // SSH 先のエージェントは、SSH 先のクリップボードを読む
         guard agent.runsHere else { return .clipboard(.remote) }
-        // 許可の確認が出ている間は、入力欄がない
-        guard !agent.asksPermission else { return .clipboard(.noField) }
         return .control
     }
 }
@@ -50,11 +48,6 @@ enum ImagePasteProblem: Equatable {
         case .prompt: return t("許可の確認が出ている", "a permission prompt is showing")
         case .interrupted: return t("ほかの内容がコピーされた", "something else was copied")
         }
-    }
-
-    /// 文を入力せずに、クリップボードに残したことの知らせ
-    var notTypedMessage: String {
-        t("\(reason)ので、入力せずにクリップボードにコピーしました", "Copied to the clipboard instead of typing because \(reason)")
     }
 
     /// クリップボードに残したことの知らせ。textCopied なら、文も一緒に残した
@@ -208,7 +201,7 @@ struct PenDelivery {
         let missed = drawings.failed == 0 ? nil : Self.missedMessage
         guard !drawings.isEmpty else {
             // 文はもうクリップボードにあるので、そのことも伝える
-            let copied = uninserted == nil ? nil : problem?.notTypedMessage ?? DictationController.copiedMessage
+            let copied = uninserted == nil ? nil : DictationController.copiedMessage
             return missed.map { [copied, $0].compactMap { $0 }.joined(separator: "\n") }
         }
         if let uninserted {
@@ -231,7 +224,6 @@ struct PenDelivery {
             // 録音を始めたときと同じエージェントなら、調べ直さない
             if let agent, place.pid == pid, let seen = target.agent, seen.agents == agent.agents, seen.pane == agent.herdrPane {
                 found = agent
-                found.asksPermission = seen.asksPermission == true
             } else {
                 found = await Task.detached { [locateAgents] in locateAgents(place.pid, place.windowTitle) }.value
             }

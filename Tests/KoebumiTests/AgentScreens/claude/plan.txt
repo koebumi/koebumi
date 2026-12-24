@@ -1,0 +1,30 @@
+
+ ▐▛███▛█   Claude Code v2.1.357
+▝▜██████▀  Opus 5.6 · API Usage Billing
+ ▝▝   ▝▝   /private/tmp/kyreview-claude/proj
+
+
+❯ PLANTEST
+
+⏺ Plan: 1. make a file 2. run the tests
+
+
+
+
+
+
+
+
+
+
+
+
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+   Exit plan mode?
+
+   Claude wants to exit plan mode
+
+   ❯ 1. Yes, and switch to default (ask each time) for this session
+     2. No
+
+   enter to confirm · esc to cancel

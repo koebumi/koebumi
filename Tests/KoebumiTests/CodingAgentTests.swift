@@ -153,108 +153,49 @@ import Testing
         #expect(CodingAgent.showsPermissionPrompt(in: rows, atBottom: false))
     }
 
-    /// Claude Code 2.1.357 の実際の画面（会話より下）。案内の行が「tab to amend · esc to cancel」になり、幅が狭いと問いの文を折り返す
-    private static let write100 = """
-        ────────────────────────────────────────────────────────────────────────────────────────────────────
-         Create file
-         DictationControllerSampleTests.swift
-
-        ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
-          1 let a = 1
-        ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
-
-         Do you want to create DictationControllerSampleTests.swift?
-         ❯ 1. Yes
-           2. Yes, and switch to accept edits (auto-approve file edits and common file commands) for this
-              session (shift+tab)
-           3. No
-
-         tab to amend · esc to cancel
-        """
-    private static let write56 = """
-        ────────────────────────────────────────────────────────
-         Create file
-         DictationControllerSampleTests.swift
-
-        ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
-          1 let a = 1
-        ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
-
-         Do you want to create
-         DictationControllerSampleTests.swift?
-         ❯ 1. Yes
-           2. Yes, and switch to accept edits (auto-approve
-              file edits and common file commands) for this
-              session (shift+tab)
-           3. No
-
-         tab to amend · esc to cancel
-        """
-    private static let bash50 = """
-        ──────────────────────────────────────────────────
-         Bash command
-         Create sample-dir
-
-        ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
-         mkdir sample-dir
-        ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
-
-         Do you want to proceed?
-         ❯ 1. Yes
-           2. Yes, and always allow access to
-              /private/tmp/kyreview-claude/proj from this
-              project
-           3. Yes, and switch to auto mode · auto mode
-              handles these prompts for you
-           4. No
-
-         tab to amend · esc to cancel
-        """
-
-    @Test func readsPromptsOfNewerClaudeCode() {
-        let screens = [Self.write100, Self.write56, Self.bash50]
-        // 狭い幅では、古い版も問いの文を折り返す
-        for screen in screens + screens.map({ $0.replacingOccurrences(of: "tab to amend · esc to cancel", with: "Esc to cancel · Tab to amend") }) {
-            #expect(CodingAgent.showsPermissionPrompt(in: screen))
-            #expect(CodingAgent.detect(in: screen) == [.claudeCode])
+    /// 保存した実物の画面すべてで、見つかるエージェントと、許可の確認が出ているかを確かめる。
+    /// 選択肢だけが出ている画面（Codex の承認、Claude Code のプランと質問）は、入力欄がないので見つけない
+    @Test func everySavedScreenShowsItsAgent() throws {
+        let asking = ["w100", "w56", "bash50", "p_before", "p_write28", "amend_yes_empty", "amend_yes_paste", "amend_no_empty", "amend_no_paste"]
+        let typing = ["typed-w100", "typed-w56", "p_pasted", "paste_one", "paste_two", "paste_y", "paste_yes", "paste_lines", "paste_list"]
+        let codex = ["empty", "typed", "queued", "working"].flatMap { state in ["def", "usr", "nar", "low"].map { state + "-" + $0 } }
+            + ["ty-h5", "ty-h6", "ty-w28", "ty-w36", "ty-w44"]
+        let approvals = ["def", "usr", "h5", "h6", "w28", "w36", "w44"].map { "codex/appr-" + $0 }
+        var expected: [String: AgentOnScreen] = [:]
+        for name in asking { expected["claude/" + name] = AgentOnScreen(agents: [.claudeCode], asksPermission: true) }
+        for name in typing { expected["claude/" + name] = AgentOnScreen(agents: [.claudeCode], asksPermission: false) }
+        for name in codex { expected["codex/" + name] = AgentOnScreen(agents: [.codex], asksPermission: false) }
+        for name in approvals + ["claude/plan", "claude/ask"] { expected[name] = AgentOnScreen(asksPermission: false) }
+        #expect(try AgentScreens.names() == Set(expected.keys))
+        for (name, wanted) in expected.sorted(by: { $0.key < $1.key }) {
+            #expect(try AgentScreens.look(name) == wanted, "\(name)")
             // herdr から読んだ区画
-            #expect(CodingAgent.showsPermissionPrompt(in: screen.components(separatedBy: "\n"), atBottom: false))
+            let rows = try AgentScreens.text(name).components(separatedBy: "\n")
+            #expect(CodingAgent.showsPermissionPrompt(in: rows, atBottom: false) == wanted.asksPermission, "\(name)")
         }
     }
 
-    /// プランモードを抜ける確認と質問も「esc to cancel」と出すが、許可の確認ではない
-    @Test func otherDialogsAreNotPermissionPrompts() {
-        let plan = """
-        ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
-           Exit plan mode?
-
-           Claude wants to exit plan mode
-
-           ❯ 1. Yes, and switch to default (ask each time) for this session
-             2. No
-
-           enter to confirm · esc to cancel
-        """
-        let ask = """
-        ────────────────────────────────────────────────────────────────────────────────────────────────────
-          Ask · Color
-
-          Which color?
-          ❯ 1. Blue
-               blue
-            2. Red
-               red
-            3. Type something else
-
-          ↑/↓ to navigate · enter to select · esc to cancel
-        """
-        for screen in [plan, ask] {
-            #expect(!CodingAgent.showsPermissionPrompt(in: screen))
-            #expect(!CodingAgent.showsPermissionPrompt(in: screen.components(separatedBy: "\n"), atBottom: false))
+    /// 古い版の案内の行と、幅が狭くて折り返した案内の行
+    @Test func readsOtherFootersOfThePrompt() throws {
+        let screen = try AgentScreens.text("claude/w56")
+        for footer in ["Esc to cancel · Tab to amend", "Esc to cancel · Tab\n to amend", "tab to amend · esc\n to cancel", "tab to amend ·\n esc to cancel"] {
+            let narrow = screen.replacingOccurrences(of: "tab to amend · esc to cancel", with: footer)
+            #expect(narrow.contains(footer) && CodingAgent.showsPermissionPrompt(in: narrow), "\(footer)")
         }
         // 折り返した問いは、選択肢のすぐ上まで続くものだけ
-        let broken = Self.write56.replacingOccurrences(of: " DictationControllerSampleTests.swift?\n", with: " DictationControllerSampleTests.swift?\n\n 別の文\n")
-        #expect(!CodingAgent.showsPermissionPrompt(in: broken))
+        let question = " DictationControllerSampleTests.swift?\n"
+        #expect(screen.contains(question))
+        #expect(!CodingAgent.showsPermissionPrompt(in: screen.replacingOccurrences(of: question, with: question + "\n 別の文\n")))
+    }
+
+    /// Codex 0.179 の入力欄は、書きかけの文が何行あっても、横線で上下から挟んだ形で見分ける
+    @Test func findsCodexWithADraft() {
+        let status = "  gpt-5 default · ~/proj"
+        #expect(CodingAgent.detect(in: screen([[rule, "› README を直して、", "  テストも", "", "  足して", rule, status], shell])) == [.codex])
+        #expect(CodingAgent.detect(in: [rule, "› /compact", rule, "  /compact  summarize conversation"].joined(separator: "\n")) == [.codex])
+        // 横線がないか、間に字下げしていない行があれば、入力欄ではない
+        #expect(CodingAgent.detect(in: ["› README を直して", "", status].joined(separator: "\n")).isEmpty)
+        #expect(CodingAgent.detect(in: [rule, "› README を直して", "• 直しました", rule, status].joined(separator: "\n")).isEmpty)
     }
 
     @Test func ignoresPromptsThatWouldNotGetTheText() {

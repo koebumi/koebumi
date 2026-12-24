@@ -79,7 +79,7 @@ enum CodingAgent: String, CaseIterable {
 
     // MARK: - 許可の確認
 
-    /// Claude Code の許可の確認が出ていて、そこに文を入力してしまうか。画面を左右に分けていれば、どの区画に入力するかわからないので false
+    /// Claude Code の許可の確認が出ていて、画像を受け取る入力欄がないか。画面を左右に分けていれば、どの区画に入力するかわからないので false
     static func showsPermissionPrompt(in screen: String) -> Bool {
         let panes = panes(of: screen)
         return panes.count == 1 && showsPermissionPrompt(in: panes[0])
@@ -87,7 +87,9 @@ enum CodingAgent: String, CaseIterable {
 
     /// Claude Code 2.1 の許可の確認。1 桁下げた問い（Do you want to proceed?・Do you want to create notes.txt?。幅が狭いと折り返す）の下に、
     /// 「 ❯ 1. Yes」「   2. …」の選択肢が並び（長い選択肢は 6 桁下げて折り返す）、すぐ下に「Esc to cancel」
-    /// （2.1.357 では「tab to amend · esc to cancel」）の行がある。
+    /// （2.1.357 では「tab to amend · esc to cancel」。幅が狭いと折り返す）の行がある。
+    /// Tab で選択肢に文を書く欄を開くと、選択肢の文が変わり、案内の行は「esc to cancel」だけになる。
+    /// 確認が出ているときに文を貼り付けると、案内の行が消えて下に入力欄が開くので、確認とはみなさない（hasClaudeInputBox で見分ける）。
     /// 会話の中に同じ文が出ても、2 桁以上下げてあるので拾わない。atBottom なら、確認は画面のいちばん下に出るので、
     /// その下に 2 行以上続いていれば（上下に分けた画面の別の区画）数えない。1 行までは tmux の状態の行とみなす。
     /// herdr から読んだ区画は、選んでいる区画だけなので atBottom にしない
@@ -98,10 +100,17 @@ enum CodingAgent: String, CaseIterable {
                   rows[i...end].allSatisfy({ indent($0) == 1 }) else { return false }
             let options = rows[(end + 1)...].prefix { isOption($0) || indent($0) == 6 }
             guard let first = options.first, first.contains(" 1. Yes"), options.filter(isOption).count >= 2,
-                  let footer = rows[options.endIndex...].prefix(3).firstIndex(where: { $0.lowercased().contains("esc to cancel") })
+                  let footer = rows[options.endIndex...].prefix(3).indices.first(where: { cancelHint(rows, at: $0) })
             else { return false }
-            return !atBottom || rows[(footer + 1)...].filter { !$0.isEmpty }.count <= 1
+            // 折り返した案内の続き（1 桁下げ）は、下に続く行に数えない
+            return !atBottom || rows[(footer + 1)...].drop { indent($0) == 1 }.filter { !$0.isEmpty }.count <= 1
         }
+    }
+
+    /// 案内の「esc to cancel」が、この行か、次の行に折り返した所までにあるか
+    private static func cancelHint(_ rows: [String], at i: Int) -> Bool {
+        let next = rows[safe: i + 1].flatMap { indent($0) == 1 ? $0 : nil } ?? ""
+        return (rows[i] + next).lowercased().contains("esc to cancel")
     }
 
     private static func isOption(_ row: String) -> Bool { row.range(of: #"^ [❯ ] \d\. "#, options: .regularExpression) != nil }
@@ -116,11 +125,15 @@ enum CodingAgent: String, CaseIterable {
         return String(indent + body[..<gap.lowerBound])
     }
 
-    /// Claude Code の入力欄。横線の下に「❯」で始まる行があり、2 桁下げた続きの行の後にまた横線がある。
-    /// シェルのプロンプト（starship の「❯」など）は横線に挟まれない
+    /// Claude Code の入力欄。シェルのプロンプト（starship の「❯」など）は横線に挟まれない
     static func hasClaudeInputBox(_ rows: [String]) -> Bool {
+        hasInputBox(rows) { $0.hasPrefix("❯") || $0.hasPrefix(">") }
+    }
+
+    /// 上下を横線で挟んだ入力欄。横線の下に印で始まる行があり、2 桁下げた続きの行の後にまた横線がある
+    private static func hasInputBox(_ rows: [String], isPrompt: (String) -> Bool) -> Bool {
         for (i, row) in rows.enumerated() where isRule(row) {
-            guard let prompt = rows[safe: i + 1], prompt.hasPrefix("❯") || prompt.hasPrefix(">") else { continue }
+            guard let prompt = rows[safe: i + 1], isPrompt(prompt) else { continue }
             for next in rows.dropFirst(i + 2).prefix(40) {
                 if isRule(next) { return true }
                 guard next.isEmpty || next.hasPrefix("  ") else { break }
@@ -134,10 +147,13 @@ enum CodingAgent: String, CaseIterable {
         return s.count >= 20 && s.allSatisfy { $0 == "─" }
     }
 
-    /// Codex の入力欄。「›」で始まる行（空なら「› Ask Codex to do anything」）の少し下に、
-    /// 文脈の使用量（古い版は残りの量）か操作の案内の行がある
+    /// Codex の入力欄。0.179 は「›」の欄を横線で上下から挟む（既定の状態行では、文字を入れると案内も使用量も消える）。
+    /// 横線のない古い版では、「›」で始まる行（空なら「› Ask Codex to do anything」）の少し下に、
+    /// 文脈の使用量（さらに古い版は残りの量）か操作の案内の行がある
     static func hasCodexComposer(_ rows: [String]) -> Bool {
-        for (i, row) in rows.enumerated() where row.hasPrefix("› ") || row == "›" {
+        let isPrompt = { (row: String) in row.hasPrefix("› ") || row == "›" }
+        if hasInputBox(rows, isPrompt: isPrompt) { return true }
+        for (i, row) in rows.enumerated() where isPrompt(row) {
             if row == "› Ask Codex to do anything" { return true }
             if rows.dropFirst(i + 1).prefix(8).contains(where: isCodexFooter) { return true }
             // 長い文を入力していると案内の行は離れるが、間は続きの行（2 桁下げ）だけになる
@@ -150,18 +166,6 @@ enum CodingAgent: String, CaseIterable {
     private static func isCodexFooter(_ row: String) -> Bool {
         row.range(of: #"Context \d+% used|\d+% context left"#, options: .regularExpression) != nil
             || row.contains("? for shortcuts") || row.contains("esc to interrupt")
-    }
-
-    /// 入力した文が、画面の入力欄に見えているか。エージェントの印が隠れたときの手がかりにする。
-    /// 長い文は、カーソルのある終わりのほうを探す。短い文は会話の中にも出るので、Codex の入力欄の行にあるときだけ数える
-    static func showsInput(_ text: String, in screen: String) -> Bool {
-        let bare = { (s: String) in s.filter { !$0.isWhitespace } }
-        let wanted = bare(text)
-        guard !wanted.isEmpty else { return false }
-        return panes(of: screen).contains { rows in
-            if wanted.count >= 20, bare(rows.joined()).contains(wanted.suffix(20)) { return true }
-            return rows.contains { $0.hasPrefix("› ") && bare(String($0.dropFirst(2))) == wanted }
-        }
     }
 
     // MARK: - 画面を読む

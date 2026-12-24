@@ -38,10 +38,8 @@ struct AgentOnScreen: Equatable {
     var agents: [CodingAgent] = []
     /// herdr で選んでいる区画
     var pane: String?
-    /// 許可の確認が出ているか。画面を読めなければ nil
-    var asksPermission: Bool?
-    /// 画面の文字。エージェントの印が隠れたときに、入力した文を探す
-    var screen: String?
+    /// 許可の確認が出ているか。出ている間は入力欄がないので、画像を貼り付けない
+    var asksPermission = false
 }
 
 /// 入力先の調べ方（テストで差し替える）
@@ -93,20 +91,6 @@ struct TargetProbe {
         return PasteTarget(place: now)
     }
 
-    /// 文を入力してはいけない理由。録音を始めたときに許可の確認が出ていたら、入力の直前に 1 回だけ読み直す
-    /// （確認に文を入力すると、文の中の数字で選択肢が決まってしまう）。閉じたと確かめられなければ入力しない。
-    /// 出ていなければ、入力を遅らせないように何も読まない。title は、録音を始めたときのウインドウの題名
-    func promptProblem(startedWith started: AgentTarget, title: String?) async -> ImagePasteProblem? {
-        guard started.asksPermission else { return nil }
-        guard let now = place() else { return .unverified }
-        guard now.isTerminal else { return nil }
-        let seen = await Task.detached { [agent] in agent(now.pid, now.windowTitle) }.value
-        if seen.asksPermission == true { return .prompt }
-        // herdr が答えなければ、区画に分けた画面をまとめて読むことになり、確認を見落とす
-        let lostPane = started.herdrPane != nil && seen.pane == nil && now.windowTitle == title
-        return seen.asksPermission == nil || lostPane ? .unverified : nil
-    }
-
     /// 画像を渡してはいけない理由。同じ入力先にいると確かめられたら nil。
     /// 一時的に読めないことがあるので、少し待って読み直す。それでも確かめられなければ、違う相手に渡さないように止める。
     /// inserted は、直前に入力した文
@@ -123,7 +107,7 @@ struct TargetProbe {
             // 画面を読んでいる間に移ることもあるので、フォーカスは最後に読む
             guard let now = place(), now.pid == old.place.pid else { return .moved }
             found = old.place.isTerminal
-                ? Self.terminalProblem(old, now: now, agent: seen ?? AgentOnScreen(), inserted: inserted)
+                ? Self.terminalProblem(old, now: now, agent: seen ?? AgentOnScreen())
                 : Self.appProblem(old.place, now: now, inserted: inserted, text: text)
             if found == nil { return nil }
         }
@@ -132,10 +116,9 @@ struct TargetProbe {
 
     /// 端末では、フォーカスのある要素（タブや区画ごとに別）と、画面に出ているエージェントを比べる。
     /// 題名は、Claude Code が動いている間に変わり続けるので比べない。文が入っても、要素は作り直されない。
-    /// herdr は 1 つの要素の中で区画を分けるので、区画の番号も比べる。番号が分かるなら、要素を読めなくてもよい
-    /// 入力した文で印が隠れることがある（Codex は「/」の候補を出すと案内の行を消す。低い画面では、長い文が入力欄の上端を押し出す）。
-    /// そのときは、同じ要素に入力した文が見えていれば、移っていないとみなす
-    static func terminalProblem(_ old: PasteTarget, now: FocusedPlace, agent: AgentOnScreen, inserted: String? = nil) -> ImagePasteProblem? {
+    /// herdr は 1 つの要素の中で区画を分けるので、区画の番号も比べる。番号が分かるなら、要素を読めなくてもよい。
+    /// 許可の確認は、いまの画面だけで決める。文を入力する前に出ていても、文が入ると入力欄が開く
+    static func terminalProblem(_ old: PasteTarget, now: FocusedPlace, agent: AgentOnScreen) -> ImagePasteProblem? {
         guard let seen = old.agent, !seen.agents.isEmpty else { return .moved }
         if let a = old.place.element, let b = now.element {
             guard CFEqual(a, b) else { return .moved }
@@ -143,11 +126,8 @@ struct TargetProbe {
             return .unverified
         }
         guard agent.pane == seen.pane else { return .moved }
-        if agent.asksPermission == true { return .prompt }
-        if agent.agents == seen.agents { return nil }
-        guard let inserted, let screen = agent.screen, agent.agents.allSatisfy(seen.agents.contains),
-              CodingAgent.showsInput(inserted, in: screen) else { return .moved }
-        return nil
+        if agent.asksPermission { return .prompt }
+        return agent.agents == seen.agents ? nil : .moved
     }
 
     /// 端末でないアプリでは、まずウインドウを比べる。次のどちらかなら、同じ入力欄とみなす。
@@ -207,10 +187,9 @@ extension AgentWorkspace {
     static func look(pid: pid_t, windowTitle: String?) -> AgentOnScreen {
         if let pane = Herdr.focusedPane(windowTitle: windowTitle) {
             return AgentOnScreen(agents: pane.agent.map { [$0] } ?? [], pane: pane.id,
-                                 asksPermission: pane.agent == .claudeCode ? asksPermission(inHerdrPane: pane.id, windowTitle: windowTitle) : false,
-                                 screen: pane.agent == nil && pane.remote == nil ? Herdr.visibleText(of: pane.id, windowTitle: windowTitle) : nil)
+                                 asksPermission: pane.agent == .claudeCode && asksPermission(inHerdrPane: pane.id, windowTitle: windowTitle) == true)
         }
         guard let screen = CodingAgent.readScreen(pid: pid) else { return AgentOnScreen() }
-        return AgentOnScreen(agents: CodingAgent.detect(in: screen), asksPermission: CodingAgent.showsPermissionPrompt(in: screen), screen: screen)
+        return AgentOnScreen(agents: CodingAgent.detect(in: screen), asksPermission: CodingAgent.showsPermissionPrompt(in: screen))
     }
 }

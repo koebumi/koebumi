@@ -19,7 +19,7 @@ private struct FixedTranscriber: Transcriber {
 /// エージェントに話してから、文を入力するまで。本物のアプリには入力せず、設定・履歴・統計も書き換えない
 @MainActor @Suite(.serialized) struct AgentInputFlowTests {
     private final class Log {
-        /// 入力した文字列と、クリップボードに残した文字列、画像を、起きた順に並べたもの
+        /// 入力した文字列と画像を、起きた順に並べたもの
         var events: [String] = []
         var reverted: [String] = []
     }
@@ -80,7 +80,6 @@ private struct FixedTranscriber: Transcriber {
         c.insertText = { text, _ in log.events.append(text); return true }
         c.pasteImages = { _ in log.events.append("images"); return nil }
         c.replaceInserted = { old, _, _ in log.reverted.append(old); return true }
-        c.copyText = { log.events.append("copy \($0)") }
         return c
     }
 
@@ -169,62 +168,16 @@ private struct FixedTranscriber: Transcriber {
 
     // MARK: - 許可の確認
 
-    private static let asking = AgentTarget(agents: [.claudeCode], commands: ["compact"], asksPermission: true, herdrPane: "p1")
-
-    /// 録音を始めたときに許可の確認が出ていて、入力の直前に調べると now だった。reads は、画面を読んだ回数
-    private func dictate(_ text: String, whileAsking now: AgentOnScreen, at place: FocusedPlace = place(title: "mac: speak"),
-                         drawing: Bool = false, configure: (DictationController) -> Void = { _ in }) async -> (c: DictationController, events: [String], reads: Int) {
-        let log = Log(), reads = Reads()
-        let c = controller(text, log, title: "mac: speak", agent: Self.asking)
-        c.probe.place = { place }
-        c.probe.agent = { _, _ in _ = reads.next(); return now }
-        configure(c)
-        await record(c, drawing: drawing)
-        return (c, log.events, reads.total)
-    }
-
-    /// 確認が出たままなら、どの言葉も入力せず、矢印も Enter も送らずに、クリップボードに残す
+    /// 許可の確認が出ていても、ふつうに入力する（Claude Code は確認の下に入力欄を開く）。画像がなければ画面は読まない
     @Test(arguments: ["はい", "いいえ", "2番", "2番のテストを足して。送信", "スラッシュ コンパクト"])
-    func nothingIsTypedIntoAPermissionPrompt(_ text: String) async {
+    func typesWhileAPermissionPromptIsShowing(_ text: String) async {
         let output = text.hasPrefix("スラッシュ") ? "/compact" : text
-        let r = await dictate(text, whileAsking: AgentOnScreen(agents: [.claudeCode], pane: "p1", asksPermission: true))
-        #expect(r.events == ["copy \(output)"] && r.reads == 1)
-        #expect(r.c.phase == .message(ImagePasteProblem.prompt.notTypedMessage, isError: false))
-        #expect(r.c.history.items.map(\.output) == [output] && r.c.history.items.first?.status != .failed)
-    }
-
-    /// 声のコマンドを切っていても守る
-    @Test func theProtectionDoesNotDependOnVoiceCommands() async {
-        let r = await dictate("はい", whileAsking: AgentOnScreen(agents: [.claudeCode], pane: "p1", asksPermission: true)) {
-            $0.settingsStore.settings.agentVoiceCommands = false
-        }
-        #expect(r.events == ["copy はい"])
-    }
-
-    /// 話している間に確認が閉じたか、別の区画やアプリに移っていれば、いつもどおり入力する
-    @Test func typesOnceThePromptIsGone() async {
-        #expect(await dictate("はい", whileAsking: AgentOnScreen(agents: [.claudeCode], pane: "p1", asksPermission: false)).events == ["はい"])
-        #expect(await dictate("はい", whileAsking: AgentOnScreen(pane: "p2", asksPermission: false)).events == ["はい"])
-        let slack = await dictate("はい", whileAsking: AgentOnScreen(asksPermission: true), at: place(pid: 900_002, app: "com.tinyspeck.slackmacgap"))
-        #expect(slack.events == ["はい"] && slack.reads == 0)
-    }
-
-    /// 画面か herdr の区画を読めなければ、閉じたとはみなさない
-    @Test func anUnreadableScreenIsNotAClosedPrompt() async {
-        for now in [AgentOnScreen(), AgentOnScreen(agents: [.claudeCode], pane: "p1"), AgentOnScreen(asksPermission: false)] {
-            let r = await dictate("はい", whileAsking: now)
-            #expect(r.events == ["copy はい"] && r.c.phase == .message(ImagePasteProblem.unverified.notTypedMessage, isError: false))
-        }
-    }
-
-    /// 描いた画像も、文と一緒にクリップボードに残す
-    @Test func imagesStayWithTheTextThatWasNotTyped() async {
-        var delivery: PenDelivery?
-        let r = await dictate("ここの余白を詰めて", whileAsking: AgentOnScreen(agents: [.claudeCode], pane: "p1", asksPermission: true), drawing: true) {
-            $0.pasteImages = { delivery = $0; return "残しました" }
-        }
-        #expect(delivery?.uninserted == "ここの余白を詰めて" && delivery?.text == nil && delivery?.problem == .prompt)
-        #expect(r.c.phase == .message("残しました", isError: false))
+        let log = Log(), reads = Reads()
+        let c = controller(text, log, title: "mac: speak", agent: AgentTarget(agents: [.claudeCode], commands: ["compact"], herdrPane: "p1"))
+        c.probe.agent = { _, _ in _ = reads.next(); return AgentOnScreen(agents: [.claudeCode], pane: "p1", asksPermission: true) }
+        await record(c)
+        #expect(log.events == [output] && reads.total == 0 && c.phase == .done)
+        #expect(c.history.items.map(\.output) == [output])
     }
 
     // MARK: - 取り消し
