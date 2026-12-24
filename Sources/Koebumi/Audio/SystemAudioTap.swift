@@ -28,19 +28,27 @@ private func check(_ status: OSStatus, _ step: String) throws {
 
 /// Core Audio が知っているプロセス
 enum AudioProcess {
-    static func all() -> [AudioObjectID] {
+    static func all() -> [AudioObjectID] { list() ?? [] }
+
+    /// 読めなければ nil
+    static func list() -> [AudioObjectID]? {
         var address = address(kAudioHardwarePropertyProcessObjectList), size: UInt32 = 0
-        guard AudioObjectGetPropertyDataSize(system, &address, 0, nil, &size) == noErr, size > 0 else { return [] }
+        guard AudioObjectGetPropertyDataSize(system, &address, 0, nil, &size) == noErr, size > 0 else { return nil }
         var ids = [AudioObjectID](repeating: 0, count: Int(size) / MemoryLayout<AudioObjectID>.size)
-        guard AudioObjectGetPropertyData(system, &address, 0, nil, &size, &ids) == noErr else { return [] }
+        guard AudioObjectGetPropertyData(system, &address, 0, nil, &size, &ids) == noErr else { return nil }
         return Array(ids.prefix(Int(size) / MemoryLayout<AudioObjectID>.size))
     }
 
     static func pid(_ object: AudioObjectID) -> pid_t? { read(object, kAudioProcessPropertyPID, pid_t(-1)).flatMap { $0 > 0 ? $0 : nil } }
     static func isPlaying(_ object: AudioObjectID) -> Bool { read(object, kAudioProcessPropertyIsRunningOutput, UInt32(0)) == 1 }
-    /// 入力か出力のどちらかを動かしているか
-    static func isRunning(_ object: AudioObjectID) -> Bool { read(object, kAudioProcessPropertyIsRunning, UInt32(0)) == 1 }
-    static func isCapturing(_ object: AudioObjectID) -> Bool { read(object, kAudioProcessPropertyIsRunningInput, UInt32(0)) == 1 }
+    /// 入力と出力を使っているか。読めなければ nil。
+    /// ほとんどのプロセスは何も動かしていない。1 つ聞くのに 0.1 ミリ秒ほどかかるので、動いているものだけ詳しく聞く
+    static func use(_ object: AudioObjectID) -> (input: Bool, output: Bool)? {
+        guard let isRunning = read(object, kAudioProcessPropertyIsRunning, UInt32(0)) else { return nil }
+        guard isRunning == 1 else { return (false, false) }
+        guard let input = read(object, kAudioProcessPropertyIsRunningInput, UInt32(0)), let output = read(object, kAudioProcessPropertyIsRunningOutput, UInt32(0)) else { return nil }
+        return (input == 1, output == 1)
+    }
     /// アプリでないプロセスでは空
     static func bundleID(_ object: AudioObjectID) -> String {
         read(object, kAudioProcessPropertyBundleID, nil as Unmanaged<CFString>?)??.takeRetainedValue() as String? ?? ""
@@ -114,7 +122,7 @@ final class SystemAudioTap: @unchecked Sendable {
     var onSamples: (([Float], UInt64?) -> Void)?
 
     /// ヘッドセットをつなぐと、出力装置と音の形式が変わる。Koebumi 自身は、音を使い始めたときに一覧に現れる
-    private static let changes = [address(kAudioHardwarePropertyDefaultOutputDevice), AudioProcess.list]
+    private static let changes = [address(kAudioHardwarePropertyDefaultOutputDevice), AudioProcess.listChange]
 
     private let target: Target
     private let queue = DispatchQueue(label: "Koebumi.SystemAudioTap", qos: .userInteractive)

@@ -13,6 +13,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var statusItem: NSStatusItem!
     /// 「会議の記録を止める」の行。開くたびに経過時間を書き直す
     private weak var stopMeetingItem: NSMenuItem?
+    /// 「録音を続ける」の行
+    private weak var keepMeetingItem: NSMenuItem?
     private var window: NSWindow?
     private var cancellables: Set<AnyCancellable> = []
     private var permissionTimer: Timer?
@@ -93,6 +95,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // 会議の始まりと終わりに気付いて知らせる
         meetingDetector = MeetingDetector(controller: meetings, settings: settingsStore, dictation: controller.$phase)
         meetingNotice = MeetingNoticeController(detector: meetingDetector, settings: settingsStore, indicator: meetingIndicator.panel)
+        // メニューを開いたままでも変わるように、その場で受け取る
+        meetingDetector.$notice.sink { [weak self] notice in
+            if case .ending = notice { self?.keepMeetingItem?.isHidden = false } else { self?.keepMeetingItem?.isHidden = true }
+        }
+        .store(in: &cancellables)
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
@@ -254,6 +261,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         menu.addItem(.separator())
         menu.addItem(meetingItem())
+        // 会議が終わったようだと知らせている間だけ出す。知らせの窓はキーボードで押せないので、ここからも続けられるようにする
+        let keep = NSMenuItem(title: t("録音を続ける", "Keep recording"), action: #selector(keepRecordingMeeting), keyEquivalent: "")
+        keep.target = self
+        keep.image = NSImage(systemSymbolName: "record.circle", accessibilityDescription: nil)
+        keep.isHidden = meetingDetector?.isEnding != true
+        menu.addItem(keep)
+        keepMeetingItem = keep
         menu.addItem(.separator())
         let pasteShortcut = s.pasteLastShortcuts.first.map { "  \($0.display)" } ?? ""
         let paste = NSMenuItem(title: t("最後の結果を貼り付け", "Paste last result") + pasteShortcut, action: #selector(pasteLast), keyEquivalent: "")
@@ -325,6 +339,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func stopMeeting() { meetings.stop() }
+    @objc private func keepRecordingMeeting() { meetingDetector.keepRecording() }
 
     @objc private func checkForUpdates() {
         Updater.shared.checkForUpdates()

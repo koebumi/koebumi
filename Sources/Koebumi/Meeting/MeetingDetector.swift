@@ -63,6 +63,8 @@ final class MeetingDetector: ObservableObject {
         controller.start(.online)
     }
 
+    var isEnding: Bool { if case .ending = notice { true } else { false } }
+
     func dismiss() { send(.dismiss) }
 
     /// このアプリでは、もう聞かない
@@ -73,7 +75,7 @@ final class MeetingDetector: ObservableObject {
     func keepRecording() { send(.keepRecording) }
 
     func stopNow() {
-        guard case .ending = notice else { return }
+        guard isEnding else { return }
         controller.stop()
     }
 
@@ -143,7 +145,23 @@ final class MeetingDetector: ObservableObject {
             case nil: notice = nil
             }
         }
+        if decision.needsCheck { checkBeforeStopping() }
         // 止めると、録音が止まったことがこの場で send に届くので、最後に行う
-        if decision.stops { controller.stop() }
+        if decision.stops {
+            controller.stop(because: t("会議が終わったようなので、録音を止めました。", "Recording stopped because the meeting seems to be over."))
+        }
+    }
+
+    /// 知らせが届かず、古い値のままのことがあるので、止める前に読み直す。待つ間も録音は続き、返ってこなければ止めない
+    private func checkBeforeStopping() {
+        let token = monitorToken
+        monitor?.check { [weak self] uses in
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    guard let self, self.monitorToken == token else { return }
+                    self.send(.checked(uses))
+                }
+            }
+        }
     }
 }

@@ -145,6 +145,23 @@ struct MeetingNoticeView: View {
         .onGeometryChange(for: CGSize.self, of: \.size) { _ in actions.resized() }
     }
 
+    // MARK: メニュー
+
+    enum MenuItem {
+        case silence, turnOff
+
+        var title: String {
+            switch self {
+            case .silence: return t("このアプリでは聞かない", "Don’t ask for this app")
+            // 終わりの知らせと自動の停止も切れる
+            case .turnOff: return t("会議の検知をオフにする", "Turn off meeting detection")
+            }
+        }
+    }
+
+    /// 名前が分からないときは、別のアプリと見分けられていないことがある。まとめて「聞かない」にしないように、そのボタンは出さない
+    static func menu(_ app: MeetingApp) -> [MenuItem] { app.name?.isEmpty == false ? [.silence, .turnOff] : [.turnOff] }
+
     // MARK: 文
 
     static func startedTitle(_ app: MeetingApp) -> String {
@@ -183,8 +200,12 @@ struct MeetingNoticeView: View {
                 Spacer(minLength: 0)
                 // めったに使わないので、メニューに入れておく
                 MenuButton(trailing: true, entries: {
-                    [.item(t("このアプリでは聞かない", "Don’t ask for this app")) { actions.silence(app) },
-                     .item(t("今後は聞かない", "Don’t ask again"), action: actions.turnOff)]
+                    Self.menu(app).map { item in
+                        switch item {
+                        case .silence: .item(item.title) { actions.silence(app) }
+                        case .turnOff: .item(item.title, action: actions.turnOff)
+                        }
+                    }
                 }) {
                     Image(systemName: "ellipsis")
                         .font(.system(size: 12, weight: .medium))
@@ -193,8 +214,8 @@ struct MeetingNoticeView: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .help(t("聞かないようにする", "Stop asking"))
-                .accessibilityLabel(t("聞かないようにする", "Stop asking"))
+                .help(t("ほかの操作", "More options"))
+                .accessibilityLabel(t("ほかの操作", "More options"))
             }
         }
     }
