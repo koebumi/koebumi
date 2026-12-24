@@ -371,7 +371,7 @@ enum CLI {
                     return 0
                 }
                 // --dir・--ssh の作業フォルダにあるファイルの名前に直す
-                let files = agent == nil ? ProjectFiles() : projectFiles(directory: value("--dir"), ssh: value("--ssh"))
+                let files = agent.map { projectFiles(for: $0, directory: value("--dir"), ssh: value("--ssh")) } ?? ProjectFiles()
                 let named = FileNameFixer.fix(raw, files: files)
                 if !files.paths.isEmpty { fields["project_files"] = files.paths.count }
                 if !named.names.isEmpty { fields["file_names"] = named.names }
@@ -410,8 +410,8 @@ enum CLI {
             ?? AgentWorkspace.builtInCommands(for: agent)
     }
 
-    private static func projectFiles(directory: String?, ssh: String?) -> ProjectFiles {
-        if let ssh { return RemoteFiles.read(RemoteHost(arguments: [ssh], directory: directory))?.projectFiles ?? ProjectFiles() }
+    private static func projectFiles(for agent: CodingAgent, directory: String?, ssh: String?) -> ProjectFiles {
+        if let ssh { return RemoteFiles.read(RemoteHost(arguments: [ssh], directory: directory), for: agent)?.projectFiles ?? ProjectFiles() }
         return directory.map { ProjectFiles.read(directory: $0) } ?? ProjectFiles()
     }
 
