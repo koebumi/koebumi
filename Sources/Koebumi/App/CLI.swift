@@ -387,7 +387,7 @@ enum CLI {
                 if !named.names.isEmpty { fields["file_names"] = named.names }
                 let style = PersonalizationStore.shared.profile.promptDescription(for: category)
                 let trial = settings.styleTrialEngine.flatMap { engine in
-                    style.map { StyleTrial(style: $0, category: category, languages: [lang], engine: engine) }
+                    style.map { StyleTrial(style: $0, place: StyleTrial.Place(category: category, appName: appName), languages: [lang], engine: engine) }
                 }
                 let polish = PolishRequest(
                     transcript: named.text, mode: mode, sourceLanguages: [lang],

@@ -1,3 +1,4 @@
+import ApplicationServices
 import Foundation
 import Testing
 @testable import Koebumi
@@ -62,7 +63,8 @@ private struct FixedTranscriber: Transcriber {
         }
         c.pressReturn = { _ in result.events.append("⏎") }
         // 本物の前面のアプリを調べない
-        c.probe = TargetProbe(place: { FocusedPlace(pid: ProcessInfo.processInfo.processIdentifier, bundleID: app) }, text: { nil },
+        let field = AXUIElementCreateApplication(800_001)
+        c.probe = TargetProbe(place: { FocusedPlace(pid: ProcessInfo.processInfo.processIdentifier, bundleID: app, element: field) }, text: { nil },
                               agent: { _, _ in AgentOnScreen(agents: located.agents) }, retry: .zero)
         c.focusedClasses = {
             defer { result.reads += 1 }

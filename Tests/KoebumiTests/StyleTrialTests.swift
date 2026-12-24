@@ -7,12 +7,19 @@ import Testing
     private nonisolated static let spoken = "資料は明日の朝に送ります。"
 
     /// 話した文を整形させる。AI に渡した文の数を返す
-    private func dictate(_ c: DictationController, _ engine: PolishEngine) async throws -> Int {
+    private func dictate(_ c: DictationController, _ engine: PolishEngine, category: AppCategory = .other, appName: String = "") async throws -> Int {
         let before = engine.spokenCalls
-        var item = HistoryItem(id: UUID(), mode: .dictate)
+        var item = Self.item(category, appName)
         try await c.reprocess(&item, audio: Self.audio, engine: nil, history: [])
         #expect(item.output == Self.spoken)
         return engine.spokenCalls - before
+    }
+
+    private static func item(_ category: AppCategory, _ appName: String = "") -> HistoryItem {
+        var item = HistoryItem(id: UUID(), mode: .dictate)
+        item.category = category
+        item.appName = appName
+        return item
     }
 
     /// 本物の AI・マイク・設定・文体のファイルを使わない。文体を学習した種類のアプリは「その他」だけにする
@@ -26,7 +33,7 @@ import Testing
         c.personalization = PersonalizationStore(fileName: nil)
         c.personalization.apply(StyleAnalysis(general: "style-a", categories: []), sampleCount: 6)
         c.styleTrials = StyleTrialRunner(personalization: c.personalization, delay: delay)
-        c.history = HistoryStore(preview: [])
+        c.history = HistoryStore(preview: [Self.item(.other)])
         c.makeEngine = { engine }
         c.makeTranscriber = { _ in FixedTranscriber() }
         c.microphoneGranted = { true }
@@ -76,7 +83,7 @@ import Testing
 
     /// 使えない出力は捨てて、AI を待たないときと同じ文を入力するので、文を変えたことにはならない
     @Test func rejectedOutputDoesNotChangeTheText() async throws {
-        let engine = PolishEngine { $0 == "わかった。" ? "わかりました。" : $0 }
+        let engine = PolishEngine({ $0 == "わかった。" ? "わかりました。" : $0 })
         let c = controller(engine)
         c.startStyleTrials()
         // 捨てた文は、本番と同じく 1 回やり直す
@@ -88,11 +95,11 @@ import Testing
     /// 文を変えた・失敗した。どちらも 1 回で決めて、同じ組では繰り返さない
     @Test(arguments: ["楽しみです！", nil])
     func aStyleThatChangesShortTextUsesTheAI(_ output: String?) async throws {
-        let engine = PolishEngine { sample in
+        let engine = PolishEngine({ sample in
             guard sample == "楽しみです。" else { return sample }
             guard let output else { throw LLMError.badResponse }
             return output
-        }
+        })
         let c = controller(engine)
         c.startStyleTrials()
         let tried = StyleTrial.samples.firstIndex(of: "楽しみです。")! + 1
@@ -172,6 +179,73 @@ import Testing
         #expect(try await dictate(c, engine) == 0)
     }
 
+    /// エージェントへの指示でだけ文を変えるなら、「AI チャット」の記録では飛ばさない
+    @Test func agentsHaveTheirOwnRecord() async throws {
+        let engine = PolishEngine(agentReply: { $0 == "楽しみです。" ? "楽しみです！" : $0 })
+        let c = controller(engine)
+        c.settingsStore.settings.categoryStyles[AppCategory.ai.rawValue] = .auto
+        c.history = HistoryStore(preview: [Self.item(.ai, "ChatGPT")])
+        c.startStyleTrials()
+        #expect(await eventually { engine.calls == StyleTrial.samples.count })
+        #expect(await staysQuiet(engine))
+        #expect(try await dictate(c, engine, category: .ai, appName: "ChatGPT") == 0)
+        #expect(try await dictate(c, engine, category: .ai, appName: "Claude Code") == 1)
+        #expect(try await dictate(c, engine, category: .ai, appName: "T3 Code") == 1)
+
+        // エージェントに話したことがあれば、エージェント用の指示でも試す
+        let before = engine.calls
+        c.history = HistoryStore(preview: [Self.item(.ai, "Claude Code"), Self.item(.ai, "ChatGPT")])
+        c.begin(.dictate)
+        c.cancel()
+        let tried = StyleTrial.samples.firstIndex(of: "楽しみです。")! + 1
+        #expect(await eventually { engine.calls == before + tried })
+        #expect(await staysQuiet(engine))
+        #expect(try await dictate(c, engine, category: .ai, appName: "Claude Code") == 1)
+        #expect(try await dictate(c, engine, category: .ai, appName: "ChatGPT") == 0)
+    }
+
+    /// 最近の 30 件で使っていない種類のアプリでは、AI を呼ばない
+    @Test func onlyRecentlyUsedPlacesAreTried() async throws {
+        let old = Self.item(.document, "Notes"), chat = Self.item(.chat, "Slack")
+        var ask = Self.item(.code, "Xcode")
+        ask.mode = .ask
+        for (items, places) in [([], 0), ([ask], 0), (Array(repeating: chat, count: 30) + [old], 1), (Array(repeating: chat, count: 29) + [old], 2)] {
+            let engine = PolishEngine()
+            let c = controller(engine)
+            c.settingsStore.settings.categoryStyles = [:]
+            c.history = HistoryStore(preview: items)
+            c.startStyleTrials()
+            #expect(await eventually { engine.calls == places * StyleTrial.samples.count })
+            #expect(await staysQuiet(engine))
+        }
+    }
+
+    /// 履歴を残さない設定でも、起動してから話した種類のアプリは試す
+    @Test func placesSpokenToSinceLaunchAreTriedWithoutHistory() async throws {
+        let engine = PolishEngine()
+        let c = controller(engine)
+        c.settingsStore.settings.categoryStyles = [:]
+        c.settingsStore.settings.historyRetention = .never
+        c.settingsStore.settings.chatPunctuation = .keep
+        c.settingsStore.settings.keepAudio = false
+        c.settingsStore.settings.autoAddDictionary = false
+        c.history = HistoryStore(preview: [])
+        c.stats = StatsStore(preview: UsageStats())
+        c.dictionary = DictionaryStore(file: nil)
+        c.modifierFlags = { [] }
+        c.insertText = { _, _ in true }
+        c.currentContext = { _ in AppContextInfo(bundleID: "test", appName: "Slack", windowTitle: nil, category: .chat, pid: nil) }
+        c.startStyleTrials()
+        #expect(await staysQuiet(engine) && engine.calls == 0)
+        c.begin(.dictate)
+        c.finish()
+        #expect(await eventually { engine.calls == 1 + StyleTrial.samples.count })
+        #expect(await staysQuiet(engine))
+        #expect(c.history.items.isEmpty)
+        #expect(try await dictate(c, engine, category: .chat, appName: "Slack") == 0)
+        #expect(try await dictate(c, engine, category: .document, appName: "Notes") == 1)
+    }
+
     @Test func nothingIsTriedWithoutAStyle() async {
         let engine = PolishEngine()
         let c = controller(engine)
@@ -186,7 +260,8 @@ import Testing
 
     /// 見本は、文体がなければ飛ばせる文にする。辞書などの利用者の語は送らない
     @Test func samplesAreShortTextsThatCouldBeSkipped() {
-        let trial = StyleTrial(style: "style", category: .other, languages: ["ja-JP"], engine: "a")
+        let notes = StyleTrial.Place(category: .other, appName: "Notes")
+        let trial = StyleTrial(style: "style", place: notes, languages: ["ja-JP"], engine: "a")
         #expect((8...12).contains(StyleTrial.samples.count))
         for sample in StyleTrial.samples {
             var r = trial.request(sample)
@@ -195,11 +270,18 @@ import Testing
             #expect(PolishSkip.canSkip(r, cleaned: BasicCleaner.clean(sample)))
         }
         #expect(trial.key == trial.key)
-        for other in [StyleTrial(style: "style2", category: .other, languages: ["ja-JP"], engine: "a"),
-                      StyleTrial(style: "style", category: .code, languages: ["ja-JP"], engine: "a"),
-                      StyleTrial(style: "style", category: .other, languages: ["ja-JP"], engine: "b")] {
+        for other in [StyleTrial(style: "style2", place: notes, languages: ["ja-JP"], engine: "a"),
+                      StyleTrial(style: "style", place: StyleTrial.Place(category: .code, appName: "Xcode"), languages: ["ja-JP"], engine: "a"),
+                      StyleTrial(style: "style", place: notes, languages: ["ja-JP"], engine: "b")] {
             #expect(trial.key != other.key)
         }
+        // エージェントには、本番と同じ指示を渡す。アプリの名前だけが違うときは、同じ記録を使う
+        let ai = ["ChatGPT", "Claude", "Claude Code", "T3 Code"].map {
+            StyleTrial(style: "style", place: StyleTrial.Place(category: .ai, appName: $0), languages: ["ja-JP"], engine: "a")
+        }
+        #expect(ai[0].key == ai[1].key && Set(ai.map(\.key)).count == 3)
+        let request = ai[2].request("わかった。")
+        #expect(request.codingAgent && request.appName == "Claude Code" && !ai[0].request("わかった。").codingAgent)
     }
 
     @Test func recordsAreReadableAcrossVersions() throws {
@@ -228,12 +310,17 @@ import Testing
         let destination = AskDestination(service: "test")
         private let state = Locked(State())
         private let reply: @Sendable (String) throws -> String
+        /// エージェントへの指示として渡されたときの答え
+        private let agentReply: @Sendable (String) throws -> String
 
         var calls: Int { state.withLock { $0.calls } }
         var spokenCalls: Int { state.withLock { $0.spoken } }
         var cancelled: Int { state.withLock { $0.cancelled } }
 
-        init(_ reply: @escaping @Sendable (String) throws -> String = { $0 }) { self.reply = reply }
+        init(_ reply: @escaping @Sendable (String) throws -> String = { $0 }, agentReply: (@Sendable (String) throws -> String)? = nil) {
+            self.reply = reply
+            self.agentReply = agentReply ?? reply
+        }
 
         /// この文を渡されたら、取り消されるまで返さない
         func hold(_ text: String?) { state.withLock { $0.held = text } }
@@ -250,7 +337,7 @@ import Testing
                     throw error
                 }
             }
-            return try reply(request.transcript)
+            return try request.codingAgent ? agentReply(request.transcript) : reply(request.transcript)
         }
         func ask(_ request: AskRequest, onAnswer: AskProgress?) async throws -> AskOutcome { throw LLMError.badResponse }
         func analyzeStyle(samples: [StyleSample], current: StyleProfile) async throws -> StyleAnalysis { throw LLMError.badResponse }

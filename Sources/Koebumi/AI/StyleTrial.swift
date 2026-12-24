@@ -4,8 +4,20 @@ import Foundation
 /// 学習した文体を渡すと AI が短い文を変えるかを、見本の文を実際に整形させて確かめる。
 /// 変えない文体なら、直す所のない短い文は AI を待たずに入力してよい（PolishSkip）
 struct StyleTrial: Equatable {
+    /// 話しかける相手。エージェントには「AI チャット」と違う指示を渡すので、分けて試す
+    struct Place: Hashable {
+        var category: AppCategory
+        /// エージェントの名前（CodingAgent.label）。エージェントでなければ nil
+        var agent: String?
+
+        init(category: AppCategory, appName: String) {
+            self.category = category
+            agent = category == .ai && CodingAgent.isLabel(appName) ? appName : nil
+        }
+    }
+
     var style: String
-    var category: AppCategory
+    var place: Place
     var languages: [String]
     /// 試す AI（AppSettings.styleTrialEngine）
     var engine: String
@@ -29,8 +41,10 @@ struct StyleTrial: Equatable {
 
     /// 本番の整形と同じ指示で、辞書と画面の語だけを除いたもの
     func request(_ sample: String) -> PolishRequest {
-        PolishRequest(transcript: sample, mode: .dictate, sourceLanguages: languages, targetLanguage: nil, appName: category.sampleAppName,
-                      category: category, styleDescription: category.defaultStyleDescription, personalStyle: style, vocabulary: [], corrections: [])
+        PolishRequest(transcript: sample, mode: .dictate, sourceLanguages: languages, targetLanguage: nil,
+                      appName: place.agent ?? place.category.sampleAppName, category: place.category,
+                      styleDescription: place.category.defaultStyleDescription, personalStyle: style, vocabulary: [], corrections: [],
+                      codingAgent: place.agent != nil)
     }
 
     /// 結果を記録するときの名前。文体と AI のほか、整形の指示か見本が変わったときも、試し直すように別の名前になる
@@ -109,7 +123,7 @@ final class StyleTrialRunner {
             let keeps = try? await PersonalizationStore.withTimeout(timeout) { try await trial.keeps(sample, engine: engine) }
             guard !Task.isCancelled else { return nil }
             guard keeps == true else {
-                NSLog("Koebumi: the learned style changes short text (\(trial.category.rawValue))")
+                NSLog("Koebumi: the learned style changes short text (\(trial.place.agent ?? trial.place.category.rawValue))")
                 return false
             }
             passed[key, default: 0] += 1

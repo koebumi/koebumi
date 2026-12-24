@@ -173,6 +173,18 @@ enum CodingAgent: String, CaseIterable {
             || row.contains("? for shortcuts") || row.contains("esc to interrupt")
     }
 
+    /// 入力した文が、画面の入力欄に見えているか。エージェントの印が隠れたときの手がかりにする。
+    /// 長い文は、カーソルのある終わりのほうを探す。短い文は会話の中にも出るので、Codex の入力欄の行にあるときだけ数える
+    static func showsInput(_ text: String, in screen: String) -> Bool {
+        let bare = { (s: String) in s.filter { !$0.isWhitespace } }
+        let wanted = bare(text)
+        guard !wanted.isEmpty else { return false }
+        return panes(of: screen).contains { rows in
+            if wanted.count >= 20, bare(rows.joined()).contains(wanted.suffix(20)) { return true }
+            return rows.contains { $0.hasPrefix("› ") && bare(String($0.dropFirst(2))) == wanted }
+        }
+    }
+
     // MARK: - 画面を読む
 
     /// 前面の端末の、表示している範囲の文字列（Terminal.app などはスクロールして見えない行まで渡してくるため）。

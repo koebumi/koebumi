@@ -39,6 +39,8 @@ struct AgentOnScreen: Equatable {
     /// herdr で選んでいる区画
     var pane: String?
     var prompt: PermissionPrompt?
+    /// 画面の文字。エージェントの印が隠れたときに、入力した文を探す
+    var screen: String?
 }
 
 /// 入力先の調べ方（テストで差し替える）
@@ -51,15 +53,30 @@ struct TargetProbe {
     /// 読めないときに、読み直すまでの間
     var retry: Duration = .milliseconds(50)
 
-    /// いまの入力先を覚える。forImages なら、画像を渡してよいかを後で確かめられるように詳しく調べる
-    func capture(forImages: Bool) async -> PasteTarget? {
+    /// 文を入力する直前の入力先を覚える。pid と started は、録音を始めたときのアプリとエージェント。
+    /// 端末では、画面に出ているエージェントも調べる。同じ端末なのに started が見えなければ、一時的に読めないだけかもしれないので読み直す。
+    /// 文の入力を長く待たせないように、時間のかかる調べ（SSH 先の herdr）は繰り返さない
+    func capture(forImages: Bool, startedIn pid: pid_t?, with started: AgentTarget) async -> PasteTarget? {
         guard var now = place() else { return nil }
-        guard forImages else { return PasteTarget(place: now) }
         if now.isTerminal {
-            let (pid, title) = (now.pid, now.windowTitle)
-            let seen = await Task.detached { [agent] in agent(pid, title) }.value
+            // 別のアプリに移っていたら Enter は押さないので、画像がなければ調べない
+            guard forImages || now.pid == pid else { return PasteTarget(place: now) }
+            let start = ContinuousClock.now
+            var seen = AgentOnScreen()
+            for attempt in 0..<4 {
+                if attempt > 0 {
+                    try? await Task.sleep(for: retry)
+                    guard let next = place() else { return nil }
+                    now = next
+                    guard now.isTerminal else { return PasteTarget(place: now) }
+                }
+                let (current, title) = (now.pid, now.windowTitle)
+                seen = await Task.detached { [agent] in agent(current, title) }.value
+                if now.pid != pid || seen.shows(started) || .now - start > .milliseconds(500) { break }
+            }
             return PasteTarget(place: now, agent: seen)
         }
+        guard forImages else { return PasteTarget(place: now) }
         // 話している間に移ってきた Electron のアプリは、頼まれてから入力欄を公開する
         if now.element == nil {
             TextInserter.enableAccessibility(for: now.pid)
@@ -72,7 +89,7 @@ struct TargetProbe {
         return PasteTarget(place: now)
     }
 
-    /// 画像を渡してはいけない理由。同じ入力先にいると確かめられたら nil。
+    /// 画像を渡すか、端末で Enter を押してはいけない理由。同じ入力先にいると確かめられたら nil。
     /// 一時的に読めないことがあるので、少し待って読み直す。それでも確かめられなければ、違う相手に渡さないように止める。
     /// inserted は、直前に入力した文
     func problem(since old: PasteTarget?, inserted: String?) async -> ImagePasteProblem? {
@@ -88,7 +105,7 @@ struct TargetProbe {
             // 画面を読んでいる間に移ることもあるので、フォーカスは最後に読む
             guard let now = place(), now.pid == old.place.pid else { return .moved }
             found = old.place.isTerminal
-                ? Self.terminalProblem(old, now: now, agent: seen ?? AgentOnScreen())
+                ? Self.terminalProblem(old, now: now, agent: seen ?? AgentOnScreen(), inserted: inserted)
                 : Self.appProblem(old.place, now: now, inserted: inserted, text: text)
             if found == nil { return nil }
         }
@@ -98,15 +115,21 @@ struct TargetProbe {
     /// 端末では、フォーカスのある要素（タブや区画ごとに別）と、画面に出ているエージェントを比べる。
     /// 題名は、Claude Code が動いている間に変わり続けるので比べない。文が入っても、要素は作り直されない。
     /// herdr は 1 つの要素の中で区画を分けるので、区画の番号も比べる。番号が分かるなら、要素を読めなくてもよい
-    static func terminalProblem(_ old: PasteTarget, now: FocusedPlace, agent: AgentOnScreen) -> ImagePasteProblem? {
+    /// 入力した文で印が隠れることがある（Codex は「/」の候補を出すと案内の行を消す。低い画面では、長い文が入力欄の上端を押し出す）。
+    /// そのときは、同じ要素に入力した文が見えていれば、移っていないとみなす
+    static func terminalProblem(_ old: PasteTarget, now: FocusedPlace, agent: AgentOnScreen, inserted: String? = nil) -> ImagePasteProblem? {
         guard let seen = old.agent, !seen.agents.isEmpty else { return .moved }
         if let a = old.place.element, let b = now.element {
             guard CFEqual(a, b) else { return .moved }
         } else if seen.pane == nil {
             return .unverified
         }
-        guard agent.agents == seen.agents, agent.pane == seen.pane else { return .moved }
-        return agent.prompt == nil ? nil : .prompt
+        guard agent.pane == seen.pane else { return .moved }
+        if agent.prompt != nil { return .prompt }
+        if agent.agents == seen.agents { return nil }
+        guard let inserted, let screen = agent.screen, agent.agents.allSatisfy(seen.agents.contains),
+              CodingAgent.showsInput(inserted, in: screen) else { return .moved }
+        return nil
     }
 
     /// 端末でないアプリでは、まずウインドウを比べる。次のどちらかなら、同じ入力欄とみなす。
@@ -131,13 +154,6 @@ struct TargetProbe {
         return bare(text).contains(wanted)
     }
 
-    /// Enter だけを送るときの確認。別のアプリか、同じ端末の別のタブに移っていたら false
-    static func isSameForReturn(_ old: PasteTarget?, now: FocusedPlace?) -> Bool {
-        guard let old, let now, old.place.pid == now.pid else { return false }
-        guard now.isTerminal, let a = old.place.element, let b = now.element else { return true }
-        return CFEqual(a, b)
-    }
-
     static func focusedPlace() -> FocusedPlace? {
         guard let app = NSWorkspace.shared.frontmostApplication else { return nil }
         var place = FocusedPlace(pid: app.processIdentifier, bundleID: app.bundleIdentifier)
@@ -160,14 +176,23 @@ struct TargetProbe {
     }
 }
 
+extension AgentOnScreen {
+    /// 録音を始めたときのエージェントが見えているか。herdr の区画が分かっていたのに今は分からないなら、読めなかったとみなす
+    func shows(_ started: AgentTarget) -> Bool {
+        guard !started.agents.isEmpty else { return true }
+        return started.agents.contains(where: agents.contains) && (started.herdrPane == nil || pane != nil)
+    }
+}
+
 extension AgentWorkspace {
     /// 画面に出ているエージェントだけを調べる
     static func look(pid: pid_t, windowTitle: String?) -> AgentOnScreen {
         if let pane = Herdr.focusedPane(windowTitle: windowTitle) {
             return AgentOnScreen(agents: pane.agent.map { [$0] } ?? [], pane: pane.id,
-                                 prompt: pane.agent == .claudeCode ? permissionPrompt(pid: pid, windowTitle: windowTitle, herdrPane: pane.id) : nil)
+                                 prompt: pane.agent == .claudeCode ? permissionPrompt(pid: pid, windowTitle: windowTitle, herdrPane: pane.id) : nil,
+                                 screen: pane.agent == nil && pane.remote == nil ? Herdr.visibleText(of: pane.id, windowTitle: windowTitle) : nil)
         }
         guard let screen = CodingAgent.readScreen(pid: pid) else { return AgentOnScreen() }
-        return AgentOnScreen(agents: CodingAgent.detect(in: screen), prompt: CodingAgent.permissionPrompt(in: screen))
+        return AgentOnScreen(agents: CodingAgent.detect(in: screen), prompt: CodingAgent.permissionPrompt(in: screen), screen: screen)
     }
 }

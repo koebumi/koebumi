@@ -159,6 +159,7 @@ final class DictationController: ObservableObject {
     /// 入力先のアプリに書き込む処理（テストで差し替える）
     var insertText = TextInserter.insert
     var replaceSelection = TextInserter.replaceSelection
+    var replaceInserted = TextInserter.replace
     var pasteImages: (PenDelivery) async -> (arrived: Bool, message: String?) = { await $0.paste() }
     var pressReturn: (Duration) async -> Void = { await TextInserter.pressReturn(after: $0) }
     /// 文を入力した場所にまだいるかを調べる処理（テストで差し替える）
@@ -189,6 +190,8 @@ final class DictationController: ObservableObject {
     lazy var makeEngine: () -> LLMEngine? = { [settingsStore] in LLMFactory.make(settings: settingsStore.settings) }
     lazy var styleTrials = StyleTrialRunner(personalization: personalization)
     private var styleTrialEvents: AnyCancellable?
+    /// 起動してから話しかけた種類のアプリとエージェント（新しい順）
+    private var spokenPlaces: [StyleTrial.Place] = []
     var modifierFlags: () -> CGEventFlags = { CGEventSource.flagsState(.hidSystemState) }
     private var sessionLanguage = "ja-JP"
     /// 録音ごとに増える番号。キャンセル済みの古い処理が新しい録音の状態を書き換えないようにする。
@@ -197,6 +200,8 @@ final class DictationController: ObservableObject {
     private var lastInsertion: LastInsertion?
 
     private struct LastInsertion {
+        /// 入力した録音（履歴と同じ番号）
+        var id: UUID
         var polished: String
         /// AI を通さずに整えた文
         var plain: String
@@ -658,6 +663,7 @@ final class DictationController: ObservableObject {
             case .dictate, .translate:
                 // エージェントには「送信」で Enter を押し、「スラッシュ コンパクト」は /compact と入力する（AI で整形しない）
                 let voiceCommands = mode == .dictate && !agent.agents.isEmpty && s.agentVoiceCommands
+                if mode == .dictate { noteSpoken(StyleTrial.Place(category: ctx.category, appName: ctx.appName)) }
                 let (spoken, submit) = voiceCommands ? AgentInput.splitSubmit(raw) : (raw, false)
                 // Claude Code が許可の確認を出していたら、答える言葉だけを受け付ける（文を入力すると、文の中の数字で選択肢が決まってしまう）
                 if voiceCommands, let prompt = agent.prompt {
@@ -690,13 +696,14 @@ final class DictationController: ObservableObject {
                 }
                 try await readyToInsert()
                 // 画像を待つ間に別の場所へ移ったら、そこに画像や Enter を送らない
-                let target = submit || job.drawings != nil ? await probe.capture(forImages: job.drawings != nil) : nil
+                let target = submit || job.drawings != nil
+                    ? await probe.capture(forImages: job.drawings != nil, startedIn: job.context.pid, with: agent) : nil
                 try Task.checkCancellation()
                 if output.isEmpty, submit {
                     // 「送信」だけを話した（入力欄にある文を送る）
                     let drawn = await deliver(job, agent: agent, target: target, submit: true, isCurrent: isCurrent)
-                    let held = drawn.arrived && isCurrent() ? await send(job, to: agent.agents, target: target, text: nil) : nil
-                    if isCurrent() { show(drawn.message ?? held?.notSentMessage) }
+                    let sending = drawn.arrived && isCurrent() ? await send(job, to: agent.agents, target: target, text: nil) : nil
+                    if isCurrent() { show(drawn.message ?? sending?.problem?.notSentMessage) }
                     return
                 }
                 // 「えーと」だけなど、整形すると何も残らなかった
@@ -711,24 +718,21 @@ final class DictationController: ObservableObject {
                 stats.record(words: item.wordCount, seconds: audio.duration)
                 // 画像を渡すのに時間がかかることがあるので、文を入力した時点で履歴に載せる
                 history.add(item, retention: s.historyRetention)
+                // 画像を渡している間に取り消されると、終わる頃には次の録音が始まっていることがあるので、これも文を入力した時点で済ませる
+                lastInsertion = inserted && command == nil ? LastInsertion(id: id, polished: output, plain: plain.isEmpty ? output : plain) : nil
+                if mode == .dictate, s.personalizationEnabled, command == nil {
+                    // 入力している間に次の録音が始まっていたら、学習を始めてその整形を待たせない
+                    personalization.addSample(StyleSample(category: ctx.category, text: spoken), engine: isCurrent() ? makeEngine() : nil)
+                }
                 let drawn = await deliver(job, agent: agent, target: target, text: inserted ? output : nil, uninserted: inserted ? nil : output,
                                           submit: submit, isCurrent: isCurrent)
-                var held: ImagePasteProblem?
-                var sent = false
-                if submit, inserted, drawn.arrived, !Task.isCancelled {
-                    held = await send(job, to: agent.agents, target: target, text: output)
-                    sent = held == nil
-                }
-                let note = drawn.message ?? held?.notSentMessage
-                // 送った文とスラッシュコマンドは、元に戻さない
-                lastInsertion = inserted && !sent && command == nil ? LastInsertion(polished: output, plain: plain.isEmpty ? output : plain) : nil
-                if mode == .dictate {
-                    // 送った文はもう直せないので、辞書の自動追加の見張りはしない
-                    if s.autoAddDictionary, !sent, inserted, isCurrent() { watcher.start(inserted: output) }
-                    if s.personalizationEnabled, command == nil {
-                        personalization.addSample(StyleSample(category: ctx.category, text: spoken), engine: makeEngine())
-                    }
-                }
+                let sending = submit && inserted && drawn.arrived && !Task.isCancelled
+                    ? await send(job, to: agent.agents, target: target, text: output) : nil
+                let note = drawn.message ?? sending?.problem?.notSentMessage
+                // 送った文は、元に戻さない。次の録音が入力した文なら触らない
+                if sending == .pressed, lastInsertion?.id == id { lastInsertion = nil }
+                // 送った文はもう直せないので、辞書の自動追加の見張りはしない
+                if mode == .dictate, s.autoAddDictionary, sending != .pressed, inserted, isCurrent() { watcher.start(inserted: output) }
                 if isCurrent() {
                     if let warning {
                         showMessage([warning, note].compactMap { $0 }.joined(separator: "\n"), isError: true)
@@ -781,20 +785,42 @@ final class DictationController: ObservableObject {
                                              text: text, uninserted: uninserted, submit: submit, problem: problem, probe: probe, locateAgents: locateAgents))
     }
 
-    /// 「送信」の Enter を押す。押してよいかは、ここでまとめて決める。target は、文を入力したときの入力先。押さなかったら、その理由を返す
-    private func send(_ job: Job, to agents: [CodingAgent], target: PasteTarget?, text: String?) async -> ImagePasteProblem? {
+    private enum Sending: Equatable {
+        case pressed
+        /// 理由があって押さなかった
+        case held(ImagePasteProblem)
+        /// 押す前に取り消された
+        case cancelled
+
+        var problem: ImagePasteProblem? { if case .held(let problem) = self { problem } else { nil } }
+    }
+
+    /// 「送信」の Enter を押す。押してよいかは、ここでまとめて決める。agents は録音を始めたときのエージェント、
+    /// target は文を入力したときの入力先（「送信」だけなら、入力するはずだった所）
+    private func send(_ job: Job, to agents: [CodingAgent], target: PasteTarget?, text: String?) async -> Sending {
+        // 「送信」は録音を始めたときのエージェントに向けた言葉なので、話している間に移っていたら、文を入力した先でも押さない
+        guard let target else { return .held(.unverified) }
+        guard target.place.pid == job.context.pid else { return .held(.moved) }
+        let isTerminal = target.place.isTerminal
+        if isTerminal {
+            let seen = target.agent?.agents ?? []
+            guard agents.contains(where: seen.contains) else { return .held(seen.isEmpty ? .shell : .moved) }
+        }
         // 確かめてから押すまでに別の場所へ移らないように、先に待ってから確かめ、すぐに押す
         try? await Task.sleep(for: TextInserter.pasteDelay)
-        if job.drawings != nil {
-            // 画像を貼り付ける数秒の間に、シェルのタブへ移るか、許可の確認が出ているかもしれない
-            if let problem = await probe.problem(since: target, inserted: text) { return problem }
-        } else if !TargetProbe.isSameForReturn(target, now: probe.place()) {
-            return .moved
+        var problem: ImagePasteProblem?
+        if isTerminal || job.drawings != nil {
+            // シェルのタブへ移るか、許可の確認が出ているかもしれない
+            problem = await probe.problem(since: target, inserted: text)
+        } else if probe.place()?.pid != target.place.pid {
+            problem = .moved
         }
         // T3 Code の中の端末やボタンで押さないように、メッセージの入力欄にいると確かめられたときだけ押す
-        if agents == [.t3Code], !(await T3Code.isComposerFocused(reading: focusedClasses)) { return .notComposer }
-        if !Task.isCancelled { await pressReturn(.zero) }
-        return nil
+        if problem == nil, agents == [.t3Code], !(await T3Code.isComposerFocused(reading: focusedClasses)) { problem = .notComposer }
+        guard !Task.isCancelled else { return .cancelled }
+        if let problem { return .held(problem) }
+        await pressReturn(.zero)
+        return .pressed
     }
 
     /// 話した言葉がないときに、画像だけを貼り付ける。画像がなければ何もせずに false を返す
@@ -802,7 +828,7 @@ final class DictationController: ObservableObject {
         guard job.drawings != nil else { return false }
         let agent = await job.agent?.value
         guard (try? await readyToInsert()) != nil else { return true }
-        let target = await probe.capture(forImages: true)
+        let target = await probe.capture(forImages: true, startedIn: job.context.pid, with: agent ?? AgentTarget())
         let message = await deliver(job, agent: agent, target: target, isCurrent: isCurrent).message
         if isCurrent() { show(message) }
         return true
@@ -906,7 +932,7 @@ final class DictationController: ObservableObject {
                         surrounding: SurroundingText? = nil, terms: [String] = [], reply: MailReplyContext? = nil) async throws -> Polisher.Output {
         let s = settings
         let preset = s.style(for: category)
-        let trial = mode == .dictate ? styleTrial(for: category, language: language) : nil
+        let trial = mode == .dictate ? styleTrial(for: StyleTrial.Place(category: category, appName: appName), language: language) : nil
         let request = PolishRequest(
             transcript: raw,
             mode: mode,
@@ -935,11 +961,23 @@ final class DictationController: ObservableObject {
     // MARK: - 学習した文体が短い文を変えるか
 
     /// 学習した文体で整形するときの StyleTrial。メールと、口調を指定した種類のアプリでは、短い文も AI に渡すので試さない
-    private func styleTrial(for category: AppCategory, language: String) -> StyleTrial? {
-        let s = settings
+    private func styleTrial(for place: StyleTrial.Place, language: String) -> StyleTrial? {
+        let s = settings, category = place.category
         guard s.personalizationEnabled, let engine = s.styleTrialEngine, category != .email, s.style(for: category) == .auto,
               let style = personalization.profile.promptDescription(for: category) else { return nil }
-        return StyleTrial(style: style, category: category, languages: s.sttLanguages(current: language), engine: engine)
+        return StyleTrial(style: style, place: place, languages: s.sttLanguages(current: language), engine: engine)
+    }
+
+    private func noteSpoken(_ place: StyleTrial.Place) {
+        spokenPlaces.removeAll { $0 == place }
+        spokenPlaces.insert(place, at: 0)
+    }
+
+    /// 最近話しかけた種類のアプリとエージェント（新しい順）。使っていないものまで試して、オンデバイスの AI を長く動かさない。
+    /// 履歴を残さない設定でも分かるように、起動してから話した分は別に覚えておく
+    private var recentPlaces: [StyleTrial.Place] {
+        AgentWorkspace.unique(spokenPlaces + history.items.prefix(30).filter { $0.mode == .dictate }
+            .map { StyleTrial.Place(category: $0.category, appName: $0.appName) })
     }
 
     /// 起動したときに 1 回呼ぶ。文体の学習・設定の変更・録音の終わりのたびに、記録のない文体があれば裏で試す
@@ -961,7 +999,7 @@ final class DictationController: ObservableObject {
             styleTrials.cancel()
             return
         }
-        styleTrials.start(AppCategory.allCases.compactMap { styleTrial(for: $0, language: language) }, engine: makeEngine())
+        styleTrials.start(recentPlaces.compactMap { styleTrial(for: $0, language: language) }, engine: makeEngine())
     }
 
     private static var noAskEngine: LLMError {
@@ -1222,8 +1260,8 @@ final class DictationController: ObservableObject {
         // 置き換えを、辞書の自動追加がユーザーの直しとみなさないよう、先に見張りを止める
         watcher.stop()
         Task {
-            await TextInserter.waitForModifierRelease()
-            guard await TextInserter.replace(last.current, with: last.other, keepInClipboard: settings.keepResultInClipboard) else {
+            await TextInserter.waitForModifierRelease(flags: modifierFlags)
+            guard await replaceInserted(last.current, last.other, settings.keepResultInClipboard) else {
                 let other = last.other
                 TextInserter.copyToClipboard(other)
                 let copied = toPlain
