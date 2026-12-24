@@ -112,7 +112,7 @@ enum AgentSkills {
         // ~/.claude/skills が ~/.agents/skills へのリンクになっているときなどに、同じフォルダを 2 度探さない
         var seen = Set<String>()
         let found = folders.filter { seen.insert(resolved($0)).inserted }.flatMap { skills(in: $0, rule, files) }
-        return Set(found.compactMap { skill -> String? in
+        let names = found.map { skill -> String? in
             let fields = frontmatter(skill.data) ?? [:]
             if let hidden = rule.hidden, let value = fields[hidden.field], isTrue(value) == hidden.value { return nil }
             switch rule.description {
@@ -128,16 +128,22 @@ enum AgentSkills {
             case .field: return agent == .hermes ? hermesCommand(field ?? skill.folder) : field ?? skill.folder
             case .requiredField: return field
             }
-        }).filter(isCallable).sorted()
+        }
+        // 大文字と小文字だけが違う名前（research と、スキルの中にある Research）は声では区別できないので、浅いフォルダのほうを使う
+        var chosen: [String: (name: String, depth: Int)] = [:]
+        for case (let name?, let depth) in zip(names, found.map(\.depth)) where isCallable(name) && depth < chosen[name.lowercased()]?.depth ?? .max {
+            chosen[name.lowercased()] = (name, depth)
+        }
+        return chosen.values.map(\.name).sorted()
     }
 
     /// リンクをたどった先のパス。同じフォルダかを比べるためだけに使う（SSH 先のパスは、この Mac では意味を持たないので読まない）
     private static func resolved(_ path: String) -> String { URL(fileURLWithPath: path).resolvingSymlinksInPath().path }
 
     /// フォルダの下のスキル。リンクが輪になっていても止まるように、同じ実体のフォルダは 1 度だけ見る
-    private static func skills(in root: String, _ rule: Rule, _ files: any CommandFiles) -> [(folder: String, data: Data)] {
+    private static func skills(in root: String, _ rule: Rule, _ files: any CommandFiles) -> [(folder: String, data: Data, depth: Int)] {
         let inside = resolved(root) + "/"
-        var found: [(folder: String, data: Data)] = [], visited: Set = [resolved(root)]
+        var found: [(folder: String, data: Data, depth: Int)] = [], visited: Set = [resolved(root)]
         func search(_ folder: String, depth: Int, inSkill: Bool) {
             for entry in files.list(folder).sorted() where entry.hasSuffix("/") {
                 let name = String(entry.dropLast()), path = "\(folder)/\(name)"
@@ -147,7 +153,7 @@ enum AgentSkills {
                 let real = resolved(path)
                 guard visited.insert(real).inserted else { continue }
                 let data = files.read(path + "/SKILL.md")
-                if let data { found.append((name, data)) }
+                if let data { found.append((name, data, depth)) }
                 guard depth < rule.depth, data == nil || rule.insideSkills, rule.entersOutsideLinks || real.hasPrefix(inside) else { continue }
                 search(path, depth: depth + 1, inSkill: data != nil)
             }

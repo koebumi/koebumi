@@ -611,6 +611,15 @@ private struct FakeFiles: CommandFiles {
         #expect(AgentSkills.names(for: .pi, directory: nil, in: Files(home: root)) == ["in", "linked"])
     }
 
+    /// 大文字と小文字だけが違う名前は、声では区別できない。両方を候補にすると決められないので、浅いフォルダのほうを使う
+    @Test func usesTheShallowerSkillWhenNamesDifferOnlyInCase() {
+        let files = FakeFiles(contents: ["/home/.claude/skills/Kit/skills/Research/SKILL.md": Self.skill(),
+                                         "/home/.claude/skills/research/SKILL.md": Self.skill()])
+        let target = T3Code.target(for: .cursor, directory: nil, in: files)
+        #expect(target.slashCommand("スラッシュ リサーチ") == "$research" && target.slashCommand("slash research") == "$research")
+        #expect(AgentSkills.names(for: .cursor, directory: nil, in: files) == ["research"])
+    }
+
     /// fx は、1 行ずつ決まった形で読む。name がないものや、読めない書き方のものは使わない
     @Test func skipsSkillsFxCannotRead() {
         let texts = ["plain": "本文だけ", "good": Self.skill("# メモ\nname: 'good'\ndescription: a: b"), "block": Self.skill("name: block\ndescription: >-\n  a\n\n  b\nother: x"),
