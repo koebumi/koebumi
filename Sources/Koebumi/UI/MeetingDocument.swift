@@ -209,6 +209,8 @@ struct TranscriptFollow: Equatable {
 
 /// 一覧と画面に出す、会議の状態
 enum MeetingStatus: Equatable {
+    /// 録音の装置を開いている。まだ録れていない
+    case preparing
     case recording
     case transcribing
     /// 書き起こしが止まった理由
@@ -218,9 +220,16 @@ enum MeetingStatus: Equatable {
     case failed(String)
     case idle
 
-    init(_ meeting: Meeting, recording: UUID?, minutes: MinutesCoordinator.State?) {
+    @MainActor
+    init(_ meeting: Meeting, _ controller: MeetingController, _ minutes: MinutesCoordinator) {
+        self.init(meeting, recording: controller.meetingID, opening: controller.opening, minutes: minutes.states[meeting.id])
+    }
+
+    init(_ meeting: Meeting, recording: UUID?, opening: Set<UUID> = [], minutes: MinutesCoordinator.State?) {
         if meeting.id == recording {
             self = .recording
+        } else if opening.contains(meeting.id) {
+            self = .preparing
         } else if minutes == .writing {
             self = .writing
         } else if let problem = meeting.problem {
@@ -246,7 +255,7 @@ enum MeetingStatus: Equatable {
 
     func offer(hasContent: Bool, choosingEngine: Bool) -> Offer {
         switch self {
-        case .recording, .writing: return .nothing
+        case .preparing, .recording, .writing: return .nothing
         // まだ文がなくても、これから届く。選んでおけば、終わったときに続けて作る
         case .transcribing: return choosingEngine ? .chooseEngine : .nothing
         // 送るものがないのに、送り先を選ばせない
@@ -263,10 +272,11 @@ enum MeetingStatus: Equatable {
         return false
     }
 
-    var isBusy: Bool { self == .transcribing || self == .writing }
+    var isBusy: Bool { self == .preparing || self == .transcribing || self == .writing }
 
     var title: String {
         switch self {
+        case .preparing: return t("録音の準備中", "Preparing to record")
         case .recording: return t("録音中", "Recording")
         case .transcribing: return t("書き起こし中", "Transcribing")
         case .stopped: return t("書き起こしが止まっています", "Transcription stopped")
@@ -285,8 +295,9 @@ extension MeetingController.Warning {
             return t("マイクの音が届いていません。録音は続いています。マイクがつながっているかと、システム設定でマイクが許可されているかを確かめてください。",
                      "No sound is coming from the microphone. Recording continues. Check that the microphone is connected and allowed in System Settings.")
         case .noSystemAudio:
-            return t("この Mac の音（相手の声）が届いていません。録音は続いています。相手が話しているのに消えないときは、システム設定 > プライバシーとセキュリティ > 画面収録とシステムオーディオ録音で、Koebumi を許可してください。",
-                     "No sound is coming from this Mac (the other side). Recording continues. If they are talking and this stays, allow Koebumi in System Settings > Privacy & Security > Screen & System Audio Recording.")
+            // 許可がないときと、許可はあるのに出力先の不調で音が届かないときがある。どちらかは見分けられない
+            return t("この Mac の音（相手の声）が届いていません。録音は続いています。相手が話しているのに消えないときは、システム設定 > プライバシーとセキュリティ > 画面収録とシステムオーディオ録音で、Koebumi が許可されているかを確かめてください。許可してあれば、イヤホンやスピーカーをつなぎ直すか、音の出力先を切り替えてください。",
+                     "No sound is coming from this Mac (the other side). Recording continues. If they are talking and this stays, check that Koebumi is allowed in System Settings > Privacy & Security > Screen & System Audio Recording. If it is, reconnect your headphones or speakers, or switch the sound output.")
         case .lowDisk:
             return t("ディスクの空きが少なくなっています。録音は続いています。録れなくなる前に、いらないファイルを消して空きを増やしてください。",
                      "Disk space is low. Recording continues. Delete files you don’t need before space runs out.")

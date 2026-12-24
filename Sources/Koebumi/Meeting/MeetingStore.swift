@@ -123,6 +123,35 @@ final class MeetingStore: ObservableObject {
         loaded[id]?.advance(speaker, to: resume)
     }
 
+    /// 書き起こせずに飛ばすところを記録してから、済んだ位置を進める。逆の順では、間で落ちたときに、飛ばしたことが分からなくなる。
+    /// 記録を保存できなければエラーを投げ、済んだ位置は進めない
+    func skip(_ missed: Meeting.Missed, resume: TimeInterval, in id: UUID) throws {
+        guard meeting(id) != nil else { return }
+        update(id) {
+            // 記録した直後に落ちて、もう一度飛ばすことがある
+            $0.missed.removeAll { $0.overlaps(missed.speaker, missed.start, missed.end) }
+            $0.missed.append(missed)
+            $0.missed.sort { $0.start < $1.start }
+        }
+        if let folder = folder(id), Storage.load(Meeting.self, at: folder.appendingPathComponent(MeetingFiles.meeting))?.missed.contains(missed) != true {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        try setTranscribed(missed.speaker, until: resume, in: id)
+    }
+
+    /// 飛ばしたところを書き起こせた。発言をまとめて足してから、記録を外す。間で落ちたら、次は記録を外すだけにする
+    func recover(_ missed: Meeting.Missed, with sections: [TranscribedSection], in id: UUID) throws {
+        guard meeting(id) != nil else { return }
+        let known = load(id)
+        if !known.content.utterances.contains(where: { missed.overlaps($0.speaker, $0.start, $0.end) }) {
+            let new = sections.enumerated().map { Utterance(id: known.nextID + $0, speaker: missed.speaker, start: $1.start, end: $1.end, text: $1.text) }
+            try write(new.map { Line(id: $0.id, speaker: $0.speaker, start: $0.start, end: $0.end, text: $0.text) }, to: id)
+            for utterance in new { loaded[id]?.add(utterance) }
+            contentChanges.send(id)
+        }
+        update(id) { $0.missed.removeAll { $0 == missed } }
+    }
+
     /// 書き起こしの済んだ位置（秒）。続きはここから始める
     func transcribed(_ speaker: Utterance.Speaker, in id: UUID) -> TimeInterval { load(id).resume[speaker] ?? 0 }
 
@@ -168,12 +197,30 @@ final class MeetingStore: ObservableObject {
         meetings = []
     }
 
-    /// 録音だけを消す
+    /// 録音だけを消す。消せなかったら hasAudio は true のままにする
     func deleteAudio(_ id: UUID) {
         if let folder = folder(id) {
-            for file in MeetingFiles.audio(in: folder) { try? FileManager.default.removeItem(at: file) }
+            let files = MeetingFiles.audio(in: folder)
+            // 書き起こしがディスクに残ったことを確かめてから消す。電源が落ちたときに、両方を失わない
+            if Self.flush(folder.appendingPathComponent(MeetingFiles.transcript)) {
+                for file in files { try? FileManager.default.removeItem(at: file) }
+            }
+            if files.contains(where: { FileManager.default.fileExists(atPath: $0.path) }) {
+                NSLog("Koebumi: could not delete the meeting audio")
+                return
+            }
         }
         update(id) { $0.hasAudio = false }
+    }
+
+    /// 書いた内容をディスクに確定させる。ファイルがなければ何もしない
+    private static func flush(_ url: URL) -> Bool {
+        guard FileManager.default.fileExists(atPath: url.path) else { return true }
+        guard let file = try? FileHandle(forUpdating: url) else { return false }
+        defer { try? file.close() }
+        // synchronize だけでは、ディスクの中の一時的な記憶に残ることがある。外付けのディスクなどでは F_FULLFSYNC が使えない
+        if fcntl(file.fileDescriptor, F_FULLFSYNC) == 0 { return true }
+        return (try? file.synchronize()) != nil
     }
 
     // MARK: - ファイル
@@ -207,7 +254,9 @@ final class MeetingStore: ObservableObject {
     }
 
     /// 1 行を書き足す。前の行が途中で切れていたら、改行してから書く（つなげると、この行まで読めなくなる）
-    private func write(_ line: Line, to id: UUID) throws {
+    private func write(_ line: Line, to id: UUID) throws { try write([line], to: id) }
+
+    private func write(_ lines: [Line], to id: UUID) throws {
         guard let folder = folder(id) else { return }
         let url = folder.appendingPathComponent(MeetingFiles.transcript)
         if !FileManager.default.fileExists(atPath: url.path) { try Data().write(to: url) }
@@ -220,12 +269,20 @@ final class MeetingStore: ObservableObject {
             if try file.read(upToCount: 1) != Data([UInt8(ascii: "\n")]) { data.append(UInt8(ascii: "\n")) }
         }
         // 文の中の改行は \n と書かれるので、1 発言は必ず 1 行になる
-        data.append(try JSONEncoder().encode(line))
-        data.append(UInt8(ascii: "\n"))
+        for line in lines {
+            data.append(try JSONEncoder().encode(line))
+            data.append(UInt8(ascii: "\n"))
+        }
         do { try file.write(contentsOf: data) } catch {
             try? file.truncate(atOffset: end)
             throw error
         }
+    }
+}
+
+extension Meeting.Missed {
+    func overlaps(_ speaker: Utterance.Speaker, _ start: TimeInterval, _ end: TimeInterval) -> Bool {
+        self.speaker == speaker && self.start < end && start < self.end
     }
 }
 

@@ -453,7 +453,9 @@ enum Snapshot {
                 store: MeetingStore(preview: []), controller: MeetingController(preview: .idle, startError: t("マイクが許可されていません。", "The microphone isn’t allowed.")),
                 minutes: MinutesCoordinator(preview: [:])))
             await renderMain("meetings-starting", meetings: MeetingsPreview(
-                store: MeetingStore(preview: Samples.list), controller: MeetingController(preview: .starting), minutes: MinutesCoordinator(preview: [:])))
+                store: MeetingStore(preview: Samples.list), controller: MeetingController(preview: .starting, opening: [Samples.list[0].0.id]), minutes: MinutesCoordinator(preview: [:])))
+            await renderMain("meetings-empty-starting", meetings: MeetingsPreview(
+                store: MeetingStore(preview: []), controller: MeetingController(preview: .starting), minutes: MinutesCoordinator(preview: [:])))
             let list = MeetingStore(preview: Samples.list)
             let states: [UUID: MinutesCoordinator.State] = [Samples.list[2].0.id: .writing, Samples.list[3].0.id: .failed(Samples.failure)]
             await renderMain("meetings-list", settings: cloud, meetings: MeetingsPreview(store: list, controller: MeetingController(preview: .idle), minutes: MinutesCoordinator(preview: states)))
@@ -485,6 +487,8 @@ enum Snapshot {
             var holes = done
             holes.missed = [.init(speaker: .others, start: 52, end: 60), .init(speaker: .me, start: 1203, end: 1233), .init(speaker: .others, start: 1310, end: 1340), .init(speaker: .others, start: 2000, end: 2030)]
             await open("meeting-missed", holes, content)
+            await open("meeting-missed-retrying", holes, content, controller: MeetingController(preview: .idle, retryingMissed: [holes.id]), outdated: true)
+            await open("meeting-preparing", live, MeetingContent(), controller: MeetingController(preview: .starting, opening: [live.id]))
             await open("meeting-missed-text", holes, content, tab: .transcript)
             await open("meeting-missed-all", holes, MeetingContent())
             await open("meeting-notes-empty", done, MeetingContent(utterances: content.utterances, minutes: content.minutes), tab: .notes)

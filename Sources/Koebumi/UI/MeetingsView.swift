@@ -57,7 +57,8 @@ private struct MeetingsPage: View {
         .motion(.reveal, value: controller.stopReason)
         // 一覧から始めたら、その会議を開く。ほかの会議を読んでいる間は移らない
         .onChange(of: controller.meetingID) { _, id in
-            if let id, navigation.meeting == nil { navigation.open(meeting: id) }
+            // 取り消したり消したりした会議の番号が残っていても、見えているのは一覧
+            if let id, navigation.meeting.flatMap(store.meeting) == nil { navigation.open(meeting: id) }
         }
         .onChange(of: controller.phase) { old, new in
             switch new {
@@ -114,22 +115,25 @@ private struct MeetingList: View {
 
     @ViewBuilder
     private var startButtons: some View {
-        let starting = controller.phase == .starting
-        ForEach(Meeting.Kind.allCases) { kind in
-            Button { start(kind) } label: { Label(kind.startTitle, systemImage: kind.symbol) }
-                .buttonStyle(.aside(kind == .online ? .primary : .secondary))
-                .help(kind.explanation)
-                .disabled(starting)
+        // 準備中は、押せないボタンを並べない。狭い窓では「取り消す」を足すと文字が入り切らない
+        if controller.phase == .starting {
+            preparing
+        } else {
+            ForEach(Meeting.Kind.allCases) { kind in
+                Button { start(kind) } label: { Label(kind.startTitle, systemImage: kind.symbol) }
+                    .buttonStyle(.aside(kind == .online ? .primary : .secondary))
+                    .help(kind.explanation)
+            }
         }
-        if starting { preparing }
     }
 
     /// マイクの許可を待つ間など、準備は長引くことがある。その間もやめられるようにする
     private var preparing: some View {
         HStack(spacing: 8) {
-            ProgressView().controlSize(.small).accessibilityLabel(t("録音の準備をしています", "Preparing to record"))
+            ProgressView().controlSize(.small).accessibilityHidden(true)
+            Text(t("録音の準備をしています…", "Preparing to record…")).font(.ui(13)).foregroundStyle(Palette.textSecondary)
             Button(t("取り消す", "Cancel")) { controller.stop() }
-                .buttonStyle(.aside(.ghost))
+                .buttonStyle(.aside)
                 .help(t("録音を始めずにやめます", "Stops before recording starts"))
         }
         .fixedSize()
@@ -191,10 +195,7 @@ private struct MeetingList: View {
                     }
                 }
                 if controller.phase == .starting {
-                    HStack(spacing: 10) {
-                        Text(t("録音の準備をしています…", "Preparing to record…")).font(.ui(12.5)).foregroundStyle(Palette.textSecondary)
-                        preparing
-                    }
+                    preparing
                 }
             }
             .frame(maxWidth: .infinity)
@@ -216,7 +217,7 @@ private struct MeetingList: View {
         } else {
             LazyVStack(spacing: 0) {
                 ForEach(shown) { meeting in
-                    MeetingRow(meeting: meeting, status: MeetingStatus(meeting, recording: controller.meetingID, minutes: minutes.states[meeting.id]),
+                    MeetingRow(meeting: meeting, status: MeetingStatus(meeting, controller, minutes),
                                startedAt: controller.startedAt) { navigation.open(meeting: meeting.id) }
                         .cardRow(meeting.id, first: meeting.id == shown.first?.id, last: meeting.id == shown.last?.id)
                 }
@@ -255,11 +256,13 @@ private struct MeetingRow: View {
                         .lineLimit(1)
                     HStack(spacing: 6) {
                         Text(relativeDate(meeting.start))
-                        Text("·")
-                        if status == .recording, let startedAt {
-                            ElapsedTime(start: startedAt)
-                        } else {
-                            Text(meetingLength(meeting.duration))
+                        if status != .preparing {
+                            Text("·")
+                            if status == .recording, let startedAt {
+                                ElapsedTime(start: startedAt)
+                            } else {
+                                Text(meetingLength(meeting.duration))
+                            }
                         }
                     }
                     .font(.ui(12.5))
@@ -304,7 +307,7 @@ struct MeetingStatusBadge: View {
             }
             .font(.ui(12, .medium))
             .foregroundStyle(Palette.text)
-        case .transcribing, .writing:
+        case .preparing, .transcribing, .writing:
             HStack(spacing: 6) {
                 ProgressView().controlSize(.mini).accessibilityHidden(true)
                 Text(status.title)
@@ -418,7 +421,7 @@ struct MeetingsMark: View {
         ZStack {
             switch status {
             case .recording: StatusDot(color: Palette.inverse, pulsing: true).transition(.entrance())
-            case .transcribing, .writing: ProgressView().controlSize(.mini).transition(.entrance())
+            case .preparing, .transcribing, .writing: ProgressView().controlSize(.mini).transition(.entrance())
             default: EmptyView()
             }
         }
@@ -432,6 +435,6 @@ struct MeetingsMark: View {
 
     private var status: MeetingStatus {
         if controller.phase == .recording { return .recording }
-        return store.meetings.lazy.map { MeetingStatus($0, recording: nil, minutes: minutes.states[$0.id]) }.first(where: \.isBusy) ?? .idle
+        return store.meetings.lazy.map { MeetingStatus($0, controller, minutes) }.first(where: \.isBusy) ?? .idle
     }
 }

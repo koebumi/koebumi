@@ -31,7 +31,7 @@ struct MeetingPage: View {
         _document = StateObject(wrappedValue: MeetingDocument(meeting.id, store: store))
     }
 
-    private var status: MeetingStatus { MeetingStatus(meeting, recording: controller.meetingID, minutes: minutes.states[meeting.id]) }
+    private var status: MeetingStatus { MeetingStatus(meeting, controller, minutes) }
     /// 議事録を作れなかった理由。書き起こしも止まっている会議では、状態はそちらを表すので、別に読む
     private var failure: String? {
         if case .failed(let reason) = minutes.states[meeting.id] { return reason }
@@ -46,6 +46,7 @@ struct MeetingPage: View {
                     .transition(.entrance())
             } else {
                 FinishedMeetingView(meeting: meeting, status: status, failure: failure, isOutdated: minutes.outdated.contains(meeting.id),
+                                    isRetryingMissed: controller.retryingMissed.contains(meeting.id),
                                     store: store, controller: controller, coordinator: minutes, document: document, title: title)
                     .transition(.entrance())
             }
@@ -54,6 +55,11 @@ struct MeetingPage: View {
         .onDisappear {
             document.notes.flush()
             document.title.leave()
+        }
+        .onChange(of: controller.retryingMissed.contains(meeting.id)) { _, isRetrying in
+            guard !isRetrying else { return }
+            MeetingAnnouncement.post(meeting.missed.isEmpty ? t("書き起こしが終わりました", "Transcription finished")
+                                                            : t("書き起こせなかったところが残っています", "Some parts still couldn’t be transcribed"))
         }
         .onChange(of: status) { old, new in
             switch (old, new) {
@@ -111,6 +117,8 @@ private struct FinishedMeetingView: View {
     var failure: String?
     /// 後から変わったメモや書き起こしが、議事録に入っていない
     var isOutdated: Bool
+    /// 書き起こせなかったところを、やり直している途中
+    var isRetryingMissed: Bool
     let store: MeetingStore
     let controller: MeetingController
     let coordinator: MinutesCoordinator
@@ -180,8 +188,10 @@ private struct FinishedMeetingView: View {
             title
             HStack(spacing: 6) {
                 Text(relativeDate(meeting.start))
-                Text("·")
-                Text(meetingLength(meeting.duration))
+                if status != .preparing {
+                    Text("·")
+                    Text(meetingLength(meeting.duration))
+                }
                 Text("·")
                 Text(meeting.kind.title)
             }
@@ -270,6 +280,7 @@ private struct FinishedMeetingView: View {
     @ViewBuilder
     private var minutes: some View {
         problems
+        if status == .preparing { preparing }
         if let minutes = document.minutes {
             if status == .writing { writing(t("議事録を作り直しています", "Writing the minutes again")) }
             if isOutdated, !status.isBusy {
@@ -307,12 +318,13 @@ private struct FinishedMeetingView: View {
         if case .stopped(let reason) = status {
             Callout(symbol: "exclamationmark", text: t("書き起こしが途中で止まっています。", "Transcription stopped partway. ") + reason
                 + (meeting.hasAudio ? t("録音は残っています。", " The recording is kept.") : "")) {
-                if meeting.hasAudio {
+                // 終わった会議に理由が残るのは、録音の片方がないとき。続きはもう書き起こせない
+                if meeting.hasAudio, meeting.stage != .finished {
                     Button(t("続きを書き起こす", "Resume")) { controller.retryTranscription(meeting.id) }.buttonStyle(.aside(compact: true))
                 }
             }
         }
-        if !meeting.missed.isEmpty, status != .transcribing { missed }
+        if !meeting.missed.isEmpty, status != .transcribing, status != .preparing { missed }
         if let failure, !status.isBusy {
             Callout(symbol: "exclamationmark", text: t("議事録を作れませんでした。", "Couldn’t write the minutes. ") + failure) {
                 HStack(spacing: 6) {
@@ -337,9 +349,26 @@ private struct FinishedMeetingView: View {
         return Callout(symbol: "exclamationmark", text: t("書き起こせなかったところが \(count) か所あります: ", count == 1 ? "1 part couldn’t be transcribed: " : "\(count) parts couldn’t be transcribed: ")
             + shown + (rest > 0 ? t("、ほか \(rest) か所。", ", and \(rest) more.") : t("。", "."))
             + (document.minutes == nil || tab != .minutes ? "" : t("議事録には入っていません。", " They are not in the minutes."))) {
-            // 書き起こしが止まっている会議では、「続きを書き起こす」が同じ働きをする
-            if meeting.hasAudio, !status.isStopped, status != .writing {
+            if isRetryingMissed {
+                HStack(spacing: 7) {
+                    ProgressView().controlSize(.small).accessibilityHidden(true)
+                    Text(t("書き起こし直しています", "Transcribing again")).font(.ui(12.5)).foregroundStyle(Palette.textSecondary)
+                }
+                .fixedSize()
+            } else if meeting.hasAudio, meeting.stage == .finished, status != .writing {
+                // 書き起こしが途中の会議では、続きを先に済ませる
                 Button(t("もう一度書き起こす", "Transcribe again")) { controller.retryTranscription(meeting.id) }.buttonStyle(.aside(compact: true))
+            }
+        }
+    }
+
+    private var preparing: some View {
+        CardBox {
+            HStack(spacing: 10) {
+                ProgressView().controlSize(.small).accessibilityHidden(true)
+                Text(t("録音の準備をしています…", "Preparing to record…")).font(.ui(14, .medium)).foregroundStyle(Palette.text)
+                Spacer(minLength: 4)
+                Button(t("取り消す", "Cancel")) { controller.stop() }.buttonStyle(.aside)
             }
         }
     }
@@ -429,6 +458,7 @@ private struct FinishedMeetingView: View {
     @ViewBuilder
     private var transcript: some View {
         problems
+        if status == .preparing { preparing }
         if status == .transcribing { transcribing }
         if document.rows.isEmpty, meeting.missed.isEmpty {
             if status == .idle {

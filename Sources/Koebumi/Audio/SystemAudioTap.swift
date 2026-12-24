@@ -69,8 +69,29 @@ struct TapPlan {
         return opened.processes == now.processes ? .none : .retarget
     }
 
+    /// 開いた前提は、開く前に読んだもの。開いた後に読むと、開く間に変わったことを見落とす
     mutating func succeeded(_ source: Source) { opened = source }
-    mutating func closed() { opened = nil }
+    mutating func closed() {
+        opened = nil
+        playingSince = nil
+    }
+
+    /// ほかのアプリが音を出しているのに、無音さえこれだけ届かなければ、開き直す（秒）。マイクと同じ長さ
+    static let stall: TimeInterval = 5
+    /// ほかのアプリの出力が動き始めた時刻
+    private var playingSince: TimeInterval?
+
+    /// 1 秒ごとに呼ぶ。アプリが音を止めると、無音も届かなくなることがあるので、鳴らしている間だけを数える。
+    /// 相手が黙っているだけなら無音が届くので、開き直さない
+    mutating func isStalled(arrived: TimeInterval, isPlaying: Bool, now: TimeInterval) -> Bool {
+        guard opened != nil, isPlaying else {
+            playingSince = nil
+            return false
+        }
+        let since = playingSince ?? now
+        playingSince = since
+        return now - max(since, arrived) >= Self.stall
+    }
 }
 
 /// この Mac で鳴っている音を混ぜて録り、16 kHz モノラルで渡す。出力装置やサンプルレートが変わったら、録り直す
@@ -99,6 +120,8 @@ final class SystemAudioTap: @unchecked Sendable {
     private var poll: DispatchSourceTimer?
     /// 止めると決めた。control が空く前から見える
     private let isStopped = Locked(false)
+    /// 音声（無音を含む）が最後に届いた時刻
+    private let lastArrival = Locked<TimeInterval>(0)
 
     init(_ target: Target = .everythingElse) { self.target = target }
 
@@ -126,8 +149,7 @@ final class SystemAudioTap: @unchecked Sendable {
 
     /// 許可を待っている間は control が空かない。片付けは空いたときに行い、limit 秒より長くは待たない
     func stop(waiting limit: TimeInterval = 2) {
-        let done = DispatchSemaphore(value: 0)
-        control.async { [self] in
+        control.finish(within: limit) { [self] in
             poll?.cancel()
             poll = nil
             if let listener {
@@ -140,10 +162,8 @@ final class SystemAudioTap: @unchecked Sendable {
             close()
             // もう届いている音声を渡し終えてから、止めたことにする（語尾を落とさない）
             queue.sync {}
-            isStopped.value = true
-            done.signal()
         }
-        if done.wait(timeout: .now() + limit) == .timedOut { isStopped.value = true }
+        isStopped.value = true
     }
 
     private var processes: [AudioObjectID] {
@@ -163,9 +183,13 @@ final class SystemAudioTap: @unchecked Sendable {
         let now = processes
         // 録る相手がまだいない
         if case .silenced = target, now.isEmpty { return }
-        switch plan.action(for: source(now)) {
+        let source = source(now)
+        switch plan.action(for: source) {
         case .none:
-            return
+            if plan.isStalled(arrived: lastArrival.value, isPlaying: AudioProcess.isAnyOtherPlaying(), now: ProcessInfo.processInfo.systemUptime) {
+                NSLog("Koebumi: system audio stopped arriving; reopening")
+                reopen(now)
+            }
         case .retarget:
             if let description {
                 // tap を張り直さずに、対象だけを変える（録音が途切れない）
@@ -173,7 +197,7 @@ final class SystemAudioTap: @unchecked Sendable {
                 var changed = address(kAudioTapPropertyDescription)
                 var value: Unmanaged<CATapDescription> = .passUnretained(description)
                 if AudioObjectSetPropertyData(tap, &changed, 0, nil, UInt32(MemoryLayout<Unmanaged<CATapDescription>>.size), &value) == noErr {
-                    return plan.succeeded(source(now))
+                    return plan.succeeded(source)
                 }
             }
             reopen(now)
@@ -193,6 +217,8 @@ final class SystemAudioTap: @unchecked Sendable {
     }
 
     private func open(_ processes: [AudioObjectID]) throws {
+        // 開くのには、許可を待って 1 分ほどかかることがある。その間の変化に次の見直しで気付けるように、先に読む
+        let output = source(processes).output
         let description: CATapDescription
         switch target {
         case .everythingElse:
@@ -221,14 +247,17 @@ final class SystemAudioTap: @unchecked Sendable {
             try check(AudioHardwareCreateAggregateDevice(aggregate as CFDictionary, &device), "aggregate")
             let resampler = Resampler16k()
             try check(AudioDeviceCreateIOProcIDWithBlock(&ioProc, device, queue) { [weak self] _, input, time, _, _ in
-                guard let self, !isStopped.value, let buffer = AVAudioPCMBuffer(pcmFormat: format, bufferListNoCopy: input, deallocator: nil),
+                guard let self, !isStopped.value else { return }
+                lastArrival.value = ProcessInfo.processInfo.systemUptime
+                guard let buffer = AVAudioPCMBuffer(pcmFormat: format, bufferListNoCopy: input, deallocator: nil),
                       buffer.frameLength > 0, let out = resampler.convert(buffer) else { return }
                 let isValid = time.pointee.mFlags.contains(.hostTimeValid) && time.pointee.mHostTime > 0
                 onSamples?(Resampler16k.samples(out), isValid ? time.pointee.mHostTime : nil)
             }, "io")
             // 初めてのときは、許可のダイアログに答えるまで戻らない。1 分ほどで時間切れ（0x10004003）になり、次の見直しでやり直す
             try check(AudioDeviceStart(device, ioProc), "start")
-            plan.succeeded(source(processes))
+            // サンプルレートは、変換に使っているもの
+            plan.succeeded(TapPlan.Source(processes: processes, output: output, sampleRate: stream.mSampleRate))
         } catch {
             close()
             throw error
