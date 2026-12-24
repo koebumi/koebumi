@@ -58,6 +58,11 @@ struct RemoteFiles: CommandFiles, Equatable {
     func list(_ path: String) -> [String] { folders[path] ?? [] }
     func read(_ path: String) -> Data? { path == home + "/.claude/plugins/installed_plugins.json" ? plugins : nil }
 
+    /// SKILL.md は読んでいないので、フォルダの名前をスキルの名前にする
+    func skills(for agent: CodingAgent, directory: String?) -> [String] {
+        AgentSkills.folders(for: agent, home: home, directory: directory).flatMap { folders(in: $0) }.filter { !$0.contains(" ") }
+    }
+
     private static let lock = NSLock()
     private static var cache: [RemoteHost: (date: Date, files: RemoteFiles)] = [:]
 
@@ -85,6 +90,11 @@ struct RemoteFiles: CommandFiles, Equatable {
     /// SSH 先で、スラッシュコマンドを探すフォルダの中身と、作業フォルダのファイルをまとめて書き出す（1 回の接続で済ませる）。
     /// 作業フォルダが分からなければ、自分の Claude Code のプロセスがみな同じフォルダにいるときだけ、そのフォルダを使う（Linux の /proc で読む）
     static func script(directory: String?) -> String {
+        // どのエージェントが動いているかで変えずに、すべてのスキルのフォルダを読む（覚えておいた結果を、ほかのエージェントでも使うため）
+        let home = AgentWorkspace.unique(CodingAgent.allCases.flatMap { AgentSkills.folders(for: $0, home: "$HOME", directory: nil) })
+        let project = AgentWorkspace.unique(CodingAgent.allCases.flatMap { AgentSkills.folders(for: $0, home: "$HOME", directory: "$d") })
+            .filter { !home.contains($0) }
+        func list(_ folders: [String]) -> String { folders.map { "list \"\($0)\"" }.joined(separator: "; ") }
         let quoted = "'" + (directory ?? "").replacingOccurrences(of: "'", with: #"'\''"#) + "'"
         return #"""
         list() { printf '\001%s\n' "$1"; ls -1pL "$1" 2>/dev/null; }
@@ -95,8 +105,8 @@ struct RemoteFiles: CommandFiles, Equatable {
         '*) d= ;; esac
         fi
         printf '\002%s\n' "$HOME" "$d"
-        list "$HOME/.claude/skills"; list "$HOME/.claude/commands"; list "$HOME/.codex/prompts"
-        if [ -n "$d" ]; then list "$d/.claude/skills"; list "$d/.claude/commands"; fi
+        \#(list(home)); list "$HOME/.claude/commands"; list "$HOME/.codex/prompts"
+        if [ -n "$d" ]; then \#(list(project)); list "$d/.claude/commands"; fi
         if [ -n "$d" ] && command -v git >/dev/null 2>&1; then
           printf '\001%s\n' ':git-files'; git -c core.quotepath=false -C "$d" ls-files --cached --others --exclude-standard 2>/dev/null | head -n \#(ProjectFiles.limit)
           printf '\001%s\n' ':git-status'; git -c core.quotepath=false -C "$d" status --porcelain 2>/dev/null | head -n 200

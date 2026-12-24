@@ -14,7 +14,8 @@ enum ImagePasteRoute: Equatable {
     static func choose(bundleID: String?, hasTarget: Bool, agent: AgentTarget) -> ImagePasteRoute {
         guard hasTarget else { return .clipboard(.noField) }
         guard CodingAgent.isTerminal(bundleID) else { return .command }
-        guard !agent.agents.isEmpty else { return .clipboard(.shell) }
+        // ほかのエージェントが ⌃V で画像を読むかは、まだ確かめていない
+        guard !agent.agents.isEmpty, agent.agents.allSatisfy([.claudeCode, .codex].contains) else { return .clipboard(.shell) }
         // SSH 先のエージェントは、SSH 先のクリップボードを読む
         guard agent.runsHere else { return .clipboard(.remote) }
         return .control

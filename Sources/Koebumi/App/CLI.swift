@@ -362,8 +362,10 @@ enum CLI {
                 // --app "Claude Code"・"T3 Code" などではスラッシュコマンドを扱う（--dir の作業フォルダの .claude にある自作のコマンドも探す。
                 // --ssh を付けると、その SSH 先で探す）
                 let agent = CodingAgent.allCases.first { $0.name == appName }
+                let names = agent.map { commands(for: $0, directory: value("--dir"), ssh: value("--ssh")) } ?? []
                 if let agent, mode == .dictate,
-                   let command = AgentInput.slashCommand(raw, commands: commands(for: agent, directory: value("--dir"), ssh: value("--ssh"))) {
+                   let command = AgentTarget(agents: [agent], commands: names, typedForms: AgentWorkspace.typedForms(for: agent, commands: names))
+                    .slashCommand(raw) {
                     fields["out"] = agent == .t3Code ? T3Code.textToInsert(command) : command
                     report(fields)
                     return 0

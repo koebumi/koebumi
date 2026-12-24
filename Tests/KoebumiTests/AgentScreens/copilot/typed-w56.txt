@@ -1,0 +1,24 @@
+╭──────────────────────────────────────────────────────╮
+│                        ╭─╮╭─╮                        │
+│                        ╰─╯╰─╯                        │
+│                        █ ▘▝ █                        │
+│                         ▔▔▔▔                         │
+│                GitHub Copilot v1.0.32                │
+│         Copilot uses AI. Check for mistakes.         │
+│                                                      │
+╰──────────────────────────────────────────────────────╯
+
+● 💡 No copilot instructions found. Run /init to
+  generate a copilot-instructions.md file for this
+  project.
+
+● Environment loaded: 1 skill
+
+Please use /login to sign in to use Copilot
+ /private/var/folders/jq/.../work [⎇ main]
+────────────────────────────────────────────────────────
+❯テストを直して hello
+
+────────────────────────────────────────────────────────
+ @ files · # issues
+

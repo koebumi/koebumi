@@ -1,0 +1,30 @@
+╭──────────────────────────────────────────────────────────────────────────────────────────────────╮
+│                                              ╭─╮╭─╮                                              │
+│                                              ╰─╯╰─╯                                              │
+│                                              █ ▘▝ █                                              │
+│                                               ▔▔▔▔                                               │
+│                                      GitHub Copilot v1.0.32                                      │
+│                               Copilot uses AI. Check for mistakes.                               │
+│                                                                                                  │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+● 💡 No copilot instructions found. Run /init to generate a copilot-instructions.md file for this
+  project.
+
+● Environment loaded: 1 skill
+
+
+
+
+Please use /login to sign in to use Copilot
+ ▎ /add-dir                  Add a directory to the allowed list for file access
+ ▎ /agent                    Browse and select from available agents (if any)
+ ▎ /allow-all                Enable all permissions (tools, paths, and URLs)
+ ▎ /ask                      Ask a quick side question without adding to conversation history
+ ▎ /changelog                Display changelog for CLI versions. Add 'summarize' to get an AI summa…
+ ▎ /clear                    Abandon this session and start fresh
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ /add-dir
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ /help show help
+

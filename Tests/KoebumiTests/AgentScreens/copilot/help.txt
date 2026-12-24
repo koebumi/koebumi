@@ -1,0 +1,30 @@
+│                                              ╭─╮╭─╮                                              │
+│                                              ╰─╯╰─╯                                              │
+│                                              █ ▘▝ █                                              │
+│                                               ▔▔▔▔                                               │
+│                                      GitHub Copilot v1.0.32                                      │
+│                               Copilot uses AI. Check for mistakes.                               │
+│                                                                                                  │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+● 💡 No copilot instructions found. Run /init to generate a copilot-instructions.md file for this
+  project.
+
+● Environment loaded: 1 skill
+
+Please use /login to sign in to use Copilot
+ /help       show full help                      ctrl+a    go to line start
+ /           commands                            ctrl+e    go to line end
+ @           mention files                       ctrl+u    delete from cursor to beginning of line
+ #           mention issues and pull requests    ctrl+k    delete from cursor to end of line
+ shift+tab   switch modes                        meta+←/→  move cursor by word
+ ctrl+s      run command, preserve input         ctrl+g    edit prompt in $EDITOR
+ ctrl+o/e    expand all timeline
+ ctrl+c      cancel
+ ctrl+c×2    exit
+ ctrl+x → o  open most recent link
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ ?
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ @ files · # issues
+

@@ -75,6 +75,7 @@ enum AgentWorkspace {
         var names = local ? commands(for: agent, directory: target.directory) : builtInCommands(for: agent)
         for host in target.hosts { names += remoteCommands(for: agent, on: host) ?? [] }
         target.commands = unique(names)
+        target.typedForms = typedForms(for: agent, commands: target.commands)
         // SSH 先のファイルは、コマンドと同じ接続で読んだもの
         if local, let directory = target.directory { target.files = ProjectFiles.read(directory: directory) }
         for host in target.hosts where target.files.paths.isEmpty { target.files = RemoteFiles.read(host)?.projectFiles ?? ProjectFiles() }
@@ -110,14 +111,58 @@ enum AgentWorkspace {
         case .codex:
             return ["approvals", "clear", "compact", "diff", "exit", "feedback", "fork", "init", "logout", "mcp", "mention", "model",
                     "new", "permissions", "plan", "quit", "rename", "resume", "review", "skills", "status", "theme"]
-        case .gemini, .openCode, .cursor, .copilot, .pi, .antigravity, .kiro, .muse, .fx, .hermes:
+        // ここから下は、それぞれの実行ファイルか公式の文書にあるコマンドのうち、人が使うもの
+        case .gemini:  // 0.65.0
+            return ["about", "agents", "auth", "bug", "chat", "clear", "commands", "compress", "copy", "directory", "docs", "editor",
+                    "exit", "extensions", "help", "hooks", "ide", "init", "mcp", "memory", "model", "permissions", "plan", "policies",
+                    "privacy", "quit", "restore", "resume", "rewind", "settings", "setup-github", "shells", "skills", "stats",
+                    "terminal-setup", "theme", "tools", "upgrade", "vim"]
+        case .openCode:  // 1.19.6
+            return ["agents", "compact", "connect", "copy", "diff", "editor", "exit", "export", "fork", "help", "init", "mcps", "models",
+                    "move", "new", "redo", "rename", "review", "sessions", "skills", "status", "themes", "thinking", "timeline",
+                    "timestamps", "undo", "variants"]
+        case .cursor:  // 2026.05.27
+            return ["about", "ask", "auto-run", "btw", "changes", "clear", "commit", "compress", "config", "context", "copy", "debug", "exit",
+                    "feedback", "help", "jobs", "logout", "max-mode", "mcp", "model", "new", "plan", "plugin", "quit", "rename", "resume",
+                    "rewind", "sandbox", "setup-terminal", "shell", "skills", "usage", "vim"]
+        case .copilot:  // 1.0.32
+            return ["add-dir", "agent", "allow-all", "ask", "changelog", "chronicle", "clear", "compact", "context", "copy", "cwd", "delegate",
+                    "diagnose", "diff", "env", "exit", "experimental", "extensions", "feedback", "fleet", "help", "ide", "init",
+                    "instructions", "keep-alive", "list-dirs", "login", "logout", "lsp", "mcp", "model", "new", "plan", "plugin", "pr", "quit",
+                    "remote", "rename", "research", "reset-allowed-tools", "restart", "resume", "review", "rewind", "sandbox", "session",
+                    "share", "skills", "statusline", "tasks", "terminal-setup", "theme", "undo", "update", "usage", "user", "version", "yolo"]
+        case .pi:  // 1.11.0
+            return ["bug", "changelog", "clone", "compact", "copy", "export", "fork", "hotkeys", "import", "login", "logout", "mcp", "model",
+                    "name", "new", "quit", "reload", "resume", "scoped-models", "session", "settings", "share", "thinking", "tree", "trust"]
+        case .antigravity:  // 公式の文書（2026-12-24）
+            return ["add-dir", "agents", "agy-customizations", "antigravity-guide", "artifact", "boost", "branch", "browser", "btw",
+                    "changelog", "clear", "compact", "config", "context", "copy", "credentials", "credits", "detach", "diff", "effort", "exit",
+                    "feedback", "fork", "goal", "grill-me", "help", "hooks", "keybindings", "learn", "logout", "mcp", "model", "new", "open",
+                    "permissions", "plan", "plugin", "projects", "quit", "quota", "remote-control", "rename", "resume", "rewind",
+                    "run-workflow", "schedule", "settings", "skills", "statusline", "swarm", "tasks", "teamwork", "theme", "thinking",
+                    "title", "undo", "usage", "voice"]
+        case .kiro:  // 公式の文書（2026-12-24）
+            return ["agent", "autonomous", "changelog", "chat", "checkpoint", "clear", "code", "compact", "config", "context", "copy",
+                    "diagram", "editor", "effort", "experiment", "fullscreen", "goal", "guide", "help", "hooks", "issue", "knowledge", "load",
+                    "logdump", "mcp", "model", "paste", "permissions", "plan", "powers", "prompts", "quit", "recap", "reply", "review",
+                    "rewind", "sandbox", "save", "session-id", "sessions", "settings", "spawn", "spec", "tangent", "theme", "title", "todos",
+                    "tools", "transcript", "upgrade-agent", "usage", "workflow"]
+        case .hermes:  // 1.0.4
+            return ["agents", "approvals", "backup", "bg", "billing", "blueprint", "branch", "browser", "btw", "bundles", "busy", "clear",
+                    "compact", "compress", "config", "context", "copy", "cron", "curator", "debug", "diff", "exit", "fast", "fork", "goal",
+                    "handoff", "help", "history", "image", "init", "insights", "journey", "kanban", "learn", "login", "loop", "mcp", "memory",
+                    "moa", "model", "new", "palette", "paste", "personality", "pet", "plan", "platforms", "plugins", "profile", "prompt",
+                    "queue", "quit", "reasoning", "redraw", "refine", "reload", "resume", "retry", "review", "rewind", "rollback", "save",
+                    "skills", "skin", "status", "statusbar", "steer", "stop", "suggestions", "tasks", "timestamps", "title", "tools",
+                    "toolsets", "undo", "update", "usage", "verbose", "version", "voice", "wake", "worktree", "yolo"]
+        case .muse, .fx:
             return []
         case .t3Code:
             return T3Code.commands
         }
     }
 
-    /// 組み込みのコマンドと、自分で作ったコマンド（Claude Code は skills と commands、Codex は prompts）。
+    /// 組み込みのコマンドと、自分で作ったコマンド（Claude Code は skills と commands、Codex は prompts と skills、ほかは skills）。
     /// files を SSH 先のものにすれば、SSH 先で探す
     static func commands(for agent: CodingAgent, directory: String?, in files: any CommandFiles = LocalFiles()) -> [String] {
         var names = builtInCommands(for: agent)
@@ -129,12 +174,22 @@ enum AgentWorkspace {
             names += pluginCommands(files)
         case .codex:
             names += files.files(in: files.home + "/.codex/prompts", extension: "md").map { "prompts:" + $0 }
+            names += files.skills(for: agent, directory: directory)
         case .gemini, .openCode, .cursor, .copilot, .pi, .antigravity, .kiro, .muse, .fx, .hermes:
-            break
+            names += files.skills(for: agent, directory: directory)
         case .t3Code:
             break  // 自作のスキルは、開いているスレッドで変わる（T3Thread.swift）
         }
         return unique(names)
+    }
+
+    /// 「/名前」とは違う形で呼ぶスキルの、入力する文字列。Codex は $名前、Pi は /skill:名前（ほかのエージェントは /名前）。
+    /// 組み込みのコマンドと同じ名前のスキルは、コマンドのほうを入力する
+    static func typedForms(for agent: CodingAgent, commands: [String]) -> [String: String] {
+        guard let prefix = [CodingAgent.codex: "$", .pi: "/skill:"][agent] else { return [:] }
+        let builtIn = Set(builtInCommands(for: agent))
+        let skills = commands.filter { !builtIn.contains($0) && !$0.hasPrefix("prompts:") }
+        return Dictionary(uniqueKeysWithValues: skills.map { ($0, prefix + $0) })
     }
 
     /// SSH 先のコマンド。ssh でつなげなければ nil
@@ -171,15 +226,55 @@ enum AgentWorkspace {
     /// Codex が裏で動かすサーバー（codex app-server など）は、話しかける相手ではないので除く
     static func isInteractive(_ agent: CodingAgent, arguments: [String]) -> Bool {
         guard let first = arguments.first else { return false }
-        let name = (first as NSString).lastPathComponent
+        let name = lastPathComponent(first)
         switch agent {
         case .claudeCode:
             return name == "claude" && !["mcp", "doctor", "update", "install"].contains(arguments[safe: 1] ?? "")
         case .codex:
             return name == "codex" && !["app-server", "mcp", "mcp-server", "exec", "login", "logout", "proto"].contains(arguments[safe: 1] ?? "")
         case .gemini, .openCode, .cursor, .copilot, .pi, .antigravity, .kiro, .muse, .fx, .hermes, .t3Code:
-            return false
+            guard let launch = launches[agent] else { return false }
+            let (name, rest) = launched(arguments)
+            // サブコマンドの前に付くオプションは、Hermes の「-p プロファイル」まで見る
+            return name == launch.name && !rest.prefix(3).contains(where: launch.others.contains)
         }
+    }
+
+    /// 起動したときの名前と、会話の画面を出さないサブコマンド
+    private static let launches: [CodingAgent: (name: String, others: Set<String>)] = [
+        .gemini: ("gemini", ["mcp", "extensions", "extension", "skills", "skill", "hooks", "hook", "gemma"]),
+        .openCode: ("opencode", ["completion", "acp", "mcp", "run", "debug", "providers", "auth", "agent", "upgrade", "uninstall", "serve", "web",
+                                 "models", "stats", "export", "import", "github", "session", "plugin", "plug", "db"]),
+        .cursor: ("cursor-agent", ["install-shell-integration", "uninstall-shell-integration", "login", "logout", "mcp", "worker", "status",
+                                   "whoami", "models", "about", "update", "create-chat", "generate-rule", "rule", "help"]),
+        .copilot: ("copilot", ["help", "init", "login", "mcp", "plugin", "update", "version"]),
+        .pi: ("pi", ["install", "remove", "uninstall", "update", "list", "config", "auth", "mcp"]),
+        .antigravity: ("agy", ["acp", "agent", "agents", "changelog", "conversations", "help", "install", "login", "logout", "mcp", "mic-serve",
+                               "models", "plugin", "plugins", "remote-control", "server", "update", "usage"]),
+        .kiro: ("kiro-cli", ["acp", "agent", "crew", "diagnostic", "integrations", "issue", "login", "logout", "mcp", "settings", "update", "version",
+                             "whoami"]),
+        // 裏で動き続ける gateway は「--run-module」か「gateway」が付く
+        .hermes: ("hermes", ["--run-module", "acp", "auth", "backup", "completion", "config", "cron", "dashboard", "debug", "desktop", "doctor",
+                             "gateway", "hooks", "import", "login", "logout", "logs", "mcp", "model", "pairing", "plugins", "profile", "proxy",
+                             "send", "serve", "sessions", "setup", "skills", "status", "tools", "uninstall", "update", "webhook", "whatsapp"]),
+    ]
+
+    private static func lastPathComponent(_ path: String) -> String { (path as NSString).lastPathComponent }
+
+    /// 起動したときの名前と、その後の引数。node や python で動くものは、動かしているスクリプトの名前
+    private static func launched(_ arguments: [String]) -> (name: String, rest: ArraySlice<String>) {
+        // Cursor CLI は「agent」でも起動するので、名前でなく、動かしている index.js の場所で見分ける
+        if let i = arguments.firstIndex(where: { $0.contains("/cursor-agent/versions/") && $0.hasSuffix("/index.js") }) {
+            return ("cursor-agent", arguments[(i + 1)...])
+        }
+        let name = lastPathComponent(arguments[0]).lowercased()
+        guard name == "node" || name == "bun" || name.hasPrefix("python") else { return (name, arguments.dropFirst()) }
+        guard let i = arguments.indices.dropFirst().first(where: { !arguments[$0].hasPrefix("-") }) else { return (name, []) }
+        let script = arguments[i], rest = arguments[(i + 1)...]
+        // Hermes は python -c に、本体を読み込む短いコードを渡して起動する
+        if script.contains("hermes_cli.main") { return ("hermes", rest) }
+        if script.contains("/pi-coding-agent/"), script.hasSuffix("/cli.js") { return ("pi", rest) }
+        return (lastPathComponent(script), rest)
     }
 
     /// T3 Code がスレッドのために動かしている Claude Code の作業フォルダ
@@ -269,12 +364,16 @@ protocol CommandFiles {
     /// フォルダの中身。フォルダは名前の最後に「/」を付ける
     func list(_ path: String) -> [String]
     func read(_ path: String) -> Data?
+    func skills(for agent: CodingAgent, directory: String?) -> [String]
 }
 
 extension CommandFiles {
     func folders(in path: String) -> [String] {
         list(path).filter { $0.hasSuffix("/") && !$0.hasPrefix(".") }.map { String($0.dropLast()) }
     }
+
+    /// 声で呼べるスキルの名前
+    func skills(for agent: CodingAgent, directory: String?) -> [String] { AgentSkills.names(for: agent, directory: directory, in: self) }
 
     func files(in path: String, extension ext: String) -> [String] {
         list(path).filter { !$0.hasSuffix("/") && !$0.hasPrefix(".") && ($0 as NSString).pathExtension == ext }
@@ -438,13 +537,14 @@ enum Herdr {
         let host = hostName.lowercased()
         let titles = [host, host.replacingOccurrences(of: ".local", with: "")].map { "\($0): \(label.lowercased())" }
         guard titles.contains(windowTitle.lowercased()) else { return nil }
-        let agent: CodingAgent? = switch pane.agent {
-        case "claude": .claudeCode
-        case "codex": .codex
-        default: nil
-        }
-        return Pane(id: pane.pane_id, agent: agent, directory: pane.foreground_cwd ?? pane.cwd)
+        return Pane(id: pane.pane_id, agent: pane.agent.flatMap { agents[$0] }, directory: pane.foreground_cwd ?? pane.cwd)
     }
+
+    /// herdr が返すエージェントの名前（0.9.5 の src/detect/mod.rs の agent_label）
+    private static let agents: [String: CodingAgent] = [
+        "claude": .claudeCode, "codex": .codex, "gemini": .gemini, "opencode": .openCode, "cursor": .cursor, "copilot": .copilot,
+        "pi": .pi, "agy": .antigravity, "kiro": .kiro, "muse": .muse, "hermes": .hermes,
+    ]
 }
 
 enum Subprocess {

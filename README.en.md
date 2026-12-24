@@ -10,7 +10,7 @@ Koebumi is a voice input app for macOS. Press the Fn key in any app and speak, a
 
 For Japanese, punctuation and spelling follow fixed rules (〜して下さい → 〜してください, 三時 → 3時). Casual speech can be turned into business keigo, and people's names follow the spelling shown on your screen.
 
-You can also enter Claude Code and Codex slash commands by voice. Say "slash compact" to type /compact. File names you say are corrected to the actual names in the working folder.
+You can also enter slash commands and skills by voice in Claude Code, Codex and other terminal agents, including Gemini CLI, OpenCode, Cursor CLI and GitHub Copilot CLI. Say "slash compact" to type /compact. File names you say are corrected to the actual names in the working folder.
 
 https://github.com/user-attachments/assets/a5920796-f5ec-4649-aba0-fd8be5227bf1
 

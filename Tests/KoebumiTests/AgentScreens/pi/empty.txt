@@ -1,0 +1,30 @@
+
+ ▀▀█  v1.11.0
+ █▀ █ escape interrupt · ctrl+c/ctrl+d clear/exit · / commands · ! bash · ctrl+o more
+ Press ctrl+o to show full startup help and loaded resources.
+
+ Pi can explain its own features and look up its docs. Ask it how to use or extend Pi.
+
+
+ Warning: No models available. Use /login to log into a provider via OAuth or API key. See:
+
+ /Users/exampleusr/.pi/agent/install/releases/1.11.0/node_modules/@earendil-works/pi-coding-agent/d
+ ocs/providers.md
+
+ /Users/exampleusr/.pi/agent/install/releases/1.11.0/node_modules/@earendil-works/pi-coding-agent/d
+ ocs/models.md
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+/private/var/folders/jq/xxxxxxxxxxxxxxxxxxxxxxxx0000gn/T/tmp.XXXXXXXXXX/run/pi11/work (main)
+0.0%/0 (auto)                                                                                unknown

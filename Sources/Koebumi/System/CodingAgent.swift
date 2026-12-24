@@ -2,7 +2,7 @@ import Foundation
 import ApplicationServices
 
 /// 話しかける相手のコーディングエージェント。見つかったら、話した内容をエージェントへの指示として整形する。
-/// 端末の Claude Code・Codex は画面から、T3 Code（Claude Code や Codex を動かすデスクトップアプリ）は bundle ID で見分ける。
+/// 端末のエージェントは画面から、T3 Code（Claude Code や Codex を動かすデスクトップアプリ）は bundle ID で見分ける。
 /// herdr や tmux の中、SSH 先で動いていると端末アプリの子プロセスからは見つからないので、画面に出る入力欄や表示で見分ける。
 enum CodingAgent: String, CaseIterable {
     case claudeCode, codex, gemini, openCode, cursor, copilot, pi, antigravity, kiro, muse, fx, hermes, t3Code
@@ -83,7 +83,15 @@ enum CodingAgent: String, CaseIterable {
         switch self {
         case .claudeCode: return Self.hasClaudeInputBox(rows) || Self.showsPermissionPrompt(in: rows)
         case .codex: return Self.hasCodexComposer(rows)
-        case .gemini, .openCode, .cursor, .copilot, .pi, .antigravity, .kiro, .muse, .fx, .hermes: return false
+        case .copilot: return Self.hasCopilotInputBox(rows)
+        case .pi: return Self.hasPiInputBox(rows)
+        case .hermes: return Self.hasHermesInputBox(rows)
+        case .openCode: return Self.hasOpenCodeInputBox(rows)
+        case .gemini: return Self.hasGeminiInputBox(rows)
+        case .cursor: return Self.hasCursorInputBox(rows)
+        case .kiro: return Self.hasKiroPrompt(rows)
+        // 入力欄の形を確かめられていないので、herdr に聞けるときだけ見分ける
+        case .antigravity, .muse, .fx: return false
         case .t3Code: return false  // 端末では動かない
         }
     }
@@ -141,12 +149,17 @@ enum CodingAgent: String, CaseIterable {
         hasInputBox(rows) { $0.hasPrefix("❯") || $0.hasPrefix(">") }
     }
 
-    /// 上下を横線で挟んだ入力欄。横線の下に印で始まる行があり、2 桁下げた続きの行の後にまた横線がある
+    /// 上下を横線で挟んだ入力欄。横線の下に印で始まる行があり、2 桁下げた続きの行の後にまた横線がある。
+    /// Copilot・Pi・Hermes の入力欄も横線で挟み、「❯」や「>」で始まることがあるので、それぞれの状態の行があれば除く
     private static func hasInputBox(_ rows: [String], isPrompt: (String) -> Bool) -> Bool {
         for (i, row) in rows.enumerated() where isRule(row) {
             guard let prompt = rows[safe: i + 1], isPrompt(prompt) else { continue }
-            for next in rows.dropFirst(i + 2).prefix(40) {
-                if isRule(next) { return true }
+            for (j, next) in rows.enumerated().dropFirst(i + 2).prefix(40) {
+                if isRule(next) {
+                    let box = InputBox(top: i, bottom: j)
+                    if isCopilot(box, rows) || piStatus(below: box, rows) != nil || hermesStatus(of: box, rows) != nil { break }
+                    return true
+                }
                 guard next.isEmpty || next.hasPrefix("  ") else { break }
             }
         }
@@ -177,6 +190,113 @@ enum CodingAgent: String, CaseIterable {
     private static func isCodexFooter(_ row: String) -> Bool {
         row.range(of: #"Context \d+% used|\d+% context left"#, options: .regularExpression) != nil
             || row.contains("? for shortcuts") || row.contains("esc to interrupt")
+    }
+
+    // MARK: - ほかのエージェントの入力欄
+
+    /// 横線で上下を挟んだ範囲（横線の行の番号）
+    private struct InputBox { var top, bottom: Int }
+
+    /// 横線で上下を挟んだ範囲。動作中の状態や題名が入った上の横線（── ⠋ Working ───）も数える
+    private static func inputBoxes(_ rows: [String]) -> [InputBox] {
+        rows.indices.filter { isRule(rows[$0]) }.compactMap { bottom in
+            rows[..<bottom].suffix(41).lastIndex(where: isTitledRule).map { InputBox(top: $0, bottom: bottom) }
+        }.filter { $0.bottom - $0.top > 1 }
+    }
+
+    private static func isTitledRule(_ row: String) -> Bool {
+        isRule(row) || row.count >= 20 && row.hasPrefix("──") && row.hasSuffix("─")
+    }
+
+    /// この行が、画面のいちばん下の入力欄のものか。下に続く行が多ければ、終わった後にシェルに残った画面や、
+    /// 画面を書き出したログとみなす。1 行は tmux の状態の行、ほかは拡張機能などが足す行
+    private static func isLast(_ i: Int, _ rows: [String], allowing count: Int = 3) -> Bool {
+        rows.dropFirst(i + 1).filter { !$0.isEmpty }.count <= count
+    }
+
+    private static func matches(_ row: String?, _ pattern: String) -> Bool {
+        row?.range(of: pattern, options: .regularExpression) != nil
+    }
+
+    /// GitHub Copilot CLI。横線で挟んだ「❯」の欄のすぐ下に、1 桁下げた案内（ / commands · ? help、 @ files · # issues）があるか、
+    /// すぐ上に作業フォルダとブランチ（ ~/proj [⎇ main]）がある。Claude Code の案内は 2 桁下げで、文も違う
+    private static func isCopilot(_ box: InputBox, _ rows: [String]) -> Bool {
+        matches(rows[safe: box.bottom + 1], #"^ \S?.*(/ commands|\? help|@ files|/help show help|& send to |ctrl\+y (view|edit) plan)"#)
+            && indent(rows[box.bottom + 1]) == 1
+            || matches(rows[safe: box.top - 1], #"^ \S.*\[⎇ .+\]$"#)
+    }
+
+    private static func hasCopilotInputBox(_ rows: [String]) -> Bool {
+        inputBoxes(rows).contains { rows[$0.top + 1].hasPrefix("❯") && isCopilot($0, rows) && isLast($0.bottom, rows, allowing: 4) }
+    }
+
+    /// Pi の使用量の行。横線で挟んだ欄の下に（候補の一覧を挟んで）、作業フォルダの行、使用量とモデルの行（12.3%/200k (auto)   model）が続く。
+    /// 入力欄に印がないので、この行で見分ける
+    private static func piStatus(below box: InputBox, _ rows: [String]) -> Int? {
+        rows.indices.dropFirst(box.bottom + 2).prefix(14).first {
+            matches(rows[$0], #"^(\S.* )?(\d+\.\d%|\?)/\d+(\.\d+)?[kKM]?( \(auto\))?(\s{2,}\S.*)?$"#) && matches(rows[$0 - 1], "^[/~]")
+        }
+    }
+
+    private static func hasPiInputBox(_ rows: [String]) -> Bool {
+        inputBoxes(rows).contains { box in piStatus(below: box, rows).map { isLast($0, rows) } ?? false }
+    }
+
+    /// Hermes Agent の状態の行（ ☤ model · …。電池を先に出す設定もある）。既定の表示では横線で挟んだ欄の下、
+    /// 前からある表示（classic）では上の横線のすぐ上に出る
+    private static func hermesStatus(of box: InputBox, _ rows: [String]) -> Int? {
+        [box.top - 1, box.bottom + 1, box.bottom + 2].first { rows[safe: $0].map(isHermesStatus) ?? false }
+    }
+
+    private static func isHermesStatus(_ row: String) -> Bool { matches(row, #"^ (\S.{0,12} [│·] ?)?☤ \S"#) }
+
+    private static func hasHermesInputBox(_ rows: [String]) -> Bool {
+        if inputBoxes(rows).contains(where: { hermesStatus(of: $0, rows) != nil && isLast($0.bottom, rows, allowing: 4) }) { return true }
+        // 幅が狭いと下の横線を出さず、欄のすぐ下に状態の行が続く
+        return rows.indices.contains { i in
+            guard isHermesStatus(rows[i]), isLast(i, rows), let top = rows[..<i].suffix(41).lastIndex(where: isTitledRule) else { return false }
+            return matches(rows[top + 1], #"^(\S+ )?❯"#)
+        }
+    }
+
+    /// OpenCode。左に太い線（┃）を引いた欄の最後の行がエージェントとモデルの名前で、下を「╹▀▀▀」で閉じる
+    private static func hasOpenCodeInputBox(_ rows: [String]) -> Bool {
+        rows.indices.contains { i in
+            let left = String(rows[i].prefix { $0 == " " })
+            return rows[i].hasPrefix(left + "╹▀▀▀▀▀▀▀▀▀▀") && matches(rows[safe: i - 1], #"^\#(left)┃  \S"#)
+                && [2, 3].allSatisfy { rows[safe: i - $0]?.hasPrefix(left + "┃") ?? false } && isLast(i, rows, allowing: 8)
+        }
+    }
+
+    /// Gemini CLI。1 桁下げた印（> か、シェルの !、すべて許可の *）の欄の下に、見出しの行「workspace (/directory) … /model」がある。
+    /// 見出しを消す設定でも、空の欄なら案内の文で見分ける
+    private static func hasGeminiInputBox(_ rows: [String]) -> Bool {
+        rows.indices.contains { i in
+            guard matches(rows[i], #"^ ([>!*]|\(r:\)) "#) else { return false }
+            if rows[i].hasSuffix(" Type your message or @path/to/file") { return isLast(i, rows, allowing: 8) }
+            return rows.indices.dropFirst(i + 1).prefix(50).contains { j in
+                rows[j].trimmingCharacters(in: .whitespaces).hasPrefix("workspace (/directory)") && isLast(j, rows, allowing: 4)
+            }
+        }
+    }
+
+    /// Cursor CLI。「→」で始まる欄を、上は「▄」、下は「▀」の線で挟む
+    private static func hasCursorInputBox(_ rows: [String]) -> Bool {
+        rows.indices.contains { i in
+            guard isBar(rows[i], "▄"), matches(rows[safe: i + 1], "^ {0,3}→ "),
+                  let bottom = rows.indices.dropFirst(i + 2).prefix(40).first(where: { isBar(rows[$0], "▀") }) else { return false }
+            return isLast(bottom, rows, allowing: 8)
+        }
+    }
+
+    private static func isBar(_ row: String, _ character: Character) -> Bool {
+        let s = row.trimmingCharacters(in: .whitespaces)
+        return s.count >= 20 && s.allSatisfy { $0 == character }
+    }
+
+    /// Kiro CLI。空の入力欄に出る案内の文で見分ける。文字を入れると消えるので、書きかけの文があるときは見分けられない
+    private static func hasKiroPrompt(_ rows: [String]) -> Bool {
+        rows.filter { !$0.isEmpty }.suffix(4).contains { matches($0, #"(?i)^ {0,2}[>›] ?ask a question or describe a task( +(enter|↵))?$"#) }
     }
 
     // MARK: - 画面を読む

@@ -166,6 +166,16 @@ import Testing
         for name in typing { expected["claude/" + name] = AgentOnScreen(agents: [.claudeCode], asksPermission: false) }
         for name in codex { expected["codex/" + name] = AgentOnScreen(agents: [.codex], asksPermission: false) }
         for name in approvals + ["claude/plan", "claude/ask"] { expected[name] = AgentOnScreen(asksPermission: false) }
+        // 低い画面では、OpenCode の枠の下が画面の外に出る。ログインの画面には入力欄がない
+        let others: [(CodingAgent, String, [String])] = [
+            (.copilot, "copilot", ["empty", "typed", "typed-w56", "typed-w28", "empty-w28", "empty-h8", "slash", "skill", "help"]),
+            (.openCode, "opencode", ["empty", "typed", "typed-w56", "typed-w28", "slash"]),
+            (.pi, "pi", ["empty", "typed", "typed-w56", "typed-w28", "typed-h6", "slash", "skill"]),
+        ]
+        for (agent, folder, names) in others {
+            for name in names { expected[folder + "/" + name] = AgentOnScreen(agents: [agent], asksPermission: false) }
+        }
+        for name in ["opencode/typed-h10", "login/gemini", "login/cursor", "login/antigravity"] { expected[name] = AgentOnScreen(asksPermission: false) }
         #expect(try AgentScreens.names() == Set(expected.keys))
         for (name, wanted) in expected.sorted(by: { $0.key < $1.key }) {
             #expect(try AgentScreens.look(name) == wanted, "\(name)")
