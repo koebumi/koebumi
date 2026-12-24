@@ -322,12 +322,15 @@ final class DictationController: ObservableObject {
         return Task.detached(priority: .userInitiated) { SurroundingTextReader.read(pid: pid, includeScreen: includeScreen) }
     }
 
-    /// 端末なら、Claude Code・Codex が動いているかと、その作業フォルダを調べる（録音と並行して読む）。
-    /// アプリの種類を指定した端末では、指定した種類のままにする
+    /// 端末なら、Claude Code・Codex が動いているかと、その作業フォルダを調べる（録音と並行して読む）。T3 Code は調べるまでもない。
+    /// アプリの種類を指定したアプリでは、指定した種類のままにする
     private func detectAgents() -> Task<AgentTarget, Never>? {
-        guard settings.detectCodingAgents, let pid = context.pid, CodingAgent.isTerminal(context.bundleID),
-              context.bundleID.flatMap({ settings.appCategoryOverrides[$0] }) == nil
+        guard settings.detectCodingAgents, let pid = context.pid,
+              CodingAgent.shouldLocate(context.bundleID, overrides: settings.appCategoryOverrides)
         else { return nil }
+        if let app = CodingAgent.app(context.bundleID) {
+            return Task { AgentTarget(agents: [app], commands: AgentWorkspace.builtInCommands(for: app)) }
+        }
         let title = context.windowTitle
         return Task.detached(priority: .userInitiated) { AgentWorkspace.locate(pid: pid, windowTitle: title) }
     }
@@ -633,7 +636,10 @@ final class DictationController: ObservableObject {
                 }
                 // 「えーと」だけなど、整形すると何も残らなかった
                 guard !output.isEmpty else { throw TranscriptionError.empty }
-                let inserted = await insertText(output, s.keepResultInClipboard)
+                // T3 Code では、候補の一覧が開いたままだと Enter が送信にならないので、閉じる形で入力する
+                let typed = voiceCommands && agent.agents == [.t3Code]
+                    ? T3Code.textToInsert(output, isCommand: command != nil, submit: submit) : output
+                let inserted = await insertText(typed, s.keepResultInClipboard)
                 if submit, inserted { await TextInserter.pressReturn() }
                 item.output = output
                 if !plain.isEmpty, plain != output { item.plainOutput = plain }

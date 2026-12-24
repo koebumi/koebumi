@@ -186,10 +186,10 @@ struct SettingEntry {
             notation("補助動詞・形式名詞をひらがなで書く", "Write auxiliary verbs and formal nouns in hiragana", ["ください", "漢字", "kanji"]),
             notation("疑問文の文末を「？」にする", "End questions with ？", ["はてな", "疑問符", "question mark"]),
             .init(page: .style, ja: "アプリの種類", en: "App categories", keywords: ["分類", "category"]),
-            .init(page: .style, ja: "端末の Claude Code・Codex を見分ける", en: "Detect Claude Code and Codex in terminals",
+            .init(page: .style, ja: "Claude Code・Codex・T3 Code を見分ける", en: "Detect Claude Code, Codex and T3 Code",
                   keywords: ["ターミナル", "エージェント", "terminal", "agent"]),
             .init(page: .style, ja: "「送信」・スラッシュコマンド・許可の確認", en: "“Send”, slash commands and permission prompts",
-                  keywords: ["Claude Code", "Codex", "Enter", "ターミナル", "terminal"], isShown: state.settings.detectCodingAgents),
+                  keywords: ["Claude Code", "Codex", "T3 Code", "Enter", "ターミナル", "terminal"], isShown: state.settings.detectCodingAgents),
         ]
     }
 

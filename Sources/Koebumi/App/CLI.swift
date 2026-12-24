@@ -359,7 +359,7 @@ enum CLI {
                 fields["ask_sec"] = Date().timeIntervalSince(t1)
                 fields["ask_engine"] = engine.name
             } else {
-                // --app "Claude Code" などでは送信・スラッシュコマンドを扱う（--dir の作業フォルダの .claude にある自作のコマンドも探す。
+                // --app "Claude Code"・"T3 Code" などでは送信・スラッシュコマンドを扱う（--dir の作業フォルダの .claude にある自作のコマンドも探す。
                 // --ssh を付けると、その SSH 先で探す）
                 let agent = CodingAgent.allCases.first { $0.name == appName }
                 let (spoken, submit) = agent != nil && mode == .dictate ? AgentInput.splitSubmit(raw) : (raw, false)
@@ -376,7 +376,7 @@ enum CLI {
                 }
                 if let agent, mode == .dictate,
                    let command = AgentInput.slashCommand(spoken, commands: commands(for: agent, directory: value("--dir"), ssh: value("--ssh"))) {
-                    fields["out"] = command
+                    fields["out"] = agent == .t3Code ? T3Code.textToInsert(command, isCommand: true, submit: submit) : command
                     report(fields)
                     return 0
                 }

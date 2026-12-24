@@ -1,6 +1,6 @@
 import Foundation
 
-/// 端末のエージェント（Claude Code・Codex）に話した内容のうち、送信とスラッシュコマンドを扱う。
+/// エージェント（端末の Claude Code・Codex と T3 Code）に話した内容のうち、送信とスラッシュコマンドを扱う。
 /// どちらも AI を使わない決まった処理で、整形の前に行う。
 enum AgentInput {
     // MARK: - 送信

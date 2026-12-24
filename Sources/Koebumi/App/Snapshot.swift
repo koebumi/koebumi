@@ -394,6 +394,8 @@ enum Snapshot {
             case .style:
                 Navigation.shared.go(.style, to: .setting(t("定型文", "Snippets")))
                 await renderMain("style-target")
+                Navigation.shared.go(.style, to: .setting(t("Claude Code・Codex・T3 Code を見分ける", "Detect Claude Code, Codex and T3 Code")))
+                await renderMain("style-agents")
             default: break
             }
         }

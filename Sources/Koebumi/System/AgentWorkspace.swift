@@ -106,6 +106,8 @@ enum AgentWorkspace {
         case .codex:
             return ["approvals", "clear", "compact", "diff", "exit", "feedback", "fork", "init", "logout", "mcp", "mention", "model",
                     "new", "permissions", "plan", "quit", "rename", "resume", "review", "skills", "status", "theme"]
+        case .t3Code:
+            return T3Code.commands
         }
     }
 
@@ -121,6 +123,8 @@ enum AgentWorkspace {
             names += pluginCommands(files)
         case .codex:
             names += files.files(in: files.home + "/.codex/prompts", extension: "md").map { "prompts:" + $0 }
+        case .t3Code:
+            break  // 自作のスキルは、選んでいるエージェントと作業フォルダで変わり、どちらも読めないので候補にしない
         }
         return unique(names)
     }
@@ -165,6 +169,8 @@ enum AgentWorkspace {
             return name == "claude" && !["mcp", "doctor", "update", "install"].contains(arguments[safe: 1] ?? "")
         case .codex:
             return name == "codex" && !["app-server", "mcp", "mcp-server", "exec", "login", "logout", "proto"].contains(arguments[safe: 1] ?? "")
+        case .t3Code:
+            return false
         }
     }
 
