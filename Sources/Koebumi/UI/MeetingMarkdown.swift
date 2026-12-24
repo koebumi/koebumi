@@ -65,7 +65,9 @@ enum MeetingMarkdown {
     }
 
     private static func action(_ action: Minutes.Action) -> String {
-        let details = [action.owner.map { t("担当: ", "Owner: ") + inline($0) }, action.due.map { t("期限: ", "Due: ") + inline($0) }]
+        // 会議の文で確かめられなかった担当と期限は、書き出した先でも分かるようにする
+        func mark(_ isUnconfirmed: Bool) -> String { isUnconfirmed ? t("〔要確認〕", " [unconfirmed]") : "" }
+        let details = [action.owner.map { t("担当: ", "Owner: ") + inline($0) + mark(action.isOwnerUnconfirmed) }, action.due.map { t("期限: ", "Due: ") + inline($0) + mark(action.isDueUnconfirmed) }]
             .compactMap { $0 }.joined(separator: t("、", ", "))
         return "- [ ] " + inline(action.task) + (details.isEmpty ? "" : t("（\(details)）", " (\(details))"))
     }

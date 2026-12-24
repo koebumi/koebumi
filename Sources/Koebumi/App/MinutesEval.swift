@@ -75,8 +75,8 @@ enum MinutesEval {
         var extraActions = 0
         /// 決まったこと・やることの同じ項目を、余分に書いた行の数
         var duplicates = 0
-        /// 確かめる段階で捨てた担当・期限のうち、正解だった数
-        var droppedRight = Count()
+        /// 「要確認」の印を付けた担当・期限の数と、そのうち正解だった数。正解に印が多いと、印を見なくなる
+        var unconfirmed = Count()
         /// 書いてはいけないことを書いた数
         var forbidden = 0
         /// 拾えた項目の行に付いた根拠の番号のうち、正しい発言を指していた数
@@ -96,7 +96,7 @@ enum MinutesEval {
             extraDecisions += b.extraDecisions
             extraActions += b.extraActions
             duplicates += b.duplicates
-            droppedRight += b.droppedRight
+            unconfirmed += b.unconfirmed
             forbidden += b.forbidden
             sources += b.sources
             supported += b.supported
@@ -111,7 +111,7 @@ enum MinutesEval {
     }
 
     /// 作れなかった会議は、空の議事録（Minutes(title: "")）として渡す。外すと、失敗の多いモデルほど成績がよく見える
-    static func grade(_ minutes: Minutes, _ c: Case, report: MinutesCheck.Report? = nil) -> Grade {
+    static func grade(_ minutes: Minutes, _ c: Case) -> Grade {
         var grade = Grade()
         let plain: ([Minutes.Line]) -> [Written] = { $0.map { Written(text: $0.text, sources: $0.sources) } }
         let decisions = plain(minutes.decisions), open = plain(minutes.openQuestions), summary = plain(minutes.summary)
@@ -171,13 +171,14 @@ enum MinutesEval {
         grade.extraActions = extraActions.count
         grade.problems += extraDecisions.map { "extra decision: \($0.text)" } + extraActions.map { "extra action: \($0.text) (\($0.owner ?? "—"), \($0.due ?? "—"))" }
 
-        for dropped in report?.dropped ?? [] {
-            let isRight = c.gold.actions.contains { item in
-                matches([dropped.task, dropped.owner, dropped.due].compactMap { $0 }.joined(separator: "、"), item.match)
-                    && (dropped.owner.map { w in (item.owner ?? []).contains { matches(w, [[$0]]) } } ?? false || dropped.due.map { w in (item.due ?? []).contains { matches(w, [[$0]]) } } ?? false)
+        for action in minutes.actions {
+            let items = c.gold.actions.filter { matches([action.task, action.owner, action.due].compactMap { $0 }.joined(separator: "、"), $0.match) }
+            for (name, written, gold) in [("owner", action.isOwnerUnconfirmed ? action.owner : nil, items.flatMap { $0.owner ?? [] }), ("due", action.isDueUnconfirmed ? action.due : nil, items.flatMap { $0.due ?? [] })] {
+                guard let written else { continue }
+                let isRight = gold.contains { matches(written, [[$0]]) }
+                grade.unconfirmed += Count(hit: isRight ? 1 : 0, of: 1)
+                grade.problems.append("marked a \(isRight ? "right" : "wrong") \(name): \(written) for \(action.task)")
             }
-            grade.droppedRight += Count(hit: isRight ? 1 : 0, of: 1)
-            if isRight { grade.problems.append("dropped a right \(dropped.owner == nil ? "due" : "owner"): \(dropped.owner ?? dropped.due ?? "") for \(dropped.task)") }
         }
 
         let places = ["title": [Written(text: minutes.title, sources: [])], "decisions": decisions, "actions": actions, "openQuestions": open, "summary": summary, "topics": topics]
@@ -203,7 +204,7 @@ extension MinutesEval.Grade {
     var line: String {
         func show(_ c: MinutesEval.Count) -> String { "\(c.hit)/\(c.of)" }
         return "decisions \(show(decisions)) +\(extraDecisions)  actions \(show(actions)) +\(extraActions) (owner \(show(owners)) due \(show(dues)))"
-            + "  repeated \(duplicates)" + (droppedRight.of > 0 ? "  dropped right \(show(droppedRight))" : "")
+            + "  repeated \(duplicates)" + (unconfirmed.of > 0 ? "  marked right \(show(unconfirmed))" : "")
             + "  open \(show(openQuestions))  summary \(show(summary)) (anywhere \(show(mentioned)))  forbidden \(forbidden)"
             + "  sources \(show(sources)) lines \(show(supported))"
     }

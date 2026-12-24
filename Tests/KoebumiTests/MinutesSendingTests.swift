@@ -106,6 +106,64 @@ private func talk(_ count: Int) -> MinutesInput {
         await #expect(throws: MinutesRateLimited(message: "Rate limit reached", retryAfter: 12)) { _ = try await server.model(retryAfter: 12).reply(system: "S", user: "U", form: form) }
     }
 
+    private static let gemini = #"[{"error": {"code": 429, "message": "You exceeded your current quota, please check your plan and billing details.\nPlease retry in 17.4s.", "status": "RESOURCE_EXHAUSTED", "details": [{"@type": "type.googleapis.com/google.rpc.RetryInfo", "retryDelay": "17s"}]}}]"#
+    private static let groq = #"{"error": {"message": "Rate limit reached for model `m` on tokens per minute (TPM): Limit 12000, Used 11000, Requested 3000. Please try again in 1m2.5s. Need more tokens? Upgrade at https://console.groq.com/settings/billing", "type": "tokens", "code": "rate_limit_exceeded"}}"#
+    private static let short = MinutesInput(kind: .online, utterances: sampleMeeting)
+
+    /// 一時的な上限の文にも quota や billing と書くサービスがある。待つ秒数があれば、先に待つ
+    @Test(arguments: [(gemini, nil, 17.0), (groq, nil, 62.5), (groq, 22.5, 22.5), (refused("Slow down. Please try again in 850ms."), nil, 0.85), (refused("Try again in 2 minutes"), nil, 120)] as [(String, Double?, Double)])
+    func aTemporaryLimitIsWaitedOut(body: String, header: Double?, expected: Double) async throws {
+        let calls = Locked(0), waited = Locked<[Double]>([])
+        let server = Server { _ in
+            let call = calls.withLock { $0 += 1; return $0 }
+            return call == 1 ? (429, body) : (200, Self.whole(decisions([("進める", 3)])))
+        }
+        _ = try await MinutesWriter(model: server.model(retryAfter: header), pause: { s in waited.withLock { $0.append(s) } }).write(Self.short)
+        #expect(waited.value.count == 1 && abs((waited.value.first ?? 0) - expected) < 0.01, "\(waited.value)")
+    }
+
+    /// 待っても直らないものは、1 回で止めて、残高のことか、いつ使えるかを伝える
+    @Test(arguments: [
+        (#"{"error": {"message": "You exceeded your current quota, please check your plan and billing details.", "type": "insufficient_quota", "code": "insufficient_quota"}}"#, 5.0, "支払い"),
+        (#"{"error": {"message": "Your credit balance is too low"}}"#, nil, "支払い"), (#"{"error": {"message": "Rate limit reached for tokens per day. Please try again in 1h5m."}}"#, nil, "約 65 分"), (gemini, 7_200, "約 2 時間"),
+    ] as [(String, Double?, String)]) func aLimitThatWaitingCannotFixStopsAtOnce(body: String, header: Double?, expected: String) async {
+        let waited = Locked<[Double]>([]), server = Server { _ in (429, body) }
+        do {
+            _ = try await MinutesWriter(model: server.model(retryAfter: header), pause: { s in waited.withLock { $0.append(s) } }).write(Self.short)
+            Issue.record("expected a failure")
+        } catch {
+            let reason = await MinutesCoordinator.explain(error, model: "M")
+            if L10n.current == .ja { #expect(reason.contains(expected), "\(reason)") }
+        }
+        #expect(waited.value.isEmpty && server.requests.count == 1)
+    }
+
+    /// 1 回の量が、1 分に送れる量より多い。待っても直らないので、分けて送る
+    @Test func aRequestAboveTheMinuteLimitIsSplit() async throws {
+        let waited = Locked<[Double]>([])
+        let server = Server { body in
+            let user = (body["messages"] as? [[String: Any]])?.last?["content"] as? String ?? ""
+            return AskHistory.tokens(user) > 3_000 ? (429, Self.refused("Request too large for m on tokens per min (TPM): Limit 3000, Requested 9000. The input or output tokens must be reduced in order to run successfully."))
+                : (200, Self.whole(decisions([("進める", 3)])))
+        }
+        let result = try await MinutesWriter(model: server.model(.openai), pause: { s in waited.withLock { $0.append(s) } }).write(talk(300))
+        #expect(result.parts > 1 && waited.value.isEmpty)
+    }
+
+    /// 選んだサーバーが別の接続先に転送しても、会議の文を渡さない。同じ接続先の中の転送には従う
+    @Test func aRedirectElsewhereIsRefused() async throws {
+        let other = try await LoopbackServer { _ in (200, [:], Self.whole(blank)) }
+        for status in [301, 307, 308] {
+            let first = try await LoopbackServer { _ in (status, ["Location": "http://127.0.0.1:\(other.port)/v1/chat/completions"], "") }
+            let model = OpenAIMinutesModel(engine: OpenAICompatibleEngine(service: .custom, baseURL: "http://127.0.0.1:\(first.port)/v1", model: "m", apiKey: "test"))
+            await #expect { _ = try await MinutesWriter(model: model).write(Self.short) } throws: { "\($0.localizedDescription)".contains(":\(other.port)") }
+            #expect(first.requests.count == 1 && other.requests.isEmpty, "\(status)")
+        }
+        let moved = try await LoopbackServer { head in head.contains("/new/") ? (200, [:], Self.whole(decisions([("進める", 3)]))) : (307, ["Location": "/new/v1/chat/completions"], "") }
+        let model = OpenAIMinutesModel(engine: OpenAICompatibleEngine(service: .custom, baseURL: "http://127.0.0.1:\(moved.port)/v1", model: "m", apiKey: "test"))
+        #expect(try await MinutesWriter(model: model).write(Self.short).minutes.decisions.count == 1)
+    }
+
     /// 形に合わなかった返事のやり直しは、全体で 1 回だけ。エンジンの中でも送り直すと 4 回になる
     @Test func aSchemaFailureIsRetriedOnceInTotal() async {
         let calls = Locked(0)
@@ -141,12 +199,12 @@ private func talk(_ count: Int) -> MinutesInput {
         #expect(waited.value == [37] && model.calls.count == 2 && result.retries == 0)
     }
 
-    /// 待ち時間が長すぎるときと、残高がないときは、待たずに理由を出す。待つのは 2 回まで
-    @Test(arguments: [("slow down", 600.0, 1, 0), ("You exceeded your current quota", 5, 1, 0), ("slow down", 5, 3, 2)] as [(String, Double, Int, Int)])
+    /// 待ち時間が長すぎるときは、待たずに理由を出す。待つのは 2 回まで
+    @Test(arguments: [("slow down", 600.0, 1, 0), ("You exceeded your current quota", 5, 3, 2), ("slow down", 5, 3, 2)] as [(String, Double, Int, Int)])
     func itDoesNotWaitForever(message: String, seconds: Double, calls: Int, waits: Int) async {
         let waited = Locked<[Double]>([])
         let model = FakeMinutesModel { _, _, _ in throw MinutesRateLimited(message: message, retryAfter: seconds) }
-        await #expect { _ = try await writer(model, waited).write(short) } throws: { if case LLMError.http(429, message) = $0 { true } else { false } }
+        await #expect { _ = try await writer(model, waited).write(short) } throws: { ($0 as? MinutesRateLimited)?.message == message }
         #expect(model.calls.count == calls && waited.value.count == waits)
     }
 
@@ -208,6 +266,25 @@ private func talk(_ count: Int) -> MinutesInput {
         let result = try await writer(model).write(talk(150))
         #expect(model.calls.allSatisfy { !isMerge($0.user) } && model.calls.count == result.parts)
         #expect(result.minutes.isJoinedOnly && result.minutes.decisions.count == result.parts * 30)
+    }
+
+    /// 1 段目のまとめに失敗しても、次の段で全体をまとめられたら、つないだだけではない
+    @Test func aMergeThatSucceedsLaterClearsTheMark() async throws {
+        func write(failing: Int) async throws -> MinutesResult {
+            let merges = Locked(0)
+            let model = FakeMinutesModel(partLimit: 2_000) { call, _, user in
+                let id = Int(user.matches(of: #/\[(\d+)\]/#).last!.output.1)!
+                guard user.contains("<まとめ") else { return MinutesReply(text: decisions((0..<8).map { ("\(call) 番目の部分の \($0) 個目に決めた、とても長い説明のついたこと", id) })) }
+                let merge = merges.withLock { $0 += 1; return $0 }
+                if failing == 0 || merge == failing || merge == failing + 1 { return MinutesReply(text: "できません") }
+                return MinutesReply(text: decisions([("進める", id)]))
+            }
+            let result = try await writer(model).write(talk(600))
+            #expect(merges.value > 2, "段が 1 つしかない")
+            return result
+        }
+        #expect(try await write(failing: 1).minutes.isJoinedOnly == false)
+        #expect(try await write(failing: 0).minutes.isJoinedOnly)
     }
 
     @Test func aNormalMergeIsNotCalledJoined() async throws {
@@ -320,12 +397,48 @@ private func talk(_ count: Int) -> MinutesInput {
         #expect(key(store) == "")
     }
 
-    /// 消したつもりのキーが、共通のキーとして使われ続けない
-    @Test func deletingTheKeyReallyDeletesIt() {
+    /// 議事録の画面で消したら、議事録では使わない。整形と音声認識のキーは、その画面で消すまで残す
+    @Test func deletingTheKeyStopsUsingItOnlyForMinutes() throws {
         let store = store()
         store.setAPIKey("k", for: "openai")
         store.setAPIKey("", for: AppSettings.minutesAccount(.openai))
-        #expect(key(store) == "" && keys.stored.isEmpty)
+        #expect(key(store) == "" && store.apiKey("openai") == "k")
+        // アプリを開き直しても同じ
+        store.settings = try JSONDecoder().decode(AppSettings.self, from: JSONEncoder().encode(store.settings))
+        #expect(key(store) == "")
+        store.setAPIKey("k2", for: AppSettings.minutesAccount(.openai))
+        #expect(key(store) == "k2" && store.apiKey("openai") == "k2")
+    }
+
+    /// 整形が別の接続先に移った後で、議事録のキーを消す
+    @Test func deletingTheKeyLeavesTheOneCleanupUsesElsewhere() {
+        let store = store { $0.compatBaseURLs["custom"] = "https://a.example.com/v1"; $0.minutesCompatService = .custom }
+        store.setAPIKey("a", for: "custom-llm")
+        store.settings.compatBaseURLs["custom"] = "https://b.example.com/v1"
+        store.setAPIKey("minutes", for: AppSettings.minutesAccount(.custom))
+        #expect(key(store) == "minutes")
+        store.setAPIKey("", for: AppSettings.minutesAccount(.custom))
+        #expect(key(store) == "" && store.apiKey("custom-llm") == "a")
+    }
+
+    /// 選ぶ前に読んだ送り先と、選んだ後の送り先が違うと、「外に出ません」を読んで選んだ人の会議が外に出る
+    @Test(arguments: CompatService.allCases) func theDestinationReadBeforeChoosingIsTheRealOne(service: CompatService) {
+        for url in ["", service.defaultBaseURL, "https://server.example.com/v1", "http://localhost:4000/v1", "http://127.0.0.1:11434/v1"] {
+            for model in ["", "local", "gpt-oss:120b-cloud"] {
+                for hasChosen in [false, true] {
+                    var settings = AppSettings()
+                    if hasChosen { settings.minutesProvider = .openAICompatible; settings.minutesProvider = .claude }
+                    settings.compatService = service
+                    settings.compatBaseURLs[service.rawValue] = url
+                    settings.compatModels[service.rawValue] = model
+                    let before = MinutesEngineInfo(.openAICompatible, settings)
+                    settings.minutesProvider = .openAICompatible
+                    let after = MinutesEngineInfo(.openAICompatible, settings)
+                    #expect(before.destination == after.destination && before.leavesMac == after.leavesMac, "\(service) \(url) \(model)")
+                    #expect((after.leavesMac == false) == (MinutesModels.destination(settings)!.hasSuffix("(this Mac)") && service == .ollama))
+                }
+            }
+        }
     }
 }
 
@@ -364,10 +477,11 @@ private func talk(_ count: Int) -> MinutesInput {
         #expect(grade.actions == .init(hit: 0, of: 1) && grade.decisions == .init(hit: 0, of: 1))
     }
 
-    @Test func rightOwnersThatWereDroppedAreCounted() throws {
+    /// 「要確認」の印の数と、そのうち正解だった数
+    @Test func marksOnRightOwnersAreCounted() throws {
         let c = try gold(#"[{"id": "a", "match": [["案内"]], "owner": ["原田"], "due": ["金曜"]}]"#)
-        var report = MinutesCheck.Report()
-        report.dropped = [.init(task: "案内を書く", owner: "原田"), .init(task: "案内を書く", due: "水曜")]
-        #expect(MinutesEval.grade(Minutes(title: "t"), c, report: report).droppedRight == .init(hit: 1, of: 2))
+        var minutes = Minutes(title: "t")
+        minutes.actions = [.init(task: "案内を書く", owner: "原田", due: "水曜", isOwnerUnconfirmed: true, isDueUnconfirmed: true), .init(task: "案内を書く", owner: "原田", due: "金曜")]
+        #expect(MinutesEval.grade(minutes, c).unconfirmed == .init(hit: 1, of: 2))
     }
 }

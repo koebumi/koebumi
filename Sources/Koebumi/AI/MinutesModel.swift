@@ -49,9 +49,43 @@ struct MinutesRateLimited: Error, Equatable {
     var message: String
     /// サービスが伝えてきた、待つ秒数
     var retryAfter: Double?
+    /// サービスが付けた種類の名前（insufficient_quota など）
+    var codes: [String] = []
 
-    /// 残高や契約の上限は、待っても直らない
-    var isOutOfQuota: Bool { ["quota", "billing", "credit", "balance"].contains { message.lowercased().contains($0) } }
+    /// 残高や契約の上限は、待っても直らない。一時的な上限の文にも quota や billing と書くサービスがあるので（Gemini、Groq）、
+    /// 種類の名前を先に見て、文の語は、待つ秒数も種類も分からないときだけ見る
+    var isOutOfQuota: Bool {
+        if !["insufficient_quota", "insufficient_balance", "insufficient_credits", "billing_hard_limit_reached", "billing_not_active", "billing_error"].filter(codes.contains).isEmpty { return true }
+        return retryAfter == nil && !codes.contains { $0.contains("rate_limit") || $0 == "resource_exhausted" }
+            && ["quota", "billing", "credit", "balance"].contains { message.lowercased().contains($0) }
+    }
+}
+
+extension MinutesRateLimited {
+    /// 429 の返事を読む。1 回の量が 1 分の上限より多いと断られたときは、待っても直らないので nil
+    init?(_ data: Data, retryAfter header: Double?) {
+        var data = data
+        // Gemini の OpenAI 互換の接続先は、[{"error": …}] で返す
+        let json = try? JSONSerialization.jsonObject(with: data)
+        if let first = (json as? [Any])?.first, let whole = try? JSONSerialization.data(withJSONObject: first) { data = whole }
+        let message = HTTP.errorMessage(data)
+        guard !message.lowercased().contains("request too large") else { return nil }
+        let error = ((json as? [Any])?.first ?? json).flatMap { ($0 as? [String: Any])?["error"] as? [String: Any] }
+        let detail = (error?["details"] as? [[String: Any]])?.compactMap { $0["retryDelay"] as? String }.first
+        self.init(message: message, retryAfter: header ?? detail.flatMap(Self.seconds) ?? message.firstMatch(of: Self.wait).flatMap { Self.seconds(String($0.output.1)) },
+                  codes: ["code", "type", "status"].compactMap { (error?[$0] as? String)?.lowercased() })
+    }
+
+    /// Please try again in 7m12.5s、retry in 2 minutes
+    private static let wait = #/(?:try again|retry) (?:in|after) ((?:\d+(?:\.\d+)?\s*[a-z]+\s*)+)/#.ignoresCase()
+    private static let duration = #/(\d+(?:\.\d+)?)\s*(ms|milliseconds?|s|secs?|seconds?|m|mins?|minutes?|h|hrs?|hours?|d|days?)(?![a-z])/#
+
+    static func seconds(_ text: String) -> Double? {
+        let parts = text.lowercased().matches(of: duration).compactMap { m in
+            Double(m.output.1).map { $0 * (m.output.2.hasPrefix("ms") || m.output.2.hasPrefix("mil") ? 0.001 : ["s": 1, "m": 60, "h": 3_600, "d": 86_400][m.output.2.first!]!) }
+        }
+        return parts.isEmpty ? nil : parts.reduce(0, +)
+    }
 }
 
 // MARK: - エンジンごとの送り方
@@ -97,7 +131,7 @@ struct OpenAIMinutesModel: MinutesModel {
     /// 次のデータが届くまで 180 秒待つ。考えている間は何も届かないサービスと、読むのに時間のかかる手元のモデルがある。
     /// 送り直しは MinutesWriter が数えるので、ここではしない
     var stream: @Sendable (_ url: URL, _ headers: [String: String], _ body: [String: Any]) async throws -> StreamedResponse = {
-        try await HTTP.streamJSON(url: $0, headers: $1, body: $2, timeout: 180, retries: 0)
+        try await HTTP.streamJSON(url: $0, headers: $1, body: $2, timeout: 180, retries: 0, staysOnOrigin: true)
     }
     /// 受け付けられた指定。長い会議の次の部分では、断られると分かっている送り方を繰り返さない
     private let accepted = Locked<Options?>(nil)
@@ -127,8 +161,11 @@ struct OpenAIMinutesModel: MinutesModel {
                 accepted.value = options
                 return try await receive(response)
             }
-            let message = HTTP.errorMessage(try await response.data())
-            if response.status == 429 { throw MinutesRateLimited(message: message, retryAfter: response.retryAfter) }
+            let data = try await response.data(), message = HTTP.errorMessage(data)
+            if response.status == 429 {
+                guard let limited = MinutesRateLimited(data, retryAfter: response.retryAfter) else { throw LLMError.contextTooLong }
+                throw limited
+            }
             if Self.isTooLong(response.status, message) { throw LLMError.contextTooLong }
             guard [400, 415, 422].contains(response.status), let next = options.lowered(after: message) else { throw LLMError.http(response.status, message) }
             options = next
@@ -201,7 +238,8 @@ struct ClaudeMinutesModel: MinutesModel {
         engine.stream = { [stream = engine.stream] in
             let response = try await stream($0, $1)
             guard response.status == 429 else { return response }
-            throw MinutesRateLimited(message: HTTP.errorMessage(try await response.data()), retryAfter: response.retryAfter)
+            guard let limited = MinutesRateLimited(try await response.data(), retryAfter: response.retryAfter) else { throw LLMError.contextTooLong }
+            throw limited
         }
         do {
             // 届いた分から受け取るのは、返事が止まったことに気づくため。書きかけの議事録は見せない
@@ -290,7 +328,7 @@ enum MinutesModels {
         case .appleOnDevice: return nil
         case .claude:
             var engine = ClaudeEngine(apiKey: key("anthropic"), model: model, webSearch: false)
-            engine.stream = { try await HTTP.streamJSON(url: ClaudeEngine.endpoint, headers: $0, body: $1, timeout: 120, retries: 0) }
+            engine.stream = { try await HTTP.streamJSON(url: ClaudeEngine.endpoint, headers: $0, body: $1, timeout: 120, retries: 0, staysOnOrigin: true) }
             return ClaudeMinutesModel(engine: engine, effort: effort ?? "medium")
         case .claudeCode: return ClaudeCodeMinutesModel(engine: ClaudeCodeEngine(model: model), effort: effort ?? "medium")
         case .codex: return CodexMinutesModel(model: model, effort: effort ?? "low")

@@ -68,6 +68,8 @@ struct AppSettings: Codable, Equatable {
     var minutesCompatBaseURLs: [String: String] = [:]
     /// 議事録に使うモデル。空なら既定（provider か、OpenAI 互換ではサービスの名前 → モデル）
     var minutesModels: [String: String] = [:]
+    /// 議事録の画面でキーを消したので、共通のキーも議事録では使わない接続先（minutesKeyAccount）
+    var minutesKeysOff: Set<String> = []
     /// 書き起こした後も、会議の録音を残す
     var keepMeetingAudio = false
     /// 会議の始まりと終わりに気付いて知らせる（MeetingDetector）
@@ -258,7 +260,7 @@ struct AppSettings: Codable, Equatable {
     /// 共通のキーを議事録でも使ってよいか。キーを入れたときと違う接続先には送らない
     func canShareKey(_ service: CompatService) -> Bool {
         let origin = Self.origin(minutesBaseURL(service))
-        return !origin.isEmpty && apiKeyOrigins[service.keyAccount] ?? sharedKeyOrigin(service.keyAccount) == origin
+        return !origin.isEmpty && !minutesKeysOff.contains(minutesKeyAccount(service)) && apiKeyOrigins[service.keyAccount] ?? sharedKeyOrigin(service.keyAccount) == origin
     }
 
     func minutesAPIKey(_ service: CompatService, read: (String) -> String) -> String {
@@ -326,6 +328,7 @@ struct AppSettings: Codable, Equatable {
         minutesCompatService = (try? c.decodeIfPresent(CompatService.self, forKey: .minutesCompatService)) ?? nil
         minutesCompatBaseURLs = v(.minutesCompatBaseURLs, d.minutesCompatBaseURLs)
         minutesModels = v(.minutesModels, d.minutesModels)
+        minutesKeysOff = v(.minutesKeysOff, d.minutesKeysOff)
         apiKeyOrigins = v(.apiKeyOrigins, d.apiKeyOrigins)
         keepMeetingAudio = v(.keepMeetingAudio, d.keepMeetingAudio)
         detectMeetings = v(.detectMeetings, d.detectMeetings)
@@ -404,6 +407,18 @@ final class SettingsStore: ObservableObject {
         L10n.current = loaded.uiLanguage
     }
 
+    /// 議事録に使うキーを消したか、変えた
+    let minutesKeyChanged = PassthroughSubject<Void, Never>()
+
+    /// 今の設定で議事録に使うキー。キーの要らない AI なら ""
+    private var minutesKey: String {
+        switch settings.minutesProvider {
+        case .claude: readKey("anthropic")
+        case .openAICompatible: settings.minutesAPIKey(settings.minutesService, read: readKey)
+        default: ""
+        }
+    }
+
     // API キーはキーチェーンに保存する
     func apiKey(_ account: String) -> String {
         if let service = AppSettings.minutesService(ofAccount: account) { return settings.minutesAPIKey(service, read: readKey) }
@@ -413,12 +428,21 @@ final class SettingsStore: ObservableObject {
     func setAPIKey(_ value: String, for account: String) {
         objectWillChange.send()
         let value = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        let before = minutesKey
+        defer { if minutesKey != before { minutesKeyChanged.send() } }
         guard let service = AppSettings.minutesService(ofAccount: account) else {
             writeKey(value, account)
             settings.apiKeyOrigins[account] = settings.sharedKeyOrigin(account)
             return
         }
         let shared = service.keyAccount, own = settings.minutesKeyAccount(service), origin = AppSettings.origin(settings.minutesBaseURL(service))
+        if value.isEmpty {
+            // 共通のキーは、整形と音声認識が使っている。消さずに、議事録でだけ使わないことにする
+            writeKey("", own)
+            if settings.canShareKey(service), !readKey(shared).isEmpty { settings.minutesKeysOff.insert(own) }
+            return
+        }
+        settings.minutesKeysOff.remove(own)
         if !origin.isEmpty, settings.sharedKeyOrigin(shared) == origin {
             // 整形も音声認識も同じ接続先を使っているので、キーは 1 つでよい
             writeKey(value, shared)
@@ -426,8 +450,6 @@ final class SettingsStore: ObservableObject {
             settings.apiKeyOrigins[shared] = origin
         } else {
             writeKey(value, own)
-            // 消したのに、共通のキーが使われ続けないようにする
-            if value.isEmpty, settings.canShareKey(service) { writeKey("", shared) }
         }
     }
 }

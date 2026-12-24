@@ -103,12 +103,18 @@ struct StreamedResponse: Sendable {
 }
 
 extension HTTP {
-    /// postJSON と同じ送り方で、応答を届いた分から受け取る。timeout は、次のデータが届くまで待つ時間
+    /// postJSON と同じ送り方で、応答を届いた分から受け取る。timeout は、次のデータが届くまで待つ時間。
+    /// staysOnOrigin なら、別の接続先への転送を断る（307 と 308 では、本文と x-api-key がそのまま渡る）
     static func streamJSON(url: URL, headers: [String: String], body: [String: Any], timeout: TimeInterval = 90,
-                           retriesServerErrors: Bool = true, retries: Int = 2) async throws -> StreamedResponse {
+                           retriesServerErrors: Bool = true, retries: Int = 2, staysOnOrigin: Bool = false) async throws -> StreamedResponse {
         let request = try jsonRequest(url: url, headers: headers, body: body, timeout: timeout)
+        let guarding = staysOnOrigin ? RedirectGuard(AppSettings.origin(url.absoluteString)) : nil
         let (bytes, http) = try await retrying(serverErrors: retriesServerErrors, limit: retries) {
-            let (bytes, response) = try await URLSession.shared.bytes(for: request)
+            let (bytes, response) = try await URLSession.shared.bytes(for: request, delegate: guarding)
+            if let refused = guarding?.refused.value {
+                bytes.task.cancel()
+                throw RedirectRefused(destination: refused)
+            }
             return (bytes, response as? HTTPURLResponse)
         } discard: { $0.task.cancel() }
         let chunks = AsyncThrowingStream<Data, Error> { continuation in
@@ -146,5 +152,30 @@ extension HTTP {
         formatter.timeZone = TimeZone(identifier: "GMT")
         formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss zzz"
         return formatter.date(from: value).map { max(0, $0.timeIntervalSince(now)) }
+    }
+}
+
+/// 選んだ接続先が、別の接続先に送り直させようとした
+struct RedirectRefused: LocalizedError, Equatable {
+    var destination: String
+
+    var errorDescription: String? {
+        t("接続先が、別の場所（\(destination)）に転送しようとしたので、送るのをやめました。そこに送ってよければ、接続先をその URL に変えてください",
+          "Stopped because the server tried to redirect to another address (\(destination)). If you want to send there, change the base URL to it")
+    }
+}
+
+private final class RedirectGuard: NSObject, URLSessionTaskDelegate, Sendable {
+    let origin: String
+    let refused = Locked<String?>(nil)
+
+    init(_ origin: String) { self.origin = origin }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
+                    completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
+        let next = AppSettings.origin(request.url?.absoluteString ?? "")
+        if next == origin { return completionHandler(request) }
+        refused.value = next
+        completionHandler(nil)
     }
 }

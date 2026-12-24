@@ -115,43 +115,47 @@ struct MinutesWriter: Sendable {
             return Written(draft: try await ask(prompt.system, prompt.user(parts[0], preface: preface), prompt.form, tally))
         }
         var out = Written(draft: MinutesDraft(), parts: parts.count)
-        var drafts: [MinutesDraft] = []
+        /// 途中のまとめと、つないだだけのところが残っているか
+        var drafts: [(draft: MinutesDraft, isJoined: Bool)] = []
         for (i, part) in parts.enumerated() {
             let written = try await ask(prompt.system, prompt.user(part, preface: preface, part: (i, parts.count)), prompt.form, tally, isPart: true)
             // 渡していない番号は、会議にある番号でも、この部分の根拠ではない
             let given = Set(part.compactMap { $0.prefixMatch(of: #/\[(\d+)\]/#).flatMap { Int($0.output.1) } })
             let draft = check.partial(written, given: given, report: &out.report)
             // 雑談だけの部分は空になる。まとめに渡すものはない
-            if !draft.isEmpty { drafts.append(draft) }
+            if !draft.isEmpty { drafts.append((draft, false)) }
         }
         // 途中のまとめも 1 回に入り切らなければ、隣どうしをまとめることを繰り返す
         while drafts.count > 1 {
-            let groups = Self.groups(drafts, limit: limit - AskHistory.tokens(preface))
+            let groups = Self.groups(drafts.map(\.draft), limit: limit - AskHistory.tokens(preface))
             // どの隣どうしを合わせても入り切らない。送っても断られるか、後ろを黙って捨てられるので、送らずにつなぐ
             guard groups.count < drafts.count else {
-                out.isJoinedOnly = true
-                drafts = [.joined(drafts)]
+                drafts = [(.joined(drafts.map(\.draft)), true)]
                 break
             }
-            var merged: [MinutesDraft] = []
+            var used = 0
+            var merged: [(draft: MinutesDraft, isJoined: Bool)] = []
             for group in groups {
                 guard group.count > 1 else {
-                    merged += group
+                    // 組は前から順に作るので、まだ使っていない最初のものが、この 1 つ
+                    merged.append(drafts[used])
+                    used += 1
                     continue
                 }
+                used += group.count
                 do {
                     let written = try await ask(prompt.mergeSystem, prompt.mergeUser(group, preface: preface), prompt.form, tally, isPart: true)
                     // 中身のある部分をまとめて空になったら、まとめに失敗している
                     guard !written.isEmpty else { throw MinutesError.unreadable }
-                    merged.append(check.partial(written, given: Set(group.flatMap(\.lines).flatMap(\.sources)), report: &out.report))
+                    // 前の段でつないだだけのところも、ここでまとめられた
+                    merged.append((check.partial(written, given: Set(group.flatMap(\.lines).flatMap(\.sources)), report: &out.report), false))
                 } catch let error where Self.canJoin(after: error) {
-                    out.isJoinedOnly = true
-                    merged.append(.joined(group))
+                    merged.append((.joined(group), true))
                 }
             }
             drafts = merged
         }
-        out.draft = drafts.first ?? MinutesDraft()
+        (out.draft, out.isJoinedOnly) = drafts.first ?? (MinutesDraft(), false)
         return out
     }
 
@@ -202,7 +206,7 @@ struct MinutesWriter: Sendable {
             } catch let limited as MinutesRateLimited {
                 waits += 1
                 let seconds = limited.retryAfter ?? Double(waits) * 20
-                guard waits <= 2, !limited.isOutOfQuota, seconds <= Self.longestPause else { throw LLMError.http(429, limited.message) }
+                guard waits <= 2, !limited.isOutOfQuota, seconds <= Self.longestPause else { throw limited }
                 try await pause(seconds)
             }
         }

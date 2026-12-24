@@ -115,7 +115,7 @@ import Testing
         ("今月中に", "今月中"), ("あさってには", "明後日"), ("来週の定例の後に、検索の話をしましょう。それまでに", "来週の定例後の検索相談まで"),
     ]) func aSpokenDueIsKept(said: String, due: String) {
         let kept = check([said], action(due: due)).actions.first?.due
-        #expect(kept == due.replacing("（1/12）", with: ""))
+        #expect(kept == due.replacing("（1/12）", with: "") && check([said], action(due: due)).actions.first?.isDueUnconfirmed == false)
     }
 
     /// 週は変えて、曜日だけを言い直した
@@ -125,13 +125,13 @@ import Testing
     }
 
     @Test(arguments: ["来週中", "今週の金曜", "来週の水曜", "10月3日", "明日", "1.5週間後", "今月末"])
-    func aDueNobodySaidIsDropped(due: String) {
-        #expect(check(["今週中に確認します。来週の金曜は休みです"], action(due: due)).actions.first?.due == nil)
+    func aDueNobodySaidIsMarked(due: String) {
+        #expect(check(["今週中に確認します。来週の金曜は休みです"], action(due: due)).actions == [.init(task: "資料を確認する", due: due, sources: [0], isDueUnconfirmed: true)])
     }
 
-    /// 日付ではない語も、会議にまったく出てこなければ捨てる。日付は、言い換えた語と一緒でも捨てる
-    @Test(arguments: ["契約更新まで", "リリース前", "来週の水曜の定例後"]) func aDueAboutSomethingElseIsDropped(due: String) {
-        #expect(check(["来週の金曜の定例の後に話しましょう"], action(due: due)).actions.first?.due == nil)
+    /// 日付ではない語も、会議にまったく出てこなければ印を付ける。日付は、言い換えた語と一緒でも印を付ける
+    @Test(arguments: ["契約更新まで", "リリース前", "来週の水曜の定例後"]) func aDueAboutSomethingElseIsMarked(due: String) {
+        #expect(check(["来週の金曜の定例の後に話しましょう"], action(due: due)).actions == [.init(task: "資料を確認する", due: due, sources: [0], isDueUnconfirmed: true)])
     }
 
     // MARK: - 担当
@@ -140,12 +140,13 @@ import Testing
         ("田中さん、お願いします", "田中さん", "田中さん"), ("田中さん、お願いします", "田中部長", "田中"), ("田中部長、お願いします", "田中部長", "田中部長"),
         ("田中さん、お願いします", "田中さん（営業）", "田中さん"), ("営業の田中さん、お願いします", "田中さん（営業）", "田中さん（営業）"),
         ("営業の田中さんと開発の田中さん", "開発の田中さん", "開発の田中さん"), ("田中さん、お願いします", "営業の田中さん", "田中さん"),
-        ("そう思います、佐藤さん", "いとうさん", nil), ("そう思います、佐藤さん", "かとうさん", nil), ("そう思います、佐藤さん", "ごとうさん", nil),
+        ("そう思います、佐藤さん", "いとうさん", "いとうさん"), ("そう思います、佐藤さん", "かとうさん", "かとうさん"), ("そう思います、佐藤さん", "ごとうさん", "ごとうさん"),
         ("いとうさん、お願いします", "いとうさん", "いとうさん"), ("田中さんと佐藤さんで", "田中さんと佐藤さん", "田中さんと佐藤さん"),
         ("田中さん、それから佐藤さん", "田中さんと佐藤さん", "田中さん、佐藤さん"), ("はしもとさん、さとうさん", "はしもととさとう", "はしもと、さとう"),
-        ("林さん、森さん", "林・森", "林、森"), ("三浦さん、お願いします", "三浦さん", "三浦さん"), ("田中さん、お願いします", "鈴木部長", nil),
+        ("林さん、森さん", "林・森", "林、森"), ("三浦さん、お願いします", "三浦さん", "三浦さん"), ("田中さん、お願いします", "鈴木部長", "鈴木部長"),
     ] as [(String, String, String?)]) func ownersAreKeptAsSpoken(said: String, written: String, expected: String?) {
-        #expect(check([said], action(owner: written)).actions.first?.owner == expected)
+        let kept = check([said], action(owner: written)).actions.first
+        #expect(kept?.owner == expected && kept?.isOwnerUnconfirmed == (said.contains("佐藤さん") && written.hasSuffix("とうさん") || written == "鈴木部長"))
     }
 
     // MARK: - 「特になし」
@@ -165,10 +166,16 @@ import Testing
         }
     }
 
-    @Test(.timeLimit(.minutes(1))) func longLinesAreReadInOnePass() {
-        let clock = ContinuousClock()
-        for text in [String(repeating: "[12]", count: 5_000) + "x", "決定" + String(repeating: " ", count: 20_000) + "x", String(repeating: "[12]", count: 5_000), String(repeating: "一", count: 20_000)] {
-            #expect(clock.measure { _ = check(["はい"], decision(text)) } < .seconds(2))
+    /// 4 倍の長さなら、1 回で読めば約 4 倍、読み直しを繰り返せば約 16 倍かかる。
+    /// 混んだ Mac では秒数が何倍にもなるので、秒数の上限ではなく、計算に使った時間の比で見る
+    @Test func longLinesAreReadInOnePass() {
+        for (name, text) in [
+            ("番号の列と文", { String(repeating: "[12]", count: $0 / 4) + "x" }), ("空白", { "決定" + String(repeating: " ", count: $0) + "x" }),
+            ("番号の列", { String(repeating: "[12]", count: $0 / 4) }), ("漢数字", { String(repeating: "一", count: $0) }),
+        ] as [(String, (Int) -> String)] {
+            let short = text(1_000), long = text(4_000)
+            let a = cpuTime { _ = check(["はい"], decision(short)) }, b = cpuTime { _ = check(["はい"], decision(long)) }
+            #expect(b < a * 9, "\(name): \(a) → \(b)")
         }
     }
 }

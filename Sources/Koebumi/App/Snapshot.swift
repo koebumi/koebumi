@@ -489,6 +489,10 @@ enum Snapshot {
             joined.minutes?.isJoinedOnly = true
             await open("meeting-outdated", done, changed)
             await open("meeting-joined-only", done, joined)
+            // 担当か期限を、会議の文で確かめられなかった議事録
+            var unconfirmed = content
+            unconfirmed.minutes?.actions = Samples.unconfirmed
+            await open("meeting-unconfirmed", done, unconfirmed)
             var holes = done
             holes.missed = [.init(speaker: .others, start: 52, end: 60), .init(speaker: .me, start: 1203, end: 1233), .init(speaker: .others, start: 1310, end: 1340), .init(speaker: .others, start: 2000, end: 2030)]
             await open("meeting-missed", holes, content)
@@ -874,6 +878,13 @@ private enum SnapshotSamples {
                     engine: "Claude Opus", date: Date().addingTimeInterval(-83000))
             }
             return content
+        }
+
+        static var unconfirmed: [Minutes.Action] {
+            [.init(task: t("パンフレットの原稿をまとめる", "Put the brochure draft together"), owner: t("佐藤", "Sato"), due: t("来週の木曜", "next Thursday"), sources: [4, 5], isDueUnconfirmed: true),
+             .init(task: t("電源の数を会場に確かめる", "Ask the venue about the number of outlets"), owner: t("自分、会場の担当者", "Me, the venue's contact"), sources: [9, 10], isOwnerUnconfirmed: true),
+             .init(task: t("午後の受付の担当を決めて連絡する", "Decide who covers reception in the afternoon"), owner: t("田村、佐藤、展示会の運営を手伝う営業部の担当者", "Tamura, Sato and someone from Sales who helps to run the exhibition"),
+                   due: t("展示会の 2 週間前の定例まで", "the regular meeting two weeks before the exhibition"), sources: [7], isOwnerUnconfirmed: true, isDueUnconfirmed: true)]
         }
 
         /// 対面の会議では、誰の声かを分けられない

@@ -126,6 +126,9 @@ struct Minutes: Codable, Equatable, Sendable {
         var due: String?
         var sources: [Int] = []
         var fromNotes = false
+        /// 担当・期限が、書き起こしにもメモにも見つからなかった。正しいこともあるので、消さずに「要確認」と示す
+        var isOwnerUnconfirmed = false
+        var isDueUnconfirmed = false
     }
 
     struct Topic: Codable, Equatable, Sendable {
@@ -187,6 +190,8 @@ extension Minutes.Action {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.init(task: try c.decode(String.self, forKey: .task), owner: try c.decodeIfPresent(String.self, forKey: .owner),
                   due: try c.decodeIfPresent(String.self, forKey: .due), sources: try c.decodeIfPresent([Int].self, forKey: .sources) ?? [],
-                  fromNotes: try c.decodeIfPresent(Bool.self, forKey: .fromNotes) ?? false)
+                  fromNotes: try c.decodeIfPresent(Bool.self, forKey: .fromNotes) ?? false,
+                  isOwnerUnconfirmed: try c.decodeIfPresent(Bool.self, forKey: .isOwnerUnconfirmed) ?? false,
+                  isDueUnconfirmed: try c.decodeIfPresent(Bool.self, forKey: .isDueUnconfirmed) ?? false)
     }
 }

@@ -13,21 +13,11 @@ struct MinutesCheck {
 
     /// 確かめて直したこと。評価で数える
     struct Report: Codable, Equatable, Sendable {
-        /// 捨てた担当か期限と、その作業。正しいものを捨てていないかを評価で数える
-        struct Dropped: Codable, Equatable, Sendable {
-            var task: String
-            var owner: String?
-            var due: String?
-        }
-
         /// 書いた根拠の番号の数と、そのうち、ない番号だった数
         var sources = 0
         var invalidSources = 0
         /// 根拠がなかった行（扱いにかかわらず、ここに残す）
         var unsupported: [String] = []
-        var droppedOwners: [String] = []
-        var droppedDues: [String] = []
-        var dropped: [Dropped]? = []
         /// AI が書き落としたので、そのまま足したメモ
         var addedNotes: [String] = []
     }
@@ -40,10 +30,19 @@ struct MinutesCheck {
     /// 発言ごとに比べる形にしたもの（話した順）と、メモ
     private let remarks: [String]
     private let spoken: String
+    /// 書かれたままの文と、英単語の列。normalize した文では空白と句読点が消え、語の切れ目が分からない（time の中の Tim）
+    private let raw: String
+    private let latin: String
     private let phrases: [[MinutesDue.Phrase]]
     private let notePhrases: [MinutesDue.Phrase]
+    private let allPhrases: [MinutesDue.Phrase]
+    /// 期限を比べる形にした、会議とメモのすべての文と、英単語
+    private let dates: String
+    private let words: Set<String>
     private let notes: [MinutesText]
     private let speakers: Set<String>
+    /// 辞書の語（normalize した形）と、聞き取られた形
+    private let heard: [String: [String]]
 
     /// 期限は、何回かのやり取りで決まる（「来週の水曜は？」「金曜で」）。根拠の発言の前後をここまで見る
     private static let nearby = 5
@@ -56,10 +55,17 @@ struct MinutesCheck {
         order = Dictionary(utterances.enumerated().map { ($0.element.id, $0.offset) }, uniquingKeysWith: { a, _ in a })
         // 全部をつなげてから数字をそろえると、前の発言の終わりと次の発言の頭の数字がくっつく
         remarks = utterances.map { MinutesText.normalize($0.text) }
-        let written = prompt.input.notes.split(whereSeparator: \.isNewline).map { MinutesText.normalize(String($0)) }
-        spoken = (remarks + written).joined(separator: "\n")
-        phrases = remarks.map { MinutesDue($0).phrases }
-        notePhrases = written.flatMap { MinutesDue($0).phrases }
+        let written = prompt.input.notes.split(whereSeparator: \.isNewline).map(String.init)
+        spoken = (remarks + written.map(MinutesText.normalize)).joined(separator: "\n")
+        raw = (utterances.map(\.text) + written).joined(separator: "\n").precomposedStringWithCompatibilityMapping.lowercased()
+        latin = MinutesText.latinWords(raw)
+        let remarkDates = utterances.map { MinutesDue($0.text) }, noteDates = written.map { MinutesDue($0) }
+        phrases = remarkDates.map(\.phrases)
+        notePhrases = noteDates.flatMap(\.phrases)
+        allPhrases = phrases.flatMap { $0 } + notePhrases
+        dates = (remarkDates + noteDates).map(\.text).joined(separator: "\n")
+        words = Set((remarkDates + noteDates).flatMap(\.words).flatMap { [$0, MinutesText.stem($0)] })
+        heard = Dictionary(prompt.input.dictionary.map { (MinutesText.normalize($0.term), $0.heard) }, uniquingKeysWith: +)
         notes = prompt.noteLines.map(MinutesText.init)
         speakers = Set(utterances.compactMap { prompt.label($0.speaker) })
     }
@@ -89,6 +95,8 @@ struct MinutesCheck {
         var text: MinutesText
         let key: String
         var fromNotes: Bool
+        var isOwnerUnconfirmed = false
+        var isDueUnconfirmed = false
     }
 
     func minutes(_ draft: MinutesDraft, engine: String) -> (minutes: Minutes, report: Report) {
@@ -101,33 +109,31 @@ struct MinutesCheck {
                 line.notes = line.notes.filter { notes.indices.contains($0 - 1) }
                 line = tidy(line)
                 guard !line.text.isEmpty, !Self.saysNothing(line.text) else { continue }
-                let was = (owner: line.owner, due: line.due)
-                line.owner = was.owner.flatMap(owner)
-                line.due = was.due.flatMap { due($0, sources: line.sources) }
-                if let owner = was.owner, line.owner == nil || MinutesText.normalize(line.owner!) != MinutesText.normalize(owner), !Self.isUndecided(owner) {
-                    report.droppedOwners.append(owner)
-                    report.dropped?.append(.init(task: line.text, owner: owner))
-                }
-                if let due = was.due, line.due == nil, !Self.isUndecided(due) {
-                    report.droppedDues.append(due)
-                    report.dropped?.append(.init(task: line.text, due: due))
-                }
+                let owner = line.owner.flatMap(owner), due = line.due.flatMap { due($0, sources: line.sources) }
+                (line.owner, line.due) = (owner?.text, due?.text)
                 let text = MinutesText([line.text, line.owner, line.due].compactMap { $0 }.joined(separator: "、"))
                 let fromNotes = comesFromNotes(text, claimed: line.notes)
                 if line.sources.isEmpty, !fromNotes {
                     report.unsupported.append(line.text)
                     if policy == .drop { continue }
                 }
-                let key = MinutesText.normalize(line.text)
+                let key = MinutesText.key(line.text)
                 if let i = out.firstIndex(where: { $0.key == key && Self.agree($0.line, line) }) {
                     out[i].line.sources = sorted(out[i].line.sources + line.sources)
                     out[i].line.notes += line.notes
-                    out[i].line.owner = out[i].line.owner ?? line.owner
-                    out[i].line.due = out[i].line.due ?? line.due
+                    // どちらかの行で確かめられていれば、確かめたとみなす
+                    if let owner {
+                        out[i].isOwnerUnconfirmed = !owner.isConfirmed && (out[i].line.owner == nil || out[i].isOwnerUnconfirmed)
+                        out[i].line.owner = out[i].line.owner ?? owner.text
+                    }
+                    if let due {
+                        out[i].isDueUnconfirmed = !due.isConfirmed && (out[i].line.due == nil || out[i].isDueUnconfirmed)
+                        out[i].line.due = out[i].line.due ?? due.text
+                    }
                     out[i].fromNotes = out[i].fromNotes || fromNotes
                     out[i].text = MinutesText([out[i].line.text, out[i].line.owner, out[i].line.due].compactMap { $0 }.joined(separator: "、"))
                 } else {
-                    out.append(Checked(line: line, text: text, key: key, fromNotes: fromNotes))
+                    out.append(Checked(line: line, text: text, key: key, fromNotes: fromNotes, isOwnerUnconfirmed: owner?.isConfirmed == false, isDueUnconfirmed: due?.isConfirmed == false))
                 }
             }
             return out
@@ -147,18 +153,23 @@ struct MinutesCheck {
         }
         let minutes = Minutes(
             title: Self.tidy(draft.title), summary: plain(summary), decisions: plain(decisions),
-            actions: actions.map { .init(task: $0.line.text, owner: $0.line.owner, due: $0.line.due, sources: $0.line.sources, fromNotes: $0.fromNotes) },
+            actions: actions.map {
+                .init(task: $0.line.text, owner: $0.line.owner, due: $0.line.due, sources: $0.line.sources, fromNotes: $0.fromNotes, isOwnerUnconfirmed: $0.isOwnerUnconfirmed, isDueUnconfirmed: $0.isDueUnconfirmed)
+            },
             openQuestions: plain(open), topics: topics, engine: engine)
         return (minutes, report)
     }
 
-    /// 担当と期限が食い違わないか。同じ作業を 2 人が受け持つことがあるので、違えば別の行のまま残す
+    /// 片方の担当と期限が、もう片方にすべて書いてあるか。同じ作業を 2 人が受け持つことがあるので、違えば別の行のまま残す。
+    /// 担当だけの行と期限だけの行もつながない。誰も言っていない約束になる
     private static func agree(_ a: MinutesDraft.Line, _ b: MinutesDraft.Line) -> Bool {
-        func same(_ a: String?, _ b: String?) -> Bool {
-            guard let a, let b else { return true }
-            return MinutesText.normalize(withoutTitle(a)) == MinutesText.normalize(withoutTitle(b))
+        func isSame(_ a: String?, _ b: String?) -> Bool {
+            guard let a, let b else { return a == nil }
+            let roles = [a, b].compactMap { $0.firstMatch(of: roles)?.output }
+            return MinutesText.normalize(withoutTitle(a)) == MinutesText.normalize(withoutTitle(b)) && Set(roles).count < 2
         }
-        return same(a.owner, b.owner) && same(a.due, b.due)
+        func isInside(_ a: MinutesDraft.Line, _ b: MinutesDraft.Line) -> Bool { isSame(a.owner, b.owner) && isSame(a.due, b.due) }
+        return isInside(a, b) || isInside(b, a)
     }
 
     // MARK: - 根拠
@@ -182,23 +193,31 @@ struct MinutesCheck {
 
     // MARK: - 担当と期限
 
-    private static let titles = #/(?:さん|さま|様|くん|君|ちゃん|氏|先生|部長|課長|係長|室長|社長|専務|常務|主任|店長|リーダー|マネージャー)$/#
+    /// 担当か期限の文と、会議かメモの文で確かめられたか
+    typealias Found = (text: String, isConfirmed: Bool)
 
-    private static func withoutTitle(_ name: String) -> String { name.replacing(titles, with: "") }
+    private static let honorifics = #/(?:さん|さま|様|くん|君|ちゃん|氏)$/#
+    private static let roles = #/(?:先生|部長|課長|係長|室長|社長|専務|常務|主任|店長|リーダー|マネージャー)$/#
 
-    /// 書き起こしかメモに出てくる名前だけを残す。会議にない部分（役職、部署、出てこない人）だけを外す
-    func owner(_ written: String) -> String? {
+    private static func withoutTitle(_ name: String) -> String { name.replacing(honorifics, with: "").replacing(roles, with: "") }
+
+    /// 確かめられない担当も残す。gpt-6-luna の 12 回分で、捨てた担当と期限は 2 つで、2 つとも正しかった。
+    /// 外すのは、会議にない部署や役職だけ（田中部長 → 田中）
+    func owner(_ written: String) -> Found? {
         let name = Self.tidy(written)
         guard !Self.isUndecided(name) else { return nil }
-        if isKnown(name) { return name }
+        if isKnown(name) { return (name, true) }
         let inside = name.matches(of: #/[（(]([^（）()]*)[）)]/#).map { String($0.output.1) }
         let outside = name.replacing(#/[（(][^（）()]*[）)]/#, with: "").trimmingCharacters(in: .whitespaces)
-        if !inside.isEmpty, isKnown(outside), inside.allSatisfy(isKnown) { return name }
-        let parts = outside.split(separator: #/[、,，・\/／&＆]|\s+and\s+/#).flatMap { part -> [String] in
+        let unknown = inside.filter { !isKnown($0) }
+        if !inside.isEmpty, unknown.isEmpty, isKnown(outside) { return (name, true) }
+        // 一部の人だけを残すと、ほかの人の名前が黙って消える
+        guard unknown.allSatisfy({ Self.withoutTitle($0) == $0 }) else { return (name, false) }
+        let parts = outside.split(separator: #/[、,，・\/／&＆]|\s+and\s+/#.ignoresCase()).map { part -> [String] in
             var seen: [String: [String]] = [:]
             return known(part.trimmingCharacters(in: .whitespaces), seen: &seen)
         }
-        return parts.isEmpty ? nil : parts.joined(separator: "、")
+        return parts.isEmpty || parts.contains([]) ? (name, false) : (parts.joined().joined(separator: "、"), true)
     }
 
     /// 会議に出てくる名前にする。「と」は名前にも入る（いとう、はしもと）ので、分けた両側が知っている名前のときだけ区切りとみなす。
@@ -225,65 +244,67 @@ struct MinutesCheck {
             let b = known(right, seen: &seen)
             if !b.isEmpty { return a + b }
         }
-        // 営業の田中さん → 田中さん、田中部長 → 田中
-        if let i = name.lastIndex(of: "の"), case let rest = String(name[name.index(after: i)...]), isLongEnough(rest), isKnown(rest) { return [rest] }
+        // 営業の田中さん → 田中さん、田中部長 → 田中。「相手側の担当者」の担当者は、名前ではない
+        if let i = name.lastIndex(of: "の"), case let rest = String(name[name.index(after: i)...]), isLongEnough(rest), !["担当者", "担当", "方", "人", "皆さん", "みなさん"].contains(rest), isKnown(rest) { return [rest] }
         let bare = Self.withoutTitle(name)
-        if bare != name, isKnown(bare) { return [bare] }
-        // 田中さんと鈴木さん のうち、鈴木さんが出てこない
-        for i in joiners where joiners.count <= Self.mostJoiners {
-            let sides = [String(name[..<i]), String(name[name.index(after: i)...])].map { $0.trimmingCharacters(in: .whitespaces) }
-            if sides.allSatisfy({ Self.withoutTitle($0) != $0 }), let side = sides.first(where: { isLongEnough($0) && isKnown($0) }) { return [side] }
-        }
-        return []
+        return bare != name && isKnown(bare) ? [bare] : []
     }
 
     /// 1 文字の名前は漢字だけ（林、森）。かな 1 文字は、どの会議の文にも出てくる
     private func isLongEnough(_ name: String) -> Bool {
         let bare = Self.withoutTitle(name)
-        return bare.count > 1 || bare.wholeMatch(of: #/\p{Han}/#) != nil
+        return bare.count > 1 || bare.first.map(MinutesText.isHan) == true
     }
 
     private func isKnown(_ name: String) -> Bool {
         // 「自分」「相手」は、話者として書き起こしに付いているときだけ使える
         if ["自分", "相手", "Me", "Them"].contains(name) { return speakers.contains(name) }
         // 役職まで会議に出てくるときは、そのまま使う
-        let full = MinutesText.normalize(name)
-        guard !full.isEmpty else { return false }
-        if full.count > 1, MinutesText.contains(spoken, full) { return true }
-        let bare = MinutesText.normalize(name.replacing(#/(?:さん|さま|様|くん|君|ちゃん|氏)$/#, with: ""))
-        guard !bare.isEmpty else { return false }
-        if bare.count == 1 {
-            return ["さん", "さま", "様", "くん", "君", "ちゃん", "氏", "部長", "課長", "社長", "です"].contains { spoken.contains(bare + $0) }
-        }
-        if MinutesText.contains(spoken, bare) { return true }
+        if isSaid(name) { return true }
         // 辞書で直した名前は、聞き取られた形で出てくる
-        return prompt.input.dictionary.contains { term in
-            MinutesText.normalize(term.term) == bare && term.heard.contains { !$0.isEmpty && spoken.contains(MinutesText.normalize($0)) }
-        }
+        return heard[MinutesText.normalize(name.replacing(Self.honorifics, with: ""))]?.contains { MinutesText.normalize($0).count > 1 && isSaid($0) } == true
     }
 
-    /// 会議で言っていない期限は捨てる。言い方の違い（来週金曜・来週の金曜、17時・午後5時）は残す
-    func due(_ written: String, sources: [Int] = []) -> String? {
+    private func isSaid(_ name: String) -> Bool {
+        let bare = name.replacing(Self.honorifics, with: "").trimmingCharacters(in: .whitespaces)
+        if !bare.contains(where: { $0.isLetter && $0.unicodeScalars.first!.value >= 0x2E80 }), bare.contains(where: \.isLetter) {
+            let words = MinutesText.latinWords(bare).split(whereSeparator: \.isWhitespace).drop { ["the", "mr", "ms", "mrs", "dr"].contains($0) }
+            return !words.isEmpty && latin.contains(" \(words.joined(separator: " ")) ")
+        }
+        let person = Self.withoutTitle(name)
+        if person.count == 1, let first = person.first {
+            // 林さんは、小林さんではない。句読点の残っている文で、すぐ前の字を見る
+            guard MinutesText.isHan(first) else { return false }
+            let endings = bare == person ? ["さん", "さま", "様", "くん", "君", "ちゃん", "氏", "部長", "課長", "社長", "です"].map { person + $0 } : [bare]
+            return endings.contains { ending in raw.ranges(of: ending).contains { $0.lowerBound == raw.startIndex || !MinutesText.isHan(raw[raw.index(before: $0.lowerBound)]) } }
+        }
+        let normal = MinutesText.normalize(bare)
+        return normal.count > 1 && MinutesText.contains(spoken, normal)
+    }
+
+    /// 会議で言っていない期限にも印を付けて残す。言い方の違い（来週金曜・来週の金曜、17時・午後5時）は、同じとみなす
+    func due(_ written: String, sources: [Int] = []) -> Found? {
         let text = Self.tidy(written)
         guard !Self.isUndecided(text) else { return nil }
         let places = sources.compactMap { order[$0] }
-        let near = places.isEmpty ? phrases.flatMap { $0 }
-            : Set(places.flatMap { max(0, $0 - Self.nearby)...min(phrases.count - 1, $0 + Self.nearby) }).flatMap { phrases[$0] }
-        let all = phrases.flatMap { $0 } + notePhrases
+        let near = places.isEmpty ? allPhrases
+            : Set(places.flatMap { max(0, $0 - Self.nearby)...min(phrases.count - 1, $0 + Self.nearby) }).flatMap { phrases[$0] } + notePhrases
         func isSpoken(_ text: String) -> Bool {
-            let normal = MinutesText.normalize(text)
-            return !normal.isEmpty && MinutesDue(normal).isSpoken(near: near + notePhrases, all: all, said: spoken)
+            if MinutesDue(text, isDue: true).isSpoken(near: near, all: allPhrases, said: dates, words: words) { return true }
+            // 英語の決まった言い方（the third）が、そのまま出てくる。1 語だけでは、may や march のように別の意味のことがある
+            let latin = MinutesText.latinWords(text)
+            return latin.contains(where: \.isLetter) && !latin.contains("\n") && latin.split(separator: " ").count > 1 && !text.contains { $0.isLetter && !$0.isASCII } && self.latin.contains(latin)
         }
-        if isSpoken(text) { return text }
+        if isSpoken(text) { return (text, true) }
         // AI が足した日付（今週の金曜（1/12））だけを外す
         let bare = text.replacing(#/\s*[（(][^（）()]*[）)]/#, with: "").trimmingCharacters(in: .whitespaces)
-        return bare != text && isSpoken(bare) ? bare : nil
+        return bare != text && isSpoken(bare) ? (bare, true) : (text, false)
     }
 
     // MARK: - 文
 
     private static func isUndecided(_ text: String) -> Bool {
-        text.isEmpty || text.wholeMatch(of: #/[（(]?(?:未定|未確定|不明|なし|無し|特になし|担当なし|期限なし|担当者|担当者不明|話者不明|決まっていない|未記入|none|null|n\/a|unknown|tbd|undecided|-+|ー|—)[)）]?/#.ignoresCase()) != nil
+        text.isEmpty || text.wholeMatch(of: #/[（(]?(?:未定|未確定|不明|なし|無し|特になし|担当なし|期限なし|担当者|担当者不明|話者不明|決まっていない|未記入|none|null|n\/a|unknown|tb[dac]|undecided|unassigned|unspecified|not (?:yet )?(?:specified|decided|stated|set|mentioned|assigned)|no (?:due date|deadline|owner)|-+|ー|—)[)）]?/#.ignoresCase()) != nil
     }
 
     /// 空の配列の代わりに書かれた「特になし」「決まったことはありません」。「追加の費用はなし」のように、何がないかを決めた行は残す

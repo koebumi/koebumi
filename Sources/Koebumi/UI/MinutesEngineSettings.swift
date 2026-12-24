@@ -36,7 +36,8 @@ struct MinutesEngineSettings: View {
     private func detail(_ provider: LLMProvider) -> some View {
         switch provider {
         case .claude:
-            MinutesKeyRow(title: "Anthropic API key", account: "anthropic", required: true)
+            MinutesKeyRow(title: "Anthropic API key", account: "anthropic", required: true,
+                          note: t("「文章の整形」と共通です。ここで消すと、整形でも使えなくなります", "Shared with Cleanup. Removing it here removes it there too"))
             claudeModelRow(provider, note: nil)
         case .claudeCode:
             MinutesSubscriptionRow { await ClaudeCodeEngine.status() }
@@ -55,7 +56,8 @@ struct MinutesEngineSettings: View {
             }
             MinutesKeyRow(title: service.requiresKey ? t("API キー", "API key") : t("API キー（任意）", "API key (optional)"),
                           account: AppSettings.minutesAccount(service), required: service.requiresKey,
-                          note: t("接続先が同じなら、「文章の整形」や音声認識と共通です", "Shared with Cleanup and speech recognition when they use the same address"))
+                          note: t("接続先が同じなら、「文章の整形」や音声認識と共通です。ここで消すと、議事録でだけ使わなくなります",
+                                  "Shared with Cleanup and speech recognition when they use the same address. Removing it here only stops minutes from using it"))
                 // キーは接続先ごとに別なので、接続先を変えたら読み直す
                 .id(s.minutesKeyAccount(service))
             SettingRow(title: t("モデル", "Model"), subtitle: t("空なら \(MinutesModels.defaultModel(provider, s)) を使います", "Leave empty to use \(MinutesModels.defaultModel(provider, s))")) {
@@ -98,6 +100,9 @@ struct MinutesEngineInfo {
         func sent(_ to: String) -> String {
             t("書き起こし・メモ・辞書の語を \(to) に送ります。録音は送りません", "Sends the transcript, your notes and dictionary words to \(to). Audio is never sent")
         }
+        // 初めて選ぶと、整形の接続先とモデルが写る。選ぶ前の説明も、写った後の設定で作る
+        var settings = settings
+        settings.minutesProvider = provider
         switch provider {
         case .openAICompatible:
             let service = settings.minutesService, url = settings.minutesBaseURL(service)
