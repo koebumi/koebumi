@@ -158,13 +158,15 @@ import Testing
 
     /// 途中で遅れが変わる。装置の時計のずれを直すときの 20 ミリ秒の飛びには約 2 秒、出力先を変えたときの大きな変化には約 7 秒で追いつく
     /// （約 5 秒だったのが、相手より小さい自分の声を残すために延びた。-55 dB を超えた時間は 4.1 秒から 6.5 秒）
-    @Test(arguments: [(0.06, 0.08, 2.0), (0.06, 0.2, 8.0)])
-    func followsAChangeInTheDelay(from: Double, to: Double, settles: Double) {
+    /// 回り込みが約 -28 dB と大きいと、20 ミリ秒の飛びでも約 4 秒かかる（相手より小さい自分の声を残すようにする前は 1.4 秒）。
+    /// 録音の始めに覚えるのにも約 6 秒かかる。どちらも今の実力で、目標ではない
+    @Test(arguments: [(0.08, 0.3, 1, 2), (0.2, 0.3, 1, 8), (0.08, 1.13, 6.5, 4.5)] as [(Double, Float, Double, Double)])
+    func followsAChangeInTheDelay(to: Double, gain: Float, learns: Double, settles: Double) {
         let system = Self.voice([1...12, 14...26], seconds: 32, pitch: 210, seed: 15), half = 13 * Self.rate
         let mine = Self.mix(Self.voice([27...31], seconds: 32, pitch: 120, seed: 16), Self.noise(system.count, level: 0.001, seed: 17))
-        let a = Self.echo(system, delay: from, gain: 0.3), b = Self.echo(system, delay: to, gain: 0.3)
+        let a = Self.echo(system, delay: 0.06, gain: gain), b = Self.echo(system, delay: to, gain: gain)
         let out = Self.reduce(Self.mix(Array(a[..<half] + b[half...]), mine), system)
-        #expect(Self.level(out, 2...12) < -58)
+        #expect(Self.level(out, (1 + learns)...12) < -58)
         #expect(Self.level(out, (14 + settles)...26) < -58)
         #expect(Self.level(Self.difference(out, mine), 27...31) < Self.level(mine, 27...31) - 30)
     }
@@ -234,8 +236,8 @@ import Testing
         return Double(loud.filter { share[$0] > 0.5 }.count) / Double(max(1, loud.count))
     }
 
-    /// 相手がずっと話している（回り込みは -28 dB）中で、spans だけ自分が level の大きさで話す。muted の時刻のマイクは 0。発言ごとに、残った割合を返す
-    private static func kept(_ spans: [ClosedRange<Double>], level own: Float, pitch: Float = 120, muted: (Double) -> Bool = { _ in false }) -> [Double] {
+    /// 相手がずっと話している（回り込みは -28 dB）中で、spans だけ自分が level の大きさで話す。muted の時刻のマイクは 0。発言ごとに（each があれば、その秒数ごとに）、残った割合を返す
+    private static func kept(_ spans: [ClosedRange<Double>], level own: Float, pitch: Float = 120, each: Double? = nil, muted: (Double) -> Bool = { _ in false }) -> [Double] {
         let seconds = spans.last!.upperBound + 4
         let system = voice([0.5...seconds], seconds: seconds, pitch: 210, seed: 31)
         let heard = echo(system, delay: 0.06, gain: 0.3), echoGain = pow(10, (-28 - level(heard, 0.5...seconds)) / 20)
@@ -244,7 +246,8 @@ import Testing
         var mic = mix(heard.map { $0 * echoGain }, mine, noise(system.count, level: 0.0008, seed: 34))
         for i in mic.indices where muted(Double(i) / Double(rate)) { mic[i] = 0 }
         let out = reduce(mic, system)
-        return spans.map { kept(out, mine, mic, $0) }
+        let parts = each.map { each in spans.flatMap { span in stride(from: span.lowerBound, to: span.upperBound - each / 2, by: each).map { $0...$0 + each } } }
+        return (parts ?? spans).map { kept(out, mine, mic, $0) }
     }
 
     /// 1.8 秒おきの 7 つの発言
@@ -264,6 +267,15 @@ import Testing
     /// 自分が話している間だけ音を通す雑音除去。同時に話した音しか届かない（消えた発言は 0%）
     @Test func keepsMyVoiceWhenOnlyMyVoiceIsLetThrough() {
         let kept = Self.kept(Self.replies, level: -34) { t in !Self.replies.contains { $0.contains(t) } }
+        #expect(kept.allSatisfy { $0 > 0.8 })
+    }
+
+    /// 同じ雑音除去で、長く黙った後（5 秒話して 15 秒黙る）と、長い発言の途中（8 秒話して 2 秒黙る）。
+    /// 前後 10.5 秒だけを見ていたときは、続けて 2 秒と 4 秒が消えた（1 秒ごとに見て、残ったのは 36%・45% と、25%・0%・0%・0%）
+    @Test(arguments: [(5, 15), (8, 2)] as [(Double, Double)])
+    func keepsLongTurnsWhenOnlyMyVoiceIsLetThrough(talk: Double, rest: Double) {
+        let turns = [2.4...2.4 + talk, 2.4 + talk + rest...2.4 + 2 * talk + rest]
+        let kept = Self.kept(turns, level: -34, each: 1) { t in !turns.contains { $0.contains(t) } }
         #expect(kept.allSatisfy { $0 > 0.8 })
     }
 
