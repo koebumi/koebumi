@@ -385,14 +385,17 @@ enum CLI {
                 let named = FileNameFixer.fix(spoken, files: files)
                 if !files.paths.isEmpty { fields["project_files"] = files.paths.count }
                 if !named.names.isEmpty { fields["file_names"] = named.names }
+                let style = PersonalizationStore.shared.profile.promptDescription(for: category)
+                let trial = style.map { StyleTrial(style: $0, category: category, languages: [lang], engine: settings.llmIdentity) }
                 let polish = PolishRequest(
                     transcript: named.text, mode: mode, sourceLanguages: [lang],
                     targetLanguage: mode == .translate ? (value("--target") ?? settings.currentTranslationTarget) : nil,
                     appName: appName, category: category, styleDescription: category.defaultStyleDescription,
-                    personalStyle: PersonalizationStore.shared.profile.promptDescription(for: category),
+                    personalStyle: style,
                     vocabulary: named.names + vocabulary, corrections: PersonalizationStore.shared.corrections, aliases: aliases, aliasHints: aliasHints,
                     notation: settings.japaneseNotation, chatPunctuation: settings.chatPunctuation,
-                    codingAgent: category == .ai && CodingAgent.isLabel(appName)
+                    codingAgent: category == .ai && CodingAgent.isLabel(appName),
+                    styleKeepsShortText: trial.flatMap { PersonalizationStore.shared.styleKeepsShortText($0.key) } == true
                 )
                 let out = try await Polisher.run(polish, engine: engine)
                 fields["out"] = out.text

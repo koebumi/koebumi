@@ -50,22 +50,12 @@ enum Polisher {
                                              "Could not translate into \(Languages.name(target)). Try again or choose another AI engine in Settings"))
             }
             // 小さいモデルは同じ入力でもまれに崩れるので、不自然な出力なら 1 回だけやり直す
-            // メールと、フォーマルな口調を選んだときは、です・ます調にしてよい
-            let mayBePolite = request.category == .email || request.styleDescription.contains("敬語") || request.styleDescription.contains("keigo")
             for attempt in 0..<2 {
-                var text = finish(try await engine.polish(request), request)
-                if !mayBePolite { text = OutputGuard.keepingCasualQuestions(source: request.transcript, output: text) }
-                if OutputGuard.accepts(source: request.transcript, output: text, vocabulary: request.vocabulary, allowsRewording: request.allowsRewording),
-                   OutputGuard.keepsCorrection(source: request.transcript, output: text),
-                   OutputGuard.keepsQuantityParticles(source: request.transcript, output: text),
-                   OutputGuard.keepsNames(source: request.transcript, output: text, vocabulary: request.vocabulary),
-                   OutputGuard.keepsNames(source: request.transcript, output: text, vocabulary: request.vocabulary),
-                   mayBePolite || OutputGuard.keepsRegister(source: request.transcript, output: text) {
-                    return Output(text: fit(text, request), plain: fallback)
-                }
+                let polished = try await engine.polish(request)
+                if let text = accepted(polished, request) { return Output(text: fit(text, request), plain: fallback) }
                 // 質問に答えた・内容を落とした・言い直しを取り違えたなど、整形として不自然な出力は使わない
-                NSLog("Koebumi: rejected AI output (attempt \(attempt + 1)). source=\(request.transcript.count) output=\(text.count)")
-                if verbose { FileHandle.standardError.write(Data("rejected: \(text)\n".utf8)) }
+                NSLog("Koebumi: rejected AI output (attempt \(attempt + 1)). source=\(request.transcript.count) output=\(polished.count)")
+                if verbose { FileHandle.standardError.write(Data("rejected: \(finish(polished, request))\n".utf8)) }
             }
             return Output(text: fallback, plain: fallback)
         } catch {
@@ -75,6 +65,21 @@ enum Polisher {
             let warning = t("AI 整形に失敗したため認識結果を入力しました: ", "AI cleanup failed, inserted the transcript: ") + error.localizedDescription
             return Output(text: fallback, warning: warning, plain: fallback)
         }
+    }
+
+    /// AI の出力を整えた文。整形として不自然で使えなければ nil
+    static func accepted(_ polished: String, _ request: PolishRequest) -> String? {
+        // メールと、フォーマルな口調を選んだときは、です・ます調にしてよい
+        let mayBePolite = request.category == .email || request.styleDescription.contains("敬語") || request.styleDescription.contains("keigo")
+        var text = finish(polished, request)
+        if !mayBePolite { text = OutputGuard.keepingCasualQuestions(source: request.transcript, output: text) }
+        guard OutputGuard.accepts(source: request.transcript, output: text, vocabulary: request.vocabulary, allowsRewording: request.allowsRewording),
+              OutputGuard.keepsCorrection(source: request.transcript, output: text),
+              OutputGuard.keepsQuantityParticles(source: request.transcript, output: text),
+              OutputGuard.keepsNames(source: request.transcript, output: text, vocabulary: request.vocabulary),
+              mayBePolite || OutputGuard.keepsRegister(source: request.transcript, output: text)
+        else { return nil }
+        return text
     }
 
     /// AI の出力の表記をそろえ、辞書の表記に直す

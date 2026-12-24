@@ -184,6 +184,18 @@ struct AppSettings: Codable, Equatable {
         return a.trimmingCharacters(in: slash) == b.trimmingCharacters(in: slash)
     }
 
+    /// 整形に使う AI の種類とモデル。どれかが違えば、同じ文でも整え方が違いうる
+    var llmIdentity: String {
+        switch llmProvider {
+        case .none: return ""
+        // モデルは macOS と一緒に新しくなる
+        case .appleOnDevice: return "appleOnDevice " + ProcessInfo.processInfo.operatingSystemVersionString
+        case .claude, .claudeCode: return "\(llmProvider.rawValue) \(claudeModel)"
+        case .codex: return "codex \(codexModel)"
+        case .openAICompatible: return "\(compatService.rawValue) \(compatBaseURL(compatService)) \(compatModel(compatService))"
+        }
+    }
+
     func style(for category: AppCategory) -> StylePreset {
         categoryStyles[category.rawValue] ?? .auto
     }

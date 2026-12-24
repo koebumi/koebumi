@@ -1,0 +1,226 @@
+import Foundation
+import Testing
+@testable import Koebumi
+
+@MainActor @Suite struct StyleTrialTests {
+    private static let audio = RecordedAudio(samples: Array(repeating: 0.1, count: 16_000))
+    private static let spoken = "資料は明日の朝に送ります。"
+
+    /// 話した文を整形させる。AI に渡した文の数を返す
+    private func dictate(_ c: DictationController, _ engine: PolishEngine) async throws -> Int {
+        let before = engine.spokenCalls
+        var item = HistoryItem(id: UUID(), mode: .dictate)
+        try await c.reprocess(&item, audio: Self.audio, engine: nil, history: [])
+        #expect(item.output == Self.spoken)
+        return engine.spokenCalls - before
+    }
+
+    /// 本物の AI・マイク・設定・文体のファイルを使わない。文体を学習した種類のアプリは「その他」だけにする
+    private func controller(_ engine: PolishEngine, delay: Duration = .zero) -> DictationController {
+        var settings = AppSettings()
+        settings.llmProvider = .claude
+        settings.claudeModel = "model-a"
+        settings.dictationLanguages = ["ja-JP"]
+        for c in AppCategory.allCases where c != .other { settings.categoryStyles[c.rawValue] = .formal }
+        let c = DictationController()
+        c.settingsStore = SettingsStore(preview: settings)
+        c.personalization = PersonalizationStore(fileName: nil)
+        c.personalization.apply(StyleAnalysis(general: "style-a", categories: []), sampleCount: 6)
+        c.styleTrials = StyleTrialRunner(personalization: c.personalization, delay: delay)
+        c.history = HistoryStore(preview: [])
+        c.makeEngine = { engine }
+        c.makeTranscriber = { _ in FixedTranscriber() }
+        c.microphoneGranted = { true }
+        c.currentContext = { _ in .unknown }
+        c.startRecorder = { _ in }
+        c.stopRecorder = { Self.audio }
+        c.startEngines = { _ in }
+        return c
+    }
+
+    private func eventually(_ matches: () -> Bool) async -> Bool {
+        for _ in 0..<500 {
+            if matches() { return true }
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        return false
+    }
+
+    /// 裏で動くものが落ち着くまで待っても、AI が呼ばれない
+    private func staysQuiet(_ engine: PolishEngine) async -> Bool {
+        let before = engine.calls
+        try? await Task.sleep(for: .milliseconds(200))
+        return engine.calls == before
+    }
+
+    @Test func withoutARecordTheAIIsUsed() async throws {
+        let engine = PolishEngine()
+        let c = controller(engine)
+        #expect(try await dictate(c, engine) == 1)
+        // 文体の学習をオフにすれば、文体を渡さないので飛ばす
+        c.settingsStore.settings.personalizationEnabled = false
+        #expect(try await dictate(c, engine) == 0)
+    }
+
+    @Test func aStyleThatKeepsShortTextSkipsTheAI() async throws {
+        let engine = PolishEngine()
+        let c = controller(engine)
+        c.startStyleTrials()
+        #expect(await eventually { engine.calls == StyleTrial.samples.count })
+        #expect(await staysQuiet(engine))
+        #expect(try await dictate(c, engine) == 0)
+        // 記録があれば、録音の後にも試さない
+        c.begin(.dictate)
+        c.cancel()
+        #expect(await staysQuiet(engine))
+    }
+
+    /// 変えた・使えない出力を返した・失敗した。どれも 1 回で決めて、同じ組では繰り返さない
+    @Test(arguments: ["楽しみです！", "申し訳ありませんが、お手伝いできません。", nil])
+    func aStyleThatChangesShortTextUsesTheAI(_ output: String?) async throws {
+        let engine = PolishEngine { sample in
+            guard sample == "楽しみです。" else { return sample }
+            guard let output else { throw LLMError.badResponse }
+            return output
+        }
+        let c = controller(engine)
+        c.startStyleTrials()
+        let tried = StyleTrial.samples.firstIndex(of: "楽しみです。")! + 1
+        #expect(await eventually { engine.calls == tried })
+        #expect(await staysQuiet(engine))
+        #expect(try await dictate(c, engine) == 1)
+        let calls = engine.calls
+        c.begin(.dictate)
+        c.cancel()
+        #expect(await staysQuiet(engine) && engine.calls == calls)
+    }
+
+    @Test func aNewStyleOrAIIsTriedAgain() async throws {
+        let engine = PolishEngine()
+        let c = controller(engine)
+        c.startStyleTrials()
+        let count = StyleTrial.samples.count
+        #expect(await eventually { engine.calls == count })
+        #expect(try await dictate(c, engine) == 0)
+        // 変わった直後は、まだ記録がないので AI に渡す。録音の流れを見るので、裏で試すのはその後まで止めておく
+        c.styleTrials = StyleTrialRunner(personalization: c.personalization, delay: .milliseconds(300))
+        c.personalization.apply(StyleAnalysis(general: "style-b", categories: []), sampleCount: 6)
+        #expect(try await dictate(c, engine) == 1)
+        #expect(await eventually { engine.calls == count * 2 + 1 })
+        #expect(await staysQuiet(engine))
+        #expect(try await dictate(c, engine) == 0)
+        c.settingsStore.settings.claudeModel = "model-b"
+        #expect(try await dictate(c, engine) == 1)
+        #expect(await eventually { engine.calls == count * 3 + 2 })
+        #expect(await staysQuiet(engine))
+        #expect(try await dictate(c, engine) == 0)
+        // 前の AI に戻したら、前の記録を使う
+        c.settingsStore.settings.claudeModel = "model-a"
+        #expect(try await dictate(c, engine) == 0)
+        #expect(await staysQuiet(engine))
+    }
+
+    @Test func aRecordingStopsTheTrialAndItContinuesAfterwards() async throws {
+        let engine = PolishEngine()
+        let hold = StyleTrial.samples[3]
+        engine.hold(hold)
+        let c = controller(engine)
+        c.startStyleTrials()
+        #expect(await eventually { engine.calls == 4 })
+        c.begin(.dictate)
+        #expect(c.phase == .recording)
+        // 録音を始めたら、すぐ取り消す。録音している間は動かさない
+        #expect(await eventually { engine.cancelled == 1 })
+        engine.hold(nil)
+        #expect(await staysQuiet(engine))
+        c.cancel()
+        // 止められたのは失敗ではないので、止めた見本から続ける
+        #expect(await eventually { engine.calls == StyleTrial.samples.count + 1 })
+        #expect(await staysQuiet(engine))
+        #expect(try await dictate(c, engine) == 0)
+    }
+
+    @Test func nothingIsTriedWithoutAStyle() async {
+        let engine = PolishEngine()
+        let c = controller(engine)
+        c.settingsStore.settings.personalizationEnabled = false
+        c.startStyleTrials()
+        #expect(await staysQuiet(engine))
+        c.personalization.reset()
+        c.settingsStore.settings.personalizationEnabled = true
+        #expect(await staysQuiet(engine))
+        #expect(engine.calls == 0)
+    }
+
+    /// 見本は、文体がなければ飛ばせる文にする。辞書などの利用者の語は送らない
+    @Test func samplesAreShortTextsThatCouldBeSkipped() {
+        let trial = StyleTrial(style: "style", category: .other, languages: ["ja-JP"], engine: "a")
+        #expect((8...12).contains(StyleTrial.samples.count))
+        for sample in StyleTrial.samples {
+            var r = trial.request(sample)
+            #expect(r.vocabulary.isEmpty && r.corrections.isEmpty && r.personalStyle == "style")
+            r.personalStyle = nil
+            #expect(PolishSkip.canSkip(r, cleaned: BasicCleaner.clean(sample)))
+        }
+        #expect(trial.key == trial.key)
+        for other in [StyleTrial(style: "style2", category: .other, languages: ["ja-JP"], engine: "a"),
+                      StyleTrial(style: "style", category: .code, languages: ["ja-JP"], engine: "a"),
+                      StyleTrial(style: "style", category: .other, languages: ["ja-JP"], engine: "b")] {
+            #expect(trial.key != other.key)
+        }
+    }
+
+    @Test func recordsAreReadableAcrossVersions() throws {
+        struct Previous: Codable {
+            var profile = StyleProfile()
+            var pending: [StyleSample] = []
+            var corrections: [Correction] = []
+        }
+        let old = try Storage.encoder.encode(Previous(profile: StyleProfile(general: "g")))
+        #expect(try Storage.decoder.decode(PersonalizationData.self, from: old).styleTrials == nil)
+        let new = try Storage.encoder.encode(PersonalizationData(profile: StyleProfile(general: "g"), styleTrials: ["k": true]))
+        #expect(try Storage.decoder.decode(PersonalizationData.self, from: new).styleTrials == ["k": true])
+        #expect(try Storage.decoder.decode(Previous.self, from: new).profile.general == "g")
+    }
+
+    private struct FixedTranscriber: Transcriber {
+        func makeSession(_ request: TranscriptionRequest) async throws -> TranscriptionSession? { nil }
+        func transcribe(_ audio: RecordedAudio, _ request: TranscriptionRequest) async throws -> String { spoken }
+    }
+
+    /// 整形だけをする偽の AI。何も指定しなければ、文を変えずに返す
+    private final class PolishEngine: LLMEngine, @unchecked Sendable {
+        private struct State { var calls = 0, spoken = 0, cancelled = 0, held: String? }
+        let name = "test"
+        let supportsWebSearch = false
+        let destination = AskDestination(service: "test")
+        private let state = Locked(State())
+        private let reply: @Sendable (String) throws -> String
+
+        var calls: Int { state.withLock { $0.calls } }
+        var spokenCalls: Int { state.withLock { $0.spoken } }
+        var cancelled: Int { state.withLock { $0.cancelled } }
+
+        init(_ reply: @escaping @Sendable (String) throws -> String = { $0 }) { self.reply = reply }
+
+        /// この文を渡されたら、取り消されるまで返さない
+        func hold(_ text: String?) { state.withLock { $0.held = text } }
+
+        func polish(_ request: PolishRequest) async throws -> String {
+            let isHeld = state.withLock { s in
+                s.calls += 1
+                if request.transcript == spoken { s.spoken += 1 }
+                return s.held == request.transcript
+            }
+            if isHeld {
+                do { try await Task.sleep(for: .seconds(3600)) } catch {
+                    state.withLock { $0.cancelled += 1 }
+                    throw error
+                }
+            }
+            return try reply(request.transcript)
+        }
+        func ask(_ request: AskRequest, onAnswer: AskProgress?) async throws -> AskOutcome { throw LLMError.badResponse }
+        func analyzeStyle(samples: [StyleSample], current: StyleProfile) async throws -> StyleAnalysis { throw LLMError.badResponse }
+    }
+}

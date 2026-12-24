@@ -151,39 +151,15 @@ private func request(_ transcript: String, category: AppCategory = .other, vocab
         #expect(canSkip(request(text)))
     }
 
-    @Test(arguments: [
-        "親しい文は。の代わりに！で終える", "Friendly. Ends sentences with exclamation marks.", "formality 70/100, verbosity 40/100. Polite, adds emojis.",
-        "丁寧で、語尾に「ね」を付ける", "Polite. Omits particles.", "句読点を省く",
-        "Avoids polite expressions.", "Not formal.", "丁寧ではない文体", "敬語なし",
-    ])
-    func sendsToTheAIWhenTheStyleMayChangeTheText(_ style: String) {
+    /// 学習した文体があるときは、短い文を変えないと確かめてあるときだけ飛ばす
+    @Test(arguments: ["親しい文は。の代わりに！で終える", "常に丁寧な敬語", "formality 80/100, verbosity 30/100. Polite, concise sentences."])
+    func skipsOnlyWhenTheStyleIsKnownToKeepShortText(_ style: String) {
         for text in ["了解です。", "明日送ります。", "資料を見ておいて。"] {
             var r = request(text)
             r.personalStyle = style
             #expect(!canSkip(r))
-        }
-    }
-
-    @Test func skipsWhenTheStyleIsOnlyAboutPoliteness() {
-        func skips(_ text: String, _ style: String) -> Bool {
-            var r = request(text)
-            r.personalStyle = style
-            return canSkip(r)
-        }
-        for style in ["常に丁寧な敬語", "formality 80/100, verbosity 30/100. Polite, concise sentences.", "丁寧で簡潔な文体。です・ます調を使う。"] {
-            #expect(skips("明日送ります。", style))
-            // 丁寧にした出力は OutputGuard.keepsRegister が使わないので、AI に渡しても変わらない
-            #expect(skips("資料を見ておいて。", style))
-        }
-        // 1 文でカタカナもなければ、箇条書きと英語の用語の話は当てはまらない
-        let lists = "Polite. Uses bulleted lists and English technical terms."
-        #expect(skips("明日送ります。", lists))
-        #expect(!skips("テストを直します。", lists))
-        #expect(!skips("了解です。明日送ります。", lists))
-        // くだけた文体では、です・ますの文を変えることがある
-        for style in ["Casual and brief.", "formality 20/100, verbosity 30/100. Short sentences.", "カジュアルで短い文"] {
-            #expect(!skips("明日送ります。", style))
-            #expect(skips("資料を見ておいて。", style))
+            r.styleKeepsShortText = true
+            #expect(canSkip(r))
         }
     }
 

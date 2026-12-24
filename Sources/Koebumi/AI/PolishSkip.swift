@@ -6,7 +6,7 @@ import Foundation
 /// 最初の測定では、語が変わった割合は 20 字以下で 74 件中 8 件、21〜30 字で 23 件中 15 件だったので、20 字までにした。
 /// 学習した文体がないとして測り直すと、飛ばすのは 225 件中 69 件で、うち 5 件は AI なら語が変わっていた。条件を変えずに別の 220 件で確かめると、78 件中 8 件だった。
 /// 変わる語の多くは助詞の足し引き。話した言葉をそのまま残すという整形の決まりから外れるので、防ぐ条件は置かない。
-/// 学習した文体に丁寧さのほかのことが書いてあると、ここでは 1 件も飛ばさない（keepsText）
+/// 学習した文体があるときは、その文体で見本の短い文が変わらないと確かめてあるときだけ飛ばす（StyleTrial）
 enum PolishSkip {
     static let maxLength = 20
 
@@ -20,7 +20,7 @@ enum PolishSkip {
         // 句読点を付けない音声認識エンジンの文は、ここで AI に渡る
         guard let last = text.last, "。！？".contains(last) else { return false }
         guard text.range(of: needsPolish, options: .regularExpression) == nil, Prompts.correction(in: text) == nil else { return false }
-        guard keepsText(text, style: request.personalStyle) else { return false }
+        guard request.personalStyle?.isEmpty != false || request.styleKeepsShortText else { return false }
         // 文脈を見て直す聞き取られ方と、前に利用者が直した語
         let heard = Array(request.aliasHints.keys) + request.corrections.map(\.original)
         guard !heard.contains(where: { !$0.isEmpty && text.localizedCaseInsensitiveContains($0) }) else { return false }
@@ -64,77 +64,6 @@ enum PolishSkip {
         "(?:です|ます|でした|ました|ません|でしょう|ましょう|ください)(?!(?:か|ね|よ|よね|かね|よ?な|わ|の)?[、，。！？]|が|けど|けれど|ので|のに|し|から|と(?!り)|って|でし|なら)",
         #"(?:^|[。！？])(?:はい|いいえ)(?![、，。！？])|(?:^|[。！？])(?:了解|承知|なるほど|わかった|分かった|ありがとう|おはよう|お疲れ(?!様))(?=[一-龥々ァ-ヺ0-9])"#,
     ].joined(separator: "|")
-
-    // MARK: - 学習した文体
-
-    /// 学習した文体を渡しても、AI がこの文を変えないと言えるか。
-    /// 文体の説明が、丁寧さと文の長さの話だけのときに限る。句読点・絵文字・語尾の癖など、ほかのことが 1 語でも書いてあれば変わりうるとみなす。
-    /// 箇条書きや段落の話は 1 文だけなら、英語の用語の話はカタカナがなければ、当てはまる所がない。
-    /// 丁寧にする文体では、くだけた文を丁寧にした出力を OutputGuard.keepsRegister が使わないので、くだけた文もそのまま入力してよい
-    static func keepsText(_ text: String, style: String?) -> Bool {
-        guard let style, !style.isEmpty else { return true }
-        var rest = style.lowercased()
-        var casual = false
-        let isOneSentence = text.filter { "。！？".contains($0) }.count <= 1
-        let hasKatakana = text.contains(where: CharClass.isKatakana)
-        func remove(_ pattern: String) -> Bool {
-            let next = rest.replacingOccurrences(of: pattern, with: " ", options: .regularExpression)
-            defer { rest = next }
-            return next != rest
-        }
-        if let m = rest.firstMatch(of: #/formality (\d+)/100/#), let formality = Int(m.1), formality < 50 { casual = true }
-        _ = remove(#"(?:formality|verbosity) \d+/100"#)
-        _ = remove(#"\b(?:no|without|avoids?|avoiding|never uses?|does not use|absence of|lacks) (?:(?:punctuation )?emojis?|exclamation (?:marks?|points?)|slang)(?: (?:or|and) (?:emojis?|exclamation (?:marks?|points?)|slang))*\b"#)
-        _ = remove(#"\b(?:emojis?|slang) (?:is |are )?(?:absent|avoided|not used|never used)\b"#)
-        _ = remove(#"\b(?:standard|normal|proper|correct|conventional|appropriate|regular) (?:japanese )?punctuation\b"#)
-        if isOneSentence { _ = remove("箇条書き|リスト|段落|構造(?:化|的)?|構成|論理的?|整理|手順|改行") }
-        if !hasKatakana { _ = remove("英語|英単語|専門用語|技術用語|用語|カタカナ語?|コード") }
-        _ = remove("(?:絵文字|感嘆符|スラング)(?:は|を)?(?:使わない|使用しない|なし|用いない)")
-        if remove("カジュアル|くだけた|砕けた|口語的?|会話調|会話的|だ・である調?|常体|タメ口") { casual = true }
-        _ = remove("です・ます調?|ですます調?|です|ます|" + politeWords)
-        for word in rest.split(whereSeparator: { !$0.isLetter }) {
-            if casualEnglish.contains(String(word)) { casual = true; continue }
-            if plainEnglish.contains(String(word)) { continue }
-            if isOneSentence, structureEnglish.contains(String(word)) { continue }
-            if !hasKatakana, termEnglish.contains(String(word)) { continue }
-            // 「丁寧ではない」「敬語なし」は、丁寧にする文体ではない
-            guard !word.contains("ない"), !word.contains("なし") else { return false }
-            // 日本語の説明は、知っている語を除いて助詞などだけが残ればよい
-            guard word.allSatisfy({ "はをがのにでともやへなだすするしてい".contains($0) }) else { return false }
-        }
-        return !casual || !isPolite(text)
-    }
-
-    private static func isPolite(_ text: String) -> Bool { !OutputGuard.keepsRegister(source: "", output: text) }
-
-    private static let politeWords = [
-        "丁寧語", "丁寧さ", "丁寧", "敬語", "謙譲語", "尊敬語", "礼儀正し[いく]", "フォーマル", "敬体", "ビジネス", "公的", "中立的?",
-        "簡潔さ?", "簡明", "明確", "明瞭", "端的", "率直", "直接的", "短い", "短め", "短く", "短文", "長い", "長め", "シンプル", "詳細", "詳しい",
-        "文体", "文章", "文", "表現", "口調", "言葉[づ遣]かい", "言葉遣い", "傾向", "中程度", "適度", "常に", "主に", "基本的", "全体的", "やや", "比較的",
-        "使用", "使う", "使い", "用いる", "用い", "好む", "多い", "多く", "ある", "あり", "指示", "依頼", "質問", "説明", "技術的?", "内容",
-    ].joined(separator: "|")
-
-    private static let casualEnglish: Set<String> = ["casual", "informal", "colloquial", "conversational", "relaxed", "plain", "neutral", "mixed", "mix", "mixes"]
-
-    private static let structureEnglish: Set<String> = [
-        "list", "lists", "listing", "bullet", "bullets", "bulleted", "numbered", "steps", "step", "structure", "structures", "structured", "paragraph", "paragraphs",
-        "organized", "organization", "logical", "logically", "sequential", "sections", "heading", "headings", "formatting", "format", "formatted", "layout",
-        "transition", "transitions", "connectors", "connectives", "varied", "varying", "compound", "complex",
-    ]
-    private static let termEnglish: Set<String> = [
-        "english", "loanword", "loanwords", "katakana", "jargon", "term", "terms", "terminology", "vocabulary", "word", "words", "code", "coding", "programming",
-        "identifiers", "names", "product", "specialized", "domain", "software", "development",
-    ]
-
-    private static let plainEnglish: Set<String> = Set("""
-        a an the and or but with of in to for by at as is are be on from that this it its their user users writer writes write writing uses use using used \
-        prefers prefer preferred favors maintains maintain maintaining keeps keeping tends tend often usually generally mostly typically always sometimes consistently \
-        very quite fairly somewhat slightly highly moderately moderate medium high low level levels balanced consistent \
-        formal formality formally polite politely politeness courteous respectful professional professionally business desu masu keigo teineigo honorific honorifics japanese \
-        short shorter brief briefly concise concisely conciseness succinct direct directly straightforward simple clear clearly clarity terse long longer length lengths detailed detail verbose verbosity \
-        sentence sentences phrase phrases phrasing style styles tone language expression expressions text texts message messages communication communicative wording writer speaker overall generally primarily mainly mostly frequently commonly \
-        instruction instructions instructional instructive request requests requesting command commands imperative question questions statements statement technical task tasks focused explanatory informative
-        """.split(whereSeparator: \.isWhitespace).map(String.init))
 
     // MARK: - 人名
 
