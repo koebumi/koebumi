@@ -18,6 +18,9 @@ struct Timeline {
     private(set) var stops: [TimeInterval] = []
     /// 知らせが変わった時刻
     private(set) var log: [String] = []
+    /// 止める前の読み直しに失敗する
+    var failsToCheck = false
+    private(set) var failedChecks: [TimeInterval] = []
     private var next: TimeInterval?
     private var uses: [AppAudioUse] = []
 
@@ -33,7 +36,10 @@ struct Timeline {
         notice = decision.notice
         next = decision.next
         // 本物と同じように、止める前に読み直した結果を渡す
-        if decision.needsCheck { send(.checked(uses)) }
+        if decision.needsCheck {
+            if failsToCheck { failedChecks.append(now) }
+            send(.checked(failsToCheck ? nil : uses))
+        }
         // 本物では、止めるとその場で「録音していない」が届く
         if decision.stops {
             stops.append(now)
@@ -567,9 +573,15 @@ private final class FakeMonitor: AudioUseMonitoring, @unchecked Sendable {
     /// 止める直前に読んだことにする値
     let checked = Locked<[AppAudioUse]?>([])
     let checks = Locked(0)
+    /// true にすると返事をためておき、古いものから answer で返す
+    let holdsAnswers = Locked(false)
+    private let held = Locked<[@Sendable ([AppAudioUse]?) -> Void]>([])
+    func answer(_ uses: [AppAudioUse]?) {
+        held.withLock { $0.removeFirst() }(uses)
+    }
     func check(_ done: @escaping @Sendable ([AppAudioUse]?) -> Void) {
         checks.withLock { $0 += 1 }
-        done(checked.value)
+        if holdsAnswers.value { held.withLock { $0.append(done) } } else { done(checked.value) }
     }
 }
 
@@ -605,6 +617,7 @@ private final class FakeMonitor: AudioUseMonitoring, @unchecked Sendable {
             controller = MeetingController(dependencies)
             var detecting = MeetingDetector.Dependencies()
             detecting.now = { [unowned self] in now }
+            detecting.checkLimit = 0.2
             detecting.makeMonitor = { [unowned self] onChange in
                 let monitor = FakeMonitor(onChange)
                 monitors.append(monitor)
@@ -737,6 +750,32 @@ private final class FakeMonitor: AudioUseMonitoring, @unchecked Sendable {
         #expect(bench.controller.phase == .recording)
         bench.pass(9)
         #expect(bench.detector.notice == nil)
+        bench.controller.stop()
+    }
+
+    /// 返事が来なければ、読めなかったとみなす。後から届いた返事では止めない
+    @Test func aLateAnswerIsThrownAway() async throws {
+        let bench = Bench()
+        bench.controller.start(.online)
+        #expect(await bench.wait { bench.controller.phase == .recording })
+        await bench.use(both(zoom))
+        bench.pass(5)
+        await bench.use()
+        bench.pass(10)
+        bench.monitors[0].holdsAnswers.value = true
+        bench.pass(60)
+        #expect(bench.detector.isEnding && bench.monitors[0].checks.value == 1)
+        #expect(await bench.wait { bench.detector.notice == nil })
+        // 次の会議の後の、別の読み直しを待っているときに、前の返事が届く
+        await bench.use(both(zoom))
+        bench.pass(5)
+        await bench.use()
+        bench.pass(10)
+        bench.pass(60)
+        #expect(bench.detector.isEnding && bench.monitors[0].checks.value == 2)
+        bench.monitors[0].answer([])
+        #expect(await bench.wait { bench.detector.notice == nil })
+        #expect(bench.controller.phase == .recording)
         bench.controller.stop()
     }
 

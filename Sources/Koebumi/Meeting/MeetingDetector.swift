@@ -16,6 +16,8 @@ final class MeetingDetector: ObservableObject {
         var makeMonitor: @MainActor (@escaping @Sendable ([AppAudioUse]) -> Void) -> any AudioUseMonitoring = { AudioUseMonitor(onChange: $0) }
         /// Mac がスリープしている間は進まない時計
         var now: @MainActor () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
+        /// 止める直前の読み直しを待つ時間（秒）。AudioUseMonitor は 2 秒まで試し直すので、それより長くする
+        var checkLimit: TimeInterval = 3
     }
 
     /// 今出しておく知らせ
@@ -30,6 +32,8 @@ final class MeetingDetector: ObservableObject {
     private var monitor: (any AudioUseMonitoring)?
     /// 見張り直した後に、前の見張りから届いたものを使わない
     private var monitorToken = UUID()
+    /// 待っている読み直し。1 回ごとに変える
+    private var checkID: UUID?
     private var timer: Task<Void, Never>?
     private var wake: NSObjectProtocol?
     private var recording = MeetingDetection.Recording.none
@@ -94,6 +98,7 @@ final class MeetingDetector: ObservableObject {
     private func setEnabled(_ isEnabled: Bool) {
         guard isEnabled != (detection != nil) else { return }
         monitorToken = UUID()
+        checkID = nil
         guard isEnabled else {
             detection = nil
             monitor?.stop()
@@ -152,16 +157,24 @@ final class MeetingDetector: ObservableObject {
         }
     }
 
-    /// 知らせが届かず、古い値のままのことがあるので、止める前に読み直す。待つ間も録音は続き、返ってこなければ止めない
+    /// 知らせが届かず、古い値のままのことがあるので、止める前に読み直す。待つ間も録音は続く
     private func checkBeforeStopping() {
-        let token = monitorToken
+        let id = UUID()
+        checkID = id
         monitor?.check { [weak self] uses in
-            DispatchQueue.main.async {
-                MainActor.assumeIsolated {
-                    guard let self, self.monitorToken == token else { return }
-                    self.send(.checked(uses))
-                }
-            }
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.finishCheck(id, uses) } }
         }
+        Task { [weak self, limit = dependencies.checkLimit] in
+            // スリープしている間は数えない
+            try? await Task.sleep(for: .seconds(limit), clock: .suspending)
+            self?.finishCheck(id, nil)
+        }
+    }
+
+    /// 先に来たほうだけを使う。遅れて届いた返事は、もう古いので捨てる
+    private func finishCheck(_ id: UUID, _ uses: [AppAudioUse]?) {
+        guard checkID == id else { return }
+        checkID = nil
+        send(.checked(uses))
     }
 }

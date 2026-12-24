@@ -5,7 +5,8 @@ import Foundation
 protocol AudioUseMonitoring: AnyObject, Sendable {
     func start()
     func stop()
-    /// 今の状態を読み直して渡す。すぐ戻り、done は専用のキューから呼ばれる。読めなければ nil
+    /// 今の状態を一覧から読み直して渡す。すぐ戻り、done は専用のキューから呼ばれる。
+    /// 読めないプロセスが 1 つでもあれば、少し待って読み直し、それでも読めなければ nil
     func check(_ done: @escaping @Sendable ([AppAudioUse]?) -> Void)
 }
 
@@ -36,6 +37,10 @@ final class AudioUseMonitor: AudioUseMonitoring, @unchecked Sendable {
         var use: @Sendable (AudioObjectID) -> (input: Bool, output: Bool)? = { AudioProcess.use($0) }
     }
 
+    /// check で読めなかったときに、次に読み直すまでの時間（秒）。プロセスが作られたり消えたりしている間は、一瞬だけ読めないことがある。
+    /// 待つ間も録音は続くが、知らせは「0 秒後」のまま変わらないので、合わせて 2 秒までにする
+    static let retries: [TimeInterval] = [0.1, 0.3, 0.6, 1]
+
     private struct Watched {
         var path: String
         var bundleID: String
@@ -47,6 +52,7 @@ final class AudioUseMonitor: AudioUseMonitoring, @unchecked Sendable {
     private let queue = DispatchQueue(label: "Koebumi.AudioUseMonitor", qos: .utility)
     private let resolver: AudioAppResolver
     private let source: Source
+    private let retries: [TimeInterval]
     private let onChange: @Sendable ([AppAudioUse]) -> Void
     private let isStopped = Locked(false)
     // ここから下は queue でだけ使う
@@ -61,9 +67,10 @@ final class AudioUseMonitor: AudioUseMonitoring, @unchecked Sendable {
     private var last: [AppAudioUse]?
 
     /// onChange は、専用のキューから、使い方が変わったときだけ呼ぶ
-    init(resolver: AudioAppResolver = .live, source: Source = Source(), onChange: @escaping @Sendable ([AppAudioUse]) -> Void) {
+    init(resolver: AudioAppResolver = .live, source: Source = Source(), retries: [TimeInterval] = AudioUseMonitor.retries, onChange: @escaping @Sendable ([AppAudioUse]) -> Void) {
         self.resolver = resolver
         self.source = source
+        self.retries = retries
         self.onChange = onChange
     }
 
@@ -116,23 +123,42 @@ final class AudioUseMonitor: AudioUseMonitoring, @unchecked Sendable {
 
     private func read() {
         isReading = false
-        guard !isStopped.value, let now = current(), now != last else { return }
+        guard !isStopped.value, let now = current() else { return }
+        tell(now.uses)
+    }
+
+    /// テスト用。知らせを待たずに、ふだんの見張りと同じように読む
+    func readNow(_ done: @escaping @Sendable () -> Void) {
+        queue.async { [self] in
+            read()
+            done()
+        }
+    }
+
+    private func tell(_ now: [AppAudioUse]) {
+        guard now != last else { return }
         last = now
         onChange(now)
     }
 
     func check(_ done: @escaping @Sendable ([AppAudioUse]?) -> Void) {
-        queue.async { [self] in
-            guard !isStopped.value else { return done(nil) }
-            needsList = true
-            let now = current()
-            if let now { last = now }
-            done(now)
-        }
+        queue.async { [self] in check(retries[...], done) }
     }
 
-    /// 今の使い方。プロセスの一覧が読めなければ nil
-    private func current() -> [AppAudioUse]? {
+    private func check(_ retries: ArraySlice<TimeInterval>, _ done: @escaping @Sendable ([AppAudioUse]?) -> Void) {
+        guard !isStopped.value else { return done(nil) }
+        needsList = true
+        if let now = current(), now.isComplete {
+            // 返事が捨てられても、変わったことは伝わるようにする
+            tell(now.uses)
+            return done(now.uses)
+        }
+        guard let wait = retries.first else { return done(nil) }
+        queue.asyncAfter(deadline: .now() + wait) { [self] in check(retries.dropFirst(), done) }
+    }
+
+    /// 今の使い方。プロセスの一覧が読めなければ nil。isComplete は、一覧にあるプロセスをすべて読めて、前の値で補っていないか
+    private func current() -> (uses: [AppAudioUse], isComplete: Bool)? {
         if needsList {
             guard updateProcesses() else { return nil }
         }
@@ -156,7 +182,8 @@ final class AudioUseMonitor: AudioUseMonitoring, @unchecked Sendable {
             sum.output = sum.output || use.output
             uses[app.id] = sum
         }
-        return uses.values.sorted { $0.app.id < $1.app.id }
+        // 読めないものがあると、次に一覧から読み直すことになっている
+        return (uses.values.sorted { $0.app.id < $1.app.id }, !needsList)
     }
 
     /// 一覧が読めなければ false。前の一覧のままにして、次にまた読む
@@ -187,7 +214,8 @@ final class AudioUseMonitor: AudioUseMonitoring, @unchecked Sendable {
         for process in processes where watched[process] == nil && !skipped.contains(process) {
             let path = source.path(process.pid), bundleID = source.bundleID(process.object)
             guard AudioAppResolver.isWatched(pid: process.pid, path: path, bundleID: bundleID) else {
-                skipped.insert(process)
+                // 場所が読めないと、アプリかどうかも分からない。見張らないと決めずに、次にまた調べる
+                if path.isEmpty, process.pid != getpid() { needsList = true } else { skipped.insert(process) }
                 continue
             }
             watched[process] = Watched(path: path, bundleID: bundleID)
