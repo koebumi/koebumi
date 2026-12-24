@@ -182,10 +182,8 @@ final class MinutesCoordinator: ObservableObject {
         case let limited as MinutesRateLimited: return explain(limited, model: model)
         case LLMError.http(429, let message): return explain(MinutesRateLimited(message: message), model: model)
         case LLMError.http(let status, let message):
-            // 残高切れを 400（Anthropic）や 403（OpenRouter の「Key limit exceeded」）で返すサービスもある
-            let isOutOfQuota = status == 402 || [400, 403].contains(status) && MinutesRateLimited.mentionsBalance(message) || status == 403 && message.lowercased().contains("limit")
             switch status {
-            case _ where isOutOfQuota: return explain(MinutesRateLimited(message: message, codes: ["insufficient_balance"]), model: model)
+            case _ where MinutesRateLimited.isOutOfQuota(status, message): return explain(MinutesRateLimited(message: message, codes: ["insufficient_balance"]), model: model)
             case 401, 403:
                 return t("\(model) に API キーを断られました。議事録に使う AI の設定で、キーを確かめてください", "\(model) rejected the API key. Check it in the settings for the AI that writes minutes") + " (\(status))"
             case 404:

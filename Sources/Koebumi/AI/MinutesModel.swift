@@ -55,15 +55,21 @@ struct MinutesRateLimited: Error, Equatable {
     /// 残高や契約の上限は、待っても直らない。一時的な上限の文にも quota や billing と書くサービスがあるので（Gemini、Groq）、
     /// 種類の名前を先に見て、文の語は、待つ秒数も種類も分からないときだけ見る
     var isOutOfQuota: Bool {
-        if !["insufficient_quota", "insufficient_balance", "insufficient_credits", "billing_hard_limit_reached", "billing_not_active", "billing_error"].filter(codes.contains).isEmpty { return true }
+        if !["insufficient_quota", "insufficient_balance", "insufficient_credits", "billing_hard_limit_reached", "billing_not_active", "billing_error", "enforced_spend_limit_reached"].filter(codes.contains).isEmpty { return true }
         return retryAfter == nil && !codes.contains { $0.contains("rate_limit") || $0 == "resource_exhausted" }
             && Self.mentionsBalance(message)
     }
 
-    /// 残高や支払いのことを言っている文か。load balancer は残高ではない
+    /// 残高や支払いのことを言っている文か。credential や load balancer、unbalanced は残高ではない
     static func mentionsBalance(_ message: String) -> Bool {
-        let message = message.lowercased().replacing("balancer", with: "")
-        return ["quota", "billing", "credit", "balance"].contains { message.replacing("credential", with: "").contains($0) }
+        message.lowercased().contains(#/quota|billing|(?:^|[^a-z])(?:credits?|balance)(?:[^a-z]|$)/#)
+    }
+
+    /// 429 のほかの返事で、残高や契約の上限のために断られたか。400 で返す Anthropic の文は「You have reached your specified API usage limits」、
+    /// 403 で返す OpenRouter の文は「Key limit exceeded」
+    static func isOutOfQuota(_ status: Int, _ message: String) -> Bool {
+        guard [400, 403].contains(status) else { return status == 402 }
+        return mentionsBalance(message) || message.lowercased().contains(#/usage limit|spend(?:ing)? limit/#) || status == 403 && message.lowercased().contains("limit exceeded")
     }
 }
 
@@ -78,8 +84,10 @@ extension MinutesRateLimited {
         guard !message.lowercased().contains("request too large") else { return nil }
         let error = ((json as? [Any])?.first ?? json).flatMap { ($0 as? [String: Any])?["error"] as? [String: Any] }
         let detail = (error?["details"] as? [[String: Any]])?.compactMap { $0["retryDelay"] as? String }.first
+        // Anthropic は、来月まで使えない上限の種類も rate_limit_error にして、こちらで分ける
+        let kind = (error?["details"] as? [String: Any])?["error_code"]
         self.init(message: message, retryAfter: header ?? detail.flatMap(Self.seconds) ?? message.firstMatch(of: Self.wait).flatMap { Self.seconds(String($0.output.1)) },
-                  codes: ["code", "type", "status"].compactMap { (error?[$0] as? String)?.lowercased() })
+                  codes: [error?["code"], error?["type"], error?["status"], kind].compactMap { ($0 as? String)?.lowercased() })
     }
 
     /// Please try again in 7m12.5s、retry in 2 minutes
@@ -122,7 +130,7 @@ struct OpenAIMinutesModel: MinutesModel {
                 return next
             }
             // モデルの名前、キー、残高の誤りは、指定を外しても直らない。会議の文を何度も送らない
-            if says(["not found", "not exist", "unknown model", "invalid model", "api key", "api_key", "credit", "balance", "billing", "quota"]) { return nil }
+            if says(["not found", "not exist", "unknown model", "invalid model", "api key", "api_key"]) || MinutesRateLimited.isOutOfQuota(400, message) { return nil }
             // どの指定が悪いのかを言わないサービスでは、まとめて外して 1 回だけ送り直す。
             // store は外さない（外すと、会議の文と議事録が OpenAI に 30 日残る）
             next.shape = .none

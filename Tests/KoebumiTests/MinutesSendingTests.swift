@@ -94,7 +94,7 @@ private func talk(_ count: Int) -> MinutesInput {
     }
 
     /// 指定を外しても直らない誤りでは、会議の文を何度も送らない
-    @Test(arguments: ["The model 'x' does not exist", "model not found", "Your credit balance is too low", "Invalid API key"])
+    @Test(arguments: ["The model 'x' does not exist", "model not found", "Your credit balance is too low", "Invalid API key", "You have reached your specified API usage limits."])
     func aMistakeInTheSettingsIsSentOnlyOnce(message: String) async {
         let server = Server { _ in (400, Self.refused(message)) }
         await #expect(throws: LLMError.self) { _ = try await server.model().reply(system: "S", user: "U", form: form) }
@@ -122,10 +122,13 @@ private func talk(_ count: Int) -> MinutesInput {
         #expect(waited.value.count == 1 && abs((waited.value.first ?? 0) - expected) < 0.01, "\(waited.value)")
     }
 
+    /// 契約の 1 か月の上限。Retry-After は付かない（platform.claude.com の Reaching your spend cap）
+    private static let spendCap = #"{"type": "error", "error": {"type": "rate_limit_error", "message": "You have reached your API usage limits: your organization has crossed its monthly API usage threshold. You will regain access on 2026-09-01 at 00:00 UTC.", "details": {"error_code": "enforced_spend_limit_reached"}}}"#
+
     /// 待っても直らないものは、1 回で止めて、残高のことか、いつ使えるかを伝える
     @Test(arguments: [
         (#"{"error": {"message": "You exceeded your current quota, please check your plan and billing details.", "type": "insufficient_quota", "code": "insufficient_quota"}}"#, 5.0, "支払い"),
-        (#"{"error": {"message": "Your credit balance is too low"}}"#, nil, "支払い"), (#"{"error": {"message": "Rate limit reached for tokens per day. Please try again in 1h5m."}}"#, nil, "約 65 分"), (gemini, 7_200, "約 2 時間"),
+        (#"{"error": {"message": "Your credit balance is too low"}}"#, nil, "支払い"), (#"{"error": {"message": "Rate limit reached for tokens per day. Please try again in 1h5m."}}"#, nil, "約 65 分"), (gemini, 7_200, "約 2 時間"), (spendCap, nil, "支払い"),
     ] as [(String, Double?, String)]) func aLimitThatWaitingCannotFixStopsAtOnce(body: String, header: Double?, expected: String) async {
         let waited = Locked<[Double]>([]), server = Server { _ in (429, body) }
         do {

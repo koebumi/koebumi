@@ -131,6 +131,8 @@ import Testing
     @Test(arguments: [
         (LLMError.http(429, "Rate limit reached"), "数分"), (LLMError.http(429, "You exceeded your current quota"), "支払い"), (LLMError.http(402, ""), "支払い"), (LLMError.http(400, "Your credit balance is too low"), "支払い"),
         (LLMError.http(403, "Key limit exceeded (monthly limit)"), "支払い"), (LLMError.http(403, "Forbidden"), "API キーを断られ"), (LLMError.http(400, "max_tokens is above the limit"), "設定を確かめる"), (LLMError.http(404, "no model"), "モデルの名前"),
+        (LLMError.http(400, "You have reached your specified API usage limits. You will regain access on 2026-09-01 at 00:00 UTC."), "支払い"),
+        (LLMError.http(403, "Your API key has limited permissions"), "API キーを断られ"), (LLMError.http(400, "Invalid JSON: unbalanced braces"), "設定を確かめる"),
         (LLMError.contextTooLong, "長すぎ"), (URLError(.notConnectedToInternet), "インターネット"), (MinutesError.stalled, "もう一度"), (LLMError.missingKey("OpenAI"), "キーを入れて"),
         (CodexAppServer.timedOut(hasWritten: false), "少し待って"), (CodexAppServer.timedOut(hasWritten: true), "少し待って"), (ClaudeCodeEngine.timedOut(hasWritten: false), "別の AI"),
     ] as [(Error, String)]) func everyFailureHasANextStep(error: Error, expected: String) {

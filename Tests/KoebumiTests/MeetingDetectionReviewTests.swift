@@ -251,13 +251,13 @@ private let music = MeetingApp(id: "com.example.music", name: "Music")
             return nil
         }
 
-        /// start から録音して stop に止めたのが、早すぎたか。
+        /// start から録音して stop に止めたのが、早すぎたか。chosen は、始まりの知らせで「記録する」を押したアプリ。
         /// 録音中に音を使ったアプリが、止める前の 70 秒の間に鳴っていたら違反。
         /// ただし、会議のアプリが鳴っていない間に出力だけを使ったことしかないアプリは、会議の後の音楽とみなして除く
-        func isEarly(_ apps: [MeetingApp], start: TimeInterval, stop: TimeInterval) -> Bool {
+        func isEarly(_ apps: [MeetingApp], chosen: MeetingApp?, start: TimeInterval, stop: TimeInterval) -> Bool {
             let firstMeeting = apps.compactMap { metAt($0, from: 0, to: stop, bridging: 1) }.min() ?? .infinity
-            // 迷う並びを違反に数えないよう、途切れずに 5 秒続いたものだけを会議のアプリとする
-            let met = apps.map { metAt($0, from: start, to: stop, bridging: 0) ?? .infinity }
+            // 迷う並びを違反に数えないよう、「記録する」で決めたものと、途切れずに 5 秒続いたものだけを会議のアプリとする
+            let met = apps.map { $0 == chosen ? start : metAt($0, from: start, to: stop, bridging: 0) ?? .infinity }
             return apps.contains { app in
                 guard spans(to: stop, { $0.app == app && ($0.input || $0.output) }).contains(where: { $0.to > max(start, stop - 70) }) else { return false }
                 return steps.indices.contains { i in
@@ -278,7 +278,7 @@ private let music = MeetingApp(id: "com.example.music", name: "Music")
         for number in 0..<UInt64(count) {
             var random = Random(state: seed &+ number)
             var line = Timeline(), record = Record(), now = apps.map { AppAudioUse(app: $0) }
-            var startedAt: TimeInterval?, keptAt: TimeInterval?, silenced: Set<String> = [], everSilenced: Set<String> = []
+            var startedAt: TimeInterval?, keptAt: TimeInterval?, chosen: MeetingApp?, silenced: Set<String> = [], everSilenced: Set<String> = []
             // 録音の終わりまで、違反がないかを見ながら進める
             func run(_ seconds: TimeInterval) {
                 let stops = line.stops.count, failed = line.failedChecks.count
@@ -286,7 +286,7 @@ private let music = MeetingApp(id: "com.example.music", name: "Music")
                 if line.failedChecks.count > failed { keptAt = line.failedChecks.last }
                 guard line.stops.count > stops, let stop = line.stops.last, let start = startedAt else { return }
                 found.stops += 1
-                if record.isEarly(apps, start: start, stop: stop) { found.early.append(seed &+ number) }
+                if record.isEarly(apps, chosen: chosen, start: start, stop: stop) { found.early.append(seed &+ number) }
                 if let keptAt, !apps.contains(where: { record.metAt($0, from: keptAt, to: stop, bridging: 1) != nil }) { found.afterKeep.append(seed &+ number) }
                 (startedAt, keptAt) = (nil, nil)
             }
@@ -300,6 +300,7 @@ private let music = MeetingApp(id: "com.example.music", name: "Music")
                 }
                 line.use(now)
                 if startedAt == nil, random.chance(0.3) {
+                    chosen = if case .started(let app) = line.notice { app } else { nil }
                     line.record()
                     startedAt = line.now
                 } else if startedAt != nil, random.chance(0.02) {
@@ -329,7 +330,9 @@ private let music = MeetingApp(id: "com.example.music", name: "Music")
             now = apps.map { AppAudioUse(app: $0) }
             line.use(now)
             record.steps.append((line.now, now, silenced))
-            guard apps.contains(where: { !everSilenced.contains($0.id) && record.metAt($0, from: max(start, keptAt ?? 0), to: line.now, bridging: 0) != nil }) else { continue }
+            guard apps.contains(where: { app in
+                !everSilenced.contains(app.id) && (app == chosen && keptAt == nil || record.metAt(app, from: max(start, keptAt ?? 0), to: line.now, bridging: 0) != nil)
+            }) else { continue }
             found.ends += 1
             run(70)
             if startedAt != nil { found.missed.append(seed &+ number) }
@@ -361,7 +364,7 @@ private let music = MeetingApp(id: "com.example.music", name: "Music")
         let all = results.value
         let stops = all.map(\.stops).reduce(0, +), keeps = all.map(\.keeps).reduce(0, +)
         let ends = all.map(\.ends).reduce(0, +)
-        if count > 1000 { print("lines \(count) stops \(stops) keeps \(keeps) ends \(ends)") }
+        if count > 1000 { print("lines \(count) stops \(stops) keeps \(keeps) ends \(ends) early \(all.flatMap(\.early).count)") }
         #expect(stops > count / 4 && keeps > count / 10 && ends > count / 10, "止まる並びと「続ける」がなければ、確かめたことにならない")
         #expect(all.flatMap(\.early).prefix(5).isEmpty)
         #expect(all.flatMap(\.afterKeep).prefix(5).isEmpty)
