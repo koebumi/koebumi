@@ -9,6 +9,8 @@ final class MeetingStore: ObservableObject {
 
     /// 新しい順
     @Published private(set) var meetings: [Meeting] = []
+    /// 書き起こしか議事録が変わった会議。変わった後に届く。中身は @Published にせず、開いている画面だけがこれを受けて読み直す（ほかの画面を描き直さない）
+    let contentChanges = PassthroughSubject<UUID, Never>()
     /// 読んだ中身。body の中で何度聞かれても、ファイルを読み直さない
     private var loaded: [UUID: LoadedMeeting] = [:]
     /// 中身を最後に使った順（新しいものが後ろ）
@@ -109,9 +111,9 @@ final class MeetingStore: ObservableObject {
         // 書く前に読んでおく。書いた後に読むと、今の発言が 2 回入る
         _ = load(id)
         try write(Line(id: utterance.id, speaker: utterance.speaker, start: utterance.start, end: utterance.end, text: utterance.text, resume: resume), to: id)
-        objectWillChange.send()
         loaded[id]?.add(utterance)
         loaded[id]?.advance(utterance.speaker, to: resume)
+        contentChanges.send(id)
     }
 
     /// 発言のないところを読み終えた位置を残す
@@ -128,7 +130,6 @@ final class MeetingStore: ObservableObject {
 
     func saveNotes(_ notes: String, for id: UUID) {
         guard meeting(id) != nil, load(id).content.notes != notes else { return }
-        objectWillChange.send()
         loaded[id]?.content.notes = notes
         guard let folder = folder(id) else { return }
         do { try Data(notes.utf8).write(to: folder.appendingPathComponent(MeetingFiles.notes), options: .atomic) } catch {
@@ -139,9 +140,9 @@ final class MeetingStore: ObservableObject {
     func saveMinutes(_ minutes: Minutes, for id: UUID) {
         guard meeting(id) != nil else { return }
         _ = load(id)
-        objectWillChange.send()
         loaded[id]?.content.minutes = minutes
         if let folder = folder(id) { Storage.save(minutes, at: folder.appendingPathComponent(MeetingFiles.minutes)) }
+        contentChanges.send(id)
         update(id) {
             $0.hasMinutes = true
             // 自分で付けた名前は変えない
