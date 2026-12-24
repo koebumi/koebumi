@@ -360,8 +360,18 @@ final class EchoGate {
     /// 雑音除去が、自分の話している間だけ音を通すと、比も雑音も、自分の声の入った枠だけで見積もることになる（384 発言のうち 93 が消えた）。
     /// 0 が 1 回だけ（会議中の音声入力など）なら、その前の見積もりが使えるので、いつもどおり置き換える
     private static let mostMuted: Float = 0.25
-    /// 録音の始めから 0 が続くと、前の見積もりがない。録れている枠がこの数（4 秒）になるまでは、1 回だけの 0 でも置き換えない
-    private static let enoughHeard = 250
+    /// 録音の始めから 0 が続くと、前の見積もりがない。録れている枠がこの数（8 秒）になるまでは、1 回だけの 0 でも置き換えない
+    private static let enoughHeard = 500
+    /// 上の 10.5 秒だけでは、5 秒話して 15 秒黙る、8 秒話して 2 秒黙るなどの並びを見落とし、発言が最大 8 秒続けて消えた（1152 発言のうち 138 で 1 秒以上）。
+    /// 比を覚えている長さに近い 60 秒前まで見て、録れていない枠が 1 割を超えるかも調べる
+    private static let remembered = 3750, mostMutedLately: Float = 0.1
+    /// その 60 秒に、これだけ（10 秒）途切れずに録れたところがあれば、置き換える。相手だけの音も入っていて、見積もりを使えることが多い。
+    /// この条件がないと、会議中に音声入力を使った後の漏れが、平均 0.3 秒から 2.9 秒に延びた（あれば 0.5 秒）
+    private static let steady = 625
+    /// ただし、10 秒より長い発言が続いただけのこともある。60 秒以内に 0 があれば、比をこの値までにする（dB）。
+    /// 12〜30 秒の発言 576 のうち、1 秒以上消えたのは 65 から 20 に減った。-24 なら 11 まで減るが、音声入力の後の漏れが書き起こしに出た（2 文字）。
+    /// 残りの 11 は同じ 2 人の声の組で、0 がなくても消える。相手だけの音から覚えた比は平均 -27〜-17 dB なので、漏れは少ししか増えない
+    private static let mostRatioAfterGap: Float = -22
     /// 引き残しの見積もりと雑音より、これだけ大きい分を数える（dB）
     private static let margin: Float = 3
     /// 帯域で平均した、はみ出しの大きさ（dB）。自分の声とみなすのは voice を超えたところで、始まりと終わりは edge まで広げる
@@ -376,8 +386,14 @@ final class EchoGate {
         var present: Bool
         /// マイクの音が録れていないところを含む。雑音と引き残しの見積もりに使わない
         var muted: Bool
+    }
+
+    /// 録れていたかどうかの累計。枠より長くさかのぼるので、分けて持つ
+    private struct Record {
         /// 録音の始めからこの枠までに、録れていた枠の数と、録れていないところが始まった回数
-        var heard: Int, gaps: Int
+        var heard = 0, gaps = 0
+        /// この枠まで続けて録れている枠の数と、それが steady に届いていた最後の枠
+        var run = 0, steadyAt = -1
     }
 
     private let fft = EchoFFT()
@@ -385,6 +401,9 @@ final class EchoGate {
     /// 覚えている枠と、その先頭の番号
     private var frames: [Frame] = []
     private var first = 0
+    /// 約 60 秒分の累計と、その先頭の番号
+    private var records: [Record] = []
+    private var firstRecord = 0
     /// 次に決める枠
     private var next = 0
     /// まだ決めていない音声。next の枠の始まりから。いちばん始めの枠の前半は、録音の始まる前なので無音にする
@@ -435,6 +454,11 @@ final class EchoGate {
             frames.removeFirst(old)
             first += old
         }
+        let forgotten = next - Self.remembered - Self.context - firstRecord
+        if forgotten > 0 {
+            records.removeFirst(forgotten)
+            firstRecord += forgotten
+        }
         return output
     }
 
@@ -452,9 +476,14 @@ final class EchoGate {
         }
         // 残響は、フィルターの長さを超えても少し続く
         let echo = banded(echo), tail = frames.last?.echo ?? echo
-        let muted = muted[(t - next) * Self.block..<(t - next) * Self.block + EchoFFT.size].contains(true), last = frames.last
-        frames.append(Frame(residual: banded(residual), echo: zip(echo, tail).map { max($0, $1 * 0.7) }, present: present, muted: muted,
-                            heard: (last?.heard ?? 0) + (muted ? 0 : 1), gaps: (last?.gaps ?? 0) + (muted && last?.muted != true ? 1 : 0)))
+        let muted = muted[(t - next) * Self.block..<(t - next) * Self.block + EchoFFT.size].contains(true)
+        var record = records.last ?? Record()
+        if muted, frames.last?.muted != true { record.gaps += 1 }
+        if !muted { record.heard += 1 }
+        record.run = muted ? 0 : record.run + 1
+        if record.run >= Self.steady { record.steadyAt = t }
+        records.append(record)
+        frames.append(Frame(residual: banded(residual), echo: zip(echo, tail).map { max($0, $1 * 0.7) }, present: present, muted: muted))
     }
 
     /// その場の雑音の大きさ。前 8 秒と先 2.5 秒のうち、静かなほうから 1 割の値を使う。
@@ -505,19 +534,27 @@ final class EchoGate {
         }
     }
 
-    /// 前後の録音が途切れ途切れで、比と雑音の見積もりを当てにできない
-    private func isBroken(_ i: Int) -> Bool {
-        let from = frames[max(0, i - Self.history)], to = min(frames.count, i + Self.lookahead), last = frames[to - 1]
-        let count = to - max(0, i - Self.history), heard = last.heard - from.heard + (from.muted ? 0 : 1), gaps = last.gaps - from.gaps + (from.muted ? 1 : 0)
-        return Float(count - heard) > Self.mostMuted * Float(count) && (gaps > 1 || frames[i].heard < Self.enoughHeard)
+    /// 前の back 枠と先 2.5 秒のうち、録れていない枠の割合と、録れていないところの数
+    private func missing(_ t: Int, back: Int) -> (share: Float, gaps: Int) {
+        // いちばん始めの枠は、録音の始まる前を含むので数えない
+        let from = max(firstRecord, t - back, 1), to = min(first + frames.count, t + Self.lookahead)
+        let start = records[from - firstRecord], end = records[to - 1 - firstRecord], recorded = start.run > 0
+        return (1 - Float(end.heard - start.heard + (recorded ? 1 : 0)) / Float(to - from), end.gaps - start.gaps + (recorded ? 0 : 1))
+    }
+
+    /// 前 60 秒と先 2.5 秒に、長く途切れずに録れたところがある
+    private func hasSteadyPart(_ t: Int) -> Bool {
+        records[min(first + frames.count, t + Self.lookahead) - 1 - firstRecord].steadyAt >= max(0, t - Self.remembered)
     }
 
     /// それぞれの枠を残すか（true）、雑音に置き換えるか（false）
     private func decide(_ range: Range<Int>) -> [Bool] {
         let low = max(first, range.lowerBound - Self.context), high = min(first + frames.count, range.upperBound + Self.context), n = high - low
-        let leftover = leftover(), margin = pow(10, Self.margin / 10)
+        let usual = leftover(), capped = usual.map { min($0, pow(10, Self.mostRatioAfterGap / 10)) }, margin = pow(10, Self.margin / 10)
+        let lately = (low..<high).map { missing($0, back: Self.remembered) }
         var score: [Float] = [], echoed: [Bool] = []
-        for f in frames[low - first..<high - first] {
+        for t in low..<high {
+            let f = frames[t - first], leftover = lately[t - low].gaps > 0 ? capped : usual
             var sum: Float = 0, loud = 0
             for b in Self.voiceBands {
                 let expected = f.echo[b] * leftover[b]
@@ -548,7 +585,11 @@ final class EchoGate {
         var kept = (0..<n).map { !echoed[max(0, $0 - 6)...min(n - 1, $0 + 6)].contains(true) }
         for span in mine { for i in span { kept[i] = true } }
         // 見積もりに使える枠が足りないところは、自分の声を消すより、相手の声が漏れるほうを選ぶ
-        for i in 0..<n where isBroken(low - first + i) { kept[i] = true }
+        for i in 0..<n {
+            let t = low + i, near = missing(t, back: Self.history), few = records[t - firstRecord].heard < Self.enoughHeard
+            if near.share > Self.mostMuted, near.gaps > 1 || few { kept[i] = true }
+            if lately[i].share > Self.mostMutedLately, lately[i].gaps > 1 || few, !hasSteadyPart(t) { kept[i] = true }
+        }
         return Array(kept[range.lowerBound - low..<range.upperBound - low])
     }
 
