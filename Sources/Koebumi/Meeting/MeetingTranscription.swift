@@ -308,30 +308,37 @@ final class MeetingTranscription {
         }
     }
 
-    /// 飛ばした区間だけを、もう一度書き起こす。できなかった区間は、記録に残したままにする
-    func retryMissed() async {
+    /// 飛ばした区間だけを、もう一度書き起こす。できなかった区間は、記録に残したままにして、理由を返す
+    func retryMissed() async -> String? {
         defer { if !Task.isCancelled { dropEchoed() } }
+        var reason: String?
         for missed in store.meeting(id)?.missed ?? [] {
-            guard let track = tracks.first(where: { $0.speaker == missed.speaker }) else { continue }
+            guard let track = tracks.first(where: { $0.speaker == missed.speaker }) else {
+                reason = t("録音のファイルがありません。", "The recording is missing.")
+                continue
+            }
             var isDone = false
             while !isDone, !Task.isCancelled {
                 let settings = dependencies.settings().settings
-                if dependencies.obstacle(settings) != nil { return }
+                // ほかの区間も、同じ理由で始められない
+                if let obstacle = dependencies.obstacle(settings) { return obstacle }
                 let transcriber = transcriber(settings, Engine(settings), track)
                 do {
                     var found: [TranscribedSection] = []
                     for section in try await sections(track, from: missed.start, to: missed.end, maxDuration: transcriber.maxDuration) {
                         if let transcribed = try await transcriber.transcribe(section) { found.append(transcribed) }
                     }
-                    guard !Task.isCancelled else { return }
+                    guard !Task.isCancelled else { return nil }
                     try store.recover(missed, with: found, in: id)
                     isDone = true
                 } catch {
                     // エンジンを変えたら、新しいエンジンで同じ区間をやり直す
                     isDone = !(error is EngineChanged)
+                    if isDone { reason = error.localizedDescription }
                 }
             }
         }
+        return reason
     }
 
     /// 区間を認識する前に呼ばれる。音声入力の録音とその後の処理の間は、同じ認識のプロセスを使わずに待つ

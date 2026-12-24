@@ -492,6 +492,7 @@ enum Snapshot {
             var holes = done
             holes.missed = [.init(speaker: .others, start: 52, end: 60), .init(speaker: .me, start: 1203, end: 1233), .init(speaker: .others, start: 1310, end: 1340), .init(speaker: .others, start: 2000, end: 2030)]
             await open("meeting-missed", holes, content)
+            await open("meeting-missed-again", holes, content, controller: MeetingController(preview: .idle, missedProblems: [holes.id: t("Whisper large-v3 turbo をまだダウンロードしていません。ダウンロードするか、ほかのエンジンを選んでください。", "Whisper large-v3 turbo isn’t downloaded yet. Download it or choose another engine.")]))
             await open("meeting-missed-retrying", holes, changed, controller: MeetingController(preview: .idle, retryingMissed: [holes.id]))
             await open("meeting-preparing", live, MeetingContent(), controller: MeetingController(preview: .starting, opening: [live.id]))
             await open("meeting-missed-text", holes, content, tab: .transcript)

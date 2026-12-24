@@ -351,6 +351,14 @@ private struct Failure: LocalizedError { var errorDescription: String? { "つな
         bench.controller.retryTranscription(id)
         await bench.controller.finishWork(id)
         #expect(bench.store.meeting(id) == meeting)
+        #expect(bench.controller.missedProblems[id] != nil, "理由を出す")
+        // 認識を始められないときも、その理由を出す
+        bench.obstacle = "モデルがない"
+        bench.controller.retryTranscription(id)
+        #expect(bench.controller.missedProblems[id] == nil, "やり直している間は、前の理由を出さない")
+        await bench.controller.finishWork(id)
+        #expect(bench.store.meeting(id) == meeting && bench.controller.missedProblems[id] == "モデルがない")
+        bench.obstacle = nil
         bench.bad.value = []
         let before = bench.recognized.value
         bench.controller.retryTranscription(id)
@@ -359,6 +367,7 @@ private struct Failure: LocalizedError { var errorDescription: String? { "つな
         #expect(bench.lines(id) == expected { _ in true })
         #expect(bench.recognized.value - before == numbers.filter { [2, 3].contains($0) }.count, "飛ばした区間だけを認識する")
         #expect(meeting.missed.isEmpty && meeting.stage == .finished && !meeting.hasAudio && !bench.hasAudio(id))
+        #expect(bench.controller.missedProblems[id] == nil)
         #expect(Set(bench.store.content(id).utterances.map(\.id)).count == 4)
     }
 

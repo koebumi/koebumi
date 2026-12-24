@@ -46,7 +46,7 @@ struct MeetingPage: View {
                     .transition(.entrance())
             } else {
                 FinishedMeetingView(meeting: meeting, status: status, failure: failure, isOutdated: document.isOutdated,
-                                    isRetryingMissed: controller.retryingMissed.contains(meeting.id),
+                                    isRetryingMissed: controller.retryingMissed.contains(meeting.id), missedProblem: controller.missedProblems[meeting.id],
                                     store: store, controller: controller, coordinator: minutes, document: document, title: title)
                     .transition(.entrance())
             }
@@ -59,7 +59,8 @@ struct MeetingPage: View {
         .onChange(of: controller.retryingMissed.contains(meeting.id)) { _, isRetrying in
             guard !isRetrying else { return }
             MeetingAnnouncement.post(meeting.missed.isEmpty ? t("書き起こしが終わりました", "Transcription finished")
-                                                            : t("書き起こせなかったところが残っています", "Some parts still couldn’t be transcribed"))
+                                                            : t("書き起こせなかったところが残っています", "Some parts still couldn’t be transcribed")
+                                                                + (controller.missedProblems[meeting.id].map { t("。", ". ") + $0 } ?? ""))
         }
         .onChange(of: status) { old, new in
             switch (old, new) {
@@ -119,6 +120,8 @@ private struct FinishedMeetingView: View {
     var isOutdated: Bool
     /// 書き起こせなかったところを、やり直している途中
     var isRetryingMissed: Bool
+    /// やり直しても、書き起こせなかった理由
+    var missedProblem: String?
     let store: MeetingStore
     let controller: MeetingController
     let coordinator: MinutesCoordinator
@@ -354,7 +357,8 @@ private struct FinishedMeetingView: View {
         let rest = meeting.missed.count - 3, count = meeting.missed.count
         return Callout(symbol: "exclamationmark", text: t("書き起こせなかったところが \(count) か所あります: ", count == 1 ? "1 part couldn’t be transcribed: " : "\(count) parts couldn’t be transcribed: ")
             + shown + (rest > 0 ? t("、ほか \(rest) か所。", ", and \(rest) more.") : t("。", "."))
-            + (document.minutes == nil || tab != .minutes ? "" : t("議事録には入っていません。", " They are not in the minutes."))) {
+            + (document.minutes == nil || tab != .minutes ? "" : t("議事録には入っていません。", " They are not in the minutes."))
+            + (isRetryingMissed ? "" : missedProblem.map { t("もう一度試しましたが、書き起こせませんでした。", " Tried again, but couldn’t transcribe. ") + $0 } ?? "")) {
             if isRetryingMissed {
                 HStack(spacing: 7) {
                     ProgressView().controlSize(.small).accessibilityHidden(true)

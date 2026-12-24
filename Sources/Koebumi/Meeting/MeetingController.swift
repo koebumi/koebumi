@@ -76,6 +76,8 @@ final class MeetingController: ObservableObject {
     @Published private(set) var warnings: [Warning] = []
     /// 飛ばした区間（Meeting.missed）だけを、もう一度書き起こしている会議
     @Published private(set) var retryingMissed: Set<UUID> = []
+    /// 飛ばした区間をやり直しても、書き起こせなかった理由。次にやり直すまで残す
+    @Published private(set) var missedProblems: [UUID: String] = [:]
     /// 始められなかった理由
     @Published var startError: String?
     /// 自分で止めていないのに、録音が止まった理由（空きがない、スリープした）。録れた分は残っている
@@ -130,7 +132,7 @@ final class MeetingController: ObservableObject {
 
     /// `--snapshot` とテストで、決まった状態を出すためのもの
     init(preview phase: Phase, meetingID: UUID? = nil, startedAt: Date? = nil, warnings: [Warning] = [], startError: String? = nil,
-         retryingMissed: Set<UUID> = [], opening: Set<UUID> = []) {
+         retryingMissed: Set<UUID> = [], missedProblems: [UUID: String] = [:], opening: Set<UUID> = []) {
         dependencies = Dependencies()
         self.phase = phase
         self.meetingID = meetingID
@@ -138,6 +140,7 @@ final class MeetingController: ObservableObject {
         self.warnings = warnings
         self.startError = startError
         self.retryingMissed = retryingMissed
+        self.missedProblems = missedProblems
         self.opening = opening
     }
 
@@ -403,11 +406,13 @@ final class MeetingController: ObservableObject {
                                                  dependencies: dependencies, turn: turn, isRecording: { false }, onProblem: { _ in })
         let token = UUID()
         retryingMissed.insert(id)
+        missedProblems[id] = nil
         jobs[id] = Job(token: token, transcription: transcription, task: Task {
             defer { retryingMissed.remove(id) }
-            await transcription.retryMissed()
+            let problem = await transcription.retryMissed()
             guard !Task.isCancelled, jobs[id]?.token == token else { return }
             jobs[id] = nil
+            missedProblems[id] = problem
             if store.meeting(id)?.missed.isEmpty == true, !dependencies.settings().settings.keepMeetingAudio { store.deleteAudio(id) }
         })
     }
