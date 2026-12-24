@@ -59,6 +59,25 @@ import Testing
         }
     }
 
+    /// スキルが増えても、どのスレッドでも使えるコマンドは同じ言い方で呼べる。スキルの名前を話したときは、そのスキルにする
+    @Test func skillsDoNotHideTheCommonCommands() {
+        // said は、side より「サイド」に母音が近い。folk・modal・gaol も、共通のコマンドと子音が同じ
+        let skills = ["wizard", "said", "folk", "modal", "gaol", "color", "compact-notes", "usage", "yomiyasu"]
+        let target = AgentTarget(agents: [.t3Code], commands: T3Code.commands + skills)
+        for spoken in ["コンパクト", "クリア", "クリアー", "フォーク", "フォク", "ゴール", "モデル", "もでる", "サイド", "ユーセージリミッツ", "使用リミット",
+                       "side", "fork", "usage limits"] {
+            let before = AgentInput.slashCommand("スラッシュ " + spoken, commands: T3Code.commands)
+            #expect(before != nil && target.slashCommand("スラッシュ " + spoken) == before, "\(spoken)")
+        }
+        for (spoken, command) in [("ウィザード", "/wizard"), ("wizard", "/wizard"), ("said", "/said"), ("よみやす", "/yomiyasu"), ("ユーセージ", "/usage")] {
+            #expect(target.slashCommand("スラッシュ " + spoken) == command, "\(spoken)")
+        }
+        // 端末では、今までと同じ照合にする
+        var terminal = target
+        terminal.agents = [.claudeCode]
+        #expect(terminal.slashCommand("スラッシュ サイド") == AgentInput.slashCommand("スラッシュ サイド", commands: target.commands))
+    }
+
     /// 候補の一覧が開いたままだと、利用者が押した Enter は送信ではなく候補の選択になる
     @Test func closesTheMenuAfterCommands() {
         #expect(T3Code.textToInsert("/compact") == "/compact ")

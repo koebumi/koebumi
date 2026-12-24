@@ -4,8 +4,9 @@ import Foundation
 /// AI を使わない決まった処理で、整形の前に行う。
 enum AgentInput {
     /// 「スラッシュ コンパクト」のように、スラッシュコマンドだけを話したら「/compact」を返す。
-    /// 知らないコマンドや、続けて別のことも話したときは nil（いつもどおり整形する）
-    static func slashCommand(_ raw: String, commands: [String]) -> String? {
+    /// 知らないコマンドや、続けて別のことも話したときは nil（いつもどおり整形する）。
+    /// common は、commands のうち、ほかの候補が増えても同じ言い方で呼べるようにするもの（T3 Code のどのスレッドでも使えるコマンド）
+    static func slashCommand(_ raw: String, commands: [String], common: [String] = []) -> String? {
         let text = raw.trimmingCharacters(in: .whitespaces)
         // 音声認識が「スラッシュ」を縮めて書くことがある（スラス・スラシュ）
         guard let prefix = text.range(of: #"^(?:スラッシュ(?:コマンド)?|スラッシ|スラシュ|スラス|slash(?:\s+command)?|/|／)[\s、，,]*"#,
@@ -20,18 +21,60 @@ enum AgentInput {
             // 音声認識が英語の名前を崩して書いたもの（grill me → Grealmi・Giri me）は、英語として読んだ音とローマ字として読んだ音で比べる。
             // 子音が 1 つだけの音（hogehoge → s）は、短いコマンド（usage）に一致しやすいので使わない
             let sounds = [Phonetic.key(english: spoken), Phonetic.key(romaji: key)].filter { $0.count >= 2 }
-            return closest(romaji: key, sounds: sounds, vowels: Phonetic.vowels(english: spoken), commands: commands)
+            return nearest(commands, common) { closest(romaji: key, sounds: sounds, vowels: Phonetic.vowels(english: spoken), commands: $0) }
         }
         // 日本語で書いた名前は、読みのローマ字（読みやす → yomiyasu）と、英語の発音（コンパクト → compact）の近いほうで比べる
         let tokens = ScreenNameFixer.tokens(spoken)
         guard !tokens.isEmpty, tokens.allSatisfy({ !$0.reading.isEmpty || $0.surface.allSatisfy(\.isASCII) }) else { return nil }
         let romaji = latinKey(tokens.map { $0.reading.isEmpty ? $0.surface : $0.reading }.joined())
-        return closest(romaji: romaji, sounds: [Phonetic.key(romaji: romaji)], vowels: Phonetic.vowels(romaji: romaji), commands: commands)
+        let sound = Phonetic.key(romaji: romaji)
+        let match = { closest(romaji: romaji, sounds: [sound], vowels: Phonetic.vowels(romaji: romaji), commands: $0) }
+        let startsWithParticle = particles.contains(tokens[0].surface)
+        if startsWithParticle || !common.isEmpty,
+           let exact = commands.first(where: { names($0).contains { latinKey($0) == romaji } }) { return "/" + exact }
+        if startsWithParticle {
+            // 「スラッシュを付けて」は、記号の話をしている文。「でバッグ」「もでる」のように、コマンドの名前の頭が助詞に見えるだけのものは、
+            // 残りがかなだけで、音が名前と同じときに限って拾う。ひらがなの文（とかいて）は音が偶然そろいやすいので、綴りの近さも確かめる
+            let rest = tokens.dropFirst().map(\.surface).joined()
+            guard tokens[0].surface != "を", sound.count >= 3, let found = match(commands), found.distance == 0,
+                  isKana(rest, 0x30A1...0x30FC) || (isKana(rest, 0x3041...0x30FC) && found.spelling <= 0.34) else { return nil }
+            return "/" + found.command
+        }
+        let kana = kanaKey(spoken)
+        if let command = common.first(where: { readings[$0].map(kanaKey) == kana }) { return "/" + command }
+        return nearest(commands, common, match)
+    }
+
+    /// 「スラッシュ」の直後にあれば、コマンドの名前ではなく文の続きとみなす助詞
+    private static let particles: Set = ["を", "の", "が", "は", "で", "に", "も", "と", "へ", "や", "から", "まで", "より", "だけ", "って", "とか",
+                                         "には", "では", "など"]
+
+    /// common に入るコマンドの、ふつうの言い方。音の近いスキル（サイドと wizard は、子音がどちらも s d）が増えても、必ずこのコマンドにする
+    private static let readings = ["compact": "コンパクト", "clear": "クリア", "fork": "フォーク", "goal": "ゴール", "model": "モデル",
+                                   "side": "サイド", "usage-limits": "ユーセージリミッツ"]
+
+    /// ひらがなをカタカナにそろえ、長音と区切りを除く
+    private static func kanaKey(_ s: String) -> String {
+        (s.applyingTransform(.hiraganaToKatakana, reverse: false) ?? s).filter { !"ー・".contains($0) && !$0.isWhitespace }
+    }
+
+    private static func isKana(_ s: String, _ range: ClosedRange<UInt32>) -> Bool {
+        !s.isEmpty && s.unicodeScalars.allSatisfy { range.contains($0.value) }
+    }
+
+    private typealias Match = (command: String, distance: Double, spelling: Double)
+
+    /// common だけで見つかる言い方は、そのコマンドにする。ただし、音が名前とまったく同じ候補がほかにあって、そちらのほうが近ければ
+    /// （ウィザード → side ではなく wizard）、それを選ぶ
+    private static func nearest(_ commands: [String], _ common: [String], _ match: ([String]) -> Match?) -> String? {
+        let best = match(commands)
+        guard !common.isEmpty, let usual = match(common) else { return best.map { "/" + $0.command } }
+        return "/" + (best.flatMap { $0.distance == 0 ? $0 : nil } ?? usual).command
     }
 
     /// 音がいちばん近いコマンド。子音が 2 つまでの名前は子音の並びが同じものだけ、3 つなら濁点の有無の違い 1 つまで、
     /// それより長ければ違いが 4 分の 1 までのもの
-    private static func closest(romaji: String, sounds: [[Character]], vowels: [Character], commands: [String]) -> String? {
+    private static func closest(romaji: String, sounds: [[Character]], vowels: [Character], commands: [String]) -> Match? {
         let sounds = sounds.filter { !$0.isEmpty }
         guard let shortest = sounds.map(\.count).min() else { return nil }
         let scored = commands.map { command -> (command: String, distance: Double, spelling: Double) in
@@ -53,7 +96,7 @@ enum AgentInput {
         guard let top = ranked.min(by: { ($0.1, $0.2) < ($1.1, $1.2) }),
               ranked.filter({ $0.1 == top.1 && $0.2 == top.2 }).count == 1
         else { return nil }
-        return "/" + top.0
+        return scored.first { $0.command == top.0 }
     }
 
     /// コマンドの呼び方。複数形のコマンドは単数でも呼べる（ワークフロー → workflows）

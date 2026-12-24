@@ -408,7 +408,8 @@ final class DictationController: ObservableObject {
         if usesApple, !settings.showLiveTranscript { request.onLive = nil }
         let surrounding = settings.shareSurroundingWithSTT ? surroundingTask : nil
         // この Mac のモデルは、話し終えたときの認識もこのセッションで行うので、録音の後にまとめて認識するときと同じく作業フォルダのファイル名も渡す
-        let agent = settings.shareSurroundingWithSTT && settings.sttProvider == .local && !usesApple ? agentTask : nil
+        let agent = settings.shareSurroundingWithSTT && settings.sttProvider == .local && !usesApple
+            ? CodingAgent.app(context.bundleID) == .t3Code ? agentTask.map { T3Code.soon($0) } : agentTask : nil
         sessionTask = Task {
             // 画面に出ている人名や用語を音声認識のヒントにする（読み取りは 0.3 秒ほどで終わる。その間の音声は溜めてある）
             var terms = await surrounding?.value?.terms ?? []
@@ -492,6 +493,7 @@ final class DictationController: ObservableObject {
             // 待っている間に取り消されたら、録音しながら書き起こすセッションも止める（止めないと裏で動き続けていた）
             guard job.generation == generation else {
                 Self.cancelSession(job.session)
+                job.agent?.cancel()
                 return
             }
             let audio = stopRecording()
@@ -595,6 +597,7 @@ final class DictationController: ObservableObject {
         sessionTask = nil
         selectionTask = nil
         surroundingTask = nil
+        agentTask?.cancel()
         agentTask = nil
     }
 
@@ -668,7 +671,7 @@ final class DictationController: ObservableObject {
                 let voiceCommands = mode == .dictate && !agent.agents.isEmpty && s.agentVoiceCommands
                 if mode == .dictate { noteSpoken(StyleTrial.Place(category: ctx.category, appName: ctx.appName)) }
                 var output = "", plain = "", warning: String?
-                let command = voiceCommands ? AgentInput.slashCommand(raw, commands: agent.commands).map(agent.typed) : nil
+                let command = voiceCommands ? agent.slashCommand(raw) : nil
                 // 「署名」のように呼び出す言葉だけを話した文は、登録した定型文にする（AI に通さない）
                 let parts = mode == .dictate && command == nil
                     ? SnippetExpander.split(raw, snippets: s.snippets) : SnippetExpander.Parts(body: raw)

@@ -13,7 +13,7 @@ private func place(pid: pid_t = getpid(), app: String = ghostty, title: String? 
 private struct FixedTranscriber: Transcriber {
     var text: String
     /// 録音しながら書き起こすセッションに渡ったヒント
-    var hints = Locked([String]())
+    var hints = Locked([String]?.none)
     func makeSession(_ request: TranscriptionRequest) async throws -> TranscriptionSession? {
         hints.withLock { $0 = request.vocabulary }
         return nil
@@ -192,6 +192,7 @@ private struct FixedTranscriber: Transcriber {
             #expect(log.events == [typed] && c.phase == .done && !finished.value)
             #expect(c.history.items.first?.appName == "T3 Code")
             release.signal()
+            #expect(await eventually { finished.value })
         }
     }
 
@@ -204,8 +205,41 @@ private struct FixedTranscriber: Transcriber {
         let transcriber = FixedTranscriber(text: "テストを足して")
         c.makeTranscriber = { _ in transcriber }
         c.begin(.dictate)
-        #expect(await eventually { transcriber.hints.value.contains("AgentInput") })
+        #expect(await eventually { transcriber.hints.value?.contains("AgentInput") == true })
         c.cancel()
+    }
+
+    /// T3 Code のスレッドを調べ終わらなくても、ヒントなしで認識を始める（録音中の文字を遅らせない）。端末では今までどおり待つ
+    @Test func recognitionStartsBeforeASlowT3Lookup() async {
+        for app in [T3Code.bundleID, ghostty] {
+            let release = DispatchSemaphore(value: 0), finished = Locked(false)
+            let slow: @Sendable () -> AgentTarget = {
+                _ = release.wait(timeout: .now() + 20)
+                finished.withLock { $0 = true }
+                return Self.claudeThread
+            }
+            let c = controller("テストを足して", Log(), app: app, startsEngines: true)
+            c.locateT3Thread = { _ in slow() }
+            c.locateAgents = { _, _ in slow() }
+            c.settingsStore.settings.muteWhileDictating = false
+            c.settingsStore.settings.sttProvider = .local
+            c.settingsStore.settings.contextAwareness = .always
+            let transcriber = FixedTranscriber(text: "テストを足して")
+            c.makeTranscriber = { _ in transcriber }
+            c.begin(.dictate)
+            if app == ghostty {
+                try? await Task.sleep(for: .seconds(1))
+                #expect(transcriber.hints.value == nil)
+                release.signal()
+                #expect(await eventually { transcriber.hints.value?.contains("AgentInput") == true })
+            } else {
+                #expect(await eventually { transcriber.hints.value != nil })
+                #expect(!finished.value && transcriber.hints.value?.contains("AgentInput") == false)
+                release.signal()
+            }
+            #expect(await eventually { finished.value })
+            c.cancel()
+        }
     }
 
     /// 「アプリの種類」を指定したアプリと、エージェントの機能を切ったときは、コマンドもふつうの文にする

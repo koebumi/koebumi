@@ -19,6 +19,11 @@ struct AgentTarget: Equatable {
     /// 作業フォルダのファイル。話したファイル名を、この表記に直す
     var files = ProjectFiles()
 
+    /// 話した内容がスラッシュコマンドなら、入力する文字列
+    func slashCommand(_ raw: String) -> String? {
+        AgentInput.slashCommand(raw, commands: commands, common: agents == [.t3Code] ? T3Code.commands : []).map(typed)
+    }
+
     /// 入力する形にしたコマンド（/yomiyasu。「$」で呼ぶスキルなら $yomiyasu）
     func typed(_ command: String) -> String {
         dollarSkills.contains(String(command.dropFirst())) ? "$" + command.dropFirst() : command
@@ -175,22 +180,14 @@ enum AgentWorkspace {
         }
     }
 
-    /// T3 Code が動かしている Claude Code と Codex の作業フォルダ。多くのエージェントが動いているものから順に並べる。
-    /// T3 Code のサーバーは、アプリの下で動くことも、アプリと別に動くこともある
-    static func directoriesOfAgents(startedBy app: pid_t) -> [String] {
+    /// T3 Code がスレッドのために動かしている Claude Code の作業フォルダ
+    static func directoriesOfThreads(in app: pid_t) -> [String] {
         let parents = parentProcesses()
-        let isT3 = { (pid: pid_t) in
-            pid == app || arguments(of: pid).prefix(2).contains { $0.contains("/T3 Code") || $0.contains("/.t3/bin/") }
-        }
-        var counts: [String: Int] = [:]
-        for pid in parents.keys {
-            guard let name = arguments(of: pid).first.map({ ($0 as NSString).lastPathComponent }), ["claude", "codex"].contains(name) else { continue }
-            var ancestor = parents[pid], depth = 0
-            while let p = ancestor, p > 1, depth < 32, !isT3(p) { (ancestor, depth) = (parents[p], depth + 1) }
-            guard let p = ancestor, p > 1, depth < 32, let directory = currentDirectory(pid), directory != "/" else { continue }
-            counts[directory, default: 0] += 1
-        }
-        return counts.sorted { ($1.value, $0.key) < ($0.value, $1.key) }.map(\.key)
+        return unique(parents.keys.sorted().compactMap { pid in
+            guard let parent = parents[pid], parent > 1, T3Code.runsThread(arguments(of: pid), parent: parent == app ? nil : arguments(of: parent))
+            else { return nil }
+            return currentDirectory(pid)
+        })
     }
 
     private static func allProcesses() -> [pid_t] {

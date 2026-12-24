@@ -7,10 +7,10 @@ import ApplicationServices
 struct T3ThreadLocator {
     /// 開いているスレッドの ID
     var threadID: (pid_t) -> String? = T3ThreadLocator.openThread(pid:)
-    /// t3 コマンドの標準出力。失敗したか、時間内に終わらなければ nil
-    var t3: @Sendable ([String]) -> Data? = T3ThreadLocator.command()
-    /// T3 Code が動かしているエージェントの作業フォルダ
-    var agentDirectories: (pid_t) -> [String] = AgentWorkspace.directoriesOfAgents(startedBy:)
+    /// t3 コマンドの標準出力。失敗したか、時間内（秒）に終わらなければ nil
+    var t3: @Sendable ([String], TimeInterval) -> Data? = T3ThreadLocator.command()
+    /// T3 Code がスレッドのために動かしている Claude Code の作業フォルダ
+    var agentDirectories: (pid_t) -> [String] = AgentWorkspace.directoriesOfThreads(in:)
     var projects = T3Projects()
     var commandFiles: any CommandFiles = LocalFiles()
     var projectFiles: (String) -> ProjectFiles = ProjectFiles.read(directory:)
@@ -37,7 +37,8 @@ struct T3ThreadLocator {
     }
 
     private func thread(_ id: String) -> Thread? {
-        t3(["thread", "show", id, "--messages", "0", "--json"]).flatMap { Self.parseThread($0, id: id) }
+        // 最後の実行が失敗や中断で終わった長いスレッドでは、t3 が記録を最後まで読むので 1 秒近くかかる。話している間は待てるので、長めに待つ
+        t3(["thread", "show", id, "--messages", "0", "--json"], 5).flatMap { Self.parseThread($0, id: id) }
     }
 
     /// t3 thread show の返事。別のスレッドのものや、知っている形でなければ nil
@@ -81,33 +82,32 @@ struct T3ThreadLocator {
     private func directory(of thread: Thread, pid: pid_t) -> String? {
         if let worktree = thread.worktree { return T3Projects.isFolder(worktree) ? worktree : nil }
         if let known = projects.folder(of: thread.projectID) { return known }
-        guard let found = findFolder(of: thread.projectID, pid: pid) else { return nil }
-        projects.remember(found, for: thread.projectID)
-        return found
+        return findFolder(of: thread.projectID, pid: pid)
     }
 
-    /// 動いているエージェントの作業フォルダのうち、同じプロジェクトにあるもの。
-    /// 下の階層で動いていることもあるので、同じプロジェクトが続く間は上にたどる
+    /// 動いているスレッドの作業フォルダのうち、同じプロジェクトのもの。T3 Code は、worktree のないスレッドのエージェントを、
+    /// プロジェクトのフォルダそのもので動かす。違うフォルダが 2 つ見つかったら、どちらとも決めない
     private func findFolder(of project: String, pid: pid_t) -> String? {
         // git の worktree は、元のリポジトリのプロジェクトとして返ってくる。プロジェクトのフォルダではないので外す
-        let candidates = Array(AgentWorkspace.unique(agentDirectories(pid)).filter { !Self.isLinkedWorktree($0) }.prefix(Self.maxCandidates))
-        let matches = Locked([Int]())
+        let folders = agentDirectories(pid).filter { !Self.isLinkedWorktree($0) }.map { ($0 as NSString).standardizingPath }
+        let candidates = Array(AgentWorkspace.unique(folders).prefix(Self.maxCandidates))
+        let answers = Locked([String: String]())
         DispatchQueue.concurrentPerform(iterations: candidates.count) { i in
-            if projectID(at: candidates[i]) == project { matches.withLock { $0.append(i) } }
+            let id = projectID(at: candidates[i])
+            answers.withLock { $0[candidates[i]] = id }
         }
-        guard let first = matches.value.min() else { return nil }
-        var folder = candidates[first]
-        while folder != "/", case let parent = (folder as NSString).deletingLastPathComponent, projectID(at: parent) == project {
-            folder = parent
-        }
-        return folder
+        let matches = candidates.filter { answers.value[$0] == project }
+        guard matches.count == 1 else { return nil }
+        // 確かめられなかったフォルダが残っていれば、食い違いに気づけないので、覚えずに今回だけ使う
+        if answers.value.count == candidates.count { projects.remember(matches[0], for: project) }
+        return matches[0]
     }
 
     /// t3 は 1 回に 0.3 秒ほどかかり、同時に動かすので、数を区切る
     private static let maxCandidates = 6
 
     private func projectID(at folder: String) -> String? {
-        t3(["thread", "list", "--project", folder, "--json"]).flatMap(Self.parseProject)
+        t3(["thread", "list", "--project", folder, "--json"], 2).flatMap(Self.parseProject)
     }
 
     /// t3 thread list の返事から、プロジェクトの ID。スレッドがなければ nil
@@ -143,10 +143,15 @@ struct T3ThreadLocator {
     static let commandPaths = [NSHomeDirectory() + "/.local/bin/t3", NSHomeDirectory() + "/.t3/bin/t3",
                                "/opt/homebrew/bin/t3", "/usr/local/bin/t3"]
 
+    /// 同時に動かす t3 の数の上限。短い録音を繰り返しても増え続けない
+    private static let running = DispatchSemaphore(value: 6)
+
     /// 見つかった t3 を動かす。なければ何もせずに nil
-    static func command(at paths: [String] = commandPaths, timeout: TimeInterval = 2) -> @Sendable ([String]) -> Data? {
-        { arguments in
+    static func command(at paths: [String] = commandPaths) -> @Sendable ([String], TimeInterval) -> Data? {
+        { arguments, timeout in
             guard let binary = paths.first(where: FileManager.default.isExecutableFile(atPath:)) else { return nil }
+            running.wait()
+            defer { running.signal() }
             return Subprocess.run(binary, arguments, timeout: timeout)
         }
     }
@@ -164,35 +169,44 @@ struct T3ThreadLocator {
         return path[1]
     }
 
-    /// 前面のウインドウの Web 表示の URL から読む。T3 Code が画面の情報を用意し終えていないことがあるので、少し待って読み直す
+    /// 前面のウインドウの Web 表示の URL から読む。T3 Code が画面の情報を用意し終えていないことがあるので、少し待って読み直す。
+    /// T3 Code が固まっていても、全体で 1 秒までにする
     private static func openThread(pid: pid_t) -> String? {
-        for attempt in 0..<3 {
+        let deadline = Date() + 1
+        for attempt in 0..<3 where Date() < deadline {
             if attempt > 0 { usleep(100_000) }
-            if let url = openURL(pid: pid) { return threadID(in: url) }
+            if let url = openURL(pid: pid, until: deadline) { return threadID(in: url) }
         }
         return nil
     }
 
     /// 要素の役割と URL だけを読む（値・ラベル・題名には会話が入っている）
-    private static func openURL(pid: pid_t) -> String? {
+    private static func openURL(pid: pid_t, until deadline: Date) -> String? {
         func attribute(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
+            // 0 は「既定の時間（6 秒）」の意味になるので渡さない
+            let left = deadline.timeIntervalSinceNow
+            guard left > 0 else { return nil }
+            AXUIElementSetMessagingTimeout(element, Float(min(0.3, left)))
             var value: CFTypeRef?
             return AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success ? value : nil
         }
-        let app = AXUIElementCreateApplication(pid)
-        AXUIElementSetMessagingTimeout(app, 0.3)
-        guard let window = attribute(app, kAXFocusedWindowAttribute), CFGetTypeID(window) == AXUIElementGetTypeID() else { return nil }
-        var queue = [window as! AXUIElement], next = 0
-        while next < queue.count, next < 400 {
-            let element = queue[next]
-            next += 1
-            AXUIElementSetMessagingTimeout(element, 0.3)
+        guard let window = attribute(AXUIElementCreateApplication(pid), kAXFocusedWindowAttribute),
+              CFGetTypeID(window) == AXUIElementGetTypeID() else { return nil }
+        return firstURL(from: window as! AXUIElement, until: deadline) { element in
             // 中のブラウザで開いているページも Web 表示なので、T3 Code 自身の画面だけを使う
-            if attribute(element, kAXRoleAttribute) as? String == "AXWebArea", let url = (attribute(element, kAXURLAttribute) as? URL)?.absoluteString,
-               url.hasPrefix("t3code://") {
-                return url
-            }
-            queue += attribute(element, kAXChildrenAttribute) as? [AXUIElement] ?? []
+            guard attribute(element, kAXRoleAttribute) as? String == "AXWebArea",
+                  let url = (attribute(element, kAXURLAttribute) as? URL)?.absoluteString, url.hasPrefix("t3code://") else { return nil }
+            return url
+        } children: { attribute($0, kAXChildrenAttribute) as? [AXUIElement] ?? [] }
+    }
+
+    /// 浅いほうから順に 400 個まで、時間の限り探す
+    static func firstURL<Element>(from root: Element, until deadline: Date, url: (Element) -> String?, children: (Element) -> [Element]) -> String? {
+        var queue = [root], next = 0
+        while next < queue.count, next < 400, Date() < deadline {
+            if let found = url(queue[next]) { return found }
+            queue += children(queue[next])
+            next += 1
         }
         return nil
     }
@@ -235,20 +249,64 @@ extension T3Code {
     /// スレッドを調べられなかったときの入力先。どのスレッドでも使えるコマンドだけを候補にする
     static let anyThread = AgentTarget(agents: [.t3Code], commands: commands)
 
-    /// 裏で調べる。取り消すか、2 秒たつと、待たずに anyThread を返す（調べ終えていれば、取り消しても結果は変わらない）。
-    /// 調べる処理は最後まで続けるので、分かったフォルダは次から使える
-    static func lookup(within limit: TimeInterval = 2, _ locate: @escaping @Sendable () -> AgentTarget) -> Task<AgentTarget, Never> {
+    /// 裏で調べる。取り消すと、待たずに anyThread を返す（調べ終えていれば、取り消しても結果は変わらない）。
+    /// 話している間は待てるので、時間では打ち切らない（t3 の 1 回ずつには時間切れがある）。
+    /// 取り消した後も、調べる処理は最後まで続けるので、分かったフォルダは次から使える。前の処理が slots の数だけ残っていれば、調べない
+    static func lookup(slots: Slots = .shared, _ locate: @escaping @Sendable () -> AgentTarget) -> Task<AgentTarget, Never> {
+        guard slots.take() else { return Task { anyThread } }
         let (results, answer) = AsyncStream.makeStream(of: AgentTarget.self, bufferingPolicy: .bufferingOldest(1))
         DispatchQueue.global(qos: .userInitiated).async {
-            answer.yield(locate())
+            let target = locate()
+            slots.release()
+            answer.yield(target)
+            answer.finish()
+        }
+        return first(of: results)
+    }
+
+    /// 調べ終わるのを limit 秒だけ待つ。間に合わなければ anyThread。lookup は取り消さない
+    static func soon(_ lookup: Task<AgentTarget, Never>, within limit: TimeInterval = 0.5) -> Task<AgentTarget, Never> {
+        let (results, answer) = AsyncStream.makeStream(of: AgentTarget.self, bufferingPolicy: .bufferingOldest(1))
+        Task.detached(priority: .userInitiated) {
+            answer.yield(await lookup.value)
             answer.finish()
         }
         DispatchQueue.global().asyncAfter(deadline: .now() + limit) { answer.finish() }
-        return Task.detached(priority: .userInitiated) {
+        return first(of: results)
+    }
+
+    private static func first(of results: AsyncStream<AgentTarget>) -> Task<AgentTarget, Never> {
+        Task.detached(priority: .userInitiated) {
             // 取り消すと、届いていない結果を待たずに nil になる
             for await target in results { return target }
             return anyThread
         }
+    }
+
+    /// 同時に調べる数の上限。T3 Code の応答が遅いときに短い録音を繰り返しても、スレッドが増え続けない
+    final class Slots: Sendable {
+        static let shared = Slots(2)
+        private let free: Locked<Int>
+        init(_ count: Int) { free = Locked(count) }
+
+        func take() -> Bool {
+            free.withLock { count in
+                guard count > 0 else { return false }
+                count -= 1
+                return true
+            }
+        }
+
+        func release() { free.withLock { $0 += 1 } }
+    }
+
+    /// スレッドの会話のために、T3 Code が直接動かした Claude Code か。parent は親のプロセスの引数（T3 Code のアプリ自身なら nil）。
+    /// エージェントや中の端末が動かした claude は、別のフォルダで動くことがあるので外す。題名を作るときなどの claude には、会話の ID が付かない。
+    /// Codex の app-server は、スレッドのフォルダではなくサーバーのフォルダで動くので、手がかりにならない
+    static func runsThread(_ arguments: [String], parent: [String]?) -> Bool {
+        guard let command = arguments.first, (command as NSString).lastPathComponent == "claude",
+              arguments.contains(where: { ["--session-id", "--resume"].contains($0.prefix { $0 != "=" }) }) else { return false }
+        return parent?.prefix(2).contains { $0.contains("/T3 Code") || $0.contains("/.t3/bin/") } ?? true
     }
 
     // MARK: - コマンドとスキル

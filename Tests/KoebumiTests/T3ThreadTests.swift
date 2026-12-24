@@ -103,11 +103,11 @@ private struct FakeFiles: CommandFiles {
             return path
         }
         let good = try script("good", "echo \"$@\"")
-        #expect(T3ThreadLocator.command(at: [root + "/none", good], timeout: 5)(["a", "b"]) == Data("a b\n".utf8))
-        #expect(T3ThreadLocator.command(at: [root + "/none"])([]) == nil)
-        #expect(T3ThreadLocator.command(at: [try script("bad", "echo x; exit 1")], timeout: 5)([]) == nil)
+        #expect(T3ThreadLocator.command(at: [root + "/none", good])(["a", "b"], 5) == Data("a b\n".utf8))
+        #expect(T3ThreadLocator.command(at: [root + "/none"])([], 5) == nil)
+        #expect(T3ThreadLocator.command(at: [try script("bad", "echo x; exit 1")])([], 5) == nil)
         let start = Date()
-        #expect(T3ThreadLocator.command(at: [try script("slow", "exec sleep 20")], timeout: 0.2)([]) == nil)
+        #expect(T3ThreadLocator.command(at: [try script("slow", "exec sleep 20")])([], 0.2) == nil)
         #expect(Date().timeIntervalSince(start) < 10)
     }
 
@@ -115,7 +115,7 @@ private struct FakeFiles: CommandFiles {
 
     /// t3 の代わり。projects は、フォルダとプロジェクトの ID。頼まれたことを calls に残す
     private func locator(_ answer: Data?, projects: [String: String] = [:], running: [String] = [], calls: Locked<[[String]]> = Locked([])) -> T3ThreadLocator {
-        T3ThreadLocator(threadID: { _ in threadID }, t3: { arguments in
+        T3ThreadLocator(threadID: { _ in threadID }, t3: { arguments, _ in
             calls.withLock { $0.append(arguments) }
             if arguments[1] == "show" { return answer }
             return projects[arguments[3]].map { Data(#"[{"projectId":"\#($0)"}]"#.utf8) }
@@ -136,13 +136,15 @@ private struct FakeFiles: CommandFiles {
         #expect(gone.directory == nil && gone.files == ProjectFiles() && gone.commands.contains("context"))
     }
 
-    /// 動いているエージェントの作業フォルダから、プロジェクトのいちばん上のフォルダを探して覚える
+    /// 動いているスレッドの作業フォルダから、同じプロジェクトのものを探して覚える
     @Test func findsAndRemembersTheProjectFolder() throws {
-        let id = projectID(), project = try folder("project"), inside = try folder("project/a/b"), other = try folder("other")
-        let projects = [project: id, project + "/a": id, inside: id, other: "p-other"]
-        let answer = Self.shown(project: id)
-        #expect(locator(answer, projects: projects, running: [other, inside]).locate(pid: 1).directory == project)
-        let calls = Locked([[String]]())
+        let id = projectID(), project = try folder("project"), other = try folder("other")
+        let answer = Self.shown(project: id), calls = Locked([[String]]())
+        #expect(locator(answer, projects: [root: id, project: id, other: "p-other"], running: [other, project, project], calls: calls)
+            .locate(pid: 1).directory == project)
+        // 聞くのは、動いているスレッドのフォルダだけ（上のフォルダにはたどらない）
+        #expect(Set(calls.value.dropFirst().map { $0[3] }) == [project, other] && calls.value.count == 3)
+        calls.value = []
         #expect(locator(answer, calls: calls).locate(pid: 1).directory == project)
         #expect(calls.value.count == 1)
         // 覚えるのは ID とフォルダの組だけ
@@ -153,6 +155,42 @@ private struct FakeFiles: CommandFiles {
         #expect(locator(answer).locate(pid: 1).directory == nil)
         #expect(T3Projects().folder(of: id) == nil)
         #expect(Storage.load([String: String].self, from: "t3code-projects.json")?[id] == nil)
+    }
+
+    /// 同じプロジェクトのフォルダが 2 つ見つかったら、どちらも使わない。確かめられないフォルダが残ったら、覚えない
+    @Test func doesNotGuessTheProjectFolder() throws {
+        let id = projectID(), project = try folder("project"), tracked = try folder("tracked"), answer = Self.shown(project: id)
+        #expect(locator(answer, projects: [project: id, tracked: id], running: [project, tracked]).locate(pid: 1).directory == nil)
+        #expect(T3Projects().folder(of: id) == nil)
+        #expect(locator(answer, projects: [project: id], running: [project, tracked]).locate(pid: 1).directory == project)
+        #expect(T3Projects().folder(of: id) == nil)
+    }
+
+    @Test func recognizesTheAgentsOfThreads() {
+        let server = ["/Applications/T3 Code (Nightly).app/Contents/MacOS/T3 Code (Nightly)", "server.mjs"]
+        let resumed = ["/Users/me/.local/bin/claude", "--verbose", "--resume", "s1"]
+        #expect(T3Code.runsThread(resumed, parent: server) && T3Code.runsThread(resumed, parent: nil))
+        #expect(T3Code.runsThread(["claude", "--session-id=s1"], parent: ["node", "/Users/me/.t3/bin/t3", "serve"]))
+        // エージェントや中の端末が動かしたもの
+        for parent in [["/bin/zsh", "-c", "claude"], ["claude", "--resume", "s0"], ["codex", "app-server"], []] {
+            #expect(!T3Code.runsThread(resumed, parent: parent), "\(parent)")
+        }
+        // 題名を作るときなどの、会話ではないもの
+        #expect(!T3Code.runsThread(["claude", "-p", "--output-format", "json"], parent: server))
+        #expect(!T3Code.runsThread(["codex", "app-server", "--resume"], parent: server))
+    }
+
+    /// 画面の要素がいくつあっても、T3 Code の返事が遅くても、決めた時間でやめる
+    @Test func stopsReadingTheScreenInTime() {
+        let seen = Locked(0)
+        let slow = T3ThreadLocator.firstURL(from: 0, until: Date() + 0.2, url: { _ in
+            seen.withLock { $0 += 1 }
+            usleep(20_000)
+            return nil
+        }, children: { [$0 + 1] })
+        #expect(slow == nil && seen.value <= 11)
+        #expect(T3ThreadLocator.firstURL(from: 0, until: Date() + 20, url: { $0 == 5 ? "found" : nil }, children: { [$0 + 1] }) == "found")
+        #expect(T3ThreadLocator.firstURL(from: 0, until: Date() + 20, url: { $0 == 500 ? "far" : nil }, children: { [$0 + 1] }) == nil)
     }
 
     /// git の worktree は、元のリポジトリと同じプロジェクトとして返ってくるが、プロジェクトのフォルダではない
@@ -179,7 +217,7 @@ private struct FakeFiles: CommandFiles {
 
     @Test func cancellingDoesNotWait() async {
         let release = DispatchSemaphore(value: 0), finished = Locked(false)
-        let slow = T3Code.lookup(within: 30) {
+        let slow = T3Code.lookup(slots: T3Code.Slots(1)) {
             _ = release.wait(timeout: .now() + 20)
             finished.withLock { $0 = true }
             return AgentTarget(agents: [.t3Code], commands: ["late"])
@@ -193,20 +231,42 @@ private struct FakeFiles: CommandFiles {
         #expect(finished.value)
     }
 
-    @Test func givesUpAfterTheLimit() async {
-        let release = DispatchSemaphore(value: 0)
-        let slow = T3Code.lookup(within: 0.05) {
+    /// 音声認識のヒントは少しだけ待つ。待つのをやめても、調べは続く
+    @Test func hintsWaitOnlyBriefly() async {
+        let release = DispatchSemaphore(value: 0), found = AgentTarget(agents: [.t3Code], commands: ["found"])
+        let slow = T3Code.lookup(slots: T3Code.Slots(1)) {
             _ = release.wait(timeout: .now() + 20)
-            return AgentTarget()
+            return found
         }
-        #expect(await slow.value == T3Code.anyThread)
+        #expect(await T3Code.soon(slow, within: 0.05).value == T3Code.anyThread)
         release.signal()
+        #expect(await slow.value == found)
+        #expect(await T3Code.soon(slow, within: 20).value == found)
+    }
+
+    /// 取り消した調べが残っている間は、決めた数より多く始めない
+    @Test func limitsConcurrentLookups() async {
+        let release = DispatchSemaphore(value: 0), started = Locked(0), slots = T3Code.Slots(2)
+        let lookups = (0..<5).map { _ in
+            T3Code.lookup(slots: slots) {
+                started.withLock { $0 += 1 }
+                _ = release.wait(timeout: .now() + 20)
+                return AgentTarget(agents: [.t3Code], commands: ["late"])
+            }
+        }
+        for l in lookups.dropFirst(2) { #expect(await l.value == T3Code.anyThread) }
+        for _ in 0..<500 where started.value < 2 { try? await Task.sleep(for: .milliseconds(10)) }
+        #expect(started.value == 2)
+        for _ in 0..<2 { release.signal() }
+        for l in lookups.prefix(2) { #expect(await l.value.commands == ["late"]) }
+        // 終われば、また調べられる
+        #expect(await T3Code.lookup(slots: slots) { AgentTarget(commands: ["again"]) }.value.commands == ["again"])
     }
 
     /// 調べ終えていれば、話し終えて取り消しても結果を使う
     @Test func keepsAFinishedResult() async {
         let found = AgentTarget(agents: [.t3Code], commands: ["found"])
-        let quick = T3Code.lookup { found }
+        let quick = T3Code.lookup(slots: T3Code.Slots(1)) { found }
         #expect(await quick.value == found)
         quick.cancel()
         #expect(await quick.value == found)
