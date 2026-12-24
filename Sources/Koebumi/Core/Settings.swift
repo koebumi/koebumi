@@ -184,16 +184,10 @@ struct AppSettings: Codable, Equatable {
         return a.trimmingCharacters(in: slash) == b.trimmingCharacters(in: slash)
     }
 
-    /// 整形に使う AI の種類とモデル。どれかが違えば、同じ文でも整え方が違いうる
-    var llmIdentity: String {
-        switch llmProvider {
-        case .none: return ""
-        // モデルは macOS と一緒に新しくなる
-        case .appleOnDevice: return "appleOnDevice " + ProcessInfo.processInfo.operatingSystemVersionString
-        case .claude, .claudeCode: return "\(llmProvider.rawValue) \(claudeModel)"
-        case .codex: return "codex \(codexModel)"
-        case .openAICompatible: return "\(compatService.rawValue) \(compatBaseURL(compatService)) \(compatModel(compatService))"
-        }
+    /// 学習した文体を見本の文で試す AI（StyleTrial）。オンデバイスのモデルは macOS と一緒に新しくなるので、版が変わったら試し直す。
+    /// クラウドの AI では、頼まれていない送信と費用が増えるので試さない（nil）
+    var styleTrialEngine: String? {
+        llmProvider == .appleOnDevice ? "appleOnDevice " + ProcessInfo.processInfo.operatingSystemVersionString : nil
     }
 
     func style(for category: AppCategory) -> StylePreset {

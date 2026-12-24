@@ -386,7 +386,9 @@ enum CLI {
                 if !files.paths.isEmpty { fields["project_files"] = files.paths.count }
                 if !named.names.isEmpty { fields["file_names"] = named.names }
                 let style = PersonalizationStore.shared.profile.promptDescription(for: category)
-                let trial = style.map { StyleTrial(style: $0, category: category, languages: [lang], engine: settings.llmIdentity) }
+                let trial = settings.styleTrialEngine.flatMap { engine in
+                    style.map { StyleTrial(style: $0, category: category, languages: [lang], engine: engine) }
+                }
                 let polish = PolishRequest(
                     transcript: named.text, mode: mode, sourceLanguages: [lang],
                     targetLanguage: mode == .translate ? (value("--target") ?? settings.currentTranslationTarget) : nil,

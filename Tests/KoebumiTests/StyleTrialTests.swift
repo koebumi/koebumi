@@ -18,8 +18,7 @@ import Testing
     /// 本物の AI・マイク・設定・文体のファイルを使わない。文体を学習した種類のアプリは「その他」だけにする
     private func controller(_ engine: PolishEngine, delay: Duration = .zero) -> DictationController {
         var settings = AppSettings()
-        settings.llmProvider = .claude
-        settings.claudeModel = "model-a"
+        settings.llmProvider = .appleOnDevice
         settings.dictationLanguages = ["ja-JP"]
         for c in AppCategory.allCases where c != .other { settings.categoryStyles[c.rawValue] = .formal }
         let c = DictationController()
@@ -75,8 +74,19 @@ import Testing
         #expect(await staysQuiet(engine))
     }
 
-    /// 変えた・使えない出力を返した・失敗した。どれも 1 回で決めて、同じ組では繰り返さない
-    @Test(arguments: ["楽しみです！", "申し訳ありませんが、お手伝いできません。", nil])
+    /// 使えない出力は捨てて、AI を待たないときと同じ文を入力するので、文を変えたことにはならない
+    @Test func rejectedOutputDoesNotChangeTheText() async throws {
+        let engine = PolishEngine { $0 == "わかった。" ? "わかりました。" : $0 }
+        let c = controller(engine)
+        c.startStyleTrials()
+        // 捨てた文は、本番と同じく 1 回やり直す
+        #expect(await eventually { engine.calls == StyleTrial.samples.count + 1 })
+        #expect(await staysQuiet(engine))
+        #expect(try await dictate(c, engine) == 0)
+    }
+
+    /// 文を変えた・失敗した。どちらも 1 回で決めて、同じ組では繰り返さない
+    @Test(arguments: ["楽しみです！", nil])
     func aStyleThatChangesShortTextUsesTheAI(_ output: String?) async throws {
         let engine = PolishEngine { sample in
             guard sample == "楽しみです。" else { return sample }
@@ -95,12 +105,13 @@ import Testing
         #expect(await staysQuiet(engine) && engine.calls == calls)
     }
 
-    @Test func aNewStyleOrAIIsTriedAgain() async throws {
+    @Test func aNewStyleIsTriedAgain() async throws {
         let engine = PolishEngine()
         let c = controller(engine)
         c.startStyleTrials()
         let count = StyleTrial.samples.count
         #expect(await eventually { engine.calls == count })
+        #expect(await staysQuiet(engine))
         #expect(try await dictate(c, engine) == 0)
         // 変わった直後は、まだ記録がないので AI に渡す。録音の流れを見るので、裏で試すのはその後まで止めておく
         c.styleTrials = StyleTrialRunner(personalization: c.personalization, delay: .milliseconds(300))
@@ -109,13 +120,34 @@ import Testing
         #expect(await eventually { engine.calls == count * 2 + 1 })
         #expect(await staysQuiet(engine))
         #expect(try await dictate(c, engine) == 0)
-        c.settingsStore.settings.claudeModel = "model-b"
-        #expect(try await dictate(c, engine) == 1)
-        #expect(await eventually { engine.calls == count * 3 + 2 })
+    }
+
+    /// クラウドの AI には見本を送らず、学習した文体があれば毎回 AI に渡す
+    @Test(arguments: LLMProvider.allCases.filter { $0 != .appleOnDevice && $0 != .none })
+    func samplesAreNeverSentToCloudAI(_ provider: LLMProvider) async throws {
+        let engine = PolishEngine()
+        let c = controller(engine)
+        c.settingsStore.settings.llmProvider = provider
+        c.startStyleTrials()
+        c.begin(.dictate)
+        c.cancel()
         #expect(await staysQuiet(engine))
-        #expect(try await dictate(c, engine) == 0)
-        // 前の AI に戻したら、前の記録を使う
-        c.settingsStore.settings.claudeModel = "model-a"
+        #expect(engine.calls == 0)
+        #expect(try await dictate(c, engine) == 1)
+        #expect(engine.calls == 1)
+    }
+
+    /// オンデバイスで確かめた記録を、ほかの AI には使わない。戻したら、前の記録を使う
+    @Test func theRecordIsOnlyForTheAIThatWasTried() async throws {
+        let engine = PolishEngine()
+        let c = controller(engine)
+        c.startStyleTrials()
+        #expect(await eventually { engine.calls == StyleTrial.samples.count })
+        #expect(await staysQuiet(engine))
+        c.settingsStore.settings.llmProvider = .claude
+        #expect(try await dictate(c, engine) == 1)
+        #expect(await staysQuiet(engine))
+        c.settingsStore.settings.llmProvider = .appleOnDevice
         #expect(try await dictate(c, engine) == 0)
         #expect(await staysQuiet(engine))
     }

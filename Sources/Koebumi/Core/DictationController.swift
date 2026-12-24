@@ -781,9 +781,9 @@ final class DictationController: ObservableObject {
     /// 学習した文体で整形するときの StyleTrial。メールと、口調を指定した種類のアプリでは、短い文も AI に渡すので試さない
     private func styleTrial(for category: AppCategory, language: String) -> StyleTrial? {
         let s = settings
-        guard s.personalizationEnabled, s.llmProvider != .none, category != .email, s.style(for: category) == .auto,
+        guard s.personalizationEnabled, let engine = s.styleTrialEngine, category != .email, s.style(for: category) == .auto,
               let style = personalization.profile.promptDescription(for: category) else { return nil }
-        return StyleTrial(style: style, category: category, languages: s.sttLanguages(current: language), engine: s.llmIdentity)
+        return StyleTrial(style: style, category: category, languages: s.sttLanguages(current: language), engine: engine)
     }
 
     /// 起動したときに 1 回呼ぶ。文体の学習・設定の変更・録音の終わりのたびに、記録のない文体があれば裏で試す

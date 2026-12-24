@@ -7,7 +7,7 @@ struct StyleTrial: Equatable {
     var style: String
     var category: AppCategory
     var languages: [String]
-    /// AI の種類とモデル（AppSettings.llmIdentity）
+    /// 試す AI（AppSettings.styleTrialEngine）
     var engine: String
 
     /// 自作の短文。文体で変わりやすい形をひととおり入れ、変わりやすいものから並べる（1 文でも変わったら、残りは試さない）。
@@ -27,7 +27,7 @@ struct StyleTrial: Equatable {
         "明日の朝に送ります。",
     ]
 
-    /// 本番の整形と同じ指示で、辞書と画面の語だけを除いたもの（クラウドの AI には、文体と見本の文だけを送る）
+    /// 本番の整形と同じ指示で、辞書と画面の語だけを除いたもの
     func request(_ sample: String) -> PolishRequest {
         PolishRequest(transcript: sample, mode: .dictate, sourceLanguages: languages, targetLanguage: nil, appName: category.sampleAppName,
                       category: category, styleDescription: category.defaultStyleDescription, personalStyle: style, vocabulary: [], corrections: [])
@@ -39,10 +39,13 @@ struct StyleTrial: Equatable {
         return SHA256.hash(data: Data(parts.joined(separator: "\0").utf8)).map { String(format: "%02x", $0) }.joined()
     }
 
-    /// AI が見本の文を、決まった処理だけの文と同じまま返すか。使えない出力を返したときも、変えるとみなす
+    /// AI を待っても、入力される文が決まった処理だけの文と同じか。
+    /// 本番と同じ Polisher.run で比べるので、OutputGuard が捨てて決まった処理だけの文になったときは、変わらないと数える。
+    /// 失敗したときも同じ文になるが、整形した結果ではないので、警告で見分けてエラーにする
     func keeps(_ sample: String, engine: LLMEngine) async throws -> Bool {
-        let r = request(sample)
-        return Polisher.accepted(try await engine.polish(r), r) == BasicCleaner.clean(sample)
+        let out = try await Polisher.run(request(sample), engine: engine)
+        if let warning = out.warning { throw LLMError.unavailable(warning) }
+        return out.text == out.plain
     }
 }
 
@@ -84,7 +87,7 @@ final class StyleTrialRunner {
         task = nil
     }
 
-    /// 今試しているものを止めて、記録がないものを待機中に試す。engine は、試すものがあるときだけ作る（API キーを毎回読まない）
+    /// 今試しているものを止めて、記録がないものを待機中に試す。engine は、試すものがあるときだけ作る
     func start(_ trials: [StyleTrial], engine: @autoclosure () -> LLMEngine?) {
         cancel()
         let keyed = trials.map { ($0, $0.key) }.filter { personalization.styleKeepsShortText($0.1) == nil }
