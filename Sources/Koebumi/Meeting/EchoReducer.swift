@@ -110,6 +110,8 @@ struct EchoCancelled {
     /// 引いて小さくなった量と、引いた音の量（どちらも、周波数ごとにマイクの音の大きさで割って足したもの）。
     /// 比は、引いた音がそのまま入っていれば 1、関係のない音を足しただけなら -1 に近づく
     var gained: Float, weight: Float
+    /// マイクの音が録れていないところ（ぴったり 0 が続く）。residual と echo も 0
+    var muted: [Bool]
 }
 
 /// Mac で鳴った音に、部屋とスピーカーの響き方を表すフィルターを掛けて、マイクに回り込んだ音を作り、引く。
@@ -145,6 +147,11 @@ final class EchoCanceller {
     private var turn = 0
     /// これまでに聞いた回り込みの量
     private var heard: Float = 0
+    /// マイクの 0 がこれだけ続いたら、録れていないとみなす（8 ミリ秒）。会議中に音声入力を使っている間と、マイクをつなぎ直している間は、0 で埋めて録音される。
+    /// そのまま覚えると「回り込みがなくなった」と学び、0 の間と、終わってから 1〜10 秒、相手の声が残った
+    private static let mutedRun = 128
+    /// 前の chunk の終わりで、0 が続いていた長さ
+    private var zeros = 0
 
     /// 先頭の chunk を処理する。どちらの音声にも needed 以上の長さが要る
     func process(_ microphone: [Float], _ system: [Float]) -> EchoCancelled {
@@ -162,30 +169,47 @@ final class EchoCanceller {
         pastIm = Array(xIm[Self.blocks * n..<(Self.blocks + parts) * n])
         let power = vDSP.add(multiplication: (xRe, xRe), multiplication: (xIm, xIm))
 
+        let muted = findMuted(microphone)
+        // 少しでも録れていないブロックでは、覚えない
+        let deaf = (0..<blocks).map { muted[$0 * n..<($0 + 1) * n].contains(true) }
+
         let now = 0..<Self.blocks, ahead = Self.blocks..<blocks
         // 相手が初めて話したときは、まだ何も覚えていないので、次の chunk で先に覚える
-        if heard < 1000 { _ = run(microphone, xRe, xIm, power, ahead) }
-        let first = run(microphone, xRe, xIm, power, now)
-        _ = run(microphone, xRe, xIm, power, ahead)
+        if heard < 1000 { _ = run(microphone, muted, deaf, xRe, xIm, power, ahead) }
+        let first = run(microphone, muted, deaf, xRe, xIm, power, now)
+        _ = run(microphone, muted, deaf, xRe, xIm, power, ahead)
         // 2 回目は、先のブロックまで見て、自分の声の大きさを見積もる
-        var result = run(microphone, xRe, xIm, power, now, voice: Self.smoothed(first.spectrum))
+        var result = run(microphone, muted, deaf, xRe, xIm, power, now, voice: Self.smoothed(first.spectrum, deaf))
         let d = Array(microphone[..<Self.chunk])
         // 2 回目は同じ音で覚えた後なので、回り込みがなくても小さくなる。回り込みがあるかは、1 回目で決める
         let (gained, weight) = evidence(d, first.residual, first.echo)
         heard += weight
         Self.takeQuieter(&result, first)
-        return EchoCancelled(microphone: d, residual: result.residual, echo: result.echo, gained: gained, weight: weight)
+        return EchoCancelled(microphone: d, residual: result.residual, echo: result.echo, gained: gained, weight: weight, muted: Array(muted[..<Self.chunk]))
+    }
+
+    private func findMuted(_ microphone: [Float]) -> [Bool] {
+        var muted = [Bool](repeating: false, count: 2 * Self.chunk), run = zeros
+        for i in 0...muted.count {
+            if i < muted.count, microphone[i] == 0 { run += 1; continue }
+            if run >= Self.mutedRun { for k in max(0, i - run)..<i { muted[k] = true } }
+            run = 0
+        }
+        let last = microphone[..<Self.chunk].reversed().prefix { $0 == 0 }.count
+        zeros = last == Self.chunk ? zeros + last : last
+        return muted
     }
 
     private typealias Pass = (residual: [Float], echo: [Float], spectrum: [Float])
 
-    /// 前後 2 ブロックまでの平均
-    private static func smoothed(_ s: [Float]) -> [Float] {
+    /// 前後 2 ブロックまでの平均。録れていないブロックは数えない
+    private static func smoothed(_ s: [Float], _ deaf: [Bool]) -> [Float] {
         let n = bins
         var out = [Float](repeating: 0, count: s.count)
         out.withUnsafeMutableBufferPointer { o in s.withUnsafeBufferPointer { s in
             for b in 0..<blocks {
-                let near = max(0, b - 2)...min(blocks - 1, b + 2)
+                let near = (max(0, b - 2)...min(blocks - 1, b + 2)).filter { !deaf[$0] }
+                guard !near.isEmpty else { continue }
                 var scale = 1 / Float(near.count)
                 for k in near { vDSP_vsma(s.baseAddress! + k * n, 1, &scale, o.baseAddress! + b * n, 1, o.baseAddress! + b * n, 1, vDSP_Length(n)) }
             }
@@ -231,8 +255,9 @@ final class EchoCanceller {
         return (gained, weight)
     }
 
-    /// range のブロックを、覚えながら引く。voice は、引いた残り（自分の声と雑音）の大きさの見積もり。なければ、流しながら見積もる
-    private func run(_ microphone: [Float], _ xRe: [Float], _ xIm: [Float], _ power: [Float], _ range: Range<Int>, voice: [Float]? = nil) -> Pass {
+    /// range のブロックを、覚えながら引く。muted のところは引かず、deaf のブロックでは覚えない。voice は、引いた残り（自分の声と雑音）の大きさの見積もり。なければ、流しながら見積もる
+    private func run(_ microphone: [Float], _ muted: [Bool], _ deaf: [Bool], _ xRe: [Float], _ xIm: [Float], _ power: [Float], _ range: Range<Int>,
+                     voice: [Float]? = nil) -> Pass {
         let n = Self.bins, len = vDSP_Length(n), blocks = range.count, parts = Self.partitions
         var residual = [Float](repeating: 0, count: blocks * n), echo = residual, spectrum = residual
         let zero = [Float](repeating: 0, count: n)
@@ -258,12 +283,13 @@ final class EchoCanceller {
                 }
                 fft.inverse(y.realp, y.imagp, &time)
                 for i in 0..<n {
-                    let y = time[n + i], e = microphone[(range.lowerBound + b) * n + i] - y
+                    let at = (range.lowerBound + b) * n + i, y = muted[at] ? 0 : time[n + i], e = microphone[at] - y
                     echo[b * n + i] = y
                     residual[b * n + i] = e
                     time[i] = 0
                     time[n + i] = e
                 }
+                if deaf[range.lowerBound + b] { continue }
                 fft.forward(time, &eRe, &eIm)
                 for i in 0..<n {
                     let s = eRe[i] * eRe[i] + eIm[i] * eIm[i]
@@ -338,6 +364,8 @@ final class EchoGate {
         var residual: [Float], echo: [Float]
         var noise = [Float](repeating: 0, count: bands)
         var present: Bool
+        /// マイクの音が録れていないところを含む。雑音と引き残しの見積もりに使わない
+        var muted: Bool
     }
 
     private let fft = EchoFFT()
@@ -349,6 +377,7 @@ final class EchoGate {
     private var next = 0
     /// まだ決めていない音声。next の枠の始まりから。いちばん始めの枠の前半は、録音の始まる前なので無音にする
     private var microphone = [Float](repeating: 0, count: block), residual = [Float](repeating: 0, count: block), echo = [Float](repeating: 0, count: block)
+    private var muted = [Bool](repeating: true, count: block)
     /// 前の枠の後半
     private var overlap = [Float](repeating: 0, count: block)
     /// 引き残しと引いた音の比（-40〜20 dB、1 dB ごと）の分布
@@ -362,6 +391,7 @@ final class EchoGate {
         microphone += c.microphone
         residual += c.residual
         echo += c.echo
+        muted += c.muted
         // 相手がほとんど話していないところでは、前の判断を続ける
         if c.weight > 300 {
             gained = gained * 0.7 + c.gained
@@ -380,11 +410,14 @@ final class EchoGate {
         let kept = decide(next..<until)
         var output: [Float] = []
         for t in next..<until { output += render(t, keep: kept[t - next]) }
+        // 録れていないところは、雑音も足さずに 0 のまま返す
+        for i in output.indices where muted[i] { output[i] = 0 }
         let done = (until - next) * Self.block
         next = until
         microphone.removeFirst(done)
         residual.removeFirst(done)
         echo.removeFirst(done)
+        muted.removeFirst(done)
         let old = next - Self.history - first
         if old > 0 {
             frames.removeFirst(old)
@@ -407,7 +440,8 @@ final class EchoGate {
         }
         // 残響は、フィルターの長さを超えても少し続く
         let echo = banded(echo), tail = frames.last?.echo ?? echo
-        frames.append(Frame(residual: banded(residual), echo: zip(echo, tail).map { max($0, $1 * 0.7) }, present: present))
+        frames.append(Frame(residual: banded(residual), echo: zip(echo, tail).map { max($0, $1 * 0.7) }, present: present,
+                            muted: muted[(t - next) * Self.block..<(t - next) * Self.block + EchoFFT.size].contains(true)))
     }
 
     /// その場の雑音の大きさ。前 8 秒と先 2.5 秒のうち、静かなほうから 1 割の値を使う。
@@ -415,7 +449,8 @@ final class EchoGate {
     private func estimateNoise(from start: Int) {
         let step = 25
         func quiet(_ range: Range<Int>, every: Int, _ b: Int) -> Float {
-            var sorted = stride(from: range.lowerBound, to: range.upperBound, by: every).map { frames[$0].residual[b] }
+            var sorted = stride(from: range.lowerBound, to: range.upperBound, by: every).filter { !frames[$0].muted }.map { frames[$0].residual[b] }
+            guard !sorted.isEmpty else { return 0 }
             vDSP.sort(&sorted, sortOrder: .ascending)
             return sorted[sorted.count / 10]
         }
@@ -428,7 +463,7 @@ final class EchoGate {
 
     private func learnRatios(from start: Int) {
         for f in frames[start...] {
-            for b in 0..<Self.bands where f.echo[b] > 4 * f.noise[b] {
+            for b in 0..<Self.bands where !f.muted && f.echo[b] > 4 * f.noise[b] {
                 let at = b * Self.ratioCount
                 vDSP.multiply(1 - 1 / 2000, ratios[at..<at + Self.ratioCount], result: &ratios[at..<at + Self.ratioCount])
                 let ratio = 10 * log10((f.residual[b] + 1e-9) / f.echo[b]) - Self.lowestRatio

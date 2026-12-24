@@ -151,33 +151,15 @@ private struct Failure: LocalizedError { var errorDescription: String? { "つな
 
     @Test func theAppRemovesTheEcho() { #expect(MeetingController.Dependencies().makeEchoReducer() is MeetingEchoReducer) }
 
-    /// 音から除けなかった相手の声は、相手の文と比べて外す。自分が後から同じことを言った文は残す
-    @Test func whatTheOthersSaidIsNotKeptAsMine() async throws {
-        let bench = Bench(), said = "来週の打ち合わせは水曜日の午後にしましょう"
-        bench.texts.value = [2: said, 4: said + "。", 5: said]
+    /// 相手の話と重なった、同じ言葉の短い返事を残す。文が似ていても、回り込みとは決められない
+    @Test func aReplyInTheSameWordsAsTheOthersIsKept() async throws {
+        let bench = Bench()
+        bench.texts.value = [2: "資料は私が作ります。", 4: "資料は私が作りますか、それとも佐藤さんが作りますか。"]
         let id = try await bench.start()
-        bench.capture.feed(talk(20, [1: 1, 5: 2, 14: 5]), talk(20, [5: 4]))
+        bench.capture.feed(talk(20, [1: 1, 6: 2]), talk(20, [5: 4]))
         bench.controller.stop()
         await bench.controller.finishWork(id)
-        #expect(bench.lines(id) == ["me 文1 1", "others \(said)。 5", "me \(said) 14"])
-        #expect(bench.lines(id, MeetingStore(root: bench.root)) == bench.lines(id), "開き直しても戻らない")
-    }
-
-    /// 後から書き起こせたところにも、相手の声が入っていることがある
-    @Test func whatTheOthersSaidIsDroppedFromARecoveredSection() async throws {
-        let bench = Bench(), said = "来週の打ち合わせは水曜日の午後にしましょう"
-        bench.texts.value = [2: said, 4: said]
-        bench.bad.value = [2]
-        let id = try await bench.start()
-        bench.capture.feed(talk(20, [1: 1, 5: 2]), talk(20, [5: 4]))
-        bench.controller.stop()
-        await bench.controller.finishWork(id)
-        #expect(bench.store.meeting(id)?.missed.count == 1 && bench.store.meeting(id)?.stage == .finished)
-        bench.bad.value = []
-        bench.controller.retryTranscription(id)
-        await bench.controller.finishWork(id)
-        #expect(bench.lines(id) == ["me 文1 1", "others \(said) 5"])
-        #expect(bench.store.meeting(id)?.missed == [])
+        #expect(bench.lines(id) == ["me 文1 1", "others 資料は私が作りますか、それとも佐藤さんが作りますか。 5", "me 資料は私が作ります。 6"])
     }
 
     @Test func anInPersonMeetingHasOneTrack() async throws {
