@@ -286,3 +286,9 @@ private let rate = 16000
         #expect(reducer.lengths.allSatisfy { $0.0 == $0.1 })
     }
 }
+
+/// 何も除かない
+final class NoEchoReducer: EchoReducer {
+    func process(microphone: [Float], system: [Float]) -> [Float] { microphone }
+    func finish() -> [Float] { [] }
+}

@@ -22,7 +22,8 @@ final class MeetingStore: ObservableObject {
     private let root: URL?
 
     /// transcript.jsonl の 1 行。発言と、その発言まで書き起こしたら次にどこから始めるかを、1 回で書く。
-    /// 別々に書くと、間で落ちたときに、同じ文が 2 回入る。発言のないところを読み飛ばしたときは、speaker と resume だけになる
+    /// 別々に書くと、間で落ちたときに、同じ文が 2 回入る。発言のないところを読み飛ばしたときは、speaker と resume だけになる。
+    /// 発言を外すときは、元の行を残したまま、id と isDropped だけの行を足す
     private struct Line: Codable {
         var id: Int?
         var speaker: Utterance.Speaker
@@ -30,6 +31,7 @@ final class MeetingStore: ObservableObject {
         var end: TimeInterval?
         var text: String?
         var resume: TimeInterval?
+        var isDropped: Bool?
 
         var utterance: Utterance? {
             guard let id, let start, let end, let text else { return nil }
@@ -152,6 +154,16 @@ final class MeetingStore: ObservableObject {
         update(id) { $0.missed.removeAll { $0 == missed } }
     }
 
+    /// 発言を外す。保存できなければエラーを投げ、何も外さない
+    func drop(_ utterances: [Utterance], from id: UUID) throws {
+        guard meeting(id) != nil, !utterances.isEmpty else { return }
+        _ = load(id)
+        try write(utterances.map { Line(id: $0.id, speaker: $0.speaker, isDropped: true) }, to: id)
+        let dropped = Set(utterances.map(\.id))
+        loaded[id]?.content.utterances.removeAll { dropped.contains($0.id) }
+        contentChanges.send(id)
+    }
+
     /// 書き起こしの済んだ位置（秒）。続きはここから始める
     func transcribed(_ speaker: Utterance.Speaker, in id: UUID) -> TimeInterval { load(id).resume[speaker] ?? 0 }
 
@@ -238,13 +250,16 @@ final class MeetingStore: ObservableObject {
         var read = LoadedMeeting()
         let data = (try? Data(contentsOf: folder.appendingPathComponent(MeetingFiles.transcript))) ?? Data()
         let decoder = JSONDecoder()
-        var ids: Set<Int> = []
+        var ids: Set<Int> = [], dropped: Set<Int> = []
         // 壊れた行（書いている途中で落ちたときの最後の行など）は飛ばす
         for bytes in data.split(separator: UInt8(ascii: "\n")) {
             guard let line = try? decoder.decode(Line.self, from: bytes) else { continue }
             read.advance(line.speaker, to: line.resume)
+            if line.isDropped == true, let id = line.id { dropped.insert(id) }
             if let utterance = line.utterance, ids.insert(utterance.id).inserted { read.add(utterance) }
         }
+        // 番号は、外した発言の分も数えたままにする
+        read.content.utterances.removeAll { dropped.contains($0.id) }
         read.content.notes = (try? String(contentsOf: folder.appendingPathComponent(MeetingFiles.notes), encoding: .utf8)) ?? ""
         read.content.minutes = Storage.load(Minutes.self, at: folder.appendingPathComponent(MeetingFiles.minutes))
         loaded[id] = read

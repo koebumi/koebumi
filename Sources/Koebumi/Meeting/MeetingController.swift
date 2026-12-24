@@ -40,7 +40,7 @@ final class MeetingController: ObservableObject {
         var settings: @MainActor () -> SettingsStore = { .shared }
         var makeCapture: @MainActor () -> any MeetingCapture = { LiveMeetingCapture() }
         /// マイクに回り込んだ相手の声を除く部品。書き起こしを始めるたびに作る
-        var makeEchoReducer: @MainActor () -> EchoReducer = { NoEchoReducer() }
+        var makeEchoReducer: @MainActor () -> EchoReducer = { MeetingEchoReducer() }
         var transcriber: @MainActor (AppSettings) -> FileTranscriber = { settings in
             let words = DictionaryStore.shared
             return FileTranscriber(settings: settings, language: settings.currentDictationLanguage, vocabulary: words.terms,

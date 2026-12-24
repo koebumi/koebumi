@@ -59,6 +59,8 @@ private struct Failure: LocalizedError { var errorDescription: String? { "つな
         let recognized = Locked(0)
         /// 何度試しても認識できない文の番号
         let bad = Locked<Set<Int>>([])
+        /// 番号ごとに、認識した文を決める
+        let texts = Locked<[Int: String]>([:])
         /// 同時に認識している区間の数と、その最大
         let running = Locked((now: 0, most: 0))
         let free = Locked<Int64>(10_000_000_000)
@@ -82,7 +84,9 @@ private struct Failure: LocalizedError { var errorDescription: String? { "つな
             dependencies.store = { store }
             dependencies.settings = { [settings] in settings }
             dependencies.makeCapture = { [capture] in capture }
-            dependencies.transcriber = { [isFailing, recognized, bad, running] settings in
+            // 本物は、数秒先まで聞いてから返す
+            dependencies.makeEchoReducer = { NoEchoReducer() }
+            dependencies.transcriber = { [isFailing, recognized, bad, texts, running] settings in
                 let engine = settings.sttProvider == .local ? "L" : ""
                 return FileTranscriber(recognize: { audio in
                     running.withLock { $0 = ($0.now + 1, max($0.most, $0.now + 1)) }
@@ -91,7 +95,7 @@ private struct Failure: LocalizedError { var errorDescription: String? { "つな
                     let number = Int((audio.peak * 10).rounded())
                     if isFailing.value || bad.value.contains(number) { throw Failure() }
                     recognized.withLock { $0 += 1 }
-                    return .text("\(engine)文\(number)")
+                    return .text(texts.value[number] ?? "\(engine)文\(number)")
                 })
             }
             dependencies.obstacle = { [unowned self] _ in obstacle }
@@ -143,6 +147,37 @@ private struct Failure: LocalizedError { var errorDescription: String? { "つな
         #expect(meeting.stage == .finished && meeting.problem == nil && abs(meeting.duration - 23) < 0.01)
         #expect(meeting.hasAudio == keepsAudio && bench.hasAudio(id) == keepsAudio)
         #expect(bench.finished == [id] && bench.capture.isStopped.value)
+    }
+
+    @Test func theAppRemovesTheEcho() { #expect(MeetingController.Dependencies().makeEchoReducer() is MeetingEchoReducer) }
+
+    /// 音から除けなかった相手の声は、相手の文と比べて外す。自分が後から同じことを言った文は残す
+    @Test func whatTheOthersSaidIsNotKeptAsMine() async throws {
+        let bench = Bench(), said = "来週の打ち合わせは水曜日の午後にしましょう"
+        bench.texts.value = [2: said, 4: said + "。", 5: said]
+        let id = try await bench.start()
+        bench.capture.feed(talk(20, [1: 1, 5: 2, 14: 5]), talk(20, [5: 4]))
+        bench.controller.stop()
+        await bench.controller.finishWork(id)
+        #expect(bench.lines(id) == ["me 文1 1", "others \(said)。 5", "me \(said) 14"])
+        #expect(bench.lines(id, MeetingStore(root: bench.root)) == bench.lines(id), "開き直しても戻らない")
+    }
+
+    /// 後から書き起こせたところにも、相手の声が入っていることがある
+    @Test func whatTheOthersSaidIsDroppedFromARecoveredSection() async throws {
+        let bench = Bench(), said = "来週の打ち合わせは水曜日の午後にしましょう"
+        bench.texts.value = [2: said, 4: said]
+        bench.bad.value = [2]
+        let id = try await bench.start()
+        bench.capture.feed(talk(20, [1: 1, 5: 2]), talk(20, [5: 4]))
+        bench.controller.stop()
+        await bench.controller.finishWork(id)
+        #expect(bench.store.meeting(id)?.missed.count == 1 && bench.store.meeting(id)?.stage == .finished)
+        bench.bad.value = []
+        bench.controller.retryTranscription(id)
+        await bench.controller.finishWork(id)
+        #expect(bench.lines(id) == ["me 文1 1", "others \(said) 5"])
+        #expect(bench.store.meeting(id)?.missed == [])
     }
 
     @Test func anInPersonMeetingHasOneTrack() async throws {

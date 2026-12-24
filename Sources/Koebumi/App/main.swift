@@ -25,6 +25,12 @@ if CommandLine.arguments.contains("--meeting-transcribe") {
     dispatchMain()
 }
 
+// 開発用: `Koebumi --echo-reduce --mic <音声> --system <音声> --out <wav>` で、マイクに回り込んだ相手の声を除く（App/EchoReduceCommand.swift）
+if CommandLine.arguments.contains("--echo-reduce") {
+    Task { @MainActor in exit(await CLI.echoReduce(CommandLine.arguments)) }
+    dispatchMain()
+}
+
 // `Koebumi --download-model <モデル>` で、この Mac のモデルを取ってきて読み込めることを確かめる（設定画面のダウンロードと同じ）
 if CommandLine.arguments.contains("--download-model") {
     Task { @MainActor in exit(await CLI.downloadModel(CommandLine.arguments)) }

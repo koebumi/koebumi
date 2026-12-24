@@ -86,6 +86,25 @@ import Testing
         #expect(store.content(item.id).utterances.isEmpty && store.transcribed(.me, in: item.id) == 0)
     }
 
+    @Test func aDroppedUtteranceStaysDropped() throws {
+        let root = root()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = MeetingStore(root: root), item = meeting("a", 1)
+        store.save(item)
+        for (i, speaker) in [Utterance.Speaker.me, .others, .me].enumerated() {
+            try store.append(speaker, start: Double(i), end: Double(i + 1), text: "文\(i)", resume: Double(i + 1), to: item.id)
+        }
+        try store.drop([store.content(item.id).utterances[2]], from: item.id)
+        #expect(store.content(item.id).utterances.map(\.text) == ["文0", "文1"])
+        let reopened = MeetingStore(root: root)
+        #expect(reopened.content(item.id) == store.content(item.id) && reopened.transcribed(.me, in: item.id) == 3)
+        // 外した番号は、次の発言に使わない（議事録の根拠が、別の発言を指さないように）
+        for store in [store, reopened] {
+            try store.append(.me, start: 5, end: 6, text: "次", resume: 6, to: item.id)
+            #expect(store.content(item.id).utterances.map(\.id) == [0, 1, 3])
+        }
+    }
+
     @Test func audioThatCouldNotBeDeletedIsStillListed() throws {
         let root = root()
         defer { try? FileManager.default.removeItem(at: root) }

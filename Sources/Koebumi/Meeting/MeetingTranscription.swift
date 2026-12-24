@@ -124,7 +124,19 @@ final class MeetingTranscription {
         for track in tracks where problems[track.speaker] != nil && !Task.isCancelled && tracks.contains(where: { problems[$0.speaker] == nil }) {
             await run(track)
         }
+        if !Task.isCancelled { dropEchoed() }
         return problem
+    }
+
+    /// 音から除ききれずに「自分」として書き起こされた相手の声を、文を比べて外す。相手の文もそろってから行う
+    private func dropEchoed() {
+        guard tracks.contains(where: { $0.echo != nil }) else { return }
+        let utterances = store.content(id).utterances, mine = utterances.filter { $0.speaker == .me }
+        let echoed = EchoedUtterances.find(mine: mine, others: utterances.filter { $0.speaker == .others })
+        do { try store.drop(mine.filter { echoed.contains($0.id) }, from: id) } catch {
+            // 相手の声が残るだけなので、会議は終わらせる
+            NSLog("Koebumi: could not drop echoed utterances: \((error as NSError).domain) \((error as NSError).code)")
+        }
     }
 
     private func run(_ track: Track) async {
@@ -298,6 +310,7 @@ final class MeetingTranscription {
 
     /// 飛ばした区間だけを、もう一度書き起こす。できなかった区間は、記録に残したままにする
     func retryMissed() async {
+        defer { if !Task.isCancelled { dropEchoed() } }
         for missed in store.meeting(id)?.missed ?? [] {
             guard let track = tracks.first(where: { $0.speaker == missed.speaker }) else { continue }
             var isDone = false
