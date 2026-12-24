@@ -38,8 +38,9 @@ final class MissingModelRecovery {
     private let models: LocalModelStore
     private let settingsStore: SettingsStore
     private var refetches: [LocalSpeechModel: MissingModelPlan.Refetch] = [:]
-    /// なくなったこと・取り直しに失敗したことを、もう知らせたモデル
+    /// なくなったことを、もう知らせたモデル
     private var announced: Set<LocalSpeechModel> = []
+    /// 取り直せなかったことを、なくなったことと一緒に伝えたモデル
     private var announcedFailure: Set<LocalSpeechModel> = []
     /// 取り直しに失敗して、failureNotice を出すとき
     var onFailure: (LocalSpeechModel) -> Void = { _ in }
@@ -61,6 +62,7 @@ final class MissingModelRecovery {
             if refetches[id] != .running { refetches[id] = nil }
             announced.remove(id)
             announcedFailure.remove(id)
+            models.forgetCancellation(id)
             return nil
         }
         handleMissing(id)
@@ -75,7 +77,9 @@ final class MissingModelRecovery {
     }
 
     private func plan(_ id: LocalSpeechModel) -> MissingModelPlan {
-        .make(isMissing: true, download: models.state(id), refetch: refetches[id] ?? .none,
+        // 設定の画面で始めたダウンロードを取り消したときも、取り直しを取り消したときと同じに扱う
+        .make(isMissing: true, download: models.state(id),
+              refetch: refetches[id] ?? (models.wasCancelled(id) ? .stopped(failed: false) : .none),
               isAnotherRefetching: refetches.contains { $0.key != id && $0.value == .running }, announced: announced.contains(id))
     }
 
@@ -109,13 +113,16 @@ final class MissingModelRecovery {
 
     /// 取り直しの、今の状態に合わせた文
     func notice(_ id: LocalSpeechModel) -> String {
-        if refetches[id] == .stopped(failed: true) { announcedFailure.insert(id) }
-        return Self.notice(id.title, download: models.isMissing(id) ? models.state(id) : .ready)
+        let download = models.isMissing(id) ? models.state(id) : .ready
+        if case .failed = download { announcedFailure.insert(id) }
+        return Self.notice(id.title, download: download)
     }
 
-    /// 取り直しに失敗したときの知らせ。なくなったことをまだ知らせていなければ、そのときに一緒に伝えるので nil
-    func takeFailureNotice(_ id: LocalSpeechModel) -> String? {
-        guard announced.contains(id), refetches[id] == .stopped(failed: true), announcedFailure.insert(id).inserted else { return nil }
+    /// 取り直しに失敗したときの知らせ。なくなったことをまだ知らせていないか、一緒に伝え終えていれば nil。
+    /// 待たせている間に変わるので、出すときにも呼ぶ
+    func failureNotice(_ id: LocalSpeechModel) -> String? {
+        guard announced.contains(id), !announcedFailure.contains(id), refetches[id] == .stopped(failed: true),
+              case .failed = models.state(id) else { return nil }
         return Self.failureNotice(id.title)
     }
 

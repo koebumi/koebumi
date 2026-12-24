@@ -42,13 +42,17 @@ import Testing
 private final class StubTranscriber: Transcriber, TranscriptionSession, @unchecked Sendable {
     let result: @Sendable () throws -> String
     let streams: Bool
+    /// 録音中の書き起こしを頼まれたかを受け取る
+    let onRequest: @Sendable (Bool) -> Void
 
-    init(streams: Bool = false, _ result: @escaping @Sendable () throws -> String) {
+    init(streams: Bool = false, onRequest: @escaping @Sendable (Bool) -> Void = { _ in }, _ result: @escaping @Sendable () throws -> String) {
         self.result = result
         self.streams = streams
+        self.onRequest = onRequest
     }
 
     func makeSession(_ request: TranscriptionRequest) async throws -> TranscriptionSession? {
+        onRequest(request.onLive != nil)
         guard streams else { return nil }
         request.onLive?(.partial("途中"))
         return self
@@ -57,6 +61,13 @@ private final class StubTranscriber: Transcriber, TranscriptionSession, @uncheck
     func append(_ buffer: AVAudioPCMBuffer) {}
     func finish() async throws -> String { try result() }
     func cancel() {}
+}
+
+private final class Recorded<Value: Sendable>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var list: [Value] = []
+    var values: [Value] { lock.withLock { list } }
+    func append(_ value: Value) { lock.withLock { list.append(value) } }
 }
 
 /// 選んだモデルのファイルがないときの、録音から入力まで
@@ -95,6 +106,7 @@ private final class StubTranscriber: Transcriber, TranscriptionSession, @uncheck
         c.stopRecorder = { RecordedAudio(samples: Array(repeating: 0.1, count: 16_000)) }
         c.modifierFlags = { [] }
         c.history = HistoryStore(preview: [])
+        c.stats = StatsStore(preview: UsageStats())
         c.insertText = { [log] text, _ in log.inserted.append(text); return true }
         c.makeTranscriber = { _ in StubTranscriber { "モデル" } }
         c.makeAppleTranscriber = { _ in StubTranscriber(streams: true) { "アップル" } }
@@ -103,7 +115,7 @@ private final class StubTranscriber: Transcriber, TranscriptionSession, @uncheck
     }
 
     private func wait(until condition: () -> Bool) async -> Bool {
-        for _ in 0..<1000 {
+        for _ in 0..<3000 {
             if condition() { return true }
             try? await Task.sleep(for: .milliseconds(10))
         }
@@ -118,6 +130,11 @@ private final class StubTranscriber: Transcriber, TranscriptionSession, @uncheck
         #expect(await wait { c.history.items.count > count })
     }
 
+    /// 待機中に戻り、後から出す知らせも残っていないところまで待つ。知らせは待機中に戻った後の別の Task で出るので、phase だけでは出る前に数えてしまう
+    private func settle() async {
+        #expect(await wait { c.phase == .idle && !c.hasWaitingNotices })
+    }
+
     private var title: String { LocalSpeechModel.haas15.title }
     private func notice(_ state: LocalModelStore.State) -> String { MissingModelRecovery.notice(title, download: state) }
 
@@ -125,7 +142,7 @@ private final class StubTranscriber: Transcriber, TranscriptionSession, @uncheck
         await dictate()
         #expect(log.inserted.count == 1 && log.inserted[0].hasPrefix("モデル"))
         #expect(c.missingModel == nil && store.state(.haas15) == .ready)
-        #expect(await wait { c.phase == .idle })
+        await settle()
         #expect(log.messages.isEmpty)
     }
 
@@ -142,12 +159,13 @@ private final class StubTranscriber: Transcriber, TranscriptionSession, @uncheck
         // 入力が終わったチェックの後に、1 回だけ知らせる
         #expect(await wait { !log.messages.isEmpty })
         #expect(log.messages == [notice(.downloading(0))])
+        await settle()
 
         // 取り直している間の録音。もう知らせず、2 つ目のダウンロードも始めない
         await fake.waitForDownload()
         await dictate()
         #expect(log.inserted.last?.hasPrefix("アップル") == true)
-        #expect(await wait { c.phase == .idle })
+        await settle()
         #expect(log.messages.count == 1)
 
         // 録音の途中で取り直しが終わっても、その録音は Apple のまま。次の録音からモデルに戻る
@@ -160,7 +178,7 @@ private final class StubTranscriber: Transcriber, TranscriptionSession, @uncheck
         #expect(log.inserted[2].hasPrefix("アップル"))
         await dictate()
         #expect(log.inserted.last?.hasPrefix("モデル") == true)
-        #expect(await wait { c.phase == .idle })
+        await settle()
         #expect(log.messages.count == 1)
 
         // もう一度消えたら、また知らせて取り直す
@@ -196,10 +214,11 @@ private final class StubTranscriber: Transcriber, TranscriptionSession, @uncheck
         fake.finishDownload(throwing: URLError(.notConnectedToInternet))
         #expect(await wait { log.messages.count == 2 })
         #expect(log.messages[1] == MissingModelRecovery.failureNotice(title))
+        await settle()
         store.refresh()
         await dictate()
         #expect(log.inserted.last?.hasPrefix("アップル") == true)
-        #expect(await wait { c.phase == .idle })
+        await settle()
         #expect(log.messages.count == 2)
         guard case .failed = store.state(.haas15) else { Issue.record("取り直しを繰り返した"); return }
 
@@ -222,7 +241,7 @@ private final class StubTranscriber: Transcriber, TranscriptionSession, @uncheck
         await store.finishJobs()
         c.finish()
         #expect(await wait { !log.messages.isEmpty })
-        #expect(await wait { c.phase == .idle })
+        await settle()
         #expect(log.messages == [notice(.failed(""))])
     }
 
@@ -233,12 +252,157 @@ private final class StubTranscriber: Transcriber, TranscriptionSession, @uncheck
         store.cancelDownload(.haas15)
         fake.finishDownload(throwing: CancellationError())
         await store.finishJobs()
-        #expect(await wait { c.phase == .idle })
-        let count = log.messages.count
+        await settle()
+        #expect(log.messages.count == 1)
         await dictate()
         #expect(store.state(.haas15) == .notDownloaded)
-        #expect(await wait { c.phase == .idle })
-        #expect(log.messages.count == count)
+        await settle()
+        #expect(log.messages.count == 1)
+    }
+
+    /// ファイルがないと分かる録音より前に、設定の画面で始めたダウンロードを取り消したとき
+    @Test func aDownloadCancelledInSettingsIsNotStartedByDictation() async {
+        fake.removeOutsideTheApp(.haas15)
+        store.refresh()
+        store.download(.haas15)
+        await fake.waitForDownload()
+        store.cancelDownload(.haas15)
+        fake.finishDownload(throwing: CancellationError())
+        await store.finishJobs()
+        await dictate()
+        #expect(log.inserted.last?.hasPrefix("アップル") == true)
+        #expect(store.state(.haas15) == .notDownloaded)
+        await settle()
+        #expect(log.messages == [notice(.notDownloaded)])
+
+        // ファイルが戻った後にまた消えたら、取り直す
+        fake.putBack(.haas15)
+        await dictate()
+        #expect(log.inserted.last?.hasPrefix("モデル") == true)
+        fake.removeOutsideTheApp(.haas15)
+        await dictate()
+        #expect(store.state(.haas15) == .downloading(0))
+        await fake.waitForDownload()
+        fake.finishDownload()
+        await store.finishJobs()
+    }
+
+    /// 認識が終わってから入力が終わるまでの間に取り直しが失敗したら、なくなったことと一緒に 1 回だけ伝える
+    @Test func aFailureBeforeTheNoticeIsShownIsAnnouncedOnce() async {
+        fake.removeOutsideTheApp(.haas15)
+        c.insertText = { [log, fake, store] text, _ in
+            fake.finishDownload(throwing: URLError(.notConnectedToInternet))
+            await store.finishJobs()
+            try? await Task.sleep(for: .milliseconds(100))
+            log.inserted.append(text)
+            return true
+        }
+        c.begin(.dictate)
+        await fake.waitForDownload()
+        c.finish()
+        #expect(await wait { log.inserted.count == 1 })
+        #expect(await wait { !log.messages.isEmpty })
+        await settle()
+        #expect(log.messages == [notice(.failed(""))])
+    }
+
+    /// 知らせが出てすぐ次の録音を始めたら、その後に 1 回だけ出し直す
+    @Test func aNoticeHiddenBeforeItCouldBeReadIsShownOnceMore() async {
+        fake.removeOutsideTheApp(.haas15)
+        await dictate()
+        #expect(await wait { log.messages.count == 1 })
+        await dictate()
+        #expect(await wait { log.messages.count == 2 })
+        #expect(log.messages.last == notice(.downloading(0)))
+        await dictate()
+        await settle()
+        #expect(log.messages.count == 2)
+        await fake.waitForDownload()
+        fake.finishDownload()
+        await store.finishJobs()
+    }
+
+    @Test func aNoticeShownLongEnoughIsNotRepeated() async {
+        c.noticeReadTime = .milliseconds(50)
+        fake.removeOutsideTheApp(.haas15)
+        await dictate()
+        #expect(await wait { log.messages.count == 1 })
+        try? await Task.sleep(for: .milliseconds(100))
+        await dictate()
+        await settle()
+        #expect(log.messages.count == 1)
+        await fake.waitForDownload()
+        fake.finishDownload()
+        await store.finishJobs()
+    }
+
+    /// 出し直しを待つ間に取り直しが失敗しても、1 つにまとめる
+    @Test func aRepeatedNoticeIncludesTheFailure() async {
+        fake.removeOutsideTheApp(.haas15)
+        await dictate()
+        #expect(await wait { log.messages.count == 1 })
+        await fake.waitForDownload()
+        c.begin(.dictate)
+        fake.finishDownload(throwing: URLError(.notConnectedToInternet))
+        await store.finishJobs()
+        try? await Task.sleep(for: .milliseconds(100))
+        c.finish()
+        #expect(await wait { log.messages.count == 2 })
+        await settle()
+        #expect(log.messages == [notice(.downloading(0)), notice(.failed(""))])
+    }
+
+    /// 言語を判定するモデルの代わりに使っている間も、Apple の音声認識には話す言語を指定する
+    @Test(arguments: [true, false]) func theLanguageCanBeChangedWhileAppleIsUsed(isMissing: Bool) async {
+        SpeechEngineChoice.local(.qwen3Small).apply(to: &settings.settings)
+        settings.settings.dictationLanguages = ["ja-JP", "en-US"]
+        settings.settings.activeDictationLanguage = "ja-JP"
+        if !isMissing { fake.putBack(.qwen3Small) }
+        let languages = Recorded<String>()
+        c.makeAppleTranscriber = { language in
+            languages.append(language)
+            return StubTranscriber(streams: true) { "アップル" }
+        }
+        c.begin(.dictate)
+        #expect(c.missingModel == (isMissing ? .qwen3Small : nil))
+        c.changeDictationLanguage("en-US")
+        #expect(languages.values == (isMissing ? ["ja-JP", "en-US"] : []))
+        c.finish()
+        #expect(await wait { log.inserted.count == 1 })
+        #expect(log.inserted[0].hasPrefix(isMissing ? "アップル" : "モデル"))
+        #expect(c.history.items[0].language == (isMissing ? "en-US" : "ja-JP"))
+        if isMissing {
+            await fake.waitForDownload()
+            fake.finishDownload()
+            await store.finishJobs()
+        }
+    }
+
+    /// 録音中の表示がオフなら、表示のためだけの認識を Apple に頼まない
+    @Test(arguments: [true, false]) func liveTextIsRequestedOnlyWhenItIsShown(shows: Bool) async {
+        settings.settings.showLiveTranscript = shows
+        fake.removeOutsideTheApp(.haas15)
+        let requests = Recorded<Bool>()
+        c.makeAppleTranscriber = { _ in StubTranscriber(streams: true, onRequest: { requests.append($0) }) { "アップル" } }
+        await dictate()
+        #expect(requests.values == [shows])
+        await fake.waitForDownload()
+        fake.finishDownload()
+        await store.finishJobs()
+    }
+
+    /// 音声バーで話す言語を選べるか
+    @Test func theLanguageChipIsShownWhileAppleIsUsed() {
+        var s = AppSettings()
+        s.dictationLanguages = ["ja-JP", "en-US"]
+        SpeechEngineChoice.local(.qwen3Small).apply(to: &s)
+        #expect(!VoiceBarView.choosesDictationLanguage(s, missingModel: nil))
+        #expect(VoiceBarView.choosesDictationLanguage(s, missingModel: .qwen3Small))
+        s.dictationLanguages = ["ja-JP"]
+        #expect(!VoiceBarView.choosesDictationLanguage(s, missingModel: .qwen3Small))
+        s.dictationLanguages = ["ja-JP", "en-US"]
+        SpeechEngineChoice.apple.apply(to: &s)
+        #expect(VoiceBarView.choosesDictationLanguage(s, missingModel: nil))
     }
 
     @Test func aModelDeletedInSettingsIsNotDownloadedAgain() async {
@@ -252,7 +416,7 @@ private final class StubTranscriber: Transcriber, TranscriptionSession, @uncheck
         #expect(await wait { log.inserted.count == 1 })
         #expect(log.inserted[0].hasPrefix("アップル"))
         #expect(store.state(.haas15) == .notDownloaded && SpeechEngineChoice(settings.settings) == .apple)
-        #expect(await wait { c.phase == .idle })
+        await settle()
         #expect(log.messages.isEmpty)
     }
 
@@ -279,12 +443,14 @@ private final class StubTranscriber: Transcriber, TranscriptionSession, @uncheck
     }
 
     /// 録音を始めるときに呼ぶので、ファイルを確かめるのに時間をかけない
-    @Test(arguments: [LocalSpeechModel.haas15, .qwen3Small]) func checkingTheFilesIsFast(model: LocalSpeechModel) throws {
+    @Test(arguments: LocalSpeechModel.allCases) func checkingTheFilesIsFast(model: LocalSpeechModel) throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("koebumi-check-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: dir) }
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        for name in [LocalSpeechModel.readyMarkerName, model.speechCppFile ?? "model.safetensors"] {
-            try Data("x".utf8).write(to: dir.appendingPathComponent(name))
+        for name in [LocalSpeechModel.readyMarkerName] + (model.requiredWeights ?? ["model.safetensors"]) {
+            let file = dir.appendingPathComponent(name)
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data("x".utf8).write(to: file)
         }
         let time = ContinuousClock().measure { for _ in 0..<100 { #expect(model.isReady(in: dir)) } }
         print("isReady \(model.rawValue): \(time / 100)")

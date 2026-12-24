@@ -424,9 +424,12 @@ struct VoiceBarView: View {
     }
 
     private var choosesDictationLanguage: Bool {
-        let s = settings.settings
-        // 選んだモデルが言語を判定するものでも、代わりに使っている Apple の音声認識には言語を指定する
-        return (s.sttNeedsFixedLanguage || controller.missingModel != nil) && s.selectableDictationLanguages.count > 1
+        Self.choosesDictationLanguage(settings.settings, missingModel: controller.missingModel)
+    }
+
+    /// 選んだモデルが言語を判定するものでも、代わりに使っている Apple の音声認識には言語を指定する
+    static func choosesDictationLanguage(_ s: AppSettings, missingModel: LocalSpeechModel?) -> Bool {
+        (s.sttNeedsFixedLanguage || missingModel != nil) && s.selectableDictationLanguages.count > 1
     }
 
     @ViewBuilder

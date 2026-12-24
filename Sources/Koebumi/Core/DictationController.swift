@@ -122,7 +122,7 @@ final class DictationController: ObservableObject {
     var history = HistoryStore.shared
     let dictionary = DictionaryStore.shared
     let personalization = PersonalizationStore.shared
-    let stats = StatsStore.shared
+    var stats = StatsStore.shared
     let recorder = AudioRecorder()
     let hotkeys = HotkeyManager()
     let watcher = CorrectionWatcher()
@@ -143,9 +143,15 @@ final class DictationController: ObservableObject {
     private var tick: Timer?
     private var messageTask: Task<Void, Never>?
     /// 録音中・処理中・結果の表示中に届いた、今の録音と関係のない知らせ。待機中に戻ったら順に出す。出すときに意味がなくなっていれば nil を返す
-    private var waitingNotices: [(text: () -> String?, isError: Bool, expires: Bool, arrivedAt: ContinuousClock.Instant)] = []
+    private var waitingNotices: [WaitingNotice] = []
+    /// 今出している、1 回しか出さない知らせ
+    private var shownOnce: (notice: WaitingNotice, at: ContinuousClock.Instant)?
     /// 知らせを待たせる上限。過ぎたら、何のことか分からなくなるので出さない（再処理の結果と失敗は、履歴で確かめられる）
     var noticeLifetime: Duration = .seconds(60)
+    /// 1 回しか出さない知らせを、読めたとみなすまでの時間。これより早く次の録音で消えたら、後で 1 回だけ出し直す
+    var noticeReadTime: Duration = .seconds(2)
+    /// 待機中に戻ってから出す知らせが残っているか（テスト用）
+    var hasWaitingNotices: Bool { !waitingNotices.isEmpty }
     /// 入力先のアプリに書き込む処理（テストで差し替える）
     var insertText = TextInserter.insert
     var replaceSelection = TextInserter.replaceSelection
@@ -161,8 +167,8 @@ final class DictationController: ObservableObject {
     var missingModels: MissingModelRecovery? {
         didSet {
             missingModels?.onFailure = { [weak self] id in
-                guard let self, let text = missingModels?.takeFailureNotice(id) else { return }
-                notify(text, isError: true, expires: false)
+                guard let self, let text = missingModels?.failureNotice(id) else { return }
+                notify(text, isError: true, expires: false) { [weak self] in self?.missingModels?.failureNotice(id) }
             }
         }
     }
@@ -250,6 +256,7 @@ final class DictationController: ObservableObject {
         if case .recording = phase { return }
         if phase == .processing { return }
         messageTask?.cancel()
+        keepUnreadNotice()
 
         guard microphoneGranted() else {
             if Permissions.microphoneDenied {
@@ -1160,26 +1167,49 @@ final class DictationController: ObservableObject {
         let waits = switch phase {
         case .recording, .processing: true
         case .done, .message: !isResponse
-        case .idle: false
+        // 前の知らせを、これから出すところなら追い越さない
+        case .idle: !isResponse && !waitingNotices.isEmpty
         }
-        guard waits else {
-            showMessage(text, isError: isError)
-            return
-        }
-        waitingNotices.append((later ?? { text }, isError, expires, .now))
+        let notice = WaitingNotice(text: later ?? { text }, isError: isError, expires: expires)
+        if waits { waitingNotices.append(notice) } else { show(notice, text) }
+    }
+
+    private struct WaitingNotice {
+        var text: () -> String?
+        var isError: Bool
+        var expires: Bool
+        var arrivedAt = ContinuousClock.now
+        /// 読む前に消えて、出し直すもの
+        var isRepeat = false
+    }
+
+    private func show(_ notice: WaitingNotice, _ text: String) {
+        showMessage(text, isError: notice.isError)
+        if !notice.expires, !notice.isRepeat { shownOnce = (notice, .now) }
+    }
+
+    /// 1 回しか出さない知らせを、読む間もなく次の録音で消すときは、待機中に戻ってからもう 1 回だけ出す
+    private func keepUnreadNotice() {
+        guard case .message = phase, let shown = shownOnce else { return }
+        shownOnce = nil
+        guard .now - shown.at < noticeReadTime else { return }
+        var notice = shown.notice
+        notice.isRepeat = true
+        waitingNotices.insert(notice, at: 0)
     }
 
     private func showWaitingNotice() {
         while phase == .idle, !waitingNotices.isEmpty {
             let notice = waitingNotices.removeFirst()
             guard !notice.expires || .now - notice.arrivedAt < noticeLifetime, let text = notice.text() else { continue }
-            showMessage(text, isError: notice.isError)
+            show(notice, text)
         }
     }
 
     /// 今の録音の結果やエラーを出す。録音・処理が終わったものとして phase を変えるので、ほかの知らせには notify を使う
     private func showMessage(_ text: String, isError: Bool) {
         messageTask?.cancel()
+        shownOnce = nil
         let message = Phase.message(text, isError: isError)
         phase = message
         messageTask = Task {
