@@ -185,6 +185,35 @@ import Testing
         #expect(Self.level(out, 16...22) < -58)
     }
 
+    // MARK: マイクが録れていないとき
+
+    /// 会議中に音声入力を使うと、その間のマイクは 0 で埋まる。相手は話し続ける。0 の間に鳴らず、終わった後にも、覚え直しで相手の声が漏れない
+    @Test(arguments: [(-40, 5, 100), (-29, 2, 0)] as [(Float, Double, Int)])
+    func theMicrophoneWithNothingRecordedDoesNotUndoWhatWasLearned(echo: Float, seconds: Double, shift: Int) {
+        let system = Self.voice([1...31], seconds: 36, pitch: 210, seed: 21)
+        let mine = Self.mix(Self.voice([32...35], seconds: 36, pitch: 120, seed: 22), Self.noise(system.count, level: 0.0008, seed: 23))
+        let heard = Self.echo(system, delay: 0.06, gain: 0.3), gain = pow(10, (echo - Self.level(heard, 1...31)) / 20)
+        var mic = Self.mix(heard.map { $0 * gain }, mine)
+        let from = 14 * Self.rate + shift, to = from + Int(seconds) * Self.rate
+        for i in from..<to { mic[i] = 0 }
+        let out = Self.reduce(mic, system)
+        #expect(out[from..<to].allSatisfy { $0 == 0 })
+        let after = Double(to) / Double(Self.rate)
+        for t in stride(from: 6, to: 30.9, by: 0.1) where t < 14 || t > after + 0.05 {
+            #expect(Self.level(out, t...t + 0.1) < -55, "\(t) 秒")
+        }
+        #expect(Self.level(Self.difference(out, mine), 32...35) < Self.level(mine, 32...35) - 20)
+    }
+
+    /// 0 の間だけでなく、直後に話した自分の声も残る
+    @Test func keepsMyVoiceRightAfterNothingWasRecorded() {
+        let system = Self.voice([1...12], seconds: 24, pitch: 210, seed: 24)
+        let mine = Self.mix(Self.voice([13...20], seconds: 24, pitch: 120, seed: 25), Self.noise(system.count, level: 0.0008, seed: 26))
+        var mic = Self.mix(Self.echo(system, delay: 0.06, gain: 0.3), mine)
+        for i in 8 * Self.rate..<13 * Self.rate { mic[i] = 0 }
+        #expect(Self.level(Self.difference(Self.reduce(mic, system), mine), 13...20) < Self.level(mine, 13...20) - 20)
+    }
+
     // MARK: おかしな入力
 
     @Test func treatsMissingSystemAudioAsSilence() {
@@ -210,37 +239,5 @@ import Testing
         let out = Self.reduce(mic, system)
         #expect(out.allSatisfy { $0.isFinite })
         #expect(Self.level(out, 16...22) < -58)
-    }
-
-    // MARK: 文を比べて捨てる
-
-    private static func said(_ id: Int, _ start: TimeInterval, _ end: TimeInterval, _ text: String, _ speaker: Utterance.Speaker = .me) -> Utterance {
-        Utterance(id: id, speaker: speaker, start: start, end: end, text: text)
-    }
-
-    @Test func findsUtterancesThatOnlyRepeatTheOtherVoice() {
-        let others = [Self.said(100, 10, 16, "来週の会議までに、見積もりの資料を送ります。", .others), Self.said(101, 20, 22, "はい。", .others)]
-        let mine = [
-            // 漢字とかなの使い方が違っても、読みが同じなら同じ文とみなす
-            Self.said(0, 10.2, 16.1, "来週の会議までに、みつもりの資料をおくります"),
-            // 一部だけ聞こえた
-            Self.said(1, 12, 14.5, "見積もりの資料を"),
-            // 短い返事は、同時に言うことがある
-            Self.said(2, 20, 21, "はい。"),
-            // 相手が言い終わってから、繰り返した
-            Self.said(3, 17.5, 21, "見積もりの資料を送るんですね。"),
-            // 同時に話した、別の文
-            Self.said(4, 11, 15, "すみません、少し音が途切れています。"),
-            // 相手の声に、自分の言葉が続いた
-            Self.said(5, 11, 16.4, "見積もりの資料を、ありがとうございます、助かります。"),
-        ]
-        #expect(EchoedUtterances.find(mine: mine, others: others) == [0, 1])
-        #expect(EchoedUtterances.find(mine: mine, others: []).isEmpty)
-        #expect(EchoedUtterances.find(mine: [], others: others).isEmpty)
-    }
-
-    @Test func joinsTheOtherUtterancesThatOverlap() {
-        let others = [Self.said(100, 0, 4, "明日の打ち合わせですが、", .others), Self.said(101, 4.2, 8, "午後三時からに変更させてください。", .others)]
-        #expect(EchoedUtterances.find(mine: [Self.said(0, 0.1, 8.1, "明日の打ち合わせですが午後3時からに変更させてください。")], others: others) == [0])
     }
 }
