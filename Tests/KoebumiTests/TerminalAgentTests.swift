@@ -54,7 +54,8 @@ import Testing
     @Test func readsTheStatusLineOfPi() throws {
         let screen = try AgentScreens.text("pi/typed")
         let old = try #require(screen.components(separatedBy: "\n").first { $0.hasPrefix("0.0%/0 (auto)") })
-        for status in ["↑12k ↓3k R1.2M $0.123 (sub) 12.3%/200k (auto)       claude-opus-5 • high", "?/200k (auto)     gpt-6", "45.0%/1.0M     gpt-6"] {
+        for status in ["↑12k ↓3k R1.2M $0.123 (sub) 12.3%/200k (auto)       claude-opus-5 • high", "?/200k (auto)     gpt-6", "45.0%/1.0M     gpt-6",
+                       "12.3%/200k (auto) • xp   gpt-6", "12.3%/200k • xp"] {
             #expect(CodingAgent.detect(in: screen.replacingOccurrences(of: old, with: status)) == [.pi], "\(status)")
         }
         // 動作中は、上の横線に状態が入る
@@ -63,6 +64,68 @@ import Testing
         var working = rows
         working[top] = "── ⠋ Working " + String(repeating: "─", count: 87)
         #expect(detect(working) == [.pi])
+    }
+
+    /// ログイン済みの Copilot 1.0.32 の、欄の上下の行（app.js の dSt・Gqs・WEo にある形）。どちらか一方だけでも、Claude Code と取り違えない
+    @Test func readsTheLinesAroundTheInputOfCopilot() {
+        let right = String(repeating: " ", count: 30) + "GPT-5.4 · medium(42%)"
+        let below = [" plan", " autopilot", " ⚠ autopilot", " shell", " esc clear input", " esc rewind", " esc undo", " ctrl+c again to exit",
+                     " copied to clipboard", " ctrl+c / right-click copy", " 2 background /tasks", " 1 background /sessions · plan",
+                     " / commands · ? help", " @ files · # issues", " /help show help", " ctrl+y view/edit plan", " ctrl+y view research",
+                     " & send to github, copilot creates a pr", " ctrl+q enqueue", " ctrl+enter enqueue · @ files · # issues",
+                     " v1.0.40 available · run /update · / commands · ? help"]
+        for line in below + below.map({ $0 + right }) {
+            #expect(detect(["直しました。", rule, "❯ README を直して", rule, line]) == [.copilot], "\(line)")
+        }
+        #expect(detect(["直しました。", rule, "! ls", rule, " shell"]) == [.copilot])
+        let above = [" ~/proj [⎇ main]", " ~/proj [⎇ main*+%] [#12]", " ~/proj [⎇ main]          Remaining reqs.: 95%",
+                     " ~/proj [⎇ main]          @README.md:3-5 · Remaining reqs.: 95%", " ~/proj          Remaining reqs.: 95%",
+                     " ~/proj          Unlimited reqs.", " ~/proj          Free plan", " Remaining reqs.: 95%"]
+        for line in above {
+            #expect(detect(["直しました。", line, rule, "❯ README を直して", rule]) == [.copilot], "\(line)")
+        }
+        // Claude Code の欄の下の行は 2 桁下げる。会話に同じ語があっても、Claude Code のまま
+        for line in ["  plan", "  esc clear input", "  ⏵⏵ auto mode on (shift+tab to cycle)", "  Remaining reqs.: 95%"] {
+            #expect(detect(["  " + line, "", rule, "❯ README を直して", rule, line]) == [.claudeCode], "\(line)")
+        }
+    }
+
+    /// Hermes の状態の行は、出す項目を選べる。モデルの名前（☤）を外しても、使用量の棒か操作の案内で見分ける
+    @Test func readsTheStatusLineOfHermesWithoutTheModel() {
+        let hints = "/ commands · @ files · ! shell"
+        for line in ["24K/200K · [█░░░░░░░░░] 12% · 3m", "[█░░░░░░░░░] ~12%", "[░░░░░░░░░░] --", "3m" + String(repeating: " ", count: 40) + hints,
+                     String(repeating: " ", count: 40) + hints, " 🔋 82% · [█░░░░░░░░░] 12%", "3m      / コマンド · @ ファイル · ! シェル "] {
+            #expect(detect(["直しました。", rule, "❯ README を直して", rule, line]) == [.hermes], "\(line)")
+        }
+        #expect(detect(["24K/200K │ [█░░░░░░░░░] 12%", rule, "❯ README を直して", rule]) == [.hermes])
+        let working = "── ⠹ Running tests · 14s " + String(repeating: "─", count: 50)
+        #expect(detect(["直しました。", working, "❯ ", rule, "3m          enter interrupt · tab queue · ctrl+c stop"]) == [.hermes])
+        // Claude Code の状態の行に同じ棒を出していても、Claude Code のまま
+        #expect(detect(["直しました。", "", rule, "❯ ", rule, "  Opus │ [█░░░░░░░░░] 12%", "  ? for shortcuts"]) == [.claudeCode])
+    }
+
+    // MARK: - 同じ区画に枠の絵があるとき
+
+    private var openCode: [String] {
+        ["┃", "┃  README を直して", "┃", "┃  Build  claude-opus", "╹" + String(repeating: "▀", count: 70), "  ctrl+p commands"]
+    }
+
+    /// 会話の中に別のエージェントの枠の絵があれば、画面のいちばん下にある入力欄だけを使う
+    @Test func usesTheLowestInputWhenOneIsDrawnInTheConversation() {
+        let claude = [rule, "❯ README を直して", rule, "  ? for shortcuts"]
+        let codex = [rule, "› README を直して", rule, "  gpt-6 · Context 12% used"]
+        let drawings: [(CodingAgent, [String])] = [(.openCode, openCode.map { "  " + $0 }), (.cursor, Array(cursor("→ README を直して").dropFirst(2))),
+                                                   (.kiro, ["  › Ask a question or describe a task ↵"])]
+        for (agent, drawing) in drawings {
+            #expect(detect(drawing) == [agent])
+            #expect(detect(drawing + [""] + claude) == [.claudeCode], "\(agent)")
+            #expect(detect(drawing + [""] + codex) == [.codex], "\(agent)")
+            #expect(detect(claude + [""] + drawing) == [agent], "\(agent)")
+        }
+        // 左右の区画に別のエージェントがいれば、両方
+        let left = ["直しました。", ""] + claude + ["", ""], right = [""] + openCode + [""]
+        let screen = left.indices.map { left[$0] + String(repeating: " ", count: 80 - TerminalView.displayWidth(left[$0])) + "│" + right[$0] }
+        #expect(detect(screen) == [.claudeCode, .openCode])
     }
 
     /// 左右に並べた画面でも、シェルの隣にいるエージェントを見つける
@@ -141,6 +204,14 @@ import Testing
         (.kiro, ["kiro-cli", "chat"]),
         (.hermes, ["/payload/venv/bin/python3", "-P", "-c", "import os, site, sys; sys.argv[0]='hermes'; from hermes_cli.main import main; sys.exit(main())"]),
         (.hermes, ["/usr/bin/python3", "/Users/me/.local/bin/hermes", "-p", "work", "chat"]),
+        // サブコマンドと同じ語を、オプションの値や最初の指示に使ったもの
+        (.openCode, ["opencode", "--agent", "debug"]),
+        (.hermes, ["hermes", "-p", "dashboard", "chat"]),
+        (.gemini, ["node", "/opt/homebrew/bin/gemini", "-i", "explain mcp"]),
+        (.antigravity, ["agy", "--prompt-interactive", "直して"]),
+        (.pi, ["pi", "--mode", "text"]),
+        (.kiro, ["/home/me/.local/bin/kiro-cli-chat", "chat"]),
+        (.hermes, ["/Applications/Hermes Agent.app/Contents/Resources/venv/bin/python3", "-m", "hermes_cli.main"]),
     ]
 
     @Test func findsAgentsByTheirArguments() {
@@ -154,8 +225,14 @@ import Testing
         let others = [
             ["node", "/opt/homebrew/bin/gemini", "mcp", "list"], ["opencode", "serve"], ["opencode", "run", "hello"], ["copilot", "login"],
             ["cursor-agent", "--use-system-ca", "/Users/me/.local/share/cursor-agent/versions/1/index.js", "login"], ["pi", "update"],
-            ["agy", "mcp"], ["agy", "server", "start"], ["kiro-cli", "login"], hermes + ["gateway", "run"], hermes + ["-p", "work", "gateway"],
-            hermes + ["--run-module", "hermes_cli.stderr_timestamp"],
+            ["agy", "mcp"], ["agy", "server", "start"], ["kiro-cli", "login"], hermes + ["gateway", "run"], hermes + ["--run-module", "hermes_cli.stderr_timestamp"],
+            // 会話の画面を出さないオプション
+            ["node", "/opt/homebrew/bin/gemini", "--model", "pro", "--acp"], ["gemini", "-p", "直して"], ["gemini", "--prompt=直して"],
+            ["copilot", "--acp"], ["copilot", "--allow-all", "-p", "直して"], ["agy", "--hub"], ["agy", "--print", "直して"],
+            ["pi", "--mode", "rpc"], ["pi", "--mode=json"], ["pi", "-p", "直して"], ["kiro-cli", "chat", "--no-interactive", "直して"],
+            hermes + ["-z", "直して"], ["kiro-cli-chat", "acp"],
+            ["cursor-agent", "--use-system-ca", "/Users/me/.local/share/cursor-agent/versions/1/index.js", "worker-server"],
+            ["cursor-agent", "--use-system-ca", "/Users/me/.local/share/cursor-agent/versions/1/index.js", "-p", "直して"],
             // 名前が似ているだけのもの
             ["agent"], ["/usr/local/bin/agent", "--port", "80"], ["node"], ["node", "server.js"], ["python3", "-c", "print(1)"], ["pip", "install", "pi"],
             ["vim", "gemini"], ["/Applications/Cursor.app/Contents/MacOS/Cursor"], ["-zsh"], [],
@@ -163,6 +240,35 @@ import Testing
         for arguments in others {
             #expect(CodingAgent.allCases.filter { AgentWorkspace.isInteractive($0, arguments: arguments) }.isEmpty, "\(arguments)")
         }
+    }
+
+    /// 制御端末のないプロセスは会話ではない。Claude Code と Codex の判定は変えない
+    @Test func ignoresProcessesWithoutATerminal() {
+        for (agent, arguments) in processes { #expect(!AgentWorkspace.isInteractive(agent, arguments: arguments, hasTerminal: false), "\(arguments)") }
+        #expect(!AgentWorkspace.isInteractive(.hermes, arguments: ["hermes", "-p", "work", "gateway"], hasTerminal: false))
+        #expect(AgentWorkspace.isInteractive(.claudeCode, arguments: ["claude"], hasTerminal: false))
+        #expect(AgentWorkspace.isInteractive(.codex, arguments: ["codex"], hasTerminal: false))
+    }
+
+    /// 画面が Claude Code に見えても、端末の中で動いているのが別のエージェントだけなら、そのエージェントとする
+    @Test func checksTheScreenAgainstTheProcesses() {
+        func checked(_ running: [[String]], seen: [CodingAgent] = [.claudeCode]) -> [CodingAgent] {
+            AgentWorkspace.checked(seen, against: running.map { AgentWorkspace.Running(arguments: $0) })
+        }
+        let shell = ["-zsh"]
+        #expect(checked([shell, ["agy"]]) == [.antigravity])
+        for (agent, arguments) in processes { #expect(checked([shell, arguments]) == [agent], "\(arguments)") }
+        #expect(checked([shell, ["agy"], ["agy", "--resume", "1"]]) == [.antigravity])
+        // Claude Code もいるとき、2 種類いるとき、見つからないとき、裏で動いているだけのとき
+        for running in [[["claude"], ["agy"]], [["agy"], ["copilot"]], [shell], [], [["agy", "server"]]] {
+            #expect(checked(running) == [.claudeCode], "\(running)")
+        }
+        #expect(AgentWorkspace.checked([.claudeCode], against: [.init(arguments: ["agy"], hasTerminal: false)]) == [.claudeCode])
+        // SSH 先や tmux の中で動く Claude Code は、端末アプリの子孫に見つからない
+        for other in [["ssh", "mercury"], ["tmux", "attach"], ["/opt/homebrew/bin/herdr"]] { #expect(checked([other, ["agy"]]) == [.claudeCode], "\(other)") }
+        // 画面から別のエージェントと分かっていれば変えない
+        #expect(checked([["agy"]], seen: [.pi]) == [.pi])
+        #expect(checked([["agy"]], seen: []) == [])
     }
 
     // MARK: - コマンドとスキル
@@ -179,6 +285,13 @@ import Testing
         }
         let gemini = AgentTarget(agents: [.gemini], commands: AgentWorkspace.builtInCommands(for: .gemini))
         #expect(gemini.slashCommand("スラッシュ コンプレス") == "/compress")
+        // 別名でも呼べる
+        for (agent, spoken, command) in [(CodingAgent.gemini, "コンパクト", "/compact"), (.gemini, "ユーセージ", "/usage"), (.gemini, "ニュー", "/new"),
+                                         (.openCode, "クリア", "/clear"), (.openCode, "レジューム", "/resume"), (.cursor, "アンドゥ", "/undo"),
+                                         (.cursor, "セッティングス", "/settings"), (.kiro, "エグジット", "/exit"), (.hermes, "リセット", "/reset")] {
+            let target = AgentTarget(agents: [agent], commands: AgentWorkspace.builtInCommands(for: agent))
+            #expect(target.slashCommand("スラッシュ " + spoken) == command, "\(agent) \(spoken)")
+        }
     }
 
     /// スキルは、エージェントごとの形で入力する。組み込みのコマンドと同じ名前なら、コマンドのほうを入力する
@@ -207,34 +320,155 @@ import Testing
 
     // MARK: - SSH 先
 
-    /// すべてのエージェントのスキルのフォルダを 1 回で読み、SKILL.md を読まずにフォルダの名前を使う
-    @Test func listsSkillFoldersOverSSH() throws {
-        let fm = FileManager.default
-        let root = fm.temporaryDirectory.appendingPathComponent("koebumi-skills-\(UUID().uuidString)").path
-        defer { try? fm.removeItem(atPath: root) }
-        let project = root + "/it's a project"
-        for (i, agent) in CodingAgent.allCases.enumerated() {
-            for (j, folder) in AgentSkills.folders(for: agent, home: root, directory: project).enumerated() {
-                try fm.createDirectory(atPath: "\(folder)/skill-\(i)-\(j)", withIntermediateDirectories: true)
+    /// SSH 先のマシンに見立てたフォルダ。pgrep・readlink・cat を偽物にして、書いておいたプロセスを答えさせる
+    private final class Machine {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("koebumi-machine-\(UUID().uuidString)").path
+        var project: String { root + "/it's a project" }
+
+        /// processes は、番号・端末の番号（なければ 0）・作業フォルダ・引数
+        init(_ processes: [(pid: Int, tty: Int, directory: String, arguments: String)] = []) throws {
+            try write("/bin/pgrep", """
+            #!/bin/sh
+            for pattern; do :; done
+            while IFS='|' read -r pid tty cwd args; do
+              if printf '%s\\n' "$args" | /usr/bin/grep -Eq -- "$pattern"; then echo "$pid"; fi
+            done < "$HOME/processes"
+            """)
+            let find = #"p=${1#/proc/}; p=${p%%/*}; while IFS='|' read -r pid tty cwd args; do [ "$pid" = "$p" ] || continue"#
+            try write("/bin/readlink", "#!/bin/sh\n\(find); printf '%s\\n' \"$cwd\"; done < \"$HOME/processes\"\n")
+            try write("/bin/cat", "#!/bin/sh\ncase $1 in /proc/*) ;; *) exec /bin/cat \"$@\" ;; esac\n"
+                      + "\(find); echo \"$pid (na) me) S 1 $pid $pid $tty -1 4194304\"; done < \"$HOME/processes\"\n")
+            for name in ["pgrep", "readlink", "cat"] {
+                try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: root + "/bin/" + name)
+            }
+            try write("/processes", processes.map { "\($0.pid)|\($0.tty)|\($0.directory)|\($0.arguments)\n" }.joined())
+        }
+
+        deinit { try? FileManager.default.removeItem(atPath: root) }
+
+        func write(_ path: String, _ text: String) throws {
+            let url = URL(fileURLWithPath: path.hasPrefix(root) ? path : root + path)
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(text.utf8).write(to: url)
+        }
+
+        func skill(_ folder: String, name: String? = nil, _ fields: String = "") throws {
+            try write(folder + "/SKILL.md", "---\n" + (name.map { "name: \($0)\n" } ?? "") + "description: 例\n\(fields)---\n本文 name: body\n")
+        }
+
+        func read(_ agent: CodingAgent, directory: String? = nil, shell: String = "/bin/sh") throws -> RemoteFiles {
+            let output = try #require(Subprocess.run("/usr/bin/env", ["-i", "HOME=" + root, "PATH=\(root)/bin:/usr/bin:/bin", shell, "-s"],
+                                                     input: Data(RemoteFiles.script(for: agent, directory: directory).utf8), timeout: 5))
+            return try #require(RemoteFiles.parse(output))
+        }
+    }
+
+    /// 話している相手のプロセスから作業フォルダを探す。ほかのエージェントのフォルダは使わない
+    @Test func findsTheRemoteDirectoryOfTheAgentItself() throws {
+        let agents: [(CodingAgent, String)] = [
+            (.claudeCode, "claude --resume"), (.codex, "/usr/lib/codex/codex"), (.gemini, "node --max-old-space-size=8192 /usr/bin/gemini"),
+            (.openCode, "/home/me/.opencode/bin/opencode --agent debug"), (.copilot, "node /usr/bin/copilot"), (.pi, "pi "),
+            (.cursor, "/home/me/.local/bin/agent --use-system-ca /home/me/.local/share/cursor-agent/versions/1/index.js"),
+            (.antigravity, "agy"), (.kiro, "kiro-cli-chat chat"), (.hermes, "/usr/bin/python3 /home/me/.local/bin/hermes -p work chat"),
+        ]
+        let processes = agents.enumerated().map { i, item in (pid: 100 + i, tty: 34816, directory: "/work/\(item.0)", arguments: item.1) }
+        let machine = try Machine(processes)
+        for (agent, _) in agents { #expect(try machine.read(agent).directory == "/work/\(agent)", "\(agent)") }
+        // Claude Code だけが動いていれば、ほかのエージェントの作業フォルダは分からない
+        let claude = try Machine(Array(processes.prefix(1)))
+        for (agent, _) in agents.dropFirst() { #expect(try claude.read(agent).directory == nil, "\(agent)") }
+        // herdr に聞いた作業フォルダがあれば、それを使う
+        #expect(try machine.read(.pi, directory: "/work/other").directory == "/work/other")
+    }
+
+    /// 裏で動くプロセスと、会話の画面を出さないプロセスは数えない
+    @Test func ignoresRemoteProcessesWithoutAConversation() throws {
+        let hermes = #"python3 -P -c import os, site, sys; sys.argv[0]='hermes'; from hermes_cli.main import main; sys.exit(main())"#
+        let machine = try Machine([
+            (1, 34816, "/work/app", "opencode"), (2, 34816, "/work/a", "opencode serve"), (3, 0, "/work/b", "opencode"),
+            (4, 34816, "/work/app", "pi"), (5, 34816, "/work/a", "pi --mode rpc"), (6, 34816, "/work/a", "node /usr/bin/pi -p hello"),
+            (7, 34816, "/work/app", hermes), (8, 34816, "/work/a", hermes + " gateway run"), (9, 34816, "/work/a", "hermes -z hello"),
+            (10, 34816, "/work/app", "codex"), (11, 34816, "/work/a", "codex app-server"),
+            (12, 34816, "/work/app", "agy"), (13, 34816, "/work/b", "agy --resume 1"),
+        ])
+        for agent in [CodingAgent.openCode, .pi, .hermes, .codex] { #expect(try machine.read(agent).directory == "/work/app", "\(agent)") }
+        // 別々のフォルダで 2 つ動いていれば、どちらか分からない
+        #expect(try machine.read(.antigravity).directory == nil)
+    }
+
+    /// この Mac と同じ決まりで、SSH 先の SKILL.md からスキルの名前を読む
+    @Test(arguments: ["/bin/sh", "/bin/dash"]) func readsSkillsOverSSH(shell: String) throws {
+        let machine = try Machine(), project = machine.project
+        // Hermes は分類のフォルダに分けて入れる
+        try machine.skill("/.hermes/skills/devops/deploy-app", name: "Deploy App")
+        try machine.skill("/.hermes/skills/research/papers/arxiv")
+        try machine.write("/.hermes/skills/devops/DESCRIPTION.md", "分類の説明")
+        try machine.skill("/.hermes/skills/node_modules/dep")
+        // 名前を SKILL.md から読むもの、利用者が呼べないもの、名前のないもの
+        try machine.skill("/.agents/skills/folder-name", name: "\"field-name\"")
+        try machine.skill("/.agents/skills/hidden", name: "hidden", "user-invocable: false\n")
+        try machine.skill("/.agents/skills/no-name")
+        try machine.write("/.agents/skills/windows/SKILL.md", "---\r\nname: windows\r\ndescription: 例\r\n---\r\n")
+        try machine.write("/.agents/skills/long/SKILL.md", "---\nname: long\ndescription: |\n" + String(repeating: "  長い説明。\n", count: 3000) + "---\n")
+        try machine.write("/.agents/skills/forged/SKILL.md", "---\nname: forged\ndescription: 例\u{3}\n\u{4}/x\n\u{2}/evil\n---\n")
+        // 作業フォルダより上にある、リポジトリのスキル
+        try machine.write(project + "/.git/HEAD", "ref")
+        try machine.skill(project + "/.agents/skills/in-repository", name: "in-repository")
+        try machine.skill(project + "/app/.agents/skills/in-app", name: "in-app")
+        try machine.skill("/outside/.agents/skills/unrelated", name: "unrelated")
+        // 同じスキルへのリンク
+        try FileManager.default.createDirectory(atPath: machine.root + "/.codex/skills", withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(atPath: machine.root + "/.codex/skills/folder-name", withDestinationPath: machine.root + "/.agents/skills/folder-name")
+        try machine.skill("/.codex/skills/.system/imagegen", name: "imagegen")
+        try machine.skill("/.codex/skills/disabled", name: "disabled")
+        try machine.write("/.codex/config.toml", "token = \"secret\"\n[[skills.config]]\nname = \"disabled\"\nenabled = false\n[mcp]\nkey = \"secret\"\n")
+
+        func names(_ agent: CodingAgent, _ directory: String?) throws -> [String] {
+            let files = try machine.read(agent, directory: directory, shell: shell)
+            #expect(files.home == machine.root && files.directory == directory)
+            let builtIn = Set(AgentWorkspace.builtInCommands(for: agent))
+            return AgentWorkspace.commands(for: agent, directory: files.directory, in: files).filter { !builtIn.contains($0) }.sorted()
+        }
+        let found = try (hermes: names(.hermes, nil), gemini: names(.gemini, nil), copilot: names(.copilot, project + "/app"),
+                         codex: names(.codex, project + "/app"))
+        #expect(found.hermes == ["arxiv", "deploy-app"])
+        #expect(found.gemini == ["field-name", "forged", "hidden", "long", "windows"])
+        #expect(found.copilot == ["field-name", "forged", "in-app", "in-repository", "long", "windows"])
+        #expect(found.codex == ["field-name", "forged", "hidden", "imagegen", "in-app", "in-repository", "long", "no-name", "windows"])
+        // SSH 先の設定は、スキルを切る項目だけを読む
+        let config = try machine.read(.codex).read(machine.root + "/.codex/config.toml").map { String(decoding: $0, as: UTF8.self) }
+        #expect(config?.contains("disabled") == true && config?.contains("secret") == false)
+    }
+
+    /// この Mac で読んだときと同じ一覧になる
+    @Test func remoteSkillsMatchLocalOnes() throws {
+        struct Local: CommandFiles {
+            let home: String
+            func list(_ path: String) -> [String] { LocalFiles().list(path) }
+            func read(_ path: String) -> Data? { LocalFiles().read(path) }
+        }
+        let machine = try Machine(), project = machine.project
+        try machine.write(project + "/.git/HEAD", "ref")
+        for (i, agent) in CodingAgent.allCases.enumerated() where agent != .fx {
+            for (j, folder) in AgentSkills.folders(for: agent, home: machine.root, directory: project + "/app").enumerated() {
+                try machine.skill("\(folder)/skill-\(i)-\(j)", name: "skill-\(i)-\(j)")
+                try machine.skill("\(folder)/group/nested-\(i)-\(j)", name: "nested-\(i)-\(j)")
             }
         }
-        try fm.createDirectory(atPath: root + "/.agents/skills/two words", withIntermediateDirectories: true)
-        for directory in [project, nil] {
-            // 作業フォルダが分からないときに、この Mac で動いているエージェントを探さないよう、pgrep のない PATH で動かす
-            let output = try #require(Subprocess.run("/usr/bin/env", ["-i", "HOME=" + root, "PATH=/bin", "/bin/sh", "-s"],
-                                                     input: Data(RemoteFiles.script(directory: directory).utf8), timeout: 5))
-            let files = try #require(RemoteFiles.parse(output))
-            #expect(files.directory == directory)
-            for (i, agent) in CodingAgent.allCases.enumerated() where agent != .t3Code {
-                let commands = AgentWorkspace.commands(for: agent, directory: files.directory, in: files)
-                for j in AgentSkills.folders(for: agent, home: root, directory: directory).indices {
-                    #expect(commands.contains("skill-\(i)-\(j)"), "\(agent) \(j)")
-                }
-                #expect(!commands.contains("two words"))
-            }
+        for agent in CodingAgent.allCases where agent != .t3Code && agent != .fx {
+            let files = try machine.read(agent, directory: project + "/app")
+            let local = AgentWorkspace.commands(for: agent, directory: project + "/app", in: Local(home: machine.root))
+            #expect(AgentWorkspace.commands(for: agent, directory: files.directory, in: files).sorted() == local.sorted(), "\(agent)")
         }
-        // 同じフォルダを 2 度読まない
-        let lists = RemoteFiles.script(directory: nil).components(separatedBy: "list \"").dropFirst().map { $0.prefix { $0 != "\"" } }
-        #expect(Set(lists).count == lists.count)
+    }
+
+    /// 1 回に読む量には上限がある
+    @Test func limitsHowMuchItReadsOverSSH() throws {
+        let machine = try Machine()
+        for i in 0..<600 { try machine.skill("/.hermes/skills/s\(i)", name: "s\(i)", "note: " + String(repeating: "x", count: 5000) + "\n") }
+        let output = try #require(Subprocess.run("/usr/bin/env", ["-i", "HOME=" + machine.root, "PATH=\(machine.root)/bin:/usr/bin:/bin", "/bin/sh", "-s"],
+                                                 input: Data(RemoteFiles.script(for: .hermes, directory: nil).utf8), timeout: 5))
+        #expect(output.count < 400_000)
+        #expect(AgentSkills.names(for: .hermes, directory: nil, in: try #require(RemoteFiles.parse(output))).count > 300)
     }
 }

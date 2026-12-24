@@ -212,7 +212,7 @@ import Testing
         try Data("{\n  \"plugins\": {\n    \"hud@market\": [\n      {\n        \"installPath\": \"\(root)/plugins/hud\"\n      }\n    ]\n  }\n}\n".utf8)
             .write(to: URL(fileURLWithPath: root + "/.claude/plugins/installed_plugins.json"))
         let output = try #require(Subprocess.run("/usr/bin/env", ["HOME=" + root, "/bin/sh", "-s"],
-                                                 input: Data(RemoteFiles.script(directory: project).utf8), timeout: 5))
+                                                 input: Data(RemoteFiles.script(for: .claudeCode, directory: project).utf8), timeout: 5))
         let files = try #require(RemoteFiles.parse(output))
         #expect(files.home == root)
         #expect(files.directory == project)
