@@ -37,12 +37,20 @@ enum ScreenCapture {
 
     enum Failure: Error { case noDisplay, noImage }
 
-    /// shot の範囲を撮り、線を描き足して PNG にする。excluding の番号のウインドウ（ペンの層・音声バーなど）は写さない。
+    /// shot の範囲を撮り、線を描き足して PNG にする。excluding のウインドウ（ペンの層・音声バーなど）は写さない。
     /// 画像はメモリの中だけに置き、ファイルには書かない
-    static func png(_ shot: PenShot, excluding windows: Set<CGWindowID>) async throws -> Data {
+    static func png(_ shot: PenShot, excluding windows: @escaping @MainActor () -> Set<CGWindowID>) async throws -> Data {
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
         guard let display = content.displays.first(where: { $0.displayID == shot.display }) else { throw Failure.noDisplay }
-        let filter = SCContentFilter(display: display, excludingWindows: content.windows.filter { windows.contains($0.windowID) })
+        let hidden = await windows()
+        let filter: SCContentFilter
+        if let koebumi = content.applications.first(where: { $0.processID == getpid() }) {
+            // 一覧を作ってから撮るまでの間に出た札も写さないように、Koebumi を丸ごと除き、ほかのウインドウ（設定の画面など）だけを戻す
+            filter = SCContentFilter(display: display, excludingApplications: [koebumi],
+                                     exceptingWindows: content.windows.filter { $0.owningApplication?.processID == getpid() && !hidden.contains($0.windowID) })
+        } else {
+            filter = SCContentFilter(display: display, excludingWindows: content.windows.filter { hidden.contains($0.windowID) })
+        }
         let size = PenLayout.pixelSize(shot.crop, scale: CGFloat(filter.pointPixelScale))
         let configuration = SCStreamConfiguration()
         configuration.sourceRect = shot.crop

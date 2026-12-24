@@ -155,7 +155,7 @@ enum Eval {
             if let rest = answer.rest {
                 try? await Task.sleep(for: .milliseconds(300))
                 await TextInserter.paste(rest, keepInClipboard: false)
-                _ = await TextInserter.pressReturn(to: TextInserter.frontmostPID())
+                await TextInserter.pressReturn()
             }
             try? await Task.sleep(for: .milliseconds(800))
             printJSON(["app": app.localizedName ?? "?", "choice": "\(answer.choice + 1). \(prompt.options[answer.choice])",

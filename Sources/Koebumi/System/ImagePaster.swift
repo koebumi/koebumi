@@ -29,8 +29,12 @@ enum ImagePasteProblem: Equatable {
     case notRead
     /// 音声認識などに失敗して、文を入力できなかった
     case textFailed
-    /// 貼り付けている間に、別のアプリへ移った
+    /// 文を入力した場所から、別のアプリ・タブ・会話へ移った
     case moved
+    /// 文を入力した場所にいるかを、画面から読み取れなかった
+    case unverified
+    /// Claude Code が許可の確認を出した
+    case prompt
     /// 貼り付けている間に、ほかの内容がコピーされた。それを消さないように、画像はクリップボードに残さない
     case interrupted
 
@@ -41,10 +45,15 @@ enum ImagePasteProblem: Equatable {
         case .remote: return t("SSH 先には画像を渡せない", "images can’t be sent over SSH")
         case .notRead: return t("アプリが画像を受け取らなかった", "the app didn’t take the image")
         case .textFailed: return t("文を入力できなかった", "the text couldn’t be typed")
-        case .moved: return t("別のアプリに移った", "you switched to another app")
+        case .moved: return t("入力先が別の場所に変わった", "the focus moved somewhere else")
+        case .unverified: return t("入力先が同じかを確かめられない", "the text field couldn’t be verified")
+        case .prompt: return t("許可の確認が出ている", "a permission prompt is showing")
         case .interrupted: return t("ほかの内容がコピーされた", "something else was copied")
         }
     }
+
+    /// 画像は届いたが、「送信」の Enter を押さなかったことの知らせ
+    var notSentMessage: String { t("\(reason)ので、まだ送信していません", "Nothing was sent yet because \(reason)") }
 
     /// クリップボードに残したことの知らせ。textCopied なら、文も一緒に残した
     func message(images: Int, textCopied: Bool, heldReturn: Bool) -> String {
@@ -94,9 +103,9 @@ struct ImagePaster {
     /// アプリが読み始めるのを待つ上限。Codex は、画像を 5 秒まで待つ
     var readLimit: Duration = .seconds(5)
     /// 読み始めてから、次の画像か元のクリップボードに替えるまで。Claude Code と Codex は別の処理で読むので、長めに待つ
-    /// 貼り付けを始めたときのアプリが、まだ前面にあるか
-    var isStillFront: () -> Bool = { true }
     var settle: (ImagePasteRoute) -> Duration = { $0 == .control ? .milliseconds(1500) : .milliseconds(700) }
+    /// 画像を渡してはいけない理由。1 枚ごとに、貼り付ける直前に確かめる
+    var blocked: () async -> ImagePasteProblem? = { nil }
 
     /// 画像を 1 枚ずつ貼り付け、元のクリップボードを戻す。貼り付けられなければ、残りの画像をクリップボードに残し、その理由と枚数を返す。
     /// 待っている間に取り消されたら、残りは貼り付けない
@@ -111,11 +120,12 @@ struct ImagePaster {
         TextInserter.saveClipboard(pasteboard)
         for (i, png) in images.enumerated() {
             guard !Task.isCancelled else { break }
-            guard isStillFront() else {
+            if let problem = await blocked() {
+                guard !Task.isCancelled else { break }
                 let rest = Array(images[i...])
                 TextInserter.forgetSavedClipboard()
                 copy(rest)
-                return (.moved, rest.count)
+                return (problem, rest.count)
             }
             let image = PastedImage(png: png)
             // ほかの Mac や iPhone のクリップボードには送らない
@@ -172,58 +182,62 @@ struct ImagePaster {
 }
 
 /// 話し終えたときに渡す、ペンの画像と入力先
+@MainActor
 struct PenDelivery {
     var drawings: PenImages
-    /// 録音を始めたときに前面にあったアプリ
-    var bundleID: String?
+    /// 文を入力したときの入力先。ここから移ったら、画像を貼り付けない
+    var target: PasteTarget?
+    /// 録音を始めたときに前面にあったアプリと、その端末で動いていたエージェント。調べていなければ nil
     var pid: pid_t?
-    /// 文を入力するときに前面にあったアプリ。ここから移ったら、画像を貼り付けない
-    var front: pid_t?
-    /// その端末で動いていたエージェント。調べていなければ nil
     var agent: AgentTarget?
-    /// 文を貼り付けた直後か
-    var afterText: Bool
+    /// 直前に貼り付けた文。なければ nil
+    var text: String?
     /// 入力欄がなくて入力できなかった文
     var uninserted: String?
     /// 画像の後に Enter を押すつもりか
-    var submit: Bool
+    var submit = false
     /// 貼り付けずに、クリップボードに残す理由
     var problem: ImagePasteProblem?
 
-    /// 画像を、いま前面にあるアプリに貼り付ける。arrived は、すべて届いたか
-    @MainActor
+    // 入力先の調べ方と貼り付け方（テストで差し替える）
+    var probe = TargetProbe()
+    var locateAgents: @Sendable (pid_t, String?) -> AgentTarget = { AgentWorkspace.locate(pid: $0, windowTitle: $1) }
+    var hasPasteTarget: () -> Bool = TextInserter.hasPasteTarget
+    var paster = ImagePaster()
+
+    /// 画像を、文を入力した場所に貼り付ける。arrived は、すべて届いたか
     func paste() async -> (arrived: Bool, message: String?) {
         let missed = drawings.failed == 0 ? nil : Self.missedMessage(submit: submit)
         guard !drawings.isEmpty else {
             // 文はもうクリップボードにあるので、そのことも伝える
             return (drawings.failed == 0, uninserted == nil ? missed : [DictationController.copiedMessage, missed].compactMap { $0 }.joined(separator: "\n"))
         }
-        let paster = ImagePaster(isStillFront: { TextInserter.frontmostPID() == front })
         if let uninserted {
             paster.copy(drawings.images, text: uninserted)
             return (false, ImagePasteProblem.noField.message(images: drawings.images.count, textCopied: true, heldReturn: submit))
         }
-        guard let left = await paster.paste(drawings.images, route: await route(), afterText: afterText) else { return (missed == nil, missed) }
+        var paster = paster
+        paster.blocked = { [probe, target, text] in await probe.problem(since: target, inserted: text) }
+        guard let left = await paster.paste(drawings.images, route: await route(), afterText: text != nil) else { return (missed == nil, missed) }
         return (false, left.problem.message(images: left.left, textCopied: false, heldReturn: submit))
     }
 
-    /// 話している間に別のアプリへ移っていたら、移った先に合わせる
-    @MainActor
-    private func route() async -> ImagePasteRoute {
+    /// 話している間に別のアプリやタブへ移っていたら、移った先に合わせる
+    func route() async -> ImagePasteRoute {
         if let problem { return .clipboard(problem) }
-        let app = NSWorkspace.shared.frontmostApplication
-        guard app?.processIdentifier == front else { return .clipboard(.moved) }
-        let bundle = app?.bundleIdentifier
-        var target = AgentTarget()
-        if CodingAgent.isTerminal(bundle), let pid = app?.processIdentifier {
-            if let agent, pid == self.pid {
-                target = agent
+        guard let target else { return .clipboard(.unverified) }
+        let place = target.place
+        var found = AgentTarget()
+        if place.isTerminal {
+            // 録音を始めたときと同じエージェントなら、調べ直さない
+            if let agent, place.pid == pid, let seen = target.agent, seen.agents == agent.agents, seen.pane == agent.herdrPane {
+                found = agent
+                found.prompt = seen.prompt
             } else {
-                let title = AppContext.current(overrides: [:]).windowTitle
-                target = await Task.detached { AgentWorkspace.locate(pid: pid, windowTitle: title) }.value
+                found = await Task.detached { [locateAgents] in locateAgents(place.pid, place.windowTitle) }.value
             }
         }
-        return .choose(bundleID: bundle, hasTarget: TextInserter.hasPasteTarget(), agent: target)
+        return .choose(bundleID: place.bundleID, hasTarget: hasPasteTarget(), agent: found)
     }
 
     static func missedMessage(submit: Bool) -> String {

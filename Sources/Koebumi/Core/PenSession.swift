@@ -35,7 +35,8 @@ final class PenSession: ObservableObject {
     var surface: PenSurface
     var isAllowed = { ScreenCapture.isAllowed }
     var requestAccess: () -> Void = { _ = CGRequestScreenCaptureAccess() }
-    var capture: (PenShot, Set<CGWindowID>) async throws -> Data = { try await ScreenCapture.png($0, excluding: $1) }
+    /// 写さないウインドウは、撮る直前に聞く（ペンをすぐ出し直すと、線を描いたときの一覧には新しい案内の札が入っていない）
+    var capture: (PenShot, @escaping @MainActor () -> Set<CGWindowID>) async throws -> Data = { try await ScreenCapture.png($0, excluding: $1) }
     /// 出し入れしたら呼ぶ（Esc の行き先が変わる）
     var onToggle: () -> Void = {}
     /// 許可がないときの知らせを出しておく時間
@@ -102,12 +103,11 @@ final class PenSession: ObservableObject {
         nextID += 1
         show(nil)
         let old = current
-        let excluded = surface.excludedWindows
         current = shots.map { shot in
             if let same = old.first(where: { $0.shot == shot }) { return same }
-            return (shot, Task { [capture] in
+            return (shot, Task { [capture, surface] in
                 do {
-                    return try await capture(shot, excluded)
+                    return try await capture(shot) { surface.excludedWindows }
                 } catch {
                     if !Task.isCancelled { NSLog("Koebumi: pen capture failed: \(error)") }
                     return nil

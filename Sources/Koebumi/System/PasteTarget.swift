@@ -1,0 +1,173 @@
+import AppKit
+import ApplicationServices
+
+/// フォーカスのある場所。値（入力欄の文字）は、必要なときだけ別に読む
+struct FocusedPlace {
+    var pid: pid_t
+    var bundleID: String?
+    /// フォーカスのあるウインドウと要素。読めなければ nil
+    var window: AXUIElement?
+    var element: AXUIElement?
+    var windowTitle: String?
+    /// 入力欄の名前（Slack の「#general へのメッセージ」など）
+    var label: String?
+
+    var isTerminal: Bool { CodingAgent.isTerminal(bundleID) }
+
+    /// ウインドウの題名から、同じ会話のまま変わる部分（未読の数・変更の印）を除く。
+    /// それ以外が変わったら、別の会話やタブに移ったとみなす
+    static func stableTitle(_ title: String) -> String {
+        let volatile = #"^\d+ (new items?|unread.*|notifications?|件の.+)$|^(Edited|編集済み)$"#
+        return title.replacingOccurrences(of: #"^(\(\d+\+?\)|[!*•●])\s*"#, with: "", options: .regularExpression)
+            .replacingOccurrences(of: " — ", with: " - ")
+            .components(separatedBy: " - ")
+            .filter { $0.range(of: volatile, options: .regularExpression) == nil }
+            .joined(separator: " - ")
+    }
+}
+
+/// 文を入力したときの入力先。画像と Enter を送る直前に、まだ同じ場所にいるかを確かめる
+struct PasteTarget {
+    var place: FocusedPlace
+    /// 端末で、そのとき画面に出ていたエージェント。端末でないか、調べていなければ nil
+    var agent: AgentOnScreen?
+}
+
+/// 端末の画面に出ているエージェント。作業フォルダやコマンドは読まないので、AgentWorkspace.locate より速い
+struct AgentOnScreen: Equatable {
+    var agents: [CodingAgent] = []
+    /// herdr で選んでいる区画
+    var pane: String?
+    var prompt: PermissionPrompt?
+}
+
+/// 入力先の調べ方（テストで差し替える）
+@MainActor
+struct TargetProbe {
+    var place: () -> FocusedPlace? = TargetProbe.focusedPlace
+    /// フォーカスのある入力欄の文字
+    var text: () -> String? = { TextInserter.focusedElement().flatMap(TextInserter.value(of:)) }
+    var agent: @Sendable (pid_t, String?) -> AgentOnScreen = { AgentWorkspace.look(pid: $0, windowTitle: $1) }
+    /// 読めないときに、読み直すまでの間
+    var retry: Duration = .milliseconds(50)
+
+    /// いまの入力先を覚える。forImages なら、画像を渡してよいかを後で確かめられるように詳しく調べる
+    func capture(forImages: Bool) async -> PasteTarget? {
+        guard var now = place() else { return nil }
+        guard forImages else { return PasteTarget(place: now) }
+        if now.isTerminal {
+            let (pid, title) = (now.pid, now.windowTitle)
+            let seen = await Task.detached { [agent] in agent(pid, title) }.value
+            return PasteTarget(place: now, agent: seen)
+        }
+        // 話している間に移ってきた Electron のアプリは、頼まれてから入力欄を公開する
+        if now.element == nil {
+            TextInserter.enableAccessibility(for: now.pid)
+            for _ in 0..<10 where now.element == nil {
+                try? await Task.sleep(for: retry)
+                guard let next = place() else { return nil }
+                now = next
+            }
+        }
+        return PasteTarget(place: now)
+    }
+
+    /// 画像を渡してはいけない理由。同じ入力先にいると確かめられたら nil。
+    /// 一時的に読めないことがあるので、少し待って読み直す。それでも確かめられなければ、違う相手に渡さないように止める。
+    /// inserted は、直前に入力した文
+    func problem(since old: PasteTarget?, inserted: String?) async -> ImagePasteProblem? {
+        guard let old else { return .unverified }
+        var found: ImagePasteProblem?
+        for attempt in 0..<4 {
+            if attempt > 0 { try? await Task.sleep(for: retry) }
+            var seen: AgentOnScreen?
+            if old.place.isTerminal {
+                let (pid, title) = (old.place.pid, place()?.windowTitle)
+                seen = await Task.detached { [agent] in agent(pid, title) }.value
+            }
+            // 画面を読んでいる間に移ることもあるので、フォーカスは最後に読む
+            guard let now = place(), now.pid == old.place.pid else { return .moved }
+            found = old.place.isTerminal
+                ? Self.terminalProblem(old, now: now, agent: seen ?? AgentOnScreen())
+                : Self.appProblem(old.place, now: now, inserted: inserted, text: text)
+            if found == nil { return nil }
+        }
+        return found
+    }
+
+    /// 端末では、フォーカスのある要素（タブや区画ごとに別）と、画面に出ているエージェントを比べる。
+    /// 題名は、Claude Code が動いている間に変わり続けるので比べない。文が入っても、要素は作り直されない。
+    /// herdr は 1 つの要素の中で区画を分けるので、区画の番号も比べる。番号が分かるなら、要素を読めなくてもよい
+    static func terminalProblem(_ old: PasteTarget, now: FocusedPlace, agent: AgentOnScreen) -> ImagePasteProblem? {
+        guard let seen = old.agent, !seen.agents.isEmpty else { return .moved }
+        if let a = old.place.element, let b = now.element {
+            guard CFEqual(a, b) else { return .moved }
+        } else if seen.pane == nil {
+            return .unverified
+        }
+        guard agent.agents == seen.agents, agent.pane == seen.pane else { return .moved }
+        return agent.prompt == nil ? nil : .prompt
+    }
+
+    /// 端末でないアプリでは、まずウインドウを比べる。次のどちらかなら、同じ入力欄とみなす。
+    /// - 直前に入力した文が、いまの入力欄に入っている。文が入ると題名が変わるアプリや、入力欄を作り直すアプリでも見分けられる
+    /// - 要素・題名・入力欄の名前がどれも同じ。ブラウザのタブを移ると要素が変わる。Slack のように 1 つの入力欄を
+    ///   使い回すかもしれないアプリで会話を移ると、題名か名前が変わる
+    static func appProblem(_ old: FocusedPlace, now: FocusedPlace, inserted: String?, text: () -> String?) -> ImagePasteProblem? {
+        if let a = old.window, let b = now.window, !CFEqual(a, b) { return .moved }
+        guard let b = now.element else { return .unverified }
+        if let inserted, contains(text(), inserted) { return nil }
+        guard let a = old.element else { return .unverified }
+        guard CFEqual(a, b), old.windowTitle.map(FocusedPlace.stableTitle) == now.windowTitle.map(FocusedPlace.stableTitle),
+              old.label == now.label else { return .moved }
+        return nil
+    }
+
+    /// 短い文は別の会話の入力欄にもありうるので、手がかりにしない。改行と空白は、アプリが変えることがあるので比べない
+    static func contains(_ text: String?, _ inserted: String) -> Bool {
+        let bare = { (s: String) in s.filter { !$0.isWhitespace } }
+        let wanted = bare(inserted)
+        guard wanted.count >= 8, let text else { return false }
+        return bare(text).contains(wanted)
+    }
+
+    /// Enter だけを送るときの確認。別のアプリか、同じ端末の別のタブに移っていたら false
+    static func isSameForReturn(_ old: PasteTarget?, now: FocusedPlace?) -> Bool {
+        guard let old, let now, old.place.pid == now.pid else { return false }
+        guard now.isTerminal, let a = old.place.element, let b = now.element else { return true }
+        return CFEqual(a, b)
+    }
+
+    static func focusedPlace() -> FocusedPlace? {
+        guard let app = NSWorkspace.shared.frontmostApplication else { return nil }
+        var place = FocusedPlace(pid: app.processIdentifier, bundleID: app.bundleIdentifier)
+        func read(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
+            // 応答の遅いアプリで、メインスレッドを長く止めない
+            AXUIElementSetMessagingTimeout(element, 0.15)
+            var value: CFTypeRef?
+            return AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success ? value : nil
+        }
+        func element(_ value: CFTypeRef?) -> AXUIElement? {
+            guard let value, CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
+            return (value as! AXUIElement)
+        }
+        let root = AXUIElementCreateApplication(app.processIdentifier)
+        place.window = element(read(root, kAXFocusedWindowAttribute))
+        place.windowTitle = place.window.flatMap { read($0, kAXTitleAttribute) as? String }
+        place.element = element(read(root, kAXFocusedUIElementAttribute))
+        place.label = place.element.flatMap { read($0, kAXDescriptionAttribute) as? String }
+        return place
+    }
+}
+
+extension AgentWorkspace {
+    /// 画面に出ているエージェントだけを調べる
+    static func look(pid: pid_t, windowTitle: String?) -> AgentOnScreen {
+        if let pane = Herdr.focusedPane(windowTitle: windowTitle) {
+            return AgentOnScreen(agents: pane.agent.map { [$0] } ?? [], pane: pane.id,
+                                 prompt: pane.agent == .claudeCode ? permissionPrompt(pid: pid, windowTitle: windowTitle, herdrPane: pane.id) : nil)
+        }
+        guard let screen = CodingAgent.readScreen(pid: pid) else { return AgentOnScreen() }
+        return AgentOnScreen(agents: CodingAgent.detect(in: screen), prompt: CodingAgent.permissionPrompt(in: screen))
+    }
+}
