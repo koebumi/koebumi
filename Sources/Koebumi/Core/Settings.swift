@@ -55,6 +55,14 @@ struct AppSettings: Codable, Equatable {
     var compatBaseURLs: [String: String] = [:]  // service → base URL
     var webSearch = true
 
+    // 議事録
+    /// 議事録を書く AI。nil なら、まだ選んでいない（会議の文をどこにも送らない）。.none なら書き起こしだけ
+    var minutesProvider: LLMProvider?
+    /// 議事録に使うモデル。空なら既定（provider か、OpenAI 互換ではサービスの名前 → モデル）
+    var minutesModels: [String: String] = [:]
+    /// 書き起こした後も、会議の録音を残す
+    var keepMeetingAudio = false
+
     // 履歴・プライバシー
     var historyRetention: Retention = .forever
     var keepAudio = true
@@ -242,6 +250,9 @@ struct AppSettings: Codable, Equatable {
         compatModels = v(.compatModels, d.compatModels)
         compatBaseURLs = v(.compatBaseURLs, d.compatBaseURLs)
         webSearch = v(.webSearch, d.webSearch)
+        minutesProvider = (try? c.decodeIfPresent(LLMProvider.self, forKey: .minutesProvider)) ?? nil
+        minutesModels = v(.minutesModels, d.minutesModels)
+        keepMeetingAudio = v(.keepMeetingAudio, d.keepMeetingAudio)
         historyRetention = v(.historyRetention, d.historyRetention)
         keepAudio = v(.keepAudio, d.keepAudio)
         keepResultInClipboard = v(.keepResultInClipboard, d.keepResultInClipboard)

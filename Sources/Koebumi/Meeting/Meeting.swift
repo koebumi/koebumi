@@ -1,0 +1,116 @@
+import Foundation
+
+/// 会議 1 回分の記録。一覧に出す分だけを持ち、書き起こしなどの中身（MeetingContent）は開いたときに読む
+struct Meeting: Codable, Identifiable, Equatable, Sendable {
+    enum Kind: String, Codable, CaseIterable, Identifiable, Sendable {
+        /// マイクと、この Mac で鳴っている音を別々に録る。自分と相手を分けられる
+        case online
+        /// マイクだけで録る。同じ部屋の会議のように、全員の声が 1 つのマイクに入るとき
+        case inPerson
+        var id: String { rawValue }
+    }
+
+    enum Stage: String, Codable, Sendable {
+        /// 録音している。起動したときにこの状態で残っていれば、前回アプリが途中で終わっている
+        case recording
+        /// 録音は終わり、残りを書き起こしている
+        case transcribing
+        case finished
+    }
+
+    var id = UUID()
+    /// 空なら、まだ名前がない。画面では displayTitle を使う
+    var title = ""
+    var start = Date()
+    /// 録音した長さ（秒）
+    var duration: TimeInterval = 0
+    var kind: Kind
+    var stage: Stage = .recording
+    /// 書き起こしが止まった理由。nil なら問題なし
+    var problem: String?
+    /// 録音のファイルが残っているか
+    var hasAudio = true
+    var hasMinutes = false
+
+    var displayTitle: String {
+        title.isEmpty ? t("\(start.formatted(date: .abbreviated, time: .shortened)) の会議", "Meeting on \(start.formatted(date: .abbreviated, time: .shortened))") : title
+    }
+}
+
+/// 会議の中身
+struct MeetingContent: Equatable, Sendable {
+    /// 話した順（start の順）
+    var utterances: [Utterance] = []
+    /// 会議中に自分で書いたメモ（Markdown）
+    var notes = ""
+    var minutes: Minutes?
+}
+
+/// 書き起こした 1 発言
+struct Utterance: Codable, Identifiable, Equatable, Sendable {
+    enum Speaker: String, Codable, Sendable {
+        /// 自分のマイクの声
+        case me
+        /// この Mac で鳴った声（会議の相手）
+        case others
+        /// 対面の会議。誰の声かは分けられない
+        case room
+
+        var title: String {
+            switch self {
+            case .me: return t("自分", "Me")
+            case .others: return t("相手", "Them")
+            case .room: return ""
+            }
+        }
+    }
+
+    /// 書き起こせた順に付く番号（0 から）。議事録の根拠がこの番号を指すので、付けた後は変えない。
+    /// 2 つの音声を別々に書き起こすので、話した順（start の順）とは一致しないことがある
+    var id: Int
+    var speaker: Speaker
+    /// 会議の始まりからの秒数
+    var start: TimeInterval
+    var end: TimeInterval
+    var text: String
+}
+
+/// AI が書いた議事録
+struct Minutes: Codable, Equatable, Sendable {
+    /// 1 行と、その根拠になった発言
+    struct Line: Codable, Equatable, Sendable {
+        var text: String
+        /// 根拠の発言の番号（Utterance.id）。自分のメモだけが根拠なら空
+        var sources: [Int] = []
+    }
+
+    struct Action: Codable, Equatable, Sendable {
+        var task: String
+        /// 担当。会議で決まっていなければ nil
+        var owner: String?
+        /// 期限。話したとおりの言い方（「来週の金曜」など）。決まっていなければ nil
+        var due: String?
+        var sources: [Int] = []
+    }
+
+    struct Topic: Codable, Equatable, Sendable {
+        var heading: String
+        var points: [Line]
+    }
+
+    /// 会議の名前の案
+    var title: String
+    /// 要点
+    var summary: [Line] = []
+    /// 決まったこと
+    var decisions: [Line] = []
+    /// やること
+    var actions: [Action] = []
+    /// 決まらなかったこと、持ち帰ったこと
+    var openQuestions: [Line] = []
+    /// 話したこと（話題ごと）
+    var topics: [Topic] = []
+    /// 書いた AI の名前（画面に出す）
+    var engine = ""
+    var date = Date()
+}
