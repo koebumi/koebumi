@@ -19,12 +19,59 @@ struct TranscriptRow: Identifiable, Equatable {
     }
 }
 
+/// 書き起こしに並べるもの。発言の間の、書き起こせなかったところも、その時刻の位置に出す
+enum TranscriptItem: Identifiable, Equatable {
+    case row(TranscriptRow)
+    case missed(Int, Meeting.Missed)
+
+    /// 発言は PageTarget.anchor と同じ型と値にする。型が違うと、まだ並んでいない離れた行が見つからず、飛べない
+    var id: AnyHashable {
+        switch self {
+        case .row(let row): return row.anchor
+        case .missed(let i, _): return AnyHashable("missed-\(i)")
+        }
+    }
+
+    static func items(_ rows: [TranscriptRow], missed: [Meeting.Missed]) -> [TranscriptItem] {
+        guard !missed.isEmpty else { return rows.map(TranscriptItem.row) }
+        var gaps = missed.sorted { ($0.start, $0.end) < ($1.start, $1.end) }.enumerated().makeIterator()
+        var gap = gaps.next()
+        var items: [TranscriptItem] = [], follows = false
+        for var row in rows {
+            while let next = gap, next.element.start <= row.utterance.start {
+                items.append(.missed(next.offset, next.element))
+                gap = gaps.next()
+                follows = true
+            }
+            // 間が空いた後は、同じ人が続けて話していても名前を出し直す
+            if follows, !row.utterance.speaker.title.isEmpty { row.showsSpeaker = true }
+            follows = false
+            items.append(.row(row))
+        }
+        while let next = gap {
+            items.append(.missed(next.offset, next.element))
+            gap = gaps.next()
+        }
+        return items
+    }
+}
+
+extension Meeting.Missed {
+    /// 「12:03〜12:33（相手）」
+    var label: String {
+        let time = t("\(playbackTime(start))〜\(playbackTime(end))", "\(playbackTime(start))–\(playbackTime(end))")
+        return speaker.title.isEmpty ? time : time + t("（\(speaker.title)）", " (\(speaker.title))")
+    }
+}
+
 /// 画面に開いている会議の中身。会議はファイルから読むので、開いたときと変わったときだけ読む
 @MainActor
 final class MeetingDocument: ObservableObject {
     let id: UUID
     /// メモは打つたびに変わるので、書き起こしや議事録を描き直さないように分ける
     let notes: MeetingNotesDraft
+    /// 打ちかけの名前。録音が止まると画面が入れ替わるので、画面ではなくここに持つ
+    let title: MeetingTitleDraft
     @Published private(set) var rows: [TranscriptRow] = []
     @Published private(set) var minutes: Minutes?
     /// 根拠の番号から発言を引く
@@ -37,6 +84,7 @@ final class MeetingDocument: ObservableObject {
         self.store = store
         let content = store.content(id)
         notes = MeetingNotesDraft(content.notes) { [weak store] in store?.saveNotes($0, for: id) }
+        title = MeetingTitleDraft { [weak store] name in store?.update(id) { $0.title = name } }
         show(content)
         changes = store.contentChanges.filter { $0 == id }.sink { [weak self] _ in
             guard let self else { return }
@@ -108,6 +156,33 @@ final class MeetingNotesDraft: ObservableObject {
     }
 }
 
+/// 打っている会議の名前。nil なら、名前を変えていない
+@MainActor
+final class MeetingTitleDraft: ObservableObject {
+    @Published var text: String?
+    private let save: (String) -> Void
+    private var quitting: AnyCancellable?
+
+    init(save: @escaping (String) -> Void) {
+        self.save = save
+        quitting = NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)
+            .sink { [weak self] _ in MainActor.assumeIsolated { self?.leave() } }
+    }
+
+    func commit() {
+        guard let text else { return }
+        self.text = nil
+        save(text.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+
+    func discard() { text = nil }
+
+    /// 「保存」を押さずに画面を離れたとき。打った名前は残す。空にしたまま離れただけなら、前の名前を消さない
+    func leave() {
+        if text?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false { commit() } else { discard() }
+    }
+}
+
 /// 新しい発言に合わせて下へ進むか。自分で上へ動かしたら止め、いちばん下まで戻したらまた進める
 struct TranscriptFollow: Equatable {
     struct Geometry: Equatable {
@@ -158,6 +233,34 @@ enum MeetingStatus: Equatable {
         } else {
             self = .idle
         }
+    }
+
+    /// 議事録がまだない会議で、議事録のところに何を出すか
+    enum Offer: Equatable {
+        case nothing
+        /// 書き起こしもメモもないので、作れない
+        case noSpeech
+        case chooseEngine
+        case write
+    }
+
+    func offer(hasContent: Bool, choosingEngine: Bool) -> Offer {
+        switch self {
+        case .recording, .writing: return .nothing
+        // まだ文がなくても、これから届く。選んでおけば、終わったときに続けて作る
+        case .transcribing: return choosingEngine ? .chooseEngine : .nothing
+        // 送るものがないのに、送り先を選ばせない
+        case _ where !hasContent: return self == .idle ? .noSpeech : .nothing
+        // 書き起こしが止まっていても、ここまでの分で作れる
+        case .idle, .stopped: return choosingEngine ? .chooseEngine : .write
+        // 理由の横に「もう一度」がある
+        case .failed: return choosingEngine ? .chooseEngine : .nothing
+        }
+    }
+
+    var isStopped: Bool {
+        if case .stopped = self { return true }
+        return false
     }
 
     var isBusy: Bool { self == .transcribing || self == .writing }

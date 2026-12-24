@@ -109,7 +109,7 @@ import Testing
 
     @Test func markdownLeavesOutEmptySections() {
         let content = MeetingContent(utterances: [utterance(0, .me, at: 65, "始めます")], notes: "  \n", minutes: Minutes(
-            title: "", decisions: [.init(text: "500 部\n印刷する")], actions: [.init(task: "原稿", owner: "佐藤", due: "金曜"), .init(task: "連絡")],
+            title: "", decisions: [.init(text: "500 部\n印刷する", sources: [0])], actions: [.init(task: "原稿", owner: "佐藤", due: "金曜", sources: [0]), .init(task: "連絡", fromNotes: true)],
             topics: [.init(heading: "空の話題", points: [])]))
         let text = MeetingMarkdown.text(meeting(title: "定例\n会議"), content, includesTranscript: false)
         #expect(text.hasPrefix("# 定例 会議\n"))
@@ -125,7 +125,7 @@ import Testing
     }
 
     @Test func markdownItemsDoNotTurnIntoOtherMarkup() {
-        let minutes = Minutes(title: "", summary: [.init(text: "# 見出しではない"), .init(text: "-5 度"), .init(text: "- 項目")])
+        let minutes = Minutes(title: "", summary: [.init(text: "# 見出しではない", fromNotes: true), .init(text: "-5 度", fromNotes: true), .init(text: "- 項目", fromNotes: true)])
         let text = MeetingMarkdown.text(meeting(), MeetingContent(minutes: minutes), includesTranscript: false)
         #expect(text.contains("- \\# 見出しではない\n- -5 度\n- \\- 項目"))
     }
@@ -251,7 +251,7 @@ import Testing
             controller = MeetingController(preview: .recording, meetingID: meeting.id, startedAt: meeting.start)
             let start = clock()
             document = MeetingDocument(meeting.id, store: store)
-            let view = MeetingRecordingView(meeting: meeting, document: document, controller: controller, title: MeetingTitle(meeting: meeting, editing: .constant(false), rename: { _ in }))
+            let view = MeetingRecordingView(meeting: meeting, document: document, controller: controller, title: MeetingTitle(meeting: meeting, draft: document.title))
                 .environmentObject(Navigation())
                 .frame(width: 860, height: 700)
             host = NSHostingView(rootView: view)

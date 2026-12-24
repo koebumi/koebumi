@@ -160,6 +160,14 @@ final class MeetingStore: ObservableObject {
         meetings.removeAll { $0.id == id }
     }
 
+    /// すべての会議を消す。meeting.json が壊れていて一覧に出ない会議も残さないように、Meetings フォルダごと消す
+    func deleteAll() {
+        loaded = [:]
+        recent = []
+        if let root { try? FileManager.default.removeItem(at: root) }
+        meetings = []
+    }
+
     /// 録音だけを消す
     func deleteAudio(_ id: UUID) {
         if let folder = folder(id) {

@@ -33,14 +33,44 @@ struct TranscriptRowView: View {
     }
 }
 
+/// 書き起こせなかったところ
+struct MissedRowView: View {
+    var missed: Meeting.Missed
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 14) {
+            Text(playbackTime(missed.start))
+                .font(.ui(12).monospacedDigit())
+                .foregroundStyle(Palette.textTertiary)
+                .frame(width: 48, alignment: .trailing)
+            HStack(alignment: .firstTextBaseline, spacing: 7) {
+                Image(systemName: "exclamationmark.circle").font(.system(size: 11, weight: .medium))
+                Text(t("書き起こせなかったところ  ", "Couldn’t be transcribed  ") + missed.label).font(.ui(12.5))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .foregroundStyle(Palette.textSecondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.vertical, 6)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(t("書き起こせなかったところ", "Couldn’t be transcribed"))
+        .accessibilityValue(missed.label)
+    }
+}
+
 /// 終わった会議の書き起こし。議事録の根拠から、その発言へ飛べる
 struct TranscriptList: View {
     var rows: [TranscriptRow]
+    var missed: [Meeting.Missed] = []
 
     var body: some View {
         LazyVStack(alignment: .leading, spacing: 10) {
-            // 飛ぶ先は AnyHashable で渡される。番号の型が違うと、まだ並んでいない離れた行が見つからず、飛べない
-            ForEach(rows, id: \.anchor) { TranscriptRowView(row: $0).pageAnchor($0.id, outset: 6) }
+            ForEach(TranscriptItem.items(rows, missed: missed)) { item in
+                switch item {
+                case .row(let row): TranscriptRowView(row: row).pageAnchor(row.id, outset: 6)
+                case .missed(_, let missed): MissedRowView(missed: missed)
+                }
+            }
         }
     }
 }
@@ -48,13 +78,19 @@ struct TranscriptList: View {
 /// 録音中の書き起こし。新しい発言が来たら下へ進む。読み返している間は動かさず、「最新へ」を出す
 struct LiveTranscriptView: View {
     @ObservedObject var document: MeetingDocument
+    var missed: [Meeting.Missed] = []
     @State private var follow = TranscriptFollow()
     @State private var position = ScrollPosition(edge: .bottom)
 
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 10) {
-                ForEach(document.rows) { TranscriptRowView(row: $0) }
+                ForEach(TranscriptItem.items(document.rows, missed: missed)) { item in
+                    switch item {
+                    case .row(let row): TranscriptRowView(row: row)
+                    case .missed(_, let missed): MissedRowView(missed: missed)
+                    }
+                }
             }
             .padding(.vertical, 16)
             .padding(.trailing, 20)
@@ -68,10 +104,11 @@ struct LiveTranscriptView: View {
             // 警告が出るなどして見える高さが変わっても、いちばん下を見せ続ける
             if follow.isFollowing, old.viewHeight != new.viewHeight { position.scrollTo(edge: .bottom) }
         }
-        .onChange(of: document.rows.last?.id) { if follow.isFollowing { toLatest() } }
+        // 2 つの音声を別々に書き起こすので、最後の発言の前に入ることもある。最後の発言ではなく、数で気付く
+        .onChange(of: document.rows.count + missed.count) { if follow.isFollowing { toLatest() } }
         .mask(EdgeFade(top: 10, bottom: 18))
         .overlay {
-            if document.rows.isEmpty { waiting }
+            if document.rows.isEmpty, missed.isEmpty { waiting }
         }
         .overlay(alignment: .bottom) {
             if !follow.isFollowing {
@@ -105,12 +142,15 @@ struct LiveTranscriptView: View {
 struct MeetingNotesEditor: View {
     @ObservedObject var draft: MeetingNotesDraft
     var minHeight: CGFloat = 90
+    /// もう議事録がある。書いただけでは反映されない
+    var hasMinutes = false
 
     var body: some View {
         AsideTextEditor(text: $draft.text, minHeight: minHeight)
             .overlay(alignment: .topLeading) {
                 if draft.text.isEmpty {
-                    Text(t("気になったことを書いておくと、議事録に反映します。", "Jot down what matters. It goes into the minutes."))
+                    Text(hasMinutes ? t("ここに書いたメモは、議事録を作り直すと反映します。", "Notes you add here go in when you write the minutes again.")
+                                    : t("気になったことを書いておくと、議事録に反映します。", "Jot down what matters. It goes into the minutes."))
                         .font(.ui(13.5))
                         .foregroundStyle(Palette.textTertiary)
                         .lineSpacing(2)

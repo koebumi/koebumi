@@ -3,13 +3,20 @@ import Combine
 import SwiftUI
 
 /// 会議の録音中に、ほかのアプリの上に出す小さな窓。経過時間と止めるボタンだけを置く。
+/// 自分で止めていないのに録音が止まったときは、同じ場所に理由を残す。
 /// フォーカスを奪わない。押すと議事録の画面を開き、ドラッグで動かせる
 @MainActor
 final class MeetingIndicatorController {
     let panel = FloatingPanel()
     private let controller: MeetingController
     private let hosting: FirstMouseHostingView<MeetingIndicatorView>
-    /// 議事録の画面が前にあるか
+    private let navigation: Navigation
+    private let notice = MeetingIndicatorNotice()
+    /// 止まった理由を、まだ読んでいない
+    private var hasNotice = false
+    /// 出しているつもりか。消える途中の alphaValue は 1 に見えることがあり、窓からは読み取れない
+    private var isShown = false
+    /// 議事録の画面（一覧か、どれかの会議）が前にあるか
     private let isPageInFront: @MainActor () -> Bool
     /// 動かした位置。アプリが動いている間は、次の会議でも同じところに出す
     private var moved: NSPoint?
@@ -18,8 +25,9 @@ final class MeetingIndicatorController {
     init(controller: MeetingController, settings: SettingsStore, navigation: Navigation,
          isPageInFront: @escaping @MainActor () -> Bool, open: @escaping @MainActor () -> Void) {
         self.controller = controller
+        self.navigation = navigation
         self.isPageInFront = isPageInFront
-        hosting = FirstMouseHostingView(rootView: MeetingIndicatorView(controller: controller, settings: settings))
+        hosting = FirstMouseHostingView(rootView: MeetingIndicatorView(controller: controller, settings: settings, notice: notice))
         panel.hasShadow = false
         panel.contentView = hosting
         // 画面共有に映りにくくする。macOS 15 以降は映ることがあるので、画面の文では約束しない
@@ -42,7 +50,8 @@ final class MeetingIndicatorController {
         let windows = [NSApplication.didBecomeActiveNotification, NSApplication.didResignActiveNotification, NSWindow.didBecomeMainNotification,
                        NSWindow.didResignMainNotification, NSWindow.willCloseNotification, NSWindow.didMiniaturizeNotification]
             .map { center.publisher(for: $0).map { _ in () }.eraseToAnyPublisher() }
-        Publishers.MergeMany(windows + [controller.$phase.map { _ in () }.eraseToAnyPublisher(), navigation.$selection.map { _ in () }.eraseToAnyPublisher()])
+        Publishers.MergeMany(windows + [controller.$phase.map { _ in () }.eraseToAnyPublisher(), navigation.$selection.map { _ in () }.eraseToAnyPublisher(),
+                                        navigation.$meeting.map { _ in () }.eraseToAnyPublisher()])
             .receive(on: RunLoop.main)
             .sink { [weak self] in self?.update() }
             .store(in: &cancellables)
@@ -52,15 +61,33 @@ final class MeetingIndicatorController {
             .store(in: &cancellables)
     }
 
-    private var shouldShow: Bool { controller.phase == .recording && !isPageInFront() }
+    /// 録音中の会議か一覧を開いていれば、経過時間も止めるボタンもそこにある。別の会議を読んでいるときは出す
+    private var isRecordingInFront: Bool { isPageInFront() && (navigation.meeting == nil || navigation.meeting == controller.meetingID) }
+    private var shouldShow: Bool { hasNotice || (controller.phase == .recording && !isRecordingInFront) }
+
+    /// 自分で止めていないのに録音が止まった理由を出す。閉じるか、議事録の画面を開くまで残す。nil なら消す
+    func show(stopReason: String?) {
+        hasNotice = stopReason != nil
+        if let stopReason {
+            notice.reason = stopReason
+            MeetingAnnouncement.post(stopReason)
+        }
+        update()
+    }
 
     func update() {
+        // 議事録の画面の上端にも同じ理由が出る
+        if hasNotice, isPageInFront() { hasNotice = false }
         guard shouldShow else {
+            guard isShown else { return }
+            isShown = false
+            // 消える間は、中身をそのまま見せる
             ScreenPlacement.hide(panel) { [weak self] in self?.shouldShow ?? false }
             return
         }
-        // 消える途中なら、出し直す
-        if panel.isVisible, panel.alphaValue == 1 { return }
+        if !hasNotice { notice.reason = nil }
+        if isShown { return }
+        isShown = true
         if !panel.isVisible {
             panel.alphaValue = 0
             place(on: ScreenPlacement.activeScreen)
@@ -111,9 +138,16 @@ enum MeetingIndicatorPlacement {
     }
 }
 
+/// 小さな窓に出す、録音が止まった理由
+@MainActor
+final class MeetingIndicatorNotice: ObservableObject {
+    @Published var reason: String?
+}
+
 struct MeetingIndicatorView: View {
     @ObservedObject var controller: MeetingController
     @ObservedObject var settings: SettingsStore
+    @ObservedObject var notice: MeetingIndicatorNotice
     var open: @MainActor () -> Void = {}
     var moved: @MainActor () -> Void = {}
     /// 経過時間の桁が増えて幅が変わったとき
@@ -122,7 +156,19 @@ struct MeetingIndicatorView: View {
     @State private var lastStart: Date?
 
     var body: some View {
-        HStack(spacing: 0) {
+        Group {
+            if let reason = notice.reason { stopped(reason) } else { recording }
+        }
+        .modifier(BarSurface(appearance: settings.settings.voiceBarAppearance))
+        .fixedSize()
+        .padding(VoiceBarView.margin)
+        .onGeometryChange(for: CGSize.self, of: \.size) { _ in onResize() }
+        .onChange(of: controller.startedAt, initial: true) { _, start in if let start { lastStart = start } }
+    }
+
+    private var recording: some View {
+        let start = controller.startedAt ?? lastStart ?? Date()
+        return HStack(spacing: 0) {
             HStack(spacing: 9) {
                 // 直してほしいことがあるときは、点を「!」に替える
                 if let warning = controller.warnings.first {
@@ -130,7 +176,7 @@ struct MeetingIndicatorView: View {
                 } else {
                     StatusDot(color: Palette.text, pulsing: true).frame(width: 14)
                 }
-                ElapsedTime(start: controller.startedAt ?? lastStart ?? Date())
+                ElapsedTime(start: start)
                     .font(.ui(13, .medium))
                     .foregroundStyle(Palette.text)
                     .fixedSize()
@@ -139,19 +185,39 @@ struct MeetingIndicatorView: View {
             .padding(.trailing, 9)
             .frame(height: 36)
             .overlay(PanelHandle(click: open, moved: moved).accessibilityHidden(true))
-            .accessibilityElement(children: .combine)
-            .accessibilityLabel(t("会議を録音中", "Recording a meeting"))
+            .modifier(ElapsedAccessibility(label: t("会議を録音中", "Recording a meeting"), start: start, warning: controller.warnings.first?.message))
             .accessibilityAddTraits(.isButton)
             .accessibilityHint(t("議事録の画面を開きます", "Opens the meeting"))
             .accessibilityAction { open() }
             StopButton { controller.stop() }
         }
         .padding(.trailing, 5)
-        .modifier(BarSurface(appearance: settings.settings.voiceBarAppearance))
-        .fixedSize()
-        .padding(VoiceBarView.margin)
-        .onGeometryChange(for: CGSize.self, of: \.size) { _ in onResize() }
-        .onChange(of: controller.startedAt, initial: true) { _, start in if let start { lastStart = start } }
+    }
+
+    private func stopped(_ reason: String) -> some View {
+        HStack(alignment: .top, spacing: 4) {
+            HStack(alignment: .top, spacing: 9) {
+                SymbolBadge(symbol: "exclamationmark", size: 16)
+                Text(reason)
+                    .font(.ui(12.5))
+                    .foregroundStyle(Palette.text)
+                    .lineSpacing(2)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(width: 236, alignment: .leading)
+            }
+            .padding(.vertical, 5)
+            .overlay(PanelHandle(click: open, moved: moved).accessibilityHidden(true))
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(t("会議の録音が止まりました", "Meeting recording stopped"))
+            .accessibilityValue(reason)
+            .accessibilityAddTraits(.isButton)
+            .accessibilityHint(t("議事録の画面を開きます", "Opens the meeting"))
+            .accessibilityAction { open() }
+            IconButton(symbol: "xmark", help: t("閉じる", "Close"), size: 26) { controller.stopReason = nil }
+        }
+        .padding(.leading, 12)
+        .padding(.trailing, 7)
+        .padding(.vertical, 8)
     }
 }
 

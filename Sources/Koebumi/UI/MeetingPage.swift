@@ -22,7 +22,6 @@ struct MeetingPage: View {
     @ObservedObject var controller: MeetingController
     @ObservedObject var minutes: MinutesCoordinator
     @StateObject private var document: MeetingDocument
-    @State private var renaming = false
 
     init(meeting: Meeting, store: MeetingStore, controller: MeetingController, minutes: MinutesCoordinator) {
         self.meeting = meeting
@@ -33,36 +32,37 @@ struct MeetingPage: View {
     }
 
     private var status: MeetingStatus { MeetingStatus(meeting, recording: controller.meetingID, minutes: minutes.states[meeting.id]) }
+    /// 議事録を作れなかった理由。書き起こしも止まっている会議では、状態はそちらを表すので、別に読む
+    private var failure: String? {
+        if case .failed(let reason) = minutes.states[meeting.id] { return reason }
+        return nil
+    }
 
     var body: some View {
+        let title = MeetingTitle(meeting: meeting, draft: document.title)
         ZStack {
             if status == .recording {
                 MeetingRecordingView(meeting: meeting, document: document, controller: controller, title: title)
                     .transition(.entrance())
             } else {
-                FinishedMeetingView(meeting: meeting, status: status, store: store, controller: controller, coordinator: minutes,
-                                    document: document, title: title, renaming: $renaming)
+                FinishedMeetingView(meeting: meeting, status: status, failure: failure, isOutdated: minutes.outdated.contains(meeting.id),
+                                    store: store, controller: controller, coordinator: minutes, document: document, title: title)
                     .transition(.entrance())
             }
         }
         .motion(.page, value: status == .recording)
-        .onDisappear { document.notes.flush() }
+        .onDisappear {
+            document.notes.flush()
+            document.title.leave()
+        }
         .onChange(of: status) { old, new in
             switch (old, new) {
             case (.transcribing, .idle), (.transcribing, .writing): MeetingAnnouncement.post(t("書き起こしが終わりました", "Transcription finished"))
-            case (.writing, .idle) where document.minutes != nil: MeetingAnnouncement.post(t("議事録ができました", "The minutes are ready"))
+            case (.writing, .stopped) where failure != nil: MeetingAnnouncement.post(MeetingStatus.failed("").title + "。" + (failure ?? ""))
+            case (.writing, .idle) where document.minutes != nil, (.writing, .stopped) where document.minutes != nil: MeetingAnnouncement.post(t("議事録ができました", "The minutes are ready"))
             case (_, .stopped(let reason)), (_, .failed(let reason)): MeetingAnnouncement.post(new.title + "。" + reason)
             default: break
             }
-        }
-    }
-
-    private var title: MeetingTitle {
-        MeetingTitle(meeting: meeting, editing: $renaming) { name in
-            // 名前を付けている間に、長さや状態が変わっていることがある
-            guard var latest = store.meeting(meeting.id) else { return }
-            latest.title = name
-            store.save(latest)
         }
     }
 }
@@ -70,29 +70,23 @@ struct MeetingPage: View {
 /// 会議の名前。押すか、メニューから名前を変えられる
 struct MeetingTitle: View {
     var meeting: Meeting
-    @Binding var editing: Bool
-    var rename: (String) -> Void
-    @State private var name = ""
-    @State private var hovering = false
+    @ObservedObject var draft: MeetingTitleDraft
     @FocusState private var focused: Bool
 
     var body: some View {
         ZStack(alignment: .leading) {
-            if editing {
+            if draft.text != nil {
                 HStack(spacing: 8) {
-                    TextField("", text: $name, prompt: Text(meeting.displayTitle).foregroundStyle(Palette.textTertiary))
+                    TextField("", text: Binding { draft.text ?? "" } set: { if draft.text != nil { draft.text = $0 } }, prompt: Text(meeting.displayTitle).foregroundStyle(Palette.textTertiary))
                         .focused($focused)
-                        .onSubmit(commit)
-                        .onExitCommand { editing = false }
+                        .onSubmit(draft.commit)
+                        .onExitCommand(perform: draft.discard)
                         .modifier(FieldChrome(focused: focused, height: 32))
                         .accessibilityLabel(t("会議の名前", "Meeting name"))
-                    Button(t("保存", "Save"), action: commit).buttonStyle(.aside)
-                    Button(t("キャンセル", "Cancel")) { editing = false }.buttonStyle(.aside(.ghost))
+                    Button(t("保存", "Save"), action: draft.commit).buttonStyle(.aside)
+                    Button(t("キャンセル", "Cancel"), action: draft.discard).buttonStyle(.aside(.ghost))
                 }
-                .onAppear {
-                    name = meeting.title
-                    focused = true
-                }
+                .onAppear { focused = true }
             } else {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Text(meeting.displayTitle)
@@ -101,16 +95,11 @@ struct MeetingTitle: View {
                         .foregroundStyle(Palette.text)
                         .lineLimit(2)
                         .accessibilityAddTraits(.isHeader)
-                    IconButton(symbol: "pencil", help: t("名前を変更", "Rename")) { editing = true }
+                    IconButton(symbol: "pencil", help: t("名前を変更", "Rename")) { draft.text = meeting.title }
                 }
             }
         }
         .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
-    }
-
-    private func commit() {
-        rename(name.trimmingCharacters(in: .whitespacesAndNewlines))
-        editing = false
     }
 }
 
@@ -119,12 +108,14 @@ struct MeetingTitle: View {
 private struct FinishedMeetingView: View {
     var meeting: Meeting
     var status: MeetingStatus
+    var failure: String?
+    /// 後から変わったメモや書き起こしが、議事録に入っていない
+    var isOutdated: Bool
     let store: MeetingStore
     let controller: MeetingController
     let coordinator: MinutesCoordinator
     @ObservedObject var document: MeetingDocument
     var title: MeetingTitle
-    @Binding var renaming: Bool
     @EnvironmentObject var settingsStore: SettingsStore
     @EnvironmentObject var navigation: Navigation
     @Environment(\.meetingsPreview) private var preview
@@ -139,6 +130,8 @@ private struct FinishedMeetingView: View {
     @State private var saveError: String?
 
     private var tab: MeetingTab { chosenTab ?? preview?.tab ?? .minutes }
+    /// 議事録の元になる文があるか
+    private var hasContent: Bool { !document.rows.isEmpty || !document.notes.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     private var isReady: Bool { MinutesCoordinator.isReady(settingsStore.settings) }
 
     var body: some View {
@@ -227,11 +220,8 @@ private struct FinishedMeetingView: View {
     }
 
     private func moreEntries() -> [MenuEntry] {
-        [.item(t("名前を変更", "Rename"), symbol: "pencil") { renaming = true },
-         .item(t("議事録を作り直す…", "Write the minutes again…"), symbol: "arrow.clockwise", enabled: document.minutes != nil && !status.isBusy) {
-             chosenTab = .minutes
-             if isReady { confirmRewrite = true } else { withMotion(.reveal) { choosingEngine = true } }
-         },
+        [.item(t("名前を変更", "Rename"), symbol: "pencil") { document.title.text = meeting.title },
+         .item(t("議事録を作り直す…", "Write the minutes again…"), symbol: "arrow.clockwise", enabled: document.minutes != nil && !status.isBusy, action: rewrite),
          .separator,
          .item(t("削除…", "Delete…"), symbol: "trash", destructive: true) { confirmDelete = true }]
     }
@@ -254,6 +244,13 @@ private struct FinishedMeetingView: View {
         }
     }
 
+    private func rewrite() {
+        chosenTab = .minutes
+        if isReady { confirmRewrite = true } else { chooseEngine() }
+    }
+
+    private func chooseEngine() { withMotion(.reveal) { choosingEngine = true } }
+
     private func write() {
         document.notes.flush()
         withMotion(.reveal) { choosingEngine = false }
@@ -263,6 +260,7 @@ private struct FinishedMeetingView: View {
     private func delete() {
         coordinator.cancel(meeting.id)
         document.notes.discard()
+        document.title.discard()
         navigation.go(.meetings)
         store.delete(meeting.id)
     }
@@ -274,6 +272,12 @@ private struct FinishedMeetingView: View {
         problems
         if let minutes = document.minutes {
             if status == .writing { writing(t("議事録を作り直しています", "Writing the minutes again")) }
+            if isOutdated, !status.isBusy {
+                Callout(symbol: "exclamationmark", text: t("この議事録は、後から変わったメモや書き起こしを反映していません。",
+                                                           "These minutes don’t include later changes to your notes or the transcript.")) {
+                    Button(t("作り直す…", "Write again…"), action: rewrite).buttonStyle(.aside(compact: true))
+                }
+            }
             if choosingEngine { engineChooser }
             MinutesView(minutes: minutes, document: document) { id in
                 target = PageTarget(page: .meetings, place: .utterance(id))
@@ -283,14 +287,16 @@ private struct FinishedMeetingView: View {
             writing(t("議事録を作っています", "Writing the minutes"))
         } else {
             if status == .transcribing { transcribing }
-            if choosingEngine {
-                engineChooser
-            } else if status == .idle {
-                if document.rows.isEmpty && document.notes.text.isEmpty {
+            switch status.offer(hasContent: hasContent, choosingEngine: choosingEngine) {
+            case .nothing: EmptyView()
+            case .chooseEngine: engineChooser
+            // 作れなかった理由の横に、同じボタンがある
+            case .write: if failure == nil { notWritten }
+            case .noSpeech:
+                // 書き起こせなかったところがあるなら、話し声がなかったとは言えない
+                if meeting.missed.isEmpty {
                     EmptyStateView(symbol: "waveform.slash", title: t("話し声が見つかりませんでした", "No speech found"),
                                    message: t("書き起こしもメモもないので、議事録は作れません。", "There is no transcript or note to write minutes from."))
-                } else {
-                    notWritten
                 }
             }
         }
@@ -298,19 +304,43 @@ private struct FinishedMeetingView: View {
 
     @ViewBuilder
     private var problems: some View {
-        switch status {
-        case .stopped(let reason):
+        if case .stopped(let reason) = status {
             Callout(symbol: "exclamationmark", text: t("書き起こしが途中で止まっています。", "Transcription stopped partway. ") + reason
                 + (meeting.hasAudio ? t("録音は残っています。", " The recording is kept.") : "")) {
                 if meeting.hasAudio {
                     Button(t("続きを書き起こす", "Resume")) { controller.retryTranscription(meeting.id) }.buttonStyle(.aside(compact: true))
                 }
             }
-        case .failed(let reason):
-            Callout(symbol: "exclamationmark", text: t("議事録を作れませんでした。", "Couldn’t write the minutes. ") + reason) {
-                if isReady { Button(t("もう一度", "Try again"), action: write).buttonStyle(.aside(compact: true)) }
+        }
+        if !meeting.missed.isEmpty, status != .transcribing { missed }
+        if let failure, !status.isBusy {
+            Callout(symbol: "exclamationmark", text: t("議事録を作れませんでした。", "Couldn’t write the minutes. ") + failure) {
+                HStack(spacing: 6) {
+                    if !choosingEngine || tab != .minutes {
+                        Button(t("AI を変える", "Change AI")) {
+                            chosenTab = .minutes
+                            chooseEngine()
+                        }
+                        .buttonStyle(.aside(compact: true))
+                    }
+                    if isReady, hasContent { Button(t("もう一度", "Try again"), action: write).buttonStyle(.aside(compact: true)) }
+                }
+                .fixedSize()
             }
-        default: EmptyView()
+        }
+    }
+
+    /// 書き起こせずに飛ばしたところ。いつの話が抜けているかを、議事録を読む前に分かるようにする
+    private var missed: some View {
+        let shown = meeting.missed.sorted { $0.start < $1.start }.prefix(3).map(\.label).joined(separator: t("、", ", "))
+        let rest = meeting.missed.count - 3, count = meeting.missed.count
+        return Callout(symbol: "exclamationmark", text: t("書き起こせなかったところが \(count) か所あります: ", count == 1 ? "1 part couldn’t be transcribed: " : "\(count) parts couldn’t be transcribed: ")
+            + shown + (rest > 0 ? t("、ほか \(rest) か所。", ", and \(rest) more.") : t("。", "."))
+            + (document.minutes == nil || tab != .minutes ? "" : t("議事録には入っていません。", " They are not in the minutes."))) {
+            // 書き起こしが止まっている会議では、「続きを書き起こす」が同じ働きをする
+            if meeting.hasAudio, !status.isStopped, status != .writing {
+                Button(t("もう一度書き起こす", "Transcribe again")) { controller.retryTranscription(meeting.id) }.buttonStyle(.aside(compact: true))
+            }
         }
     }
 
@@ -344,16 +374,21 @@ private struct FinishedMeetingView: View {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(t("議事録はまだありません", "No minutes yet")).font(.ui(14, .medium)).foregroundStyle(Palette.text)
-                    Text(t("押すと、会議の書き起こしとメモを、選んだ AI に送って作ります。", "This sends the transcript and your notes to your chosen AI."))
+                    Text(status.isStopped ? t("押すと、ここまでの書き起こしとメモを、選んだ AI に送って作ります。", "This sends the transcript so far and your notes to your chosen AI.")
+                                          : t("押すと、会議の書き起こしとメモを、選んだ AI に送って作ります。", "This sends the transcript and your notes to your chosen AI."))
                         .font(.ui(12.5))
                         .foregroundStyle(Palette.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 4)
-                Button(t("AI を変える", "Change AI")) { withMotion(.reveal) { choosingEngine = true } }.buttonStyle(.aside)
-                Button(t("議事録を作る", "Write minutes"), action: write).buttonStyle(.aside(.primary))
+                Button(t("AI を変える", "Change AI")) { chooseEngine() }.buttonStyle(.aside)
+                Button(writeTitle, action: write).buttonStyle(.aside(.primary))
             }
         }
+    }
+
+    private var writeTitle: String {
+        status.isStopped ? t("ここまでの分で議事録を作る", "Write minutes from this much") : t("議事録を作る", "Write minutes")
     }
 
     /// 送り先を自分で選ぶまで、会議の文はどこにも送らない
@@ -366,8 +401,8 @@ private struct FinishedMeetingView: View {
                     .font(.ui(15, .medium))
                     .foregroundStyle(Palette.text)
                     .accessibilityAddTraits(.isHeader)
-                Text(t("議事録を作るときに、会議の書き起こし（ほかの参加者の発言も含みます）とメモを、選んだ AI に送ります。選ぶまでは、どこにも送りません。選んだ後は、会議が終わるたびに自動で送って作ります。",
-                       "To write minutes, the transcript (including what others said) and your notes are sent to the AI you choose. Nothing is sent until you choose. After that, they are sent automatically when each meeting ends."))
+                Text(t("議事録を作るときに、会議の書き起こし（ほかの参加者の発言も含みます）・メモ・辞書の語を、選んだ AI に送ります。選ぶまでは、どこにも送りません。選んだ後は、会議が終わるたびに自動で送って作ります。",
+                       "To write minutes, the transcript (including what others said), your notes and dictionary words are sent to the AI you choose. Nothing is sent until you choose. After that, they are sent automatically when each meeting ends."))
                     .font(.ui(13))
                     .foregroundStyle(Palette.textSecondary)
                     .lineSpacing(3)
@@ -377,9 +412,9 @@ private struct FinishedMeetingView: View {
             MinutesEngineSettings()
             if status != .transcribing {
                 HStack(spacing: 8) {
-                    Button(document.minutes == nil ? t("議事録を作る", "Write minutes") : t("作り直す", "Write again"), action: write)
+                    Button(document.minutes == nil ? writeTitle : t("作り直す", "Write again"), action: write)
                         .buttonStyle(.aside(.primary))
-                        .disabled(!isReady || status == .writing)
+                        .disabled(!isReady || !hasContent || status == .writing)
                     if document.minutes != nil || isReady {
                         Button(t("閉じる", "Close")) { withMotion(.reveal) { choosingEngine = false } }.buttonStyle(.aside(.ghost))
                     }
@@ -395,18 +430,18 @@ private struct FinishedMeetingView: View {
     private var transcript: some View {
         problems
         if status == .transcribing { transcribing }
-        if document.rows.isEmpty {
+        if document.rows.isEmpty, meeting.missed.isEmpty {
             if status == .idle {
                 EmptyStateView(symbol: "waveform.slash", title: t("話し声が見つかりませんでした", "No speech found"),
                                message: t("音が小さすぎるか、話し声が入っていない録音です。", "The recording is too quiet or has no speech."))
             }
         } else {
-            TranscriptList(rows: document.rows)
+            TranscriptList(rows: document.rows, missed: meeting.missed)
         }
     }
 
     private var notes: some View {
-        MeetingNotesEditor(draft: document.notes)
+        MeetingNotesEditor(draft: document.notes, hasMinutes: document.minutes != nil)
             .frame(maxWidth: Metrics.contentWidth, maxHeight: .infinity)
             .padding(.horizontal, 44)
             .padding(.top, 14)
