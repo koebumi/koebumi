@@ -13,6 +13,8 @@ struct MeetingsPreview {
     var tab: MeetingTab = .minutes
     /// 根拠を開いておく行（MinutesView の行の名前）
     var openedLine: String?
+    /// AI を選ぶ部品を出しておくか
+    var choosingEngine = false
 }
 
 /// 議事録の画面。会議を選んでいなければ一覧、選んでいればその会議を出す

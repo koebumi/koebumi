@@ -117,8 +117,13 @@ private func reply(decisions: String = "[]", actions: String = "[]", summary: St
         var tidied = ""
         let time = clock.measure { tidied = MinutesCheck.tidy("決まった [" + digits) }
         #expect(tidied == "決まった [" + digits && time < .seconds(2))
-        #expect(MinutesCheck.tidy("決まった [12, N3、4] [5]。") == "決まった。")
         #expect(MinutesCheck.tidy("案 [A] を使う") == "案 [A] を使う")
+    }
+
+    /// 文の終わりに書いた番号は、根拠に移す
+    @Test func numbersWrittenInTheTextBecomeSources() throws {
+        let (minutes, _) = try check(reply(decisions: #"[{"text": "10月10日に決まった [1, N1、3] [5]。", "sources": [2]}]"#), notes: "10月10日に決まった")
+        #expect(minutes.decisions == [.init(text: "10月10日に決まった。", sources: [2, 1, 3, 5], fromNotes: true)])
     }
 
     @Test func readsLooseJSON() throws {
@@ -173,7 +178,7 @@ private func reply(decisions: String = "[]", actions: String = "[]", summary: St
     private let input = MinutesInput(kind: .online, utterances: sampleMeeting)
     private let good = reply(decisions: #"[{"text": "10 月 10 日にリリースする", "sources": [3]}]"#)
 
-    @Test(arguments: ["{\"title\": \"途中で", "できません", #"{"title": "空", "topics": [], "decisions": [], "actions": [], "openQuestions": [], "summary": []}"#])
+    @Test(arguments: ["{\"title\": \"途中で", "できません"])
     func aBrokenReplyIsAskedForAgainOnce(broken: String) async throws {
         let model = FakeMinutesModel(replies: [broken, good])
         let result = try await MinutesWriter(model: model).write(input)

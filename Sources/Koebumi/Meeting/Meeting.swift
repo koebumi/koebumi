@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 /// 会議 1 回分の記録。一覧に出す分だけを持ち、書き起こしなどの中身（MeetingContent）は開いたときに読む
@@ -57,6 +58,24 @@ struct MeetingContent: Equatable, Sendable {
     /// 会議中に自分で書いたメモ（Markdown）
     var notes = ""
     var minutes: Minutes?
+
+    /// 議事録を作った後に、メモか書き起こしが変わったか。材料の印がない議事録（この項目ができる前のもの）では、分からないので false
+    var isMinutesOutdated: Bool { minutes?.material.map { $0 != material } ?? false }
+
+    /// メモと書き起こしの指紋（SHA-256）。前後の空白だけの違いでは変えない
+    var material: String {
+        var hash = SHA256()
+        func add(_ text: String) {
+            hash.update(data: Data(text.utf8))
+            hash.update(data: Data([0]))
+        }
+        add(notes.trimmingCharacters(in: .whitespacesAndNewlines))
+        for u in utterances {
+            add("\(u.id) \(u.speaker.rawValue) \(u.start)")
+            add(u.text)
+        }
+        return hash.finalize().map { String(format: "%02x", $0) }.joined()
+    }
 }
 
 /// 書き起こした 1 発言
@@ -129,4 +148,45 @@ struct Minutes: Codable, Equatable, Sendable {
     /// 書いた AI の名前（画面に出す）
     var engine = ""
     var date = Date()
+    /// 長い会議の部分ごとの議事録を、AI にまとめさせられず、つないだだけのもの。同じことが何度も出たり、後で変わった結論が残ったりする
+    var isJoinedOnly = false
+    /// 材料にしたメモと書き起こしの指紋（MeetingContent.material）
+    var material: String?
+
+    /// 1 行も入っていない
+    var isEmpty: Bool { (summary + decisions + openQuestions).isEmpty && actions.isEmpty && topics.allSatisfy(\.points.isEmpty) }
+}
+
+// 項目を足しても、前に保存した議事録を読めるように、欠けた項目は既定の値にする
+extension Minutes {
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(title: try c.decode(String.self, forKey: .title))
+        summary = try c.decodeIfPresent([Line].self, forKey: .summary) ?? []
+        decisions = try c.decodeIfPresent([Line].self, forKey: .decisions) ?? []
+        actions = try c.decodeIfPresent([Action].self, forKey: .actions) ?? []
+        openQuestions = try c.decodeIfPresent([Line].self, forKey: .openQuestions) ?? []
+        topics = try c.decodeIfPresent([Topic].self, forKey: .topics) ?? []
+        engine = try c.decodeIfPresent(String.self, forKey: .engine) ?? ""
+        date = try c.decodeIfPresent(Date.self, forKey: .date) ?? .distantPast
+        isJoinedOnly = try c.decodeIfPresent(Bool.self, forKey: .isJoinedOnly) ?? false
+        material = try c.decodeIfPresent(String.self, forKey: .material)
+    }
+}
+
+extension Minutes.Line {
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(text: try c.decode(String.self, forKey: .text), sources: try c.decodeIfPresent([Int].self, forKey: .sources) ?? [],
+                  fromNotes: try c.decodeIfPresent(Bool.self, forKey: .fromNotes) ?? false)
+    }
+}
+
+extension Minutes.Action {
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(task: try c.decode(String.self, forKey: .task), owner: try c.decodeIfPresent(String.self, forKey: .owner),
+                  due: try c.decodeIfPresent(String.self, forKey: .due), sources: try c.decodeIfPresent([Int].self, forKey: .sources) ?? [],
+                  fromNotes: try c.decodeIfPresent(Bool.self, forKey: .fromNotes) ?? false)
+    }
 }

@@ -44,15 +44,66 @@ extension MinutesModel {
     var deadline: Duration { .seconds(600) }
 }
 
+/// 送りすぎで断られた（429）。待って送り直すのは MinutesWriter がする
+struct MinutesRateLimited: Error, Equatable {
+    var message: String
+    /// サービスが伝えてきた、待つ秒数
+    var retryAfter: Double?
+
+    /// 残高や契約の上限は、待っても直らない
+    var isOutOfQuota: Bool { ["quota", "billing", "credit", "balance"].contains { message.lowercased().contains($0) } }
+}
+
 // MARK: - エンジンごとの送り方
 
 /// OpenAI 互換の Chat Completions。JSON スキーマ → JSON → 指定なしの順に、サービスが受け付けるところまで下げる
 struct OpenAIMinutesModel: MinutesModel {
+    /// 付けて送る指定。断られたものを外していく
+    struct Options: Equatable, Sendable {
+        enum Shape: Sendable { case schema, object, none }
+        var shape = Shape.schema
+        var extras: Set<String> = ["stream_options"]
+
+        /// 断られた理由を見て、次に送る指定を決める。指定を変えても直らなければ nil
+        func lowered(after message: String) -> Options? {
+            let message = message.lowercased()
+            func says(_ words: [String]) -> Bool { words.contains { message.contains($0) } }
+            var next = self
+            if let key = extras.sorted().first(where: { message.contains($0) }) {
+                next.extras.remove(key)
+                return next
+            }
+            if says(["response_format", "response format", "schema", "json_object", "json mode", "structured output"]) {
+                switch shape {
+                case .schema: next.shape = .object
+                case .object: next.shape = .none
+                case .none: return nil
+                }
+                return next
+            }
+            // モデルの名前、キー、残高の誤りは、指定を外しても直らない。会議の文を何度も送らない
+            if says(["not found", "not exist", "unknown model", "invalid model", "api key", "api_key", "credit", "balance", "billing", "quota"]) { return nil }
+            // どの指定が悪いのかを言わないサービスでは、まとめて外して 1 回だけ送り直す。
+            // store は外さない（外すと、会議の文と議事録が OpenAI に 30 日残る）
+            next.shape = .none
+            next.extras.formIntersection(["store"])
+            return next == self ? nil : next
+        }
+    }
+
     let engine: OpenAICompatibleEngine
     var effort = "low"
-    /// 次のデータが届くまで 180 秒待つ。考えている間は何も届かないサービスと、読むのに時間のかかる手元のモデルがある
+    /// 次のデータが届くまで 180 秒待つ。考えている間は何も届かないサービスと、読むのに時間のかかる手元のモデルがある。
+    /// 送り直しは MinutesWriter が数えるので、ここではしない
     var stream: @Sendable (_ url: URL, _ headers: [String: String], _ body: [String: Any]) async throws -> StreamedResponse = {
-        try await HTTP.streamJSON(url: $0, headers: $1, body: $2, timeout: 180)
+        try await HTTP.streamJSON(url: $0, headers: $1, body: $2, timeout: 180, retries: 0)
+    }
+    /// 受け付けられた指定。長い会議の次の部分では、断られると分かっている送り方を繰り返さない
+    private let accepted = Locked<Options?>(nil)
+
+    init(engine: OpenAICompatibleEngine, effort: String = "low") {
+        self.engine = engine
+        self.effort = effort
     }
 
     var name: String { "\(engine.service.title) (\(engine.model))" }
@@ -63,28 +114,40 @@ struct OpenAIMinutesModel: MinutesModel {
         return engine.service == .groq ? 60_000 : 100_000
     }
 
+    /// JSON スキーマを必ず守るのは、本物の OpenAI だけ
+    private var isOpenAI: Bool { engine.service == .openai && AppSettings.isSameURL(engine.baseURL, CompatService.openai.defaultBaseURL) }
+
     func reply(system: String, user: String, form: MinutesForm) async throws -> MinutesReply {
         let url = try engine.endpoint()
-        var body: [String: Any] = [
-            "model": engine.model, "stream": true, "stream_options": ["include_usage": true],
-            "messages": [["role": "system", "content": system], ["role": "user", "content": user]],
-            "response_format": ["type": "json_schema", "json_schema": ["name": "minutes", "strict": true, "schema": form.schema]],
-        ]
-        if engine.service == .openai {
-            body["reasoning_effort"] = effort
-            // 書かないと、プロジェクトの設定しだいで、会議の文と議事録が OpenAI に 30 日残る
-            body["store"] = false
-        }
+        var options = accepted.value ?? Options(extras: engine.service == .openai ? ["stream_options", "reasoning_effort", "store"] : ["stream_options"])
         while true {
-            let response = try await stream(url, engine.headers, body)
-            guard response.status != 200 else { return try await receive(response) }
-            let data = try await response.data()
-            let message = HTTP.errorMessage(data)
-            if Self.isTooLong(response.status, message) { throw LLMError.contextTooLong }
-            guard [400, 415, 422].contains(response.status), Self.simplify(&body, after: message) else {
-                throw LLMError.http(response.status, message)
+            let response = try await stream(url, engine.headers, body(system: system, user: user, form: form, options))
+            if response.status == 200 {
+                accepted.value = options
+                return try await receive(response)
             }
+            let message = HTTP.errorMessage(try await response.data())
+            if response.status == 429 { throw MinutesRateLimited(message: message, retryAfter: response.retryAfter) }
+            if Self.isTooLong(response.status, message) { throw LLMError.contextTooLong }
+            guard [400, 415, 422].contains(response.status), let next = options.lowered(after: message) else { throw LLMError.http(response.status, message) }
+            options = next
         }
+    }
+
+    private func body(system: String, user: String, form: MinutesForm, _ options: Options) -> [String: Any] {
+        // 形の指定を黙って無視するサービスもある。スキーマが効くと分かっているときのほかは、形を文でも伝える
+        let system = isOpenAI && options.shape == .schema ? system : system + "\n\n" + form.jsonInstruction
+        var body: [String: Any] = ["model": engine.model, "stream": true, "messages": [["role": "system", "content": system], ["role": "user", "content": user]]]
+        switch options.shape {
+        case .schema: body["response_format"] = ["type": "json_schema", "json_schema": ["name": "minutes", "strict": true, "schema": form.schema]]
+        case .object: body["response_format"] = ["type": "json_object"]
+        case .none: break
+        }
+        if options.extras.contains("stream_options") { body["stream_options"] = ["include_usage": true] }
+        if options.extras.contains("reasoning_effort") { body["reasoning_effort"] = effort }
+        // 書かないと、プロジェクトの設定しだいで、会議の文と議事録が OpenAI に 30 日残る
+        if options.extras.contains("store") { body["store"] = false }
+        return body
     }
 
     private func receive(_ response: StreamedResponse) async throws -> MinutesReply {
@@ -111,24 +174,6 @@ struct OpenAIMinutesModel: MinutesModel {
         let message = message.lowercased()
         return status == 400 && ["context_length", "context length", "context window", "maximum context", "too many tokens", "too long"].contains { message.contains($0) }
     }
-
-    /// 断られた指定を 1 つ外す。外すものがなければ false
-    static func simplify(_ body: inout [String: Any], after message: String) -> Bool {
-        let message = message.lowercased()
-        for key in ["reasoning_effort", "stream_options", "store"] where message.contains(key) && body[key] != nil {
-            body[key] = nil
-            return true
-        }
-        // どの指定が悪いのかを言わないサービスもあるので、まず形の指定を下げる
-        switch (body["response_format"] as? [String: Any])?["type"] as? String {
-        case "json_schema": body["response_format"] = ["type": "json_object"]
-        case .some: body["response_format"] = nil
-        case nil:
-            guard let key = ["stream_options", "reasoning_effort"].first(where: { body[$0] != nil }) else { return false }
-            body[key] = nil
-        }
-        return true
-    }
 }
 
 extension OpenAICompatibleEngine {
@@ -143,6 +188,7 @@ extension OpenAICompatibleEngine {
 }
 
 struct ClaudeMinutesModel: MinutesModel {
+    /// 送り直しは MinutesWriter が数えるので、stream では送り直さない（MinutesModels.make）
     let engine: ClaudeEngine
     var effort = "medium"
 
@@ -150,12 +196,20 @@ struct ClaudeMinutesModel: MinutesModel {
     var partLimit: Int { 100_000 }
 
     func reply(system: String, user: String, form: MinutesForm) async throws -> MinutesReply {
+        var engine = engine
+        engine.stream = { [stream = engine.stream] in
+            let response = try await stream($0, $1)
+            guard response.status == 429 else { return response }
+            throw MinutesRateLimited(message: HTTP.errorMessage(try await response.data()), retryAfter: response.retryAfter)
+        }
         do {
             // 届いた分から受け取るのは、返事が止まったことに気づくため。書きかけの議事録は見せない
             let response = try await engine.send(system: system, messages: [["role": "user", "content": user]],
                                                  outputConfig: ["effort": effort, "format": ["type": "json_schema", "schema": form.schema]],
-                                                 maxTokens: 32_000, onAnswer: { _ in })
-            return MinutesReply(text: ClaudeEngine.text(of: response), isCut: ClaudeEngine.isCut(response),
+                                                 maxTokens: 32_000, retriesBadSchema: false, onAnswer: { _ in })
+            // 形に合わなかった返事は使えない。使った分だけを数え、読めない返事と同じに送り直す
+            let isBad = response["stop_reason"] as? String == "schema_enforcement_failed"
+            return MinutesReply(text: isBad ? "" : ClaudeEngine.text(of: response), isCut: ClaudeEngine.isCut(response),
                                 usage: Self.usage(response["usage"] as? [String: Any] ?? [:]))
         } catch LLMError.http(let status, let message) where OpenAIMinutesModel.isTooLong(status, message) {
             throw LLMError.contextTooLong
@@ -214,16 +268,13 @@ enum MinutesModels {
 
     /// minutesModels のキー。OpenAI 互換では、サービスごとに分ける
     static func key(_ provider: LLMProvider, _ settings: AppSettings) -> String {
-        provider == .openAICompatible ? settings.compatService.rawValue : provider.rawValue
+        provider == .openAICompatible ? settings.minutesService.rawValue : provider.rawValue
     }
 
     static func defaultModel(_ provider: LLMProvider, _ settings: AppSettings) -> String {
         switch provider {
         case .claude, .claudeCode: return ClaudeModel.opus.rawValue
-        // 手元のモデルやカスタムの接続先では、決まった既定より、整形に設定してあるモデルの方が動く見込みが高い
-        case .openAICompatible:
-            let service = settings.compatService
-            return service.requiresKey && settings.usesDefaultBaseURL(service) ? service.defaultModel : settings.compatModel(service)
+        case .openAICompatible: return settings.minutesService.defaultModel
         case .codex, .appleOnDevice, .none: return ""
         }
     }
@@ -236,13 +287,26 @@ enum MinutesModels {
         case .none: return nil
         // 試した 30 分の会議では、決まったこと 7 件のうち 1 件しか拾えなかった。多くが抜けた議事録は、ない方が安全なので使わない
         case .appleOnDevice: return nil
-        case .claude: return ClaudeMinutesModel(engine: ClaudeEngine(apiKey: key("anthropic"), model: model, webSearch: false), effort: effort ?? "medium")
+        case .claude:
+            var engine = ClaudeEngine(apiKey: key("anthropic"), model: model, webSearch: false)
+            engine.stream = { try await HTTP.streamJSON(url: ClaudeEngine.endpoint, headers: $0, body: $1, timeout: 120, retries: 0) }
+            return ClaudeMinutesModel(engine: engine, effort: effort ?? "medium")
         case .claudeCode: return ClaudeCodeMinutesModel(engine: ClaudeCodeEngine(model: model), effort: effort ?? "medium")
         case .codex: return CodexMinutesModel(model: model, effort: effort ?? "low")
         case .openAICompatible:
-            let service = settings.compatService
-            return OpenAIMinutesModel(engine: OpenAICompatibleEngine(service: service, baseURL: settings.compatBaseURL(service), model: model,
-                                                                    apiKey: key(service.keyAccount)), effort: effort ?? "low")
+            let service = settings.minutesService
+            return OpenAIMinutesModel(engine: OpenAICompatibleEngine(service: service, baseURL: settings.minutesBaseURL(service), model: model,
+                                                                    apiKey: settings.minutesAPIKey(service, read: key)), effort: effort ?? "low")
         }
+    }
+
+    /// 会議の文の送り先。同じ送り先の中でモデルだけを変えても、変わらない。nil なら、どこにも送らない
+    static func destination(_ settings: AppSettings) -> String? {
+        guard let provider = settings.minutesProvider, provider != .none, provider != .appleOnDevice else { return nil }
+        guard provider == .openAICompatible else { return provider.rawValue }
+        let service = settings.minutesService, url = settings.minutesBaseURL(service)
+        // Ollama では、モデルの名前で、この Mac の中かクラウドかが変わる
+        let isLocal = OpenAICompatibleEngine(service: service, baseURL: url, model: model(provider, settings), apiKey: "").runsOnThisMac
+        return "\(service.rawValue) \(url) \(isLocal)"
     }
 }

@@ -113,15 +113,15 @@ enum HTTP {
         return request
     }
 
-    /// serverErrors を false にすると、5xx は送り直さない。discard は、送り直す前に、使わない応答を片付ける
-    static func retrying<Body>(serverErrors: Bool = true, _ send: () async throws -> (Body, HTTPURLResponse?),
+    /// serverErrors を false にすると、5xx は送り直さない。limit は送り直す回数の上限。discard は、送り直す前に、使わない応答を片付ける
+    static func retrying<Body>(serverErrors: Bool = true, limit: Int = 2, _ send: () async throws -> (Body, HTTPURLResponse?),
                                discard: (Body) -> Void = { _ in }) async throws -> (Body, HTTPURLResponse?) {
         var attempt = 0
         while true {
             let (body, http) = try await send()
             let status = http?.statusCode ?? 0
             let retryable = status == 429 || serverErrors && (500...599).contains(status)
-            if retryable, attempt < 2 {
+            if retryable, attempt < limit {
                 attempt += 1
                 discard(body)
                 let wait = Double(http?.value(forHTTPHeaderField: "retry-after") ?? "") ?? Double(attempt)

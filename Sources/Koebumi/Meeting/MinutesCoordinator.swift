@@ -4,7 +4,7 @@ import Foundation
 /// 議事録作りの状態。画面を移っても続くように、アプリに 1 つだけ置く
 @MainActor
 final class MinutesCoordinator: ObservableObject {
-    static let shared = MinutesCoordinator()
+    static let shared = MinutesCoordinator(settings: .shared)
 
     enum State: Equatable, Sendable {
         case writing
@@ -13,29 +13,48 @@ final class MinutesCoordinator: ObservableObject {
 
     /// 作っている途中か、失敗した会議。終わったら消えて、MeetingStore に議事録が入る
     @Published private(set) var states: [UUID: State] = [:]
-    /// 作っている間にメモか書き起こしが変わり、変わる前の中身で作った議事録が残っている会議。
-    /// 変わったら 1 回だけ自動で作り直すので、ここに入るのは、作り直している間と、その間にまた変わったときと、作り直しに失敗したとき
-    @Published private(set) var outdated: Set<UUID> = []
 
-    /// 会議ごとに 1 つ。番号は、取り消した後に始めたものと取り違えないため
-    private var jobs: [UUID: (number: Int, task: Task<Void, Never>)] = [:]
+    private struct Job {
+        /// 取り消した後に始めたものと取り違えないための番号
+        var number: Int
+        /// 会議の文の送り先（MinutesModels.destination）
+        var destination: String?
+        /// メモか書き起こしが変わったので、自動で作り直している。1 回目の議事録は、もう保存してある
+        var isRewriting = false
+        var task: Task<Void, Never>
+    }
+
+    /// 会議ごとに 1 つ
+    private var jobs: [UUID: Job] = [:]
     private var lastNumber = 0
+    /// 長い会議で書けた部分。失敗か取り消しの後にもう一度作るとき、続きから送る
+    private var progress: [UUID: MinutesProgress] = [:]
+    private var watching: Set<AnyCancellable> = []
     private let store: MeetingStore
+    /// 今の設定。nil なら、作り始めたときの設定を使い続ける
+    private let settingsStore: SettingsStore?
     private let dictionary: @MainActor () -> [DictionaryTerm]
     private let makeModel: @MainActor (AppSettings) -> MinutesModel?
 
-    init(store: MeetingStore? = nil, dictionary: @escaping @MainActor () -> [DictionaryTerm] = { DictionaryStore.shared.entries.map(DictionaryTerm.init) },
+    init(store: MeetingStore? = nil, settings: SettingsStore? = nil, dictionary: @escaping @MainActor () -> [DictionaryTerm] = { DictionaryStore.shared.entries.map(DictionaryTerm.init) },
          makeModel: @escaping @MainActor (AppSettings) -> MinutesModel? = { MinutesModels.make($0) }) {
         self.store = store ?? .shared
         self.dictionary = dictionary
         self.makeModel = makeModel
+        settingsStore = settings
+        // 変える前の値が残っているうちに届くので、届いた値で比べる
+        settings?.$settings.sink { [weak self] in self?.stopJobs(notSentTo: MinutesModels.destination($0)) }.store(in: &watching)
+        self.store.$meetings.sink { [weak self] meetings in
+            guard let self, !progress.isEmpty else { return }
+            let known = Set(meetings.map(\.id))
+            progress = progress.filter { known.contains($0.key) }
+        }.store(in: &watching)
     }
 
     /// `--snapshot` とテストで、決まった状態を出すためのもの
-    convenience init(preview states: [UUID: State], outdated: Set<UUID> = []) {
+    convenience init(preview states: [UUID: State]) {
         self.init(store: MeetingStore(preview: []), dictionary: { [] }, makeModel: { _ in nil })
         self.states = states
-        self.outdated = outdated
     }
 
     /// 議事録に使える AI を選んであるか。選ぶまでは、会議の文をどこにも送らない
@@ -66,7 +85,20 @@ final class MinutesCoordinator: ObservableObject {
         lastNumber += 1
         let number = lastNumber
         states[id] = .writing
-        jobs[id] = (number, Task { await self.run(id, number: number, kind: meeting.kind, model: model) })
+        jobs[id] = Job(number: number, destination: MinutesModels.destination(settings),
+                       task: Task { await self.run(id, number: number, kind: meeting.kind, settings: settings, model: model) })
+    }
+
+    /// 送り先を変えたら、前の送り先にこれ以上送らない。モデルだけを変えたときは、そのまま続ける
+    private func stopJobs(notSentTo destination: String?) {
+        for (id, job) in jobs where job.destination != destination {
+            cancel(id)
+            progress[id] = nil
+            // 1 回目の議事録があるときと、議事録を作らない設定にしたときは、理由を出すまでもない
+            guard !job.isRewriting, destination != nil else { continue }
+            states[id] = .failed(t("議事録に使う AI か接続先を変えたので、作るのをやめました。今の設定でよければ、もう一度作ってください",
+                                   "Stopped because you changed the AI or address used for minutes. If the current settings are right, write them again"))
+        }
     }
 
     /// 作るのをやめる。前に作った議事録があれば、そのまま残る
@@ -75,40 +107,38 @@ final class MinutesCoordinator: ObservableObject {
         if states[id] == .writing { states[id] = nil }
     }
 
-    private func run(_ id: UUID, number: Int, kind: Meeting.Kind, model: MinutesModel) async {
+    private func run(_ id: UUID, number: Int, kind: Meeting.Kind, settings: AppSettings, model: MinutesModel) async {
         // 取り消した後に別の仕事が始まっていたら、状態も議事録も触らない
         func isCurrent() -> Bool { jobs[id]?.number == number && !Task.isCancelled }
         /// 作っている間に会議を消されていたら、議事録を保存しない（保存すると、消した会議の中身がまたできる）
-        func input() -> MinutesInput? {
-            guard store.meeting(id) != nil else { return nil }
-            let content = store.content(id)
-            return MinutesInput(kind: kind, utterances: content.utterances, notes: content.notes, dictionary: dictionary())
-        }
+        func content() -> MeetingContent? { store.meeting(id) == nil ? nil : store.content(id) }
         func finish(_ state: State?) {
             guard jobs[id]?.number == number else { return }
             jobs[id] = nil
             states[id] = state
         }
 
-        guard var current = input() else { return finish(nil) }
+        guard var current = content() else { return finish(nil) }
+        var model = model
         for attempt in 0..<2 {
             do {
-                let result = try await MinutesWriter(model: model).write(current)
+                let written = progress[id] ?? MinutesProgress()
+                progress[id] = written
+                let input = MinutesInput(kind: kind, utterances: current.utterances, notes: current.notes, dictionary: dictionary())
+                var minutes = try await MinutesWriter(model: model, progress: written).write(input).minutes
                 guard isCurrent() else { return }
-                guard let latest = input() else {
-                    outdated.remove(id)
-                    return finish(nil)
-                }
-                store.saveMinutes(result.minutes, for: id)
+                progress[id] = nil
+                guard let latest = content() else { return finish(nil) }
+                minutes.material = current.material
+                store.saveMinutes(minutes, for: id)
                 // 会議が終わった直後は、メモを書き足していることが多い。できた分を見せたうえで、新しいメモで作り直す。
                 // 書き続けている間ずっと作り直すと、利用枠や料金がかさむので 1 回まで
-                guard latest.notes != current.notes || latest.utterances != current.utterances else {
-                    outdated.remove(id)
-                    return finish(nil)
-                }
-                outdated.insert(id)
-                if attempt == 1 { return finish(nil) }
-                current = latest
+                guard attempt == 0, latest.material != minutes.material else { return finish(nil) }
+                // 作っている間に変えた設定（モデルやキー）で作り直す。送り先が変わっていれば、ここに来る前に取り消してある
+                let settings = settingsStore?.settings ?? settings
+                guard Self.isReady(settings), let new = makeModel(settings) else { return finish(nil) }
+                (model, current) = (new, latest)
+                jobs[id]?.isRewriting = true
             } catch {
                 guard isCurrent() else { return }
                 // 作り直しに失敗しても、1 回目の議事録は使える。失敗とは出さず、古いことだけを知らせる
@@ -140,6 +170,8 @@ final class MinutesCoordinator: ObservableObject {
             default:
                 return t("\(model) がエラーを返しました。設定を確かめるか、別の AI を選んでください", "\(model) returned an error. Check the settings or choose another AI") + " (\(status)): " + message.prefix(200)
             }
+        case LLMError.unavailable(let reason) where [CodexAppServer.timedOut, ClaudeCodeEngine.timedOut].contains { reason == $0(false).localizedDescription || reason == $0(true).localizedDescription }:
+            return reason + t("。少し待ってからもう一度作るか、別の AI を選んでください", ". Wait a moment and try again, or choose another AI")
         case LLMError.contextTooLong:
             return t("会議が長すぎて、\(model) では議事録を作れません。別の AI を選んでください", "The meeting is too long for \(model). Choose another AI")
         case LLMError.refused:

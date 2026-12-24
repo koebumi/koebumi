@@ -64,12 +64,13 @@ struct MinutesPrompt {
         form = MinutesForm(hasNotes: !noteLines.isEmpty)
     }
 
-    /// メモを行に分け、箇条書きの記号を外す。空の行と見出しだけの行は、番号を付けて渡す対象にしない
+    /// メモを行に分け、箇条書きの記号を外す。空の行と見出しだけの行は、番号を付けて渡す対象にしない。
+    /// 記号の後に空白がなければ、記号ではなく中身（-5%、3.5%、*必須*、#12 のバグ）
     static func lines(ofNotes notes: String) -> [String] {
         notes.split(whereSeparator: \.isNewline).compactMap { line in
             let line = line.trimmingCharacters(in: .whitespaces)
-            guard !line.hasPrefix("#") else { return nil }
-            let text = line.replacing(#/^(?:[-*+・•]|\d+[.)])\s*(?:\[[ xX]?\]\s*)?/#, with: "").trimmingCharacters(in: .whitespaces)
+            guard line.prefixMatch(of: #/#+(?:\s|$)/#) == nil else { return nil }
+            let text = line.replacing(#/^(?:(?:[-*+]|\d{1,2}[.)])\s+|[・•]\s*)(?:\[[ xX]?\]\s*)?/#, with: "").trimmingCharacters(in: .whitespaces)
             return text.contains { $0.isLetter || $0.isNumber } ? text : nil
         }
     }

@@ -22,7 +22,7 @@ struct ClaudeEngine: LLMEngine {
     var destination: AskDestination { AskDestination(service: "claude", url: Self.endpoint.absoluteString) }
 
     /// ANTHROPIC_BASE_URL で接続先を変えられる（公式 SDK と同じ環境変数。テストやプロキシ用）
-    private static var endpoint: URL {
+    static var endpoint: URL {
         let base = ProcessInfo.processInfo.environment["ANTHROPIC_BASE_URL"] ?? "https://api.anthropic.com"
         return URL(string: base.trimmingCharacters(in: CharacterSet(charactersIn: "/")) + "/v1/messages")!
     }
@@ -165,14 +165,14 @@ struct ClaudeEngine: LLMEngine {
     }
 
     /// 決めた形（strict のツール・JSON スキーマ）に合わない応答は、stop_reason が schema_enforcement_failed になる（HTTP は 200）。
-    /// 中身は使えないので捨てて、1 回だけ送り直す。
+    /// 中身は使えないので捨てて、1 回だけ送り直す。retriesBadSchema を false にすると、送り直さずにその応答を返す（送り直しを自分で数える議事録のため）。
     /// written は、続きを頼むときの、止まる前に書いてあった文（onAnswer には、これとつないで渡す）
     func send(system: String, messages: [[String: Any]], outputConfig: [String: Any], tools: [[String: Any]] = [], maxTokens: Int = 16000,
-              container: String? = nil, written: String = "", onAnswer: AskProgress? = nil) async throws -> [String: Any] {
+              container: String? = nil, written: String = "", retriesBadSchema: Bool = true, onAnswer: AskProgress? = nil) async throws -> [String: Any] {
         for _ in 0..<2 {
             let response = try await sendOnce(system: system, messages: messages, outputConfig: outputConfig, tools: tools, maxTokens: maxTokens,
                                               container: container, written: written, onAnswer: onAnswer)
-            if response["stop_reason"] as? String != "schema_enforcement_failed" { return response }
+            if response["stop_reason"] as? String != "schema_enforcement_failed" || !retriesBadSchema { return response }
             onAnswer? { ClaudeStream.shown(written) }
         }
         throw LLMError.badResponse

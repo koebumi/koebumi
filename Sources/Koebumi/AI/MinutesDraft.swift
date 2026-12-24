@@ -1,8 +1,8 @@
 import Foundation
 
 /// AI が書いた JSON を読み取ったもの。根拠の番号は、まだ確かめていない
-struct MinutesDraft: Equatable, Sendable {
-    struct Line: Equatable, Sendable {
+struct MinutesDraft: Codable, Equatable, Sendable {
+    struct Line: Codable, Equatable, Sendable {
         var text: String
         var owner: String?
         var due: String?
@@ -11,7 +11,7 @@ struct MinutesDraft: Equatable, Sendable {
         var notes: [Int] = []
     }
 
-    struct Topic: Equatable, Sendable {
+    struct Topic: Codable, Equatable, Sendable {
         var heading: String
         var points: [Line]
     }
@@ -23,7 +23,9 @@ struct MinutesDraft: Equatable, Sendable {
     var openQuestions: [Line] = []
     var topics: [Topic] = []
 
-    var isEmpty: Bool { (summary + decisions + actions + openQuestions).isEmpty && topics.allSatisfy(\.points.isEmpty) }
+    var isEmpty: Bool { lines.isEmpty }
+
+    var lines: [Line] { summary + decisions + actions + openQuestions + topics.flatMap(\.points) }
 
     init() {}
 
@@ -70,7 +72,7 @@ struct MinutesDraft: Equatable, Sendable {
         return sections.filter { !$0.1.isEmpty }.map { "\($0.0)\n" + $0.1.map(mark).joined(separator: "\n") }.joined(separator: "\n")
     }
 
-    /// まとめを AI に渡しても入り切らないときに、そのままつなぐ
+    /// AI にまとめさせられないときに、そのままつなぐ
     static func joined(_ drafts: [MinutesDraft]) -> MinutesDraft {
         var out = MinutesDraft()
         out.title = drafts.first { !$0.title.isEmpty }?.title ?? ""
