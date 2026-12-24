@@ -29,6 +29,10 @@ enum ImagePasteProblem: Equatable {
     case notRead
     /// 音声認識などに失敗して、文を入力できなかった
     case textFailed
+    /// 貼り付けている間に、別のアプリへ移った
+    case moved
+    /// 貼り付けている間に、ほかの内容がコピーされた。それを消さないように、画像はクリップボードに残さない
+    case interrupted
 
     var reason: String {
         switch self {
@@ -37,11 +41,17 @@ enum ImagePasteProblem: Equatable {
         case .remote: return t("SSH 先には画像を渡せない", "images can’t be sent over SSH")
         case .notRead: return t("アプリが画像を受け取らなかった", "the app didn’t take the image")
         case .textFailed: return t("文を入力できなかった", "the text couldn’t be typed")
+        case .moved: return t("別のアプリに移った", "you switched to another app")
+        case .interrupted: return t("ほかの内容がコピーされた", "something else was copied")
         }
     }
 
     /// クリップボードに残したことの知らせ。textCopied なら、文も一緒に残した
     func message(images: Int, textCopied: Bool, heldReturn: Bool) -> String {
+        if self == .interrupted {
+            let text = t("\(reason)ので、画像 \(images) 枚を貼り付けていません", "\(PenHintView.imageCount(images)) not pasted because \(reason)")
+            return heldReturn ? text + t("。まだ送信していません", ". Nothing was sent yet") : text
+        }
         let copied = textCopied
             ? t("\(reason)ので、文と画像をクリップボードにコピーしました", "Copied the text and \(PenHintView.imageCount(images)) to the clipboard because \(reason)")
             : t("\(reason)ので、画像 \(images) 枚をクリップボードにコピーしました", "Copied \(PenHintView.imageCount(images)) to the clipboard because \(reason)")
@@ -84,6 +94,8 @@ struct ImagePaster {
     /// アプリが読み始めるのを待つ上限。Codex は、画像を 5 秒まで待つ
     var readLimit: Duration = .seconds(5)
     /// 読み始めてから、次の画像か元のクリップボードに替えるまで。Claude Code と Codex は別の処理で読むので、長めに待つ
+    /// 貼り付けを始めたときのアプリが、まだ前面にあるか
+    var isStillFront: () -> Bool = { true }
     var settle: (ImagePasteRoute) -> Duration = { $0 == .control ? .milliseconds(1500) : .milliseconds(700) }
 
     /// 画像を 1 枚ずつ貼り付け、元のクリップボードを戻す。貼り付けられなければ、残りの画像をクリップボードに残し、その理由と枚数を返す。
@@ -99,6 +111,12 @@ struct ImagePaster {
         TextInserter.saveClipboard(pasteboard)
         for (i, png) in images.enumerated() {
             guard !Task.isCancelled else { break }
+            guard isStillFront() else {
+                let rest = Array(images[i...])
+                TextInserter.forgetSavedClipboard()
+                copy(rest)
+                return (.moved, rest.count)
+            }
             let image = PastedImage(png: png)
             // ほかの Mac や iPhone のクリップボードには送らない
             pasteboard.prepareForNewContents(with: .currentHostOnly)
@@ -110,7 +128,8 @@ struct ImagePaster {
             // 待っている間にほかの内容をコピーされたら、それを消さない
             guard pasteboard.changeCount == change else {
                 TextInserter.forgetSavedClipboard()
-                return nil
+                let left = images.count - i - (image.wasRead ? 1 : 0)
+                return left == 0 ? nil : (.interrupted, left)
             }
             guard isRead else {
                 if Task.isCancelled { break }
@@ -158,6 +177,8 @@ struct PenDelivery {
     /// 録音を始めたときに前面にあったアプリ
     var bundleID: String?
     var pid: pid_t?
+    /// 文を入力するときに前面にあったアプリ。ここから移ったら、画像を貼り付けない
+    var front: pid_t?
     /// その端末で動いていたエージェント。調べていなければ nil
     var agent: AgentTarget?
     /// 文を貼り付けた直後か
@@ -177,7 +198,7 @@ struct PenDelivery {
             // 文はもうクリップボードにあるので、そのことも伝える
             return (drawings.failed == 0, uninserted == nil ? missed : [DictationController.copiedMessage, missed].compactMap { $0 }.joined(separator: "\n"))
         }
-        let paster = ImagePaster()
+        let paster = ImagePaster(isStillFront: { TextInserter.frontmostPID() == front })
         if let uninserted {
             paster.copy(drawings.images, text: uninserted)
             return (false, ImagePasteProblem.noField.message(images: drawings.images.count, textCopied: true, heldReturn: submit))
@@ -191,6 +212,7 @@ struct PenDelivery {
     private func route() async -> ImagePasteRoute {
         if let problem { return .clipboard(problem) }
         let app = NSWorkspace.shared.frontmostApplication
+        guard app?.processIdentifier == front else { return .clipboard(.moved) }
         let bundle = app?.bundleIdentifier
         var target = AgentTarget()
         if CodingAgent.isTerminal(bundle), let pid = app?.processIdentifier {

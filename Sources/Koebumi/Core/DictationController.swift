@@ -152,7 +152,8 @@ final class DictationController: ObservableObject {
     var insertText = TextInserter.insert
     var replaceSelection = TextInserter.replaceSelection
     var pasteImages: (PenDelivery) async -> (arrived: Bool, message: String?) = { await $0.paste() }
-    var pressReturn = TextInserter.pressReturn
+    var pressReturn = TextInserter.pressReturn(to:)
+    var frontmostPID = TextInserter.frontmostPID
     var locateAgents: @Sendable (pid_t, String?) -> AgentTarget = { AgentWorkspace.locate(pid: $0, windowTitle: $1) }
     /// 録音の開始に使う、この Mac の機能（テストで差し替える）
     var microphoneGranted = { Permissions.microphoneGranted }
@@ -623,7 +624,7 @@ final class DictationController: ObservableObject {
                 if voiceCommands, let prompt = agent.prompt {
                     item.output = try await answer(spoken, to: prompt, agent: agent, job: job, ctx: ctx, surrounding: surrounding)
                     history.add(item, retention: s.historyRetention)
-                    let message = await deliver(job, agent: agent, afterText: false, isCurrent: isCurrent).message
+                    let message = await deliver(job, agent: agent, front: frontmostPID(), afterText: false, isCurrent: isCurrent).message
                     if isCurrent() { show(message) }
                     return
                 }
@@ -650,18 +651,21 @@ final class DictationController: ObservableObject {
                     plain = lead + SnippetExpander.join(parts, body: body.plain.isEmpty ? body.text : body.plain, reply: reply)
                 }
                 try await readyToInsert()
+                // 画像を待つ間に別のアプリへ移ったら、そこに画像や Enter を送らない
+                let front = frontmostPID()
                 if output.isEmpty, submit {
                     // 「送信」だけを話した（入力欄にある文を送る）
-                    let drawn = await deliver(job, agent: agent, afterText: false, submit: true, isCurrent: isCurrent)
-                    if drawn.arrived, isCurrent() { await pressReturn() }
-                    if isCurrent() { show(drawn.message) }
+                    let drawn = await deliver(job, agent: agent, front: front, afterText: false, submit: true, isCurrent: isCurrent)
+                    let held = drawn.arrived && isCurrent() ? await send(job, agent: agent, front: front) : nil
+                    if isCurrent() { show(drawn.message ?? held) }
                     return
                 }
                 // 「えーと」だけなど、整形すると何も残らなかった
                 guard !output.isEmpty else { throw TranscriptionError.empty }
                 let inserted = await insertText(output, s.keepResultInClipboard)
-                let drawn = await deliver(job, agent: agent, afterText: true, uninserted: inserted ? nil : output, submit: submit, isCurrent: isCurrent)
-                if submit, inserted, drawn.arrived, !Task.isCancelled { await pressReturn() }
+                let drawn = await deliver(job, agent: agent, front: front, afterText: true, uninserted: inserted ? nil : output, submit: submit, isCurrent: isCurrent)
+                let held = submit && inserted && drawn.arrived && !Task.isCancelled ? await send(job, agent: agent, front: front) : nil
+                let note = drawn.message ?? held
                 item.output = output
                 if !plain.isEmpty, plain != output { item.plainOutput = plain }
                 // 送った文とスラッシュコマンドは、元に戻さない
@@ -678,9 +682,9 @@ final class DictationController: ObservableObject {
                 history.add(item, retention: s.historyRetention)
                 if isCurrent() {
                     if let warning {
-                        showMessage([warning, drawn.message].compactMap { $0 }.joined(separator: "\n"), isError: true)
-                    } else if let message = drawn.message {
-                        showMessage(message, isError: false)
+                        showMessage([warning, note].compactMap { $0 }.joined(separator: "\n"), isError: true)
+                    } else if let note {
+                        showMessage(note, isError: false)
                     } else if !inserted {
                         showMessage(Self.copiedMessage, isError: false)
                     } else {
@@ -711,7 +715,7 @@ final class DictationController: ObservableObject {
             guard isCurrent() else { return }
             Sounds.error()
             // 描いた画像は履歴に残らないので、クリップボードに残す
-            let drawn = await deliver(job, agent: nil, afterText: false, problem: .textFailed, isCurrent: isCurrent).message
+            let drawn = await deliver(job, agent: nil, front: nil, afterText: false, problem: .textFailed, isCurrent: isCurrent).message
             guard isCurrent() else { return }
             showMessage([error.localizedDescription, drawn].compactMap { $0 }.joined(separator: "\n"), isError: true)
         }
@@ -721,11 +725,23 @@ final class DictationController: ObservableObject {
 
     /// 描いた画像を貼り付ける。uninserted は、入力欄がなくて入力できなかった文（画像と一緒にクリップボードに残す）。
     /// arrived は、描いた画像がすべて届いたか（描いていなければ true）。届かなければ「送信」の Enter は押さない
-    private func deliver(_ job: Job, agent: AgentTarget?, afterText: Bool, uninserted: String? = nil, submit: Bool = false,
+    private func deliver(_ job: Job, agent: AgentTarget?, front: pid_t?, afterText: Bool, uninserted: String? = nil, submit: Bool = false,
                          problem: ImagePasteProblem? = nil, isCurrent: () -> Bool) async -> (arrived: Bool, message: String?) {
         guard let drawings = await job.drawings?.value, isCurrent() else { return (true, nil) }
-        return await pasteImages(PenDelivery(drawings: drawings, bundleID: job.context.bundleID, pid: job.context.pid,
+        return await pasteImages(PenDelivery(drawings: drawings, bundleID: job.context.bundleID, pid: job.context.pid, front: front,
                                              agent: job.agent == nil ? nil : agent, afterText: afterText, uninserted: uninserted, submit: submit, problem: problem))
+    }
+
+    /// 「送信」の Enter を押す。押さなかったら、その理由を返す
+    private func send(_ job: Job, agent: AgentTarget, front: pid_t?) async -> String? {
+        // 画像を貼り付けている間に許可の確認が出ていたら、Enter で許可してしまう
+        if job.drawings != nil, !agent.agents.isEmpty, let front {
+            let title = currentContext(settings.appCategoryOverrides).windowTitle
+            let now = await Task.detached { [locateAgents] in locateAgents(front, title) }.value
+            if now.prompt != nil { return t("許可の確認が出ているので、まだ送信していません", "Nothing was sent yet because a permission prompt is showing") }
+        }
+        if await pressReturn(front) || Task.isCancelled { return nil }
+        return t("別のアプリに移ったので、まだ送信していません", "Nothing was sent yet because you switched to another app")
     }
 
     /// 話した言葉がないときに、画像だけを貼り付ける。画像がなければ何もせずに false を返す
@@ -733,7 +749,7 @@ final class DictationController: ObservableObject {
         guard job.drawings != nil else { return false }
         let agent = await job.agent?.value
         guard (try? await readyToInsert()) != nil else { return true }
-        let message = await deliver(job, agent: agent, afterText: false, isCurrent: isCurrent).message
+        let message = await deliver(job, agent: agent, front: frontmostPID(), afterText: false, isCurrent: isCurrent).message
         if isCurrent() { show(message) }
         return true
     }
@@ -793,7 +809,7 @@ final class DictationController: ObservableObject {
             // No を選ぶと、Claude Code は「What should Claude do instead?」と聞いて入力欄に戻る
             try? await Task.sleep(for: .milliseconds(300))
             await TextInserter.paste(instruction, keepInClipboard: settings.keepResultInClipboard)
-            await TextInserter.pressReturn()
+            _ = await TextInserter.pressReturn(to: TextInserter.frontmostPID())
             output += "\n" + instruction
         }
         return output

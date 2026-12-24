@@ -173,10 +173,15 @@ enum TextInserter {
     }
 
     /// Enter を押す（端末のエージェントに送信する）。貼り付けた文がエージェントの入力欄に入るのを待ってから押す
-    static func pressReturn() async {
+    /// 待つ間に取り消されるか、pid のアプリから別のアプリに移っていたら、押さずに false を返す
+    static func pressReturn(to pid: pid_t?) async -> Bool {
         try? await Task.sleep(for: .milliseconds(200))
+        guard !Task.isCancelled, frontmostPID() == pid else { return false }
         postKey(KeyNames.returnKey, flags: [])
+        return true
     }
+
+    static func frontmostPID() -> pid_t? { NSWorkspace.shared.frontmostApplication?.processIdentifier }
 
     /// 選択肢を上下の矢印で steps だけ動かしてから Enter を押す（Claude Code の許可の確認に答える）。
     /// 数字のキーは、日本語入力がオンだと変換中の文字になって届かないので使わない
