@@ -10,15 +10,17 @@ struct PermissionPrompt: Equatable {
     var selected: Int
 }
 
-/// 端末の中で動くコーディングエージェント。見つかったら、話した内容をエージェントへの指示として整形する。
+/// 話しかける相手のコーディングエージェント。見つかったら、話した内容をエージェントへの指示として整形する。
+/// 端末の Claude Code・Codex は画面から、T3 Code（Claude Code や Codex を動かすデスクトップアプリ）は bundle ID で見分ける。
 /// herdr や tmux の中、SSH 先で動いていると端末アプリの子プロセスからは見つからないので、画面に出る入力欄や表示で見分ける。
 enum CodingAgent: String, CaseIterable {
-    case claudeCode, codex
+    case claudeCode, codex, t3Code
 
     var name: String {
         switch self {
         case .claudeCode: return "Claude Code"
         case .codex: return "Codex"
+        case .t3Code: return "T3 Code"
         }
     }
 
@@ -31,6 +33,17 @@ enum CodingAgent: String, CaseIterable {
     static func isTerminal(_ bundleID: String?) -> Bool {
         guard let bundleID else { return false }
         return terminalBundleIDs.contains { bundleID.hasPrefix($0) }
+    }
+
+    /// 画面を読まなくても、アプリだけでエージェントへの入力とわかるもの（T3 Code。T3Code.swift）
+    static func app(_ bundleID: String?) -> CodingAgent? {
+        bundleID?.hasPrefix(T3Code.bundleID) == true ? .t3Code : nil
+    }
+
+    /// エージェントへの入力かを調べるアプリか。アプリの種類を指定していれば、指定した種類のままにする
+    static func shouldLocate(_ bundleID: String?, overrides: [String: AppCategory]) -> Bool {
+        guard let bundleID, overrides[bundleID] == nil else { return false }
+        return isTerminal(bundleID) || app(bundleID) != nil
     }
 
     /// 履歴やプロンプトに出すアプリ名。左右に並べた画面で両方動いていれば「Claude Code / Codex」
@@ -69,6 +82,7 @@ enum CodingAgent: String, CaseIterable {
         switch self {
         case .claudeCode: return Self.hasClaudeInputBox(rows) || Self.permissionPrompt(in: rows) != nil
         case .codex: return Self.hasCodexComposer(rows)
+        case .t3Code: return false  // 端末では動かない
         }
     }
 

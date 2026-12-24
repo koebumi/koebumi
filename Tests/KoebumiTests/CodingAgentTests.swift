@@ -108,6 +108,9 @@ import Testing
                               appName: "Claude Code", category: .ai, styleDescription: AppCategory.ai.defaultStyleDescription,
                               personalStyle: nil, vocabulary: [], corrections: [], codingAgent: true)
         #expect(Prompts.polishUser(r).contains("Claude Code is an AI coding agent in the terminal"))
+        r.appName = "T3 Code"
+        #expect(Prompts.polishUser(r).contains("T3 Code is a desktop app for AI coding agents"))
+        #expect(Prompts.polishUser(r).contains("Keep file names"))
         r.codingAgent = false
         #expect(!Prompts.polishUser(r).contains("coding agent"))
     }

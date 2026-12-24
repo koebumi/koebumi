@@ -77,6 +77,7 @@ ANTHROPIC_API_KEY=sk-... .build/debug/Koebumi --transcribe /tmp/t.aiff --llm cla
 .build/debug/Koebumi --polish "スラッシュ グリルミー" --app "Claude Code" --category ai --ssh mercury   # SSH 先のスキルも探す
 .build/debug/Koebumi --polish "いいえ、先にビルドして" --app "Claude Code" --category ai --screen /tmp/screen.txt --json   # 保存した画面の許可の確認で、どれを選ぶか
 .build/debug/Koebumi --polish "エージェントインプットを直して" --app "Claude Code" --category ai --dir . --json   # 作業フォルダのファイル名に直す（--ssh HOST --dir PATH で SSH 先）
+.build/debug/Koebumi --polish "スラッシュ コンパクト。送信" --app "T3 Code" --category ai --json   # T3 Code に話したとき（入力欄に入れる文字列を表示する）
 .build/debug/Koebumi --answer-prompt "はい" --delay 3   # 最前面の Claude Code の許可の確認に、話す代わりに文字で答える
 
 # 各画面を PNG に書き出す（画面収録の許可なしで UI を確認する）
