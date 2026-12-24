@@ -70,6 +70,10 @@ struct AppSettings: Codable, Equatable {
     var minutesModels: [String: String] = [:]
     /// 書き起こした後も、会議の録音を残す
     var keepMeetingAudio = false
+    /// 会議の始まりと終わりに気付いて知らせる（MeetingDetector）
+    var detectMeetings = true
+    /// 会議が始まっても、記録するかを聞かないアプリ（bundle ID → 名前。名前が分からなければ空）
+    var silencedMeetingApps: [String: String] = [:]
     /// 共通の API キーを入れたときの接続先（キーの名前 → https://host:port）。"" なら、決められなかった。
     /// 議事録の接続先がこれと違えば、そのキーを使わない
     var apiKeyOrigins: [String: String] = [:]
@@ -324,6 +328,8 @@ struct AppSettings: Codable, Equatable {
         minutesModels = v(.minutesModels, d.minutesModels)
         apiKeyOrigins = v(.apiKeyOrigins, d.apiKeyOrigins)
         keepMeetingAudio = v(.keepMeetingAudio, d.keepMeetingAudio)
+        detectMeetings = v(.detectMeetings, d.detectMeetings)
+        silencedMeetingApps = v(.silencedMeetingApps, d.silencedMeetingApps)
         historyRetention = v(.historyRetention, d.historyRetention)
         keepAudio = v(.keepAudio, d.keepAudio)
         keepResultInClipboard = v(.keepResultInClipboard, d.keepResultInClipboard)

@@ -8,6 +8,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var voiceBar: VoiceBarController!
     private var answerCard: AnswerCardController!
     private var meetingIndicator: MeetingIndicatorController!
+    private var meetingDetector: MeetingDetector!
+    private var meetingNotice: MeetingNoticeController!
     private var statusItem: NSStatusItem!
     /// 「会議の記録を止める」の行。開くたびに経過時間を書き直す
     private weak var stopMeetingItem: NSMenuItem?
@@ -88,6 +90,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             .sink { [weak self] reason in self?.meetingIndicator.show(stopReason: reason) }
             .store(in: &cancellables)
         meetings.resumeUnfinished()
+        // 会議の始まりと終わりに気付いて知らせる
+        meetingDetector = MeetingDetector(controller: meetings, settings: settingsStore, dictation: controller.$phase)
+        meetingNotice = MeetingNoticeController(detector: meetingDetector, settings: settingsStore, indicator: meetingIndicator.panel)
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {

@@ -38,6 +38,13 @@ enum AudioProcess {
 
     static func pid(_ object: AudioObjectID) -> pid_t? { read(object, kAudioProcessPropertyPID, pid_t(-1)).flatMap { $0 > 0 ? $0 : nil } }
     static func isPlaying(_ object: AudioObjectID) -> Bool { read(object, kAudioProcessPropertyIsRunningOutput, UInt32(0)) == 1 }
+    /// 入力か出力のどちらかを動かしているか
+    static func isRunning(_ object: AudioObjectID) -> Bool { read(object, kAudioProcessPropertyIsRunning, UInt32(0)) == 1 }
+    static func isCapturing(_ object: AudioObjectID) -> Bool { read(object, kAudioProcessPropertyIsRunningInput, UInt32(0)) == 1 }
+    /// アプリでないプロセスでは空
+    static func bundleID(_ object: AudioObjectID) -> String {
+        read(object, kAudioProcessPropertyBundleID, nil as Unmanaged<CFString>?)??.takeRetainedValue() as String? ?? ""
+    }
 
     static func objects(pids: Set<pid_t>) -> [AudioObjectID] { all().filter { pid($0).map(pids.contains) ?? false } }
 
