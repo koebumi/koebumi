@@ -13,6 +13,8 @@ struct MeetingsPreview {
     var tab: MeetingTab = .minutes
     /// 根拠を開いておく行（MinutesView の行の名前）
     var openedLine: String?
+    /// 自分で止めていないのに録音が止まった理由。「止めました」まで含む文
+    var stopReason: String?
 }
 
 /// 議事録の画面。会議を選んでいなければ一覧、選んでいればその会議を出す
@@ -20,7 +22,9 @@ struct MeetingsView: View {
     @Environment(\.meetingsPreview) private var preview
 
     var body: some View {
-        MeetingsPage(store: preview?.store ?? .shared, controller: preview?.controller ?? .shared, minutes: preview?.minutes ?? .shared)
+        // 統合のとき、controller.stopReason を読み書きする Binding に替える（この型には、まだない）
+        MeetingsPage(store: preview?.store ?? .shared, controller: preview?.controller ?? .shared, minutes: preview?.minutes ?? .shared,
+                     stopReason: .constant(preview?.stopReason))
     }
 }
 
@@ -28,20 +32,37 @@ private struct MeetingsPage: View {
     @ObservedObject var store: MeetingStore
     @ObservedObject var controller: MeetingController
     @ObservedObject var minutes: MinutesCoordinator
+    @Binding var stopReason: String?
     @EnvironmentObject var navigation: Navigation
 
     var body: some View {
-        ZStack {
-            if let id = navigation.meeting, let meeting = store.meeting(id) {
-                MeetingPage(meeting: meeting, store: store, controller: controller, minutes: minutes)
-                    .id(id)
-                    .transition(.entrance(y: 6))
-            } else {
-                MeetingList(store: store, controller: controller, minutes: minutes)
-                    .transition(.entrance())
+        VStack(spacing: 0) {
+            // 止まったときに開いているのは、録音していた会議のことも一覧のこともあるので、どちらでも見える所に出す
+            if let stopReason {
+                Callout(symbol: "exclamationmark", text: stopReason) {
+                    IconButton(symbol: "xmark", help: t("閉じる", "Close")) { self.stopReason = nil }
+                }
+                .frame(maxWidth: Metrics.contentWidth)
+                .padding(.horizontal, 44)
+                .padding(.top, 20)
+                .transition(.entrance())
             }
+            ZStack {
+                if let id = navigation.meeting, let meeting = store.meeting(id) {
+                    MeetingPage(meeting: meeting, store: store, controller: controller, minutes: minutes)
+                        .id(id)
+                        .transition(.entrance(y: 6))
+                } else {
+                    MeetingList(store: store, controller: controller, minutes: minutes)
+                        .transition(.entrance())
+                }
+            }
+            .motion(.page, value: navigation.meeting)
         }
-        .motion(.page, value: navigation.meeting)
+        .motion(.reveal, value: stopReason)
+        .onChange(of: stopReason) { _, reason in
+            if let reason { MeetingAnnouncement.post(reason) }
+        }
         // 一覧から始めたら、その会議を開く。ほかの会議を読んでいる間は移らない
         .onChange(of: controller.meetingID) { _, id in
             if let id, navigation.meeting == nil { navigation.open(meeting: id) }

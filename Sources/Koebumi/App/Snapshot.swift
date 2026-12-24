@@ -486,6 +486,13 @@ enum Snapshot {
             await open("meeting-failed", done, plain, state: .failed(Samples.failure))
             await open("meeting-no-speech", done, MeetingContent())
 
+            // 自分で止めていないのに、録音が止まったとき
+            let cut = Samples.meeting(stage: .transcribing), reason = t("Mac がスリープしたので録音を止めました。ここまでの録音は残っています。", "Recording stopped because the Mac went to sleep. What was recorded so far is kept.")
+            for (name, id) in [("meeting-cut-off", cut.id), ("meetings-cut-off", nil)] as [(String, UUID?)] {
+                if let id { Navigation.shared.open(meeting: id) } else { Navigation.shared.go(.meetings) }
+                await renderMain(name, settings: ready, meetings: MeetingsPreview(
+                    store: MeetingStore(preview: [(cut, plain)]), controller: MeetingController(preview: .idle), minutes: MinutesCoordinator(preview: [:]), stopReason: reason))
+            }
             // ほかの画面にいる間の、サイドバーの印
             Navigation.shared.go(.home)
             await renderMain("meeting-recording-elsewhere", meetings: MeetingsPreview(
