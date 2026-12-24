@@ -106,7 +106,9 @@ final class DictationController: ObservableObject {
     /// 切り替わったら元に戻す
     private var parkedAnswer: AnswerCardContent?
     private var parkingTask: Task<Void, Never>?
-    @Published private(set) var retrying: Set<UUID> = []
+    @Published private(set) var retrying: Set<UUID> = [] {
+        didSet { if !retrying.isEmpty { styleTrials.cancel() } }
+    }
     /// 再処理の前に、前のやり取りを別の AI に送ってよいかを確かめているところ
     @Published var retryConsent: RetryConsent?
 
@@ -185,6 +187,8 @@ final class DictationController: ObservableObject {
     @Published private(set) var missingModel: LocalSpeechModel?
     lazy var startEngines: (Mode) -> Void = { [unowned self] in prepareEngines(for: $0) }
     lazy var makeEngine: () -> LLMEngine? = { [settingsStore] in LLMFactory.make(settings: settingsStore.settings) }
+    lazy var styleTrials = StyleTrialRunner(personalization: personalization)
+    private var styleTrialEvents: AnyCancellable?
     var modifierFlags: () -> CGEventFlags = { CGEventSource.flagsState(.hidSystemState) }
     private var sessionLanguage = "ja-JP"
     /// 録音ごとに増える番号。キャンセル済みの古い処理が新しい録音の状態を書き換えないようにする。
@@ -286,6 +290,7 @@ final class DictationController: ObservableObject {
         watcher.stop()
         // 文体の学習が AI を使っていると、この録音の整形がその後ろで待たされる
         personalization.cancelAnalysis()
+        styleTrials.cancel()
         generation += 1
         pen.discard()
         mode = newMode
@@ -721,7 +726,7 @@ final class DictationController: ObservableObject {
                     // 送った文はもう直せないので、辞書の自動追加の見張りはしない
                     if s.autoAddDictionary, !sent, inserted, isCurrent() { watcher.start(inserted: output) }
                     if s.personalizationEnabled, command == nil {
-                        personalization.addSample(StyleSample(category: ctx.category, text: spoken), engine: LLMFactory.make(settings: s))
+                        personalization.addSample(StyleSample(category: ctx.category, text: spoken), engine: makeEngine())
                     }
                 }
                 if isCurrent() {
@@ -901,6 +906,7 @@ final class DictationController: ObservableObject {
                         surrounding: SurroundingText? = nil, terms: [String] = [], reply: MailReplyContext? = nil) async throws -> Polisher.Output {
         let s = settings
         let preset = s.style(for: category)
+        let trial = mode == .dictate ? styleTrial(for: category, language: language) : nil
         let request = PolishRequest(
             transcript: raw,
             mode: mode,
@@ -920,9 +926,42 @@ final class DictationController: ObservableObject {
             surroundingInPrompt: s.shareSurroundingWithLLM,
             allowsRewording: preset != .auto,
             codingAgent: category == .ai && CodingAgent.isLabel(appName),
-            mailReply: reply
+            mailReply: reply,
+            styleKeepsShortText: trial.flatMap { personalization.styleKeepsShortText($0.key) } == true
         )
-        return try await Polisher.run(request, engine: LLMFactory.make(settings: s))
+        return try await Polisher.run(request, engine: makeEngine())
+    }
+
+    // MARK: - 学習した文体が短い文を変えるか
+
+    /// 学習した文体で整形するときの StyleTrial。メールと、口調を指定した種類のアプリでは、短い文も AI に渡すので試さない
+    private func styleTrial(for category: AppCategory, language: String) -> StyleTrial? {
+        let s = settings
+        guard s.personalizationEnabled, let engine = s.styleTrialEngine, category != .email, s.style(for: category) == .auto,
+              let style = personalization.profile.promptDescription(for: category) else { return nil }
+        return StyleTrial(style: style, category: category, languages: s.sttLanguages(current: language), engine: engine)
+    }
+
+    /// 起動したときに 1 回呼ぶ。文体の学習・設定の変更・録音の終わりのたびに、記録のない文体があれば裏で試す
+    func startStyleTrials() {
+        styleTrialEvents = Publishers.MergeMany(
+            $phase.map { _ in }.eraseToAnyPublisher(), $retrying.map { _ in }.eraseToAnyPublisher(),
+            settingsStore.$settings.map { _ in }.eraseToAnyPublisher(),
+            personalization.$profile.map { _ in }.eraseToAnyPublisher(), personalization.$isAnalyzing.map { _ in }.eraseToAnyPublisher()
+        )
+        // @Published は値が変わる前に知らせるので、変わってから見る
+        .receive(on: RunLoop.main)
+        .sink { [weak self] in self?.updateStyleTrials() }
+    }
+
+    private func updateStyleTrials() {
+        let language = settings.currentDictationLanguage
+        guard phase == .idle, retrying.isEmpty, !personalization.isAnalyzing,
+              settings.sttLanguages(current: language).contains(where: { $0.hasPrefix("ja") }) else {
+            styleTrials.cancel()
+            return
+        }
+        styleTrials.start(AppCategory.allCases.compactMap { styleTrial(for: $0, language: language) }, engine: makeEngine())
     }
 
     private static var noAskEngine: LLMError {

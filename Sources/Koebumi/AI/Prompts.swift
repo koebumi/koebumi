@@ -29,6 +29,8 @@ struct PolishRequest {
     var codingAgent = false
     /// メールの返信先（宛名の敬称と書き出しの挨拶を直すのに使う。AI には渡さない）
     var mailReply: MailReplyContext? = nil
+    /// personalStyle を渡しても、AI が短い文を変えないと確かめてある（StyleTrial。AI には渡さない）
+    var styleKeepsShortText = false
 }
 
 struct AskRequest {
