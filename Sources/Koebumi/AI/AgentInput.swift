@@ -15,8 +15,10 @@ enum AgentInput {
         guard plain.count < commands.count else { return match(spoken, commands: commands, common: common) }
         let shortName = { (command: String) in command.split(separator: ":").last.map(String.init) ?? command }
         let taken = Set(plain.flatMap(names).map(latinKey))
-        let short = Dictionary(grouping: Set(commands).subtracting(plain), by: shortName)
-            .filter { name, full in full.count == 1 && !names(name).contains { taken.contains(latinKey($0)) } }.compactMapValues(\.first)
+        // 大文字や記号だけが違う名前（draw と Draw）も、声では区別できないので重なったとみなす
+        let unique = Dictionary(grouping: Set(commands).subtracting(plain)) { latinKey(shortName($0)) }.values.filter { $0.count == 1 }.map { $0[0] }
+        let short = Dictionary(uniqueKeysWithValues: unique.map { (shortName($0), $0) })
+            .filter { name, _ in !names(name).contains { taken.contains(latinKey($0)) } }
         let romaji = romaji(spoken)
         if let exact = short.first(where: { latinKey($0.key) == romaji }) { return "/" + exact.value }
         if let found = match(spoken, commands: commands, common: common) {

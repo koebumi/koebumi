@@ -626,9 +626,13 @@ private struct FakeFiles: CommandFiles {
                      "nested": Self.skill("name: nested\nmetadata:\n  a: b"),
                      "unnamed": Self.skill("description: x"), "open": "---\nname: open\n", "twice": Self.skill("name: twice\nname: twice"),
                      "continued": Self.skill("name: continued\n  more"), "folded": Self.skill("name: >\n  folded"), "quote": Self.skill("name: \"quote"),
-                     "description": Self.skill("name: description\ndescription: a\n  b"), "keep": Self.skill("name: keep\ndescription: |-\n  a")]
+                     "description": Self.skill("name: description\ndescription: a\n  b"), "keep": Self.skill("name: keep\ndescription: |-\n  a"),
+                     "blank": Self.skill("name:\ndescription: x"), "empty": Self.skill("name: \"\""), "space": "---\nname: space\n--- \n本文",
+                     "dashes": "---\nname: dashes\n-----\n本文", "control": Self.skill("name: control\ndescription: a\tb"),
+                     "shrinks": Self.skill("name: shrinks\ndescription: |\n    a\n  b"), "tab": Self.skill("name: tab\ndescription: |\n  \ta"),
+                     "grows": Self.skill("name: grows\ndescription: |\n  a\n    b")]
         let files = FakeFiles(contents: Dictionary(uniqueKeysWithValues: texts.map { ("/home/.claude/skills/\($0)/SKILL.md", $1) }))
-        #expect(AgentSkills.names(for: .fx, directory: nil, in: files) == ["block", "good", "nested", "plain"])
+        #expect(AgentSkills.names(for: .fx, directory: nil, in: files) == ["block", "good", "grows", "nested", "plain"])
     }
 
     /// T3 Code は、Cursor のスキルのうち、先頭の項目が YAML として読めないものを一覧に入れない
@@ -637,7 +641,8 @@ private struct FakeFiles: CommandFiles {
                     "url": Self.skill("description: https://example.com a:b"), "comment": Self.skill("description: a # b: c"),
                     "block": Self.skill("description: >\n  a: b\n  c: d"), "list": Self.skill("tools:\n- a\n- b: c"), "flow": Self.skill("tools: [a, \"b]\"] # x"),
                     "lines": Self.skill("description: a\n  b\n\nname: x"), "longquote": Self.skill("description: \"a\n  b: c\""), "longflow": Self.skill("tools: [a,\n  b]"),
-                    "nested": Self.skill("metadata:\n  a: b")]
+                    "nested": Self.skill("metadata:\n  a: b"), "dashes": "---\ndescription: x\n-----\na: b: c\n",
+                    "surfaces": Self.skill("metadata:\n  surfaces: []")]
         let broken = ["colon": Self.skill("description: a: b"), "tail": Self.skill("description: a:"), "after": Self.skill("argument-hint: [a] [b]"),
                       "afterquote": Self.skill("description: \"a\" b"), "at": Self.skill("description: @a"), "tick": Self.skill("description: `a`"),
                       "alias": Self.skill("description: *a"), "continued": Self.skill("description: a\n  b: c"), "twice": Self.skill("name: a\nname: b"),
@@ -653,6 +658,14 @@ private struct FakeFiles: CommandFiles {
             let files = FakeFiles(contents: Dictionary(uniqueKeysWithValues: texts.map { ("/home/\(root)/\($0)/SKILL.md", Self.skill($1)) }))
             #expect(AgentSkills.names(for: agent, directory: nil, in: files) == names)
         }
+    }
+
+    /// Pi も、先頭の項目が YAML として読めないスキルは使わない。リポジトリの外では、いちばん上のフォルダまで見る
+    @Test func listsPiSkillsOutsideRepositories() {
+        let files = FakeFiles(contents: ["/work/.agents/skills/upper/SKILL.md": Self.skill("description: x"),
+                                         "/work/app/.agents/skills/here/SKILL.md": Self.skill("description: x"),
+                                         "/work/app/.agents/skills/broken/SKILL.md": Self.skill("description: Use when: x")])
+        #expect(AgentSkills.names(for: .pi, directory: "/work/app", in: files) == ["here", "upper"])
     }
 
     /// Hermes は、日本語の文字もコマンドの名前に残す。声では入力しない名前なので、残りの英字だけの別の名前にしない

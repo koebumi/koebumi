@@ -74,7 +74,7 @@ enum AgentSkills {
         case .hermes:
             return Rule(user: [".hermes/skills"], project: [], name: .field, depth: .max, insideSkills: true, hiddenFolders: true,
                         ignored: ["node_modules", ".git", ".github", ".hub", ".archive", ".curator_backups", ".locks", ".venv", "venv",
-                                  "site-packages", "__pycache__", ".tox", ".nox", ".pytest_cache", ".mypy_cache", ".ruff_cache"],
+                                  ".hermes-dist", "site-packages", "__pycache__", ".tox", ".nox", ".pytest_cache", ".mypy_cache", ".ruff_cache"],
                         ignoredInSkills: ["references", "templates", "assets", "scripts"])
         // Muse Code がスキルを探す場所は、公式の文書で確かめられていない
         case .muse, .t3Code: return nil
@@ -120,7 +120,8 @@ enum AgentSkills {
             case .present: if fields["description"] == nil { return nil }
             case .filled: if fields["description"]?.isEmpty ?? true { return nil }
             }
-            if agent == .cursor, isOnlyForCursorEditor(skill.data) || hasBrokenHeader(skill.data) { return nil }
+            if agent == .cursor, isOnlyForCursorEditor(skill.data) { return nil }
+            if agent == .cursor || agent == .pi, hasBrokenHeader(skill.data) { return nil }
             if agent == .fx, !fxCanRead(skill.data) { return nil }
             let field = fields["name"].flatMap { $0.isEmpty ? nil : $0 }
             switch rule.name {
@@ -164,9 +165,11 @@ enum AgentSkills {
 
     /// Cursor のスキルのうち、metadata の surfaces に cli がないもの（エディタでだけ働く）
     private static func isOnlyForCursorEditor(_ data: Data) -> Bool {
-        let header = String(decoding: data, as: UTF8.self).components(separatedBy: "\n---").first ?? ""
-        guard let surfaces = header.range(of: #"\n[ \t]+surfaces:.*(\n[ \t]+-.*)*"#, options: .regularExpression) else { return false }
-        return header[surfaces].range(of: #"\bcli\b"#, options: [.regularExpression, .caseInsensitive]) == nil
+        guard let lines = header(data)?.lines, lines.contains(where: { $0.contains("surfaces:") }) else { return false }
+        let text = "\n" + lines.joined(separator: "\n")
+        guard let surfaces = text.range(of: #"\n[ \t]+surfaces:.*[A-Za-z].*(\n[ \t]+-.*)*|\n[ \t]+surfaces:[ \t]*(\n[ \t]+-.*)+"#, options: .regularExpression)
+        else { return false }
+        return text[surfaces].range(of: #"\bcli\b"#, options: [.regularExpression, .caseInsensitive]) == nil
     }
 
     /// Hermes は、名前を小文字にして、空白と「_」を「-」に変え、ほかの記号を除いたものをコマンドにする（日本語の文字は残る）
@@ -327,12 +330,13 @@ enum AgentSkills {
     private static func header(_ data: Data) -> (lines: ArraySlice<Substring>, closed: Bool)? {
         // 本文は長いので、閉じる「---」の行までで切ってから行に分ける
         guard data.starts(with: Data("---".utf8)) else { return nil }
-        var end = data.startIndex
-        while let mark = data.range(of: Data("\n---".utf8), in: end..<data.endIndex) {
-            end = mark.upperBound
-            if end == data.endIndex || data[end] == 10 || data[end] == 13 { break }
+        var head = data, start = data.startIndex
+        while let mark = data.range(of: Data("\n---".utf8), in: start..<data.endIndex) {
+            start = mark.upperBound
+            guard start == data.endIndex || data[start] == 10 || data[start] == 13 else { continue }  // 「-----」は閉じる行ではない
+            head = data[..<start]
+            break
         }
-        let head = end == data.startIndex ? data : data[..<end]
         let lines = String(decoding: head, as: UTF8.self).split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
         guard lines.first == "---" else { return nil }
         let close = lines.dropFirst().firstIndex(of: "---")
@@ -415,14 +419,22 @@ enum AgentSkills {
         return nil
     }
 
-    /// fx が読める先頭の項目か。fx は YAML ではなく 1 行ずつ読み、name がないものや、name と description を続きの行に書いたものを使わない
+    /// fx が読める先頭の項目か。fx は YAML ではなく 1 行ずつ読み、name がないか空のものや、name と description を続きの行に書いたもの、
+    /// 説明に制御文字があるもの、「|」の中で字下げが減るものを使わない
     private static func fxCanRead(_ data: Data) -> Bool {
         guard let header = header(data) else { return true }
-        var seen = Set<String>(), isContinued = false, inBlock = false
+        var seen = Set<String>(), isContinued = false, inBlock = false, indent: Int?
+        func hasControl(_ text: String) -> Bool { text.unicodeScalars.contains { $0.value < 32 || $0.value == 127 } }
         guard header.closed else { return false }
         for line in header.lines {
             let text = line.trimmingCharacters(in: CharacterSet(charactersIn: " \t")), isIndented = line.first == " " || line.first == "\t"
-            if text.isEmpty || (inBlock && isIndented) { continue }
+            if text.isEmpty { continue }
+            if inBlock, isIndented {
+                let spaces = line.prefix { $0 == " " }.count
+                guard spaces >= indent ?? 0, !hasControl(String(line)) else { return false }
+                indent = indent ?? spaces
+                continue
+            }
             inBlock = false
             if text.hasPrefix("#") { continue }
             if isContinued, isIndented { return false }
@@ -432,12 +444,13 @@ enum AgentSkills {
             guard key == "name" || key == "description" else { continue }
             guard seen.insert(key).inserted else { return false }
             if key == "description", [">", ">-", "|"].contains(value) {
-                inBlock = true
+                (inBlock, indent) = (true, nil)
                 continue
             }
             let quotes: [Character?] = ["\"", "'"]
             if value.hasPrefix("|") || value.hasPrefix(">") { return false }
             if quotes.contains(value.first) || quotes.contains(value.last), value.count < 2 || value.first != value.last { return false }
+            if hasControl(value) || key == "name" && ["", "\"\"", "''"].contains(value) { return false }
             isContinued = true
         }
         return seen.contains("name")

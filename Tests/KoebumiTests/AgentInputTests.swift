@@ -108,7 +108,10 @@ import Testing
         for spoken in ["draw", "ドロー"] {
             #expect(call(spoken, ["a:draw", "b:draw"]) == nil, "\(spoken)")
             #expect(call(spoken, ["toolbox:draw", "canvas:draw"]) == nil, "\(spoken)")
+            // 大文字や記号だけが違う名前も、声では区別できない
+            #expect(call(spoken, ["a:draw", "b:Draw"]) == nil, "\(spoken)")
         }
+        #expect(call("git push", ["a:git-push", "b:git_push"]) == nil)
         #expect(call("a draw", ["a:draw", "b:draw"]) == "/a:draw")
         #expect(call("ツールボックスドロー", ["toolbox:draw", "canvas:draw"]) == "/toolbox:draw")
     }
