@@ -13,6 +13,7 @@ enum CLI {
                  [--previous-question TEXT --previous-answer TEXT] [--stop-after SECONDS]
                  [--service openai|groq|openrouter|gemini|ollama|custom] [--base-url URL] [--model NAME]
            Koebumi --transcribe-file <audio or video> [--srt FILE] [--txt FILE] [--from SECONDS] [--section SECONDS] [--json] [--lang ja-JP] [--vocab SPEC] [--stt ...]
+           Koebumi --meeting-transcribe --mic <audio> [--system <audio>] [--realtime] [--json] [--lang ja-JP] [--vocab SPEC] [--stt ...]
     """
 
     private static var streamFinishSeconds: TimeInterval = 0
@@ -80,7 +81,7 @@ enum CLI {
     }
 
     /// 保存した設定に、音声認識の引数を重ねる
-    private static func speechSettings(_ args: [String]) -> AppSettings {
+    static func speechSettings(_ args: [String]) -> AppSettings {
         func value(_ flag: String) -> String? {
             guard let i = args.firstIndex(of: flag), i + 1 < args.count else { return nil }
             return args[i + 1]
@@ -117,7 +118,7 @@ enum CLI {
     }
 
     /// `--vocab` の語。なければ保存してある辞書
-    private static func words(_ args: [String]) -> (vocabulary: [String], aliases: [String: String], hints: [String: String], dictionary: [DictionaryTerm]) {
+    static func words(_ args: [String]) -> (vocabulary: [String], aliases: [String: String], hints: [String: String], dictionary: [DictionaryTerm]) {
         guard let i = args.firstIndex(of: "--vocab"), i + 1 < args.count else {
             let store = DictionaryStore.shared
             return (store.terms, store.aliases, store.aliasHints, store.entries.map(DictionaryTerm.init))

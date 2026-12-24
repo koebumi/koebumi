@@ -19,6 +19,12 @@ if CommandLine.arguments.contains("--transcribe-file") {
     dispatchMain()
 }
 
+// 開発用: `Koebumi --meeting-transcribe --mic <音声> --system <音声>` で、音声ファイルを会議の録音と同じ経路で書き起こす（App/MeetingCommand.swift）
+if CommandLine.arguments.contains("--meeting-transcribe") {
+    Task { @MainActor in exit(await CLI.transcribeMeeting(CommandLine.arguments)) }
+    dispatchMain()
+}
+
 // `Koebumi --download-model <モデル>` で、この Mac のモデルを取ってきて読み込めることを確かめる（設定画面のダウンロードと同じ）
 if CommandLine.arguments.contains("--download-model") {
     Task { @MainActor in exit(await CLI.downloadModel(CommandLine.arguments)) }
