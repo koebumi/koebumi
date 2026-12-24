@@ -112,7 +112,7 @@ import Testing
         ("今週の金曜までに", "今週の金曜"), ("今週の金曜までに", "今週の金曜（1/12）"), ("来週の金曜日までに", "来週金曜"), ("明日の17時までに", "明日の17時"),
         ("午後五時までに", "午後5時"), ("五時までに", "17時"), ("10時半に", "10:30"), ("1月12日の金曜に", "1/12（金曜）"), ("一週間以内に", "1週間以内"),
         ("三日から五日の間に", "3〜5日"), ("リリース前に", "リリース前"), ("次回の定例までに", "次回の定例まで"), ("年内には", "年内"), ("来週の頭に", "来週頭"),
-        ("今月中に", "今月中"), ("あさってには", "明後日"),
+        ("今月中に", "今月中"), ("あさってには", "明後日"), ("来週の定例の後に、検索の話をしましょう。それまでに", "来週の定例後の検索相談まで"),
     ]) func aSpokenDueIsKept(said: String, due: String) {
         let kept = check([said], action(due: due)).actions.first?.due
         #expect(kept == due.replacing("（1/12）", with: ""))
@@ -127,6 +127,11 @@ import Testing
     @Test(arguments: ["来週中", "今週の金曜", "来週の水曜", "10月3日", "明日", "1.5週間後", "今月末"])
     func aDueNobodySaidIsDropped(due: String) {
         #expect(check(["今週中に確認します。来週の金曜は休みです"], action(due: due)).actions.first?.due == nil)
+    }
+
+    /// 日付ではない語も、会議にまったく出てこなければ捨てる。日付は、言い換えた語と一緒でも捨てる
+    @Test(arguments: ["契約更新まで", "リリース前", "来週の水曜の定例後"]) func aDueAboutSomethingElseIsDropped(due: String) {
+        #expect(check(["来週の金曜の定例の後に話しましょう"], action(due: due)).actions.first?.due == nil)
     }
 
     // MARK: - 担当

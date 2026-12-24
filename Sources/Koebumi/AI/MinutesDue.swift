@@ -77,9 +77,17 @@ struct MinutesDue {
             return required.allSatisfy { slot, value in near.contains { $0[slot] == value && Self.agrees(due, $0, above: slot) } }
         } && rest.allSatisfy { word in
             if MinutesText.contains(said, word) { return true }
-            // 「リリースの前」と「リリース前」。数字の付いた言い方（1週間以内）は、そのまま出てくるものだけ
-            return !word.contains(where: \.isNumber) && word.matches(of: #/\p{Han}+|[\p{Katakana}ー]+|[a-z]+/#).allSatisfy { said.contains($0.output) }
+            // 数字の付いた言い方（1週間以内）は、そのまま出てくるものだけ
+            return !word.contains(where: \.isNumber) && word.matches(of: #/\p{Han}+|[\p{Katakana}ー]+|[a-z]+/#).allSatisfy { Self.isRephrased($0.output, said) }
         }
+    }
+
+    /// 日付ではない語は、言い換えてあってもよい（「定例の後」と「定例後」、「検索の話」と「検索相談」）。漢字の 2 文字の並びが 1 つでも出てくれば、残す。
+    /// そのまま出てくる語だけにすると、gpt-6-luna で捨てた期限は 9 回のうち 1 つで、それは正しい期限だった
+    private static func isRephrased(_ word: Substring, _ said: String) -> Bool {
+        if said.contains(word) { return true }
+        guard word.count > 2, word.prefixMatch(of: #/\p{Han}/#) != nil else { return false }
+        return zip(word, word.dropFirst()).contains { said.contains(String([$0, $1])) }
     }
 
     /// above より大きい語が食い違わないか。小さい語は言い直されることがあるので見ない

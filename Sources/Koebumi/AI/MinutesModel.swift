@@ -307,6 +307,6 @@ enum MinutesModels {
         let service = settings.minutesService, url = settings.minutesBaseURL(service)
         // Ollama では、モデルの名前で、この Mac の中かクラウドかが変わる
         let isLocal = OpenAICompatibleEngine(service: service, baseURL: url, model: model(provider, settings), apiKey: "").runsOnThisMac
-        return "\(service.rawValue) \(url) \(isLocal)"
+        return "\(service.rawValue) \(url) \(isLocal ? "(this Mac)" : "(cloud)")"
     }
 }
