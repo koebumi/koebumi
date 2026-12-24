@@ -12,7 +12,12 @@ private func place(pid: pid_t = getpid(), app: String = ghostty, title: String? 
 
 private struct FixedTranscriber: Transcriber {
     var text: String
-    func makeSession(_ request: TranscriptionRequest) async throws -> TranscriptionSession? { nil }
+    /// 録音しながら書き起こすセッションに渡ったヒント
+    var hints = Locked([String]())
+    func makeSession(_ request: TranscriptionRequest) async throws -> TranscriptionSession? {
+        hints.withLock { $0 = request.vocabulary }
+        return nil
+    }
     func transcribe(_ audio: RecordedAudio, _ request: TranscriptionRequest) async throws -> String { text }
 }
 
@@ -49,8 +54,8 @@ private struct FixedTranscriber: Transcriber {
         Sounds.isMuted = true
     }
 
-    /// app で話し始める。agent は、端末で見つかるエージェント
-    private func controller(_ text: String, _ log: Log, app: String = ghostty, title: String? = nil,
+    /// app で話し始める。agent は、端末か T3 Code で見つかるエージェント
+    private func controller(_ text: String, _ log: Log, app: String = ghostty, title: String? = nil, startsEngines: Bool = false,
                             agent: AgentTarget = AgentTarget(agents: [.claudeCode], commands: ["compact"])) -> DictationController {
         var settings = AppSettings()
         settings.llmProvider = .none
@@ -69,11 +74,12 @@ private struct FixedTranscriber: Transcriber {
             AppContextInfo(bundleID: app, appName: "app", windowTitle: title, category: overrides[app] ?? .ai, pid: getpid())
         }
         c.startRecorder = { _ in }
-        c.startEngines = { _ in }
+        if !startsEngines { c.startEngines = { _ in } }
         c.stopRecorder = { RecordedAudio(samples: Array(repeating: 0.1, count: 16_000)) }
         c.modifierFlags = { [] }
         c.makeTranscriber = { _ in FixedTranscriber(text: text) }
         c.locateAgents = { _, _ in agent }
+        c.locateT3Thread = { _ in agent.agents == [.t3Code] ? agent : T3Code.anyThread }
         prepare(c.pen, FakeSurface())
         c.probe = TargetProbe(place: { place(app: app, title: title) }, text: { nil },
                               agent: { _, _ in AgentOnScreen(agents: agent.agents, pane: agent.herdrPane) }, retry: .zero)
@@ -137,6 +143,69 @@ private struct FixedTranscriber: Transcriber {
     /// T3 Code の許可の確認には答えない
     @Test func yesIsOrdinaryTextInT3Code() async {
         #expect(await dictate("はい", app: T3Code.bundleID) == ["はい"])
+    }
+
+    private nonisolated static let claudeThread: AgentTarget = {
+        var target = AgentTarget(agents: [.t3Code], commands: T3Code.commands + ["yomiyasu"])
+        target.files = ProjectFiles(paths: ["Sources/AgentInput.swift"], changed: ["Sources/AgentInput.swift"])
+        return target
+    }()
+
+    /// 録音の間に調べ終わる長さだけ話してから、入力した文字列
+    private func dictateInT3(_ text: String, _ agent: AgentTarget) async -> (c: DictationController, events: [String]) {
+        let log = Log()
+        let c = controller(text, log, app: T3Code.bundleID, agent: agent)
+        let found = Locked(false)
+        c.locateT3Thread = { _ in
+            defer { found.withLock { $0 = true } }
+            return agent
+        }
+        c.begin(.dictate)
+        #expect(await eventually { found.value })
+        c.finish()
+        await c.processingTask?.value
+        return (c, log.events)
+    }
+
+    /// 開いているスレッドのスキルと、作業フォルダのファイル名
+    @Test func usesTheOpenT3Thread() async {
+        #expect(await dictateInT3("スラッシュ よみやす", Self.claudeThread).events == ["/yomiyasu "])
+        #expect(await dictateInT3("エージェントインプットを直して", Self.claudeThread).events == ["AgentInputを直して"])
+        var codex = AgentTarget(agents: [.t3Code], commands: T3Code.commands + ["yomiyasu"])
+        codex.dollarSkills = ["yomiyasu"]
+        let r = await dictateInT3("スラッシュ よみやす", codex)
+        #expect(r.events == ["$yomiyasu "] && r.c.history.items.first?.output == "$yomiyasu")
+        #expect(await dictateInT3("スラッシュ コンパクト", codex).events == ["/compact "])
+    }
+
+    /// 話し終えたときに調べ終わっていなければ、待たずに、どのスレッドでも使えるコマンドだけで入力する
+    @Test func doesNotWaitForTheT3Thread() async {
+        for (spoken, typed) in [("エージェントインプットを直して", "エージェントインプットを直して"), ("スラッシュ コンパクト", "/compact ")] {
+            let log = Log(), release = DispatchSemaphore(value: 0), finished = Locked(false)
+            let c = controller(spoken, log, app: T3Code.bundleID)
+            c.locateT3Thread = { _ in
+                _ = release.wait(timeout: .now() + 20)
+                finished.withLock { $0 = true }
+                return Self.claudeThread
+            }
+            await record(c)
+            #expect(log.events == [typed] && c.phase == .done && !finished.value)
+            #expect(c.history.items.first?.appName == "T3 Code")
+            release.signal()
+        }
+    }
+
+    /// 変更中のファイル名を、この Mac の音声認識のヒントに渡す。端末と同じ
+    @Test(arguments: [ghostty, T3Code.bundleID]) func hintsChangedFiles(app: String) async {
+        let c = controller("テストを足して", Log(), app: app, startsEngines: true, agent: Self.claudeThread)
+        c.settingsStore.settings.muteWhileDictating = false
+        c.settingsStore.settings.sttProvider = .local
+        c.settingsStore.settings.contextAwareness = .always
+        let transcriber = FixedTranscriber(text: "テストを足して")
+        c.makeTranscriber = { _ in transcriber }
+        c.begin(.dictate)
+        #expect(await eventually { transcriber.hints.value.contains("AgentInput") })
+        c.cancel()
     }
 
     /// 「アプリの種類」を指定したアプリと、エージェントの機能を切ったときは、コマンドもふつうの文にする

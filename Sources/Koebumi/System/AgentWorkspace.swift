@@ -12,10 +12,17 @@ struct AgentTarget: Equatable {
     var runsHere = true
     /// 声で入力できるスラッシュコマンド（「/」なし）
     var commands: [String] = []
+    /// commands のうち、「/」ではなく「$」を付けて入力するもの（T3 Code の Codex のスキル）
+    var dollarSkills: Set<String> = []
     /// herdr で選んでいる、Claude Code の区画
     var herdrPane: String?
     /// 作業フォルダのファイル。話したファイル名を、この表記に直す
     var files = ProjectFiles()
+
+    /// 入力する形にしたコマンド（/yomiyasu。「$」で呼ぶスキルなら $yomiyasu）
+    func typed(_ command: String) -> String {
+        dollarSkills.contains(String(command.dropFirst())) ? "$" + command.dropFirst() : command
+    }
 }
 
 /// 前面の端末で、どのエージェントにどのフォルダで話しかけているかを調べる。録音と並行して呼ぶ
@@ -118,7 +125,7 @@ enum AgentWorkspace {
         case .codex:
             names += files.files(in: files.home + "/.codex/prompts", extension: "md").map { "prompts:" + $0 }
         case .t3Code:
-            break  // 自作のスキルは、選んでいるエージェントと作業フォルダで変わり、どちらも読めないので候補にしない
+            break  // 自作のスキルは、開いているスレッドで変わる（T3Thread.swift）
         }
         return unique(names)
     }
@@ -166,6 +173,24 @@ enum AgentWorkspace {
         case .t3Code:
             return false
         }
+    }
+
+    /// T3 Code が動かしている Claude Code と Codex の作業フォルダ。多くのエージェントが動いているものから順に並べる。
+    /// T3 Code のサーバーは、アプリの下で動くことも、アプリと別に動くこともある
+    static func directoriesOfAgents(startedBy app: pid_t) -> [String] {
+        let parents = parentProcesses()
+        let isT3 = { (pid: pid_t) in
+            pid == app || arguments(of: pid).prefix(2).contains { $0.contains("/T3 Code") || $0.contains("/.t3/bin/") }
+        }
+        var counts: [String: Int] = [:]
+        for pid in parents.keys {
+            guard let name = arguments(of: pid).first.map({ ($0 as NSString).lastPathComponent }), ["claude", "codex"].contains(name) else { continue }
+            var ancestor = parents[pid], depth = 0
+            while let p = ancestor, p > 1, depth < 32, !isT3(p) { (ancestor, depth) = (parents[p], depth + 1) }
+            guard let p = ancestor, p > 1, depth < 32, let directory = currentDirectory(pid), directory != "/" else { continue }
+            counts[directory, default: 0] += 1
+        }
+        return counts.sorted { ($1.value, $0.key) < ($0.value, $1.key) }.map(\.key)
     }
 
     private static func allProcesses() -> [pid_t] {

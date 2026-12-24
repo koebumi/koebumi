@@ -165,6 +165,8 @@ final class DictationController: ObservableObject {
     var probe = TargetProbe()
     /// 端末で動いているエージェントを調べる処理（テストで差し替える）
     var locateAgents: @Sendable (pid_t, String?) -> AgentTarget = { AgentWorkspace.locate(pid: $0, windowTitle: $1) }
+    /// T3 Code で開いているスレッドを調べる処理（テストで差し替える）
+    var locateT3Thread: @Sendable (pid_t) -> AgentTarget = { T3ThreadLocator().locate(pid: $0) }
     /// 録音の開始に使う、この Mac の機能（テストで差し替える）
     var microphoneGranted = { Permissions.microphoneGranted }
     var currentContext = AppContext.current(overrides:)
@@ -369,14 +371,15 @@ final class DictationController: ObservableObject {
         return Task.detached(priority: .userInitiated) { SurroundingTextReader.read(pid: pid, includeScreen: includeScreen) }
     }
 
-    /// 端末なら、Claude Code・Codex が動いているかと、その作業フォルダを調べる（録音と並行して読む）。T3 Code は調べるまでもない。
+    /// 端末なら、Claude Code・Codex が動いているかと、その作業フォルダを調べる（録音と並行して読む）。
+    /// T3 Code なら、開いているスレッドのエージェントと作業フォルダを調べる。
     /// アプリの種類を指定したアプリでは、指定した種類のままにする
     private func detectAgents() -> Task<AgentTarget, Never>? {
         guard settings.detectCodingAgents, let pid = context.pid,
               CodingAgent.shouldLocate(context.bundleID, overrides: settings.appCategoryOverrides)
         else { return nil }
-        if let app = CodingAgent.app(context.bundleID) {
-            return Task { AgentTarget(agents: [app], commands: AgentWorkspace.builtInCommands(for: app)) }
+        if CodingAgent.app(context.bundleID) == .t3Code {
+            return T3Code.lookup { [locateT3Thread] in locateT3Thread(pid) }
         }
         let title = context.windowTitle
         return Task.detached(priority: .userInitiated) { [locateAgents] in locateAgents(pid, title) }
@@ -493,6 +496,8 @@ final class DictationController: ObservableObject {
             }
             let audio = stopRecording()
             Sounds.stop()
+            // T3 Code のスレッドを調べ終えていなければ、待たずに入力する
+            if CodingAgent.app(job.context.bundleID) == .t3Code { job.agent?.cancel() }
             await process(audio: audio, job: job)
         }
     }
@@ -663,7 +668,7 @@ final class DictationController: ObservableObject {
                 let voiceCommands = mode == .dictate && !agent.agents.isEmpty && s.agentVoiceCommands
                 if mode == .dictate { noteSpoken(StyleTrial.Place(category: ctx.category, appName: ctx.appName)) }
                 var output = "", plain = "", warning: String?
-                let command = voiceCommands ? AgentInput.slashCommand(raw, commands: agent.commands) : nil
+                let command = voiceCommands ? AgentInput.slashCommand(raw, commands: agent.commands).map(agent.typed) : nil
                 // 「署名」のように呼び出す言葉だけを話した文は、登録した定型文にする（AI に通さない）
                 let parts = mode == .dictate && command == nil
                     ? SnippetExpander.split(raw, snippets: s.snippets) : SnippetExpander.Parts(body: raw)

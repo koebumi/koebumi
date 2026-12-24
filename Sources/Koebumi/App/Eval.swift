@@ -5,6 +5,7 @@ import Foundation
 ///   Koebumi --eval cases.json [--trials 3] [--llm …] [--json]       変更前の設定と比べて採点する
 ///   Koebumi --read-context [--delay 3] [--app ID] [--masked]          最前面の入力欄と画面の文字列を読んで表示する
 ///   Koebumi --detect-agent [--delay 3] [--screen FILE] [--herdr-pane ID]   最前面の端末で動いている Claude Code・Codex を見分ける
+///   Koebumi --detect-agent --t3 DIR [--thread ID]    T3 Code で開いているスレッド（か、ID のスレッド）を調べる。分かったフォルダは DIR に覚える
 ///   Koebumi --context-demo "書き起こし" [--delay 3] [--category chat]   読んだ文脈で整形し、最前面の入力欄に入力する
 @MainActor
 enum Eval {
@@ -110,6 +111,23 @@ enum Eval {
             }
             printJSON(fields)
             return s == nil ? 1 : 0
+        }
+
+        if args.contains("--detect-agent"), let folder = value("--t3") {
+            try? await Task.sleep(for: .seconds(delay))
+            guard let app = NSWorkspace.shared.runningApplications.first(where: { CodingAgent.app($0.bundleIdentifier) == .t3Code }) else { return 1 }
+            Storage.rootOverride = URL(fileURLWithPath: folder, isDirectory: true)
+            var locator = T3ThreadLocator()
+            let t0 = Date()
+            let id = value("--thread") ?? locator.threadID(app.processIdentifier)
+            let read = Date()
+            locator.threadID = { _ in id }
+            let target = locator.locate(pid: app.processIdentifier)
+            printJSON(["front": app.isActive, "trusted": Permissions.accessibilityGranted, "thread": id != nil,
+                       "directory": target.directory ?? "", "commands": target.commands.map { target.typed("/" + $0) },
+                       "files": target.files.paths.count, "urlMs": Int(read.timeIntervalSince(t0) * 1000),
+                       "ms": Int(Date().timeIntervalSince(t0) * 1000)])
+            return 0
         }
 
         if args.contains("--detect-agent") {
