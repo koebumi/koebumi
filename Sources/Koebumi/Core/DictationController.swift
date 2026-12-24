@@ -117,12 +117,12 @@ final class DictationController: ObservableObject {
         var destination: AskDestination
     }
 
-    let settingsStore = SettingsStore.shared
     /// テストでは、ファイルに書かないものに差し替える
+    var settingsStore = SettingsStore.shared
     var history = HistoryStore.shared
-    let dictionary = DictionaryStore.shared
-    let personalization = PersonalizationStore.shared
-    let stats = StatsStore.shared
+    var dictionary = DictionaryStore.shared
+    var personalization = PersonalizationStore.shared
+    var stats = StatsStore.shared
     let recorder = AudioRecorder()
     let hotkeys = HotkeyManager()
     let watcher = CorrectionWatcher()
@@ -149,6 +149,10 @@ final class DictationController: ObservableObject {
     /// 入力先のアプリに書き込む処理（テストで差し替える）
     var insertText = TextInserter.insert
     var replaceSelection = TextInserter.replaceSelection
+    var pressReturn: (Duration) async -> Void = { await TextInserter.pressReturn(after: $0) }
+    /// T3 Code でフォーカス中の要素のクラスと、端末で動いているエージェントを調べる処理（テストで差し替える）
+    var focusedClasses = T3Code.focusedClasses
+    var locateAgents: @Sendable (pid_t, String?) -> AgentTarget = { AgentWorkspace.locate(pid: $0, windowTitle: $1) }
     /// 録音の開始に使う、この Mac の機能（テストで差し替える）
     var microphoneGranted = { Permissions.microphoneGranted }
     var currentContext = AppContext.current(overrides:)
@@ -332,7 +336,20 @@ final class DictationController: ObservableObject {
             return Task { AgentTarget(agents: [app], commands: AgentWorkspace.builtInCommands(for: app)) }
         }
         let title = context.windowTitle
-        return Task.detached(priority: .userInitiated) { AgentWorkspace.locate(pid: pid, windowTitle: title) }
+        return Task.detached(priority: .userInitiated) { [locateAgents] in locateAgents(pid, title) }
+    }
+
+    /// エージェントに送信する（Enter を押す）。T3 Code では、メッセージの入力欄にいると確かめられたときだけ押す。押したら true を返す
+    private func submit(to agents: [CodingAgent]) async -> Bool {
+        guard agents == [.t3Code] else {
+            await pressReturn(TextInserter.pasteDelay)
+            return true
+        }
+        // 確かめてから押すまでに別の場所へ移らないように、先に待ってから確かめ、すぐに押す
+        try? await Task.sleep(for: TextInserter.pasteDelay)
+        guard await T3Code.isComposerFocused(reading: focusedClasses) else { return false }
+        await pressReturn(.zero)
+        return true
     }
 
     private func startSession(language: String) {
@@ -630,8 +647,8 @@ final class DictationController: ObservableObject {
                 try await readyToInsert()
                 if output.isEmpty, submit {
                     // 「送信」だけを話した（入力欄にある文を送る）
-                    await TextInserter.pressReturn()
-                    if isCurrent() { showDone() }
+                    let sent = await self.submit(to: agent.agents)
+                    if isCurrent() { sent ? showDone() : showMessage(Self.notSentMessage, isError: false) }
                     return
                 }
                 // 「えーと」だけなど、整形すると何も残らなかった
@@ -640,23 +657,26 @@ final class DictationController: ObservableObject {
                 let typed = voiceCommands && agent.agents == [.t3Code]
                     ? T3Code.textToInsert(output, isCommand: command != nil, submit: submit) : output
                 let inserted = await insertText(typed, s.keepResultInClipboard)
-                if submit, inserted { await TextInserter.pressReturn() }
+                var sent = false
+                if submit, inserted { sent = await self.submit(to: agent.agents) }
                 item.output = output
                 if !plain.isEmpty, plain != output { item.plainOutput = plain }
                 // 送った文とスラッシュコマンドは、元に戻さない
-                lastInsertion = inserted && !submit && command == nil ? LastInsertion(polished: output, plain: plain.isEmpty ? output : plain) : nil
+                lastInsertion = inserted && !sent && command == nil ? LastInsertion(polished: output, plain: plain.isEmpty ? output : plain) : nil
                 item.wordCount = StatsStore.wordCount(output)
                 stats.record(words: item.wordCount, seconds: audio.duration)
                 if mode == .dictate {
                     // 送った文はもう直せないので、辞書の自動追加の見張りはしない
-                    if s.autoAddDictionary, !submit, inserted, isCurrent() { watcher.start(inserted: output) }
+                    if s.autoAddDictionary, !sent, inserted, isCurrent() { watcher.start(inserted: output) }
                     if s.personalizationEnabled, command == nil {
                         personalization.addSample(StyleSample(category: ctx.category, text: spoken), engine: LLMFactory.make(settings: s))
                     }
                 }
                 history.add(item, retention: s.historyRetention)
                 if isCurrent() {
-                    if let warning {
+                    if submit, inserted, !sent {
+                        showMessage(Self.notSentMessage, isError: false)
+                    } else if let warning {
                         showMessage(warning, isError: true)
                     } else if !inserted {
                         showMessage(Self.copiedMessage, isError: false)
@@ -1076,6 +1096,10 @@ final class DictationController: ObservableObject {
 
     private static var copiedMessage: String {
         t("入力欄がないので、クリップボードにコピーしました", "No text field, so it was copied to the clipboard")
+    }
+
+    static var notSentMessage: String {
+        t("T3 Code の入力欄ではないため、送信していません", "Not sent, because the T3 Code message box isn't focused")
     }
 
     func runStyleAnalysisNow() {

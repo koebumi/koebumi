@@ -170,9 +170,12 @@ enum TextInserter {
         NSWorkspace.shared.frontmostApplication?.bundleIdentifier != "com.apple.finder" || hasFocusedTextField()
     }
 
+    /// 貼り付けた文が入力欄に入るまで待つ時間
+    nonisolated static let pasteDelay = Duration.milliseconds(200)
+
     /// Enter を押す（端末のエージェントに送信する）。貼り付けた文がエージェントの入力欄に入るのを待ってから押す
-    static func pressReturn() async {
-        try? await Task.sleep(for: .milliseconds(200))
+    static func pressReturn(after delay: Duration = pasteDelay) async {
+        try? await Task.sleep(for: delay)
         postKey(KeyNames.returnKey, flags: [])
     }
 

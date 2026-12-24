@@ -18,20 +18,25 @@ final class StatsStore: ObservableObject {
     static let typingWPM = 40.0
 
     @Published private(set) var stats = UsageStats()
+    private let persists: Bool
 
     private init() {
+        persists = true
         stats = Storage.load(UsageStats.self, from: Self.fileName) ?? UsageStats()
     }
 
-    /// `--snapshot` で見本を表示するとき用。ファイルには書かない
-    init(preview: UsageStats) { stats = preview }
+    /// `--snapshot` で見本を表示するときとテスト用。ファイルには書かない
+    init(preview: UsageStats) {
+        persists = false
+        stats = preview
+    }
 
     func record(words: Int, seconds: Double, date: Date = Date()) {
         stats.totalWords += words
         stats.totalSeconds += seconds
         stats.sessions += 1
         stats.dailyWords[Self.dayKey(date), default: 0] += words
-        Storage.save(stats, to: Self.fileName)
+        if persists { Storage.save(stats, to: Self.fileName) }
     }
 
     var averageWPM: Int {

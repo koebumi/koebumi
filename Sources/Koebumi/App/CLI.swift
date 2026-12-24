@@ -395,7 +395,7 @@ enum CLI {
                     codingAgent: category == .ai && CodingAgent.isLabel(appName)
                 )
                 let out = try await Polisher.run(polish, engine: engine)
-                fields["out"] = out.text
+                fields["out"] = agent == .t3Code ? T3Code.textToInsert(out.text, isCommand: false, submit: submit) : out.text
                 fields["out_sec"] = Date().timeIntervalSince(t1)
                 fields["out_engine"] = engine?.name ?? "basic"
                 if let w = out.warning { fields["warning"] = w }
