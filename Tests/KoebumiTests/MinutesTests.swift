@@ -56,7 +56,7 @@ private func reply(decisions: String = "[]", actions: String = "[]", summary: St
         #expect(report.invalidSources == 2)
     }
 
-    /// 残す場合も、sources は空のままにする。画面はそれを見て、根拠がないと示す
+    /// 残す場合も、sources は空、fromNotes は false のままにする。画面はそれを見て、根拠がないと示す
     @Test func aLineWithoutAnySourceIsRecognizable() throws {
         let (minutes, report) = try check(reply(decisions: #"[{"text": "予算を倍にする", "sources": [42]}]"#))
         #expect(minutes.decisions == [.init(text: "予算を倍にする", sources: [])] && report.unsupported == ["予算を倍にする"])
@@ -97,10 +97,11 @@ private func reply(decisions: String = "[]", actions: String = "[]", summary: St
         let json = #"{"title": "t", "topics": [], "decisions": [{"text": "リリースは 10 月 10 日", "sources": [3], "notes": [1]}], "actions": [], "openQuestions": [], "summary": []}"#
         let (minutes, report) = try check(json, notes: "- 10/10 で確定\n# 見出し\n- 会場の鍵を返す")
         #expect(report.addedNotes == ["会場の鍵を返す"])
-        #expect(minutes.topics.last?.points == [.init(text: "会場の鍵を返す")])
+        #expect(minutes.topics.last?.points == [.init(text: "会場の鍵を返す", fromNotes: true)])
+        #expect(minutes.decisions == [.init(text: "リリースは 10 月 10 日", sources: [3], fromNotes: true)])
         // 行に写してあれば、番号を書き忘れていても、二重に足さない
         let copied = #"{"title": "t", "topics": [], "decisions": [], "actions": [{"task": "会場の鍵を返す", "sources": []}], "openQuestions": [], "summary": []}"#
-        #expect(try check(copied, notes: "会場の鍵を返す").minutes.actions.map(\.task) == ["会場の鍵を返す"])
+        #expect(try check(copied, notes: "会場の鍵を返す").minutes.actions == [.init(task: "会場の鍵を返す", fromNotes: true)])
         #expect(try check(copied, notes: "会場の鍵を返す").minutes.topics.isEmpty)
     }
 

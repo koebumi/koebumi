@@ -6,7 +6,7 @@ struct MinutesCheck {
     enum Unsupported: String, CaseIterable, Sendable {
         case drop, keep
 
-        /// 普段の扱い。残した行は sources が空のままなので、画面で根拠がないと分かる。ここだけを変えれば、アプリと評価の両方が変わる
+        /// 普段の扱い。残した行は sources が空で fromNotes も false なので、画面で根拠がないと分かる。ここだけを変えれば、アプリと評価の両方が変わる
         static let standard = keep
     }
 
@@ -96,14 +96,15 @@ struct MinutesCheck {
             topics.append(.init(heading: prompt.foreignLanguage == nil ? "自分のメモ" : "My notes", points: missing.map { .init(text: $0) }))
         }
 
-        func plain(_ lines: [MinutesDraft.Line]) -> [Minutes.Line] { lines.map { .init(text: $0.text, sources: $0.sources) } }
+        func fromNotes(_ line: MinutesDraft.Line) -> Bool { !line.notes.isEmpty || comesFromNotes(line.text) }
+        func plain(_ lines: [MinutesDraft.Line]) -> [Minutes.Line] { lines.map { .init(text: $0.text, sources: $0.sources, fromNotes: fromNotes($0)) } }
         let minutes = Minutes(
             title: Self.tidy(draft.title), summary: plain(summary), decisions: plain(decisions),
             actions: actions.map { action in
                 let owner = action.owner.flatMap(owner), due = action.due.flatMap(due)
                 if let was = action.owner, owner != was, !Self.isUndecided(was) { report.droppedOwners.append(was) }
                 if let was = action.due, due == nil, !Self.isUndecided(was) { report.droppedDues.append(was) }
-                return .init(task: action.text, owner: owner, due: due, sources: action.sources)
+                return .init(task: action.text, owner: owner, due: due, sources: action.sources, fromNotes: fromNotes(action))
             },
             openQuestions: plain(open), topics: topics.map { .init(heading: $0.heading, points: plain($0.points)) }, engine: engine)
         return (minutes, report)

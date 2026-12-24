@@ -144,11 +144,11 @@ enum MinutesCommand {
 
     /// 目で読むための形
     static func text(_ minutes: Minutes) -> String {
-        func mark(_ sources: [Int]) -> String { sources.isEmpty ? "  [根拠なし]" : "  " + sources.map(String.init).joined(separator: ",").wrapped }
+        func mark(_ sources: [Int], _ fromNotes: Bool) -> String { sources.isEmpty ? (fromNotes ? "  [メモ]" : "  [根拠なし]") : "  " + sources.map(String.init).joined(separator: ",").wrapped }
         func section(_ title: String, _ lines: [String]) -> String { lines.isEmpty ? "" : "\n## \(title)\n" + lines.map { "- \($0)\n" }.joined() }
-        func plain(_ lines: [Minutes.Line]) -> [String] { lines.map { $0.text + mark($0.sources) } }
+        func plain(_ lines: [Minutes.Line]) -> [String] { lines.map { $0.text + mark($0.sources, $0.fromNotes) } }
         return "# \(minutes.title)\n" + section("要点", plain(minutes.summary)) + section("決まったこと", plain(minutes.decisions))
-            + section("やること", minutes.actions.map { "\($0.task)（担当: \($0.owner ?? "—")、期限: \($0.due ?? "—")）" + mark($0.sources) })
+            + section("やること", minutes.actions.map { "\($0.task)（担当: \($0.owner ?? "—")、期限: \($0.due ?? "—")）" + mark($0.sources, $0.fromNotes) })
             + section("決まらなかったこと", plain(minutes.openQuestions)) + minutes.topics.map { section($0.heading, plain($0.points)) }.joined()
     }
 

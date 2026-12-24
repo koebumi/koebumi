@@ -790,7 +790,7 @@ private enum SnapshotSamples {
                 content.minutes = Minutes(
                     title: t("展示会の準備と受付の分担", "Exhibition prep and reception shifts"),
                     summary: [.init(text: t("展示会のブースは A の 12 に決まり、パンフレットを去年より多い 500 部にする。", "The booth is A-12, and we will print 500 brochures, more than last year."), sources: [2, 3, 4]),
-                              .init(text: t("去年はパンフレットが昼で足りなくなった。", "Last year the brochures ran out by noon."))],
+                              .init(text: t("去年はパンフレットが昼で足りなくなった。", "Last year the brochures ran out by noon."), fromNotes: true)],
                     decisions: [.init(text: t("パンフレットは 500 部印刷する。", "Print 500 brochures."), sources: [3, 4]),
                                 .init(text: t("受付は午前と午後で 2 人ずつにし、午前は佐藤と田村が担当する。", "Two people cover reception in each half of the day. Sato and Tamura take the morning."), sources: [6, 7])],
                     actions: [.init(task: t("パンフレットの原稿をまとめる", "Put the brochure draft together"), owner: t("佐藤", "Sato"), due: t("来週の金曜", "next Friday"), sources: [4, 5]),

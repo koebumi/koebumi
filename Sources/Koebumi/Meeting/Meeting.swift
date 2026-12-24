@@ -10,6 +10,14 @@ struct Meeting: Codable, Identifiable, Equatable, Sendable {
         var id: String { rawValue }
     }
 
+    /// 何度試しても書き起こせず、飛ばして先へ進んだところ
+    struct Missed: Codable, Equatable, Sendable {
+        var speaker: Utterance.Speaker
+        /// 会議の始まりからの秒数
+        var start: TimeInterval
+        var end: TimeInterval
+    }
+
     enum Stage: String, Codable, Sendable {
         /// 録音している。起動したときにこの状態で残っていれば、前回アプリが途中で終わっている
         case recording
@@ -28,6 +36,8 @@ struct Meeting: Codable, Identifiable, Equatable, Sendable {
     var stage: Stage = .recording
     /// 書き起こしが止まった理由。nil なら問題なし
     var problem: String?
+    /// 書き起こせなかったところ。残っている間は、設定にかかわらず録音も残す
+    var missed: [Missed] = []
     /// 録音のファイルが残っているか
     var hasAudio = true
     var hasMinutes = false
@@ -80,8 +90,10 @@ struct Minutes: Codable, Equatable, Sendable {
     /// 1 行と、その根拠になった発言
     struct Line: Codable, Equatable, Sendable {
         var text: String
-        /// 根拠の発言の番号（Utterance.id）。自分のメモだけが根拠なら空
+        /// 根拠の発言の番号（Utterance.id）。自分のメモだけが根拠の行と、根拠が見つからない行では空
         var sources: [Int] = []
+        /// 自分のメモが根拠に入っているか。sources が空でこれも false なら、AI が根拠を示せなかった行
+        var fromNotes = false
     }
 
     struct Action: Codable, Equatable, Sendable {
@@ -91,6 +103,7 @@ struct Minutes: Codable, Equatable, Sendable {
         /// 期限。話したとおりの言い方（「来週の金曜」など）。決まっていなければ nil
         var due: String?
         var sources: [Int] = []
+        var fromNotes = false
     }
 
     struct Topic: Codable, Equatable, Sendable {

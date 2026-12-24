@@ -16,7 +16,7 @@ struct MinutesView: View {
             if !minutes.actions.isEmpty {
                 section(.actions) {
                     ForEach(Array(minutes.actions.enumerated()), id: \.offset) { i, action in
-                        line("actions-\(i)", action.task, details: Self.details(action), sources: action.sources, symbol: "circle")
+                        line("actions-\(i)", action.task, details: Self.details(action), sources: action.sources, fromNotes: action.fromNotes, symbol: "circle")
                     }
                 }
             }
@@ -33,7 +33,7 @@ struct MinutesView: View {
                                     .accessibilityAddTraits(.isHeader)
                             }
                             ForEach(Array(topic.points.enumerated()), id: \.offset) { j, point in
-                                line("topics-\(i)-\(j)", point.text, sources: point.sources)
+                                line("topics-\(i)-\(j)", point.text, sources: point.sources, fromNotes: point.fromNotes)
                             }
                         }
                         .padding(.top, i == topics.first?.offset ? 0 : 8)
@@ -61,7 +61,7 @@ struct MinutesView: View {
     private func lines(_ kind: MinutesSection, _ items: [Minutes.Line]) -> some View {
         if !items.isEmpty {
             section(kind) {
-                ForEach(Array(items.enumerated()), id: \.offset) { i, item in line("\(kind)-\(i)", item.text, sources: item.sources) }
+                ForEach(Array(items.enumerated()), id: \.offset) { i, item in line("\(kind)-\(i)", item.text, sources: item.sources, fromNotes: item.fromNotes) }
             }
         }
     }
@@ -81,8 +81,8 @@ struct MinutesView: View {
         return parts.isEmpty ? nil : parts.joined(separator: "  ·  ")
     }
 
-    private func line(_ id: String, _ text: String, details: String? = nil, sources: [Int], symbol: String? = nil) -> some View {
-        MinutesLineView(text: text, details: details, symbol: symbol, sources: document.sources(sources), fromNotes: sources.isEmpty,
+    private func line(_ id: String, _ text: String, details: String? = nil, sources: [Int], fromNotes: Bool, symbol: String? = nil) -> some View {
+        MinutesLineView(text: text, details: details, symbol: symbol, sources: document.sources(sources), fromNotes: fromNotes,
                         isOpen: opened.contains(id), toggle: { withMotion(.reveal) { opened.formSymmetricDifference([id]) } }, show: show)
     }
 }
@@ -93,7 +93,7 @@ private struct MinutesLineView: View {
     /// 行頭の記号。nil なら点
     var symbol: String?
     var sources: [Utterance]
-    /// 自分のメモだけが根拠の行
+    /// 自分のメモが根拠に入っている行
     var fromNotes: Bool
     var isOpen: Bool
     var toggle: () -> Void
@@ -133,6 +133,9 @@ private struct MinutesLineView: View {
             SourceButton(time: playbackTime(first.start), count: sources.count, isOpen: isOpen, action: toggle)
         } else if fromNotes {
             Text(t("メモから", "From notes")).font(.ui(11.5)).foregroundStyle(Palette.textTertiary).padding(.trailing, 7)
+        } else {
+            Text(t("根拠なし", "No source")).font(.ui(11.5)).foregroundStyle(Palette.textSecondary).padding(.trailing, 7)
+                .help(t("AI が、元になった発言を示せなかった行です。書き起こしで確かめてください", "The AI could not point to what was said. Check the transcript"))
         }
     }
 
