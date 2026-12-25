@@ -112,9 +112,8 @@ private final class FakeEars: @unchecked Sendable {
         var texts: [String] { heard.map(\.text) }
     }
 
-    /// 全部のテストを同時に流すと、メインスレッドの順番が 10 秒以上来ないことがある
     private func until(_ line: SourceLocation = #_sourceLocation, _ condition: @MainActor () -> Bool) async throws {
-        await MeetingCuesTests.wait(60, until: condition)
+        await MeetingCuesTests.wait(until: condition)
         try #require(condition(), sourceLocation: line)
     }
     private func settle() async { try? await Task.sleep(for: .milliseconds(80)) }
@@ -425,7 +424,10 @@ private final class FakeEars: @unchecked Sendable {
             })
         }
         try begin()
-        for _ in 0..<250 {
+        var steps = 0
+        // Mac が混んでいて進まないときは、確かめられる数になるまで続ける
+        while steps < 250 || (min(heardCount, ears.heard.value.count) <= 10 && steps < 3000) {
+            steps += 1
             // 止まったままでは、何も確かめられない
             if !isOn, Int.random(in: 0..<4, using: &dice) == 0 {
                 isOn = true

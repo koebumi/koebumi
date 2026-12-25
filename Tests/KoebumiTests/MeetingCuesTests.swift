@@ -132,7 +132,8 @@ extension CueOutcome {
         }
     }
 
-    nonisolated static func wait(_ seconds: Double = 10, until condition: @MainActor () -> Bool) async {
+    /// 全部のテストを同時に流すと、メインスレッドの順番が 10 秒以上来ないことがある
+    nonisolated static func wait(_ seconds: Double = 60, until condition: @MainActor () -> Bool) async {
         let start = ContinuousClock.now
         while await !condition(), start.elapsed < seconds { try? await Task.sleep(for: .milliseconds(5)) }
     }
