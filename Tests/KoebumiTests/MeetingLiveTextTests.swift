@@ -213,10 +213,10 @@ extension LiveAudioTests {
         }
     }
 
-    private func open(_ system: [Float]) -> Double {
+    private func open(_ system: [Float], voice: Float = 0.1) -> Double {
         var gate = LiveEchoGate()
         gate.hear(system)
-        var microphone = [Float](repeating: 0.1, count: system.count)
+        var microphone = [Float](repeating: voice, count: system.count)
         gate.close(&microphone, at: 0)
         return Double(microphone.count { $0 != 0 }) / Double(rate)
     }
@@ -224,7 +224,22 @@ extension LiveAudioTests {
     /// 相手の声が -50 dBFS より小さくても、声とみなしたところでは閉じる
     @Test func aQuietVoiceClosesTheGate() {
         let background = noise(-75, 5), quiet = noise(-53, 3)
-        #expect(open(background + quiet + background) < 5 + 5 - 0.4)
+        #expect(open(background + quiet + background, voice: 0.01) < 5 + 5 - 0.4)
+    }
+
+    /// 相手の側の小さな音（キー・消えていく音楽・呼吸・ざわめき）は、自分が普通の大きさで話していれば、閉じる理由にしない
+    @Test func smallSoundsDoNotHideMyVoice() {
+        let loud = noise(0, 20), quiet = noise(-54, 20)
+        func gain(_ level: Float) -> Float { pow(10, level / 20) }
+        let sounds: [[Float]] = [
+            loud.indices.map { loud[$0] * gain($0 % 4000 < 960 ? -52 : -75) },
+            loud.indices.map { i in let t = Double(i) / Double(rate); return gain(-58) * 2.4 * Float(sin(t * 2764) * exp(-3 * t.truncatingRemainder(dividingBy: 0.5))) },
+            loud.indices.map { loud[$0] * gain($0 % 48000 < 16000 ? -54 : -70) },
+            quiet.indices.map { quiet[$0] * gain(Float(($0 / 4800 * 7919) % 13) - 6) },
+        ]
+        for sound in sounds { #expect(open(sound) > 19) }
+        // 相手の声なら、同時に話していても閉じる
+        #expect(open(noise(-40, 5)) < 0.1)
     }
 
     /// 相手の側に小さな雑音が続いても、閉じたままにしない

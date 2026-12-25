@@ -78,14 +78,21 @@ struct LiveEchoGate {
     /// この Mac の音がこれより大きいか、声とみなせれば、鳴っているとみなす（dBFS、10 ミリ秒ごと）。
     /// 線を下げるだけにすると、相手の側に小さな雑音が続く間、閉じたままになる
     var threshold: Float = -50
+    /// この Mac の音が faint より小さいときは、キーの音や呼吸かもしれない。マイクの音が ownVoice より大きい間は、自分の声とみなして開けておく（dBFS）。
+    /// ownVoice を -31 にすると、上の 23 字が 27 字に増えた。faint を -50 にすると、-54 dBFS 前後で揺れるざわめきで半分閉じる
+    private static let faint: Float = -47, ownVoice: Float = -30
+    /// 自分の声とみなしたところの後ろも、開けておく長さ（秒）。語の間の小さい音で閉じない
+    private static let hold: TimeInterval = 0.3
     /// 鳴り始める前と、鳴り終わった後に、無音にする長さ（秒）。2 本の録音の位置は最大 40 ミリ秒ずれる
     var before: TimeInterval = 0.1
     var after: TimeInterval = 0.4
 
     private static let frame = LiveVoice.frame
     private var rest: [Float] = []
-    /// 鳴っているとみなした範囲（会議の始まりからの位置）
-    private var loud: [Range<Int>] = []
+    /// 鳴っているとみなした範囲（会議の始まりからの位置）。quiet は、faint より小さい音
+    private var loud: [Range<Int>] = [], quiet: [Range<Int>] = []
+    /// 自分の声とみなした範囲
+    private var own: [Range<Int>] = []
     private var position: Int
     /// 相手の声の見分け方。相手の仮の文が出るところでは、必ず閉じる
     private var voice: LiveVoice
@@ -103,22 +110,33 @@ struct LiveEchoGate {
         let voiced = Set(voice.append(system))
         var i = 0
         while rest.count - i >= Self.frame {
-            if voiced.contains(position) || LiveVoice.level(rest[i..<i + Self.frame]) > threshold {
-                let span = max(0, position - lead)..<position + Self.frame + tail
-                if let last = loud.last, last.upperBound >= span.lowerBound { loud[loud.count - 1] = last.lowerBound..<span.upperBound } else { loud.append(span) }
-            }
+            let level = LiveVoice.level(rest[i..<i + Self.frame])
+            if level > Self.faint { extend(&loud, position, by: tail) } else if level > threshold || voiced.contains(position) { extend(&quiet, position, by: tail) }
             i += Self.frame
             position += Self.frame
         }
         rest.removeFirst(i)
     }
 
+    /// position の枠を、前後に広げて足す
+    private func extend(_ spans: inout [Range<Int>], _ position: Int, by tail: Int) {
+        let span = max(0, position - lead)..<position + Self.frame + tail
+        if let last = spans.last, last.upperBound >= span.lowerBound { spans[spans.count - 1] = last.lowerBound..<span.upperBound } else { spans.append(span) }
+    }
+
     /// start の位置から始まるマイクの音の、鳴っている間を 0 にする
     mutating func close(_ microphone: inout [Float], at start: Int) {
-        loud.removeAll { $0.upperBound <= start }
-        for span in loud {
-            for i in span.clamped(to: start..<start + microphone.count) { microphone[i - start] = 0 }
+        for i in stride(from: 0, to: microphone.count, by: Self.frame) where LiveVoice.level(microphone[i..<min(i + Self.frame, microphone.count)]) > Self.ownVoice {
+            extend(&own, start + i, by: Int(Self.hold * MeetingTimeline.rate))
         }
+        let all = start..<start + microphone.count, original = microphone
+        func each(_ spans: inout [Range<Int>], _ body: (Int) -> Void) {
+            spans.removeAll { $0.upperBound <= start }
+            for span in spans { for i in span.clamped(to: all) { body(i - start) } }
+        }
+        each(&quiet) { microphone[$0] = 0 }
+        each(&own) { microphone[$0] = original[$0] }
+        each(&loud) { microphone[$0] = 0 }
     }
 }
 
