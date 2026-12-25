@@ -50,7 +50,7 @@ private final class LiveCapture: MeetingCapture, @unchecked Sendable {
     }
     func stop() async { deliver.value = nil }
     private let changed = Locked<(@Sendable () -> Void)?>(nil)
-    func watchOutput(_ changed: @escaping @Sendable () -> Void) { self.changed.value = changed }
+    func watchDevices(_ changed: @escaping @Sendable () -> Void) { self.changed.value = changed }
     func changeOutput() { changed.value?() }
 
     func feed(_ microphone: [Float], _ system: [Float]) {

@@ -4,14 +4,14 @@ import CoreAudio
 // この Mac で鳴っている音を録る（Core Audio の tap）。会議にボットは入れない。
 // システム音声の録音の許可を調べる公開の API はない。許可がないと、失敗ではなく無音が届く
 
-private func address(_ selector: AudioObjectPropertySelector) -> AudioObjectPropertyAddress {
-    AudioObjectPropertyAddress(mSelector: selector, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+private func address(_ selector: AudioObjectPropertySelector, _ scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal) -> AudioObjectPropertyAddress {
+    AudioObjectPropertyAddress(mSelector: selector, mScope: scope, mElement: kAudioObjectPropertyElementMain)
 }
 
 private let system = AudioObjectID(kAudioObjectSystemObject)
 
-private func read<T>(_ object: AudioObjectID, _ selector: AudioObjectPropertySelector, _ initial: T) -> T? {
-    var address = address(selector), value = initial, size = UInt32(MemoryLayout<T>.size)
+private func read<T>(_ object: AudioObjectID, _ selector: AudioObjectPropertySelector, _ initial: T, _ scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal) -> T? {
+    var address = address(selector, scope), value = initial, size = UInt32(MemoryLayout<T>.size)
     let status = withUnsafeMutablePointer(to: &value) { AudioObjectGetPropertyData(object, &address, 0, nil, &size, $0) }
     return status == noErr ? value : nil
 }
@@ -120,8 +120,8 @@ final class SystemAudioTap: @unchecked Sendable {
 
     /// 録音用のキューから呼ばれる。2 つ目は、最初のサンプルが鳴った時刻（mach_absolute_time）。分からなければ nil
     var onSamples: (([Float], UInt64?) -> Void)?
-    /// 既定の出力装置か音の形式が変わったか、録れなくなったので、録り直す。start の前に入れる
-    var onReopen: (() -> Void)?
+    /// 音の出口（既定の出力装置か、その端子）が替わったか、録り直す。start の前に入れる
+    var onChange: (() -> Void)?
 
     /// ヘッドセットをつなぐと、出力装置と音の形式が変わる。Koebumi 自身は、音を使い始めたときに一覧に現れる
     private static let changes = [address(kAudioHardwarePropertyDefaultOutputDevice), AudioProcess.listChange]
@@ -131,6 +131,8 @@ final class SystemAudioTap: @unchecked Sendable {
     private let control = DispatchQueue(label: "Koebumi.SystemAudioTap.control")
     // ここから下は control でだけ使う
     private var plan = TapPlan()
+    /// 出力装置の端子。イヤホンを挿しても、装置は同じままで、これだけが替わる Mac がある
+    private var outlet: UInt32?
     private var lastError: String?
     private var description: CATapDescription?
     private var tap = AudioObjectID(kAudioObjectUnknown)
@@ -194,7 +196,11 @@ final class SystemAudioTap: @unchecked Sendable {
         let now = processes
         // 録る相手がまだいない
         if case .silenced = target, now.isEmpty { return }
-        let source = source(now)
+        let source = source(now), outlet = source.output.flatMap { read($0, kAudioDevicePropertyDataSource, UInt32(0), kAudioObjectPropertyScopeOutput) }
+        if outlet != self.outlet {
+            self.outlet = outlet
+            onChange?()
+        }
         switch plan.action(for: source) {
         case .none:
             if plan.isStalled(arrived: lastArrival.value, isPlaying: AudioProcess.isAnyOtherPlaying(), now: ProcessInfo.processInfo.systemUptime) {
@@ -219,7 +225,7 @@ final class SystemAudioTap: @unchecked Sendable {
 
     /// 失敗したら、1 秒ごとの見直しでやり直す
     private func reopen(_ now: [AudioObjectID]) {
-        onReopen?()
+        onChange?()
         close()
         var failure: String?
         do { try open(now) } catch { failure = error.localizedDescription }

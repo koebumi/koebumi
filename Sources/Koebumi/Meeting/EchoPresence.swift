@@ -24,7 +24,7 @@ final class EchoPresence: @unchecked Sendable {
 
     private struct State {
         var source = 0
-        /// 音の出口が最後に替わった位置。ここより前から始まる区切りは数えない
+        /// 音の出口かマイクが最後に替わった位置。ここより前から始まる区切りは数えない
         var changed = 0
         var heard = 0
         var isAbsent = false
@@ -49,8 +49,8 @@ final class EchoPresence: @unchecked Sendable {
         }
     }
 
-    /// 音の出口が time 秒に替わった。イヤホンを外したのかもしれない
-    func outputChanged(at time: TimeInterval) {
+    /// 音の出口かマイクが time 秒に替わった。イヤホンを外したのかもしれない
+    func devicesChanged(at time: TimeInterval) {
         state.withLock {
             $0.changed = Int(time * MeetingTimeline.rate)
             $0.heard = 0

@@ -217,7 +217,7 @@ final class MeetingController: ObservableObject {
         recorder.muteMicrophone(isDictating)
         capture.selectMicrophone(dependencies.settings().settings.microphoneUID)
         let presence = EchoPresence()
-        capture.watchOutput { [weak capture] in capture.map { presence.outputChanged(at: $0.now) } }
+        capture.watchDevices { [weak capture] in capture.map { presence.devicesChanged(at: $0.now) } }
         do {
             try await capture.start(kind) { [weak recorder] in recorder?.receive($0, $1, at: $2) }
             try Task.checkCancellation()

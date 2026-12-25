@@ -55,7 +55,7 @@ private let rate = AudioFileReader.sampleRate
         bench.judge(tell, true)
         #expect(try await bench.talk(), "追いついた")
         bench.judge(tell, true)
-        bench.presence.outputChanged(at: Double(bench.position) / Double(rate))
+        bench.presence.devicesChanged(at: Double(bench.position) / Double(rate))
         // 替わる前から始まる分は数えない
         tell(.init(range: bench.position - 1..<bench.position + rate, weight: 5000, isAbsent: true))
         for _ in 0..<4 {

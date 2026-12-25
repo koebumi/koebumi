@@ -19,6 +19,9 @@ final class TimedMicrophone: NSObject, AVCaptureAudioDataOutputSampleBufferDeleg
     /// 録音用のキューから呼ばれる。2 つ目は、最初のサンプルが録れた時刻（mach_absolute_time）。分からなければ nil
     var onSamples: (([Float], UInt64?) -> Void)?
 
+    /// マイクが替わったか、つなぎ直す。start の前に入れる
+    var onChange: (() -> Void)?
+
     /// 届かなくなってから、つなぎ直すまでの長さ（秒）。Bluetooth のマイクは、つないでから音が届くまで 1〜2.5 秒かかる
     private static let stall: TimeInterval = 5
 
@@ -79,6 +82,7 @@ final class TimedMicrophone: NSObject, AVCaptureAudioDataOutputSampleBufferDeleg
         let device = Self.device(selected.value)
         let isStalled = session?.isRunning != true || .now - lastArrival.value > .seconds(Self.stall)
         guard device?.uniqueID != current || isStalled else { return }
+        onChange?()
         close()
         guard let device else { return }
         do { try open(device) } catch { NSLog("Koebumi: could not reopen the microphone: \((error as NSError).code)") }
