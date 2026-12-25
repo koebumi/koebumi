@@ -178,13 +178,15 @@ final class LiveAudioReader: @unchecked Sendable {
     private let queue = DispatchQueue(label: "Koebumi.LiveAudioReader", qos: .userInitiated)
     private let microphone: (track: MeetingTrack, file: FileHandle)
     private let system: (track: MeetingTrack, file: FileHandle)?
+    private let presence: EchoPresence?
     // ここから下は queue でだけ使う
     private var gate: LiveEchoGate
     private var microphonePosition: Int, systemPosition: Int
 
-    /// position（サンプル数）より前は読まない
-    init(microphone: MeetingTrack, system: MeetingTrack?, from position: Int = 0) throws {
+    /// position（サンプル数）より前は読まない。presence が、回り込みがないと分かっている間は、マイクを無音にしない
+    init(microphone: MeetingTrack, system: MeetingTrack?, from position: Int = 0, presence: EchoPresence? = nil) throws {
         gate = LiveEchoGate(from: position)
+        self.presence = presence
         (microphonePosition, systemPosition) = (position, position)
         self.microphone = (microphone, try FileHandle(forReadingFrom: microphone.url))
         self.system = try system.map { ($0, try FileHandle(forReadingFrom: $0.url)) }
@@ -209,8 +211,13 @@ final class LiveAudioReader: @unchecked Sendable {
             limit = min(limit, hasMore ? known : max(known, limit - Self.patience))
         }
         let end = max(microphonePosition, min(limit, microphonePosition + Self.chunk))
-        var samples = try MeetingAudioSource.read(microphone.file, from: microphonePosition, count: end - microphonePosition)
-        let muted = system == nil ? IndexSet() : gate.close(&samples, at: microphonePosition)
+        var samples = try MeetingAudioSource.read(microphone.file, from: microphonePosition, count: end - microphonePosition), muted = IndexSet()
+        if system != nil {
+            // 開けている間も、いつ閉じてもよいように、鳴っている範囲を追い続ける
+            var closed = samples
+            let range = gate.close(&closed, at: microphonePosition)
+            if presence?.isAbsent(at: end) != true { (samples, muted) = (closed, range) }
+        }
         microphonePosition = end
         return Chunk(microphone: samples, system: heard, muted: muted, hasMore: hasMore || end < limit)
     }

@@ -105,7 +105,7 @@ final class CueListener {
     private var asked: (token: UUID, spoken: Int?, done: CheckedContinuation<Void, Never>)?
 
     init(microphone: MeetingTrack, system: MeetingTrack?, dependencies: Dependencies, settings: @escaping () -> AppSettings, turn: SectionTurn,
-         isDictating: @escaping () -> Bool, now: @escaping () -> TimeInterval, onHeard: @escaping (CueHeard) -> Void, onProblem: @escaping (String?) -> Void) throws {
+         presence: EchoPresence? = nil, isDictating: @escaping () -> Bool, now: @escaping () -> TimeInterval, onHeard: @escaping (CueHeard) -> Void, onProblem: @escaping (String?) -> Void) throws {
         self.dependencies = dependencies
         self.settings = settings
         self.turn = turn
@@ -117,7 +117,7 @@ final class CueListener {
         let position = microphone.count
         start = Double(position) / MeetingTimeline.rate
         speakers = system == nil ? [.room] : [.others, .me]
-        let reader = try LiveAudioReader(microphone: microphone, system: system, from: position)
+        let reader = try LiveAudioReader(microphone: microphone, system: system, from: position, presence: presence)
         loop = Task { [weak self, start, speakers, makeGate = dependencies.makeGate, tick = dependencies.tick] in
             // モデルを読み込む間に話したことも、ファイルに残っているので、後から聞ける
             let detector = await withTaskGroup(of: (Utterance.Speaker, UncheckedBox<VoiceGate>).self) { group in

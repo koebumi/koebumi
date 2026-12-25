@@ -90,6 +90,8 @@ final class MeetingTranscription {
     private let dependencies: MeetingController.Dependencies
     private let tracks: [Track]
     private let turn: SectionTurn
+    /// 回り込みがあるかを知らせる先。録音中の会議だけが持つ
+    private let presence: EchoPresence?
     /// 録音しているか。録音中は、何度失敗してもあきらめない
     private let isRecording: () -> Bool
     /// 止まっている理由が変わった。nil なら書き起こせている
@@ -109,12 +111,13 @@ final class MeetingTranscription {
 
     /// microphone と system は、ファイルが残っているものだけを渡す
     init(_ id: UUID, kind: Meeting.Kind, microphone: MeetingTrack?, system: MeetingTrack?, store: MeetingStore,
-         dependencies: MeetingController.Dependencies, turn: SectionTurn, isRecording: @escaping () -> Bool, onProblem: @escaping (String?) -> Void,
+         dependencies: MeetingController.Dependencies, turn: SectionTurn, presence: EchoPresence? = nil, isRecording: @escaping () -> Bool, onProblem: @escaping (String?) -> Void,
          onAdvance: @escaping (Utterance.Speaker, TimeInterval, TranscribedSection?) -> Void = { _, _, _ in }) {
         self.id = id
         self.store = store
         self.dependencies = dependencies
         self.turn = turn
+        self.presence = presence
         self.isRecording = isRecording
         self.onProblem = onProblem
         self.onAdvance = onAdvance
@@ -195,8 +198,8 @@ final class MeetingTranscription {
         var transcriber = dependencies.transcriber(settings)
         let echo = track.echo.map { ($0, dependencies.makeEchoReducer()) }
         let source = UncheckedBox((track.audio, echo))
-        transcriber.open = { _, start in
-            try MeetingAudioSource(source.value.0, from: start, system: source.value.1?.0, reducer: source.value.1?.1)
+        transcriber.open = { [presence] _, start in
+            try MeetingAudioSource(source.value.0, from: start, system: source.value.1?.0, reducer: source.value.1?.1, presence: source.value.1 == nil ? nil : presence)
         }
         let recognize = transcriber.recognize, speaker = track.speaker
         transcriber.recognize = { [weak self, turn] audio in

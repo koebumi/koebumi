@@ -9,6 +9,12 @@ protocol EchoReducer: AnyObject {
     func process(microphone: [Float], system: [Float]) -> [Float]
     /// 終わり。まだ返していない残りを返す。返した長さの合計は、渡したマイクの音声と同じになる
     func finish() -> [Float]
+    /// 回り込みがあるかを測るたびに呼ぶ
+    var onJudge: ((EchoPresence.Judgement) -> Void)? { get set }
+}
+
+extension EchoReducer {
+    var onJudge: ((EchoPresence.Judgement) -> Void)? { get { nil } set {} }
 }
 
 /// 会議の録音から、相手の声の回り込みを除く。3 段で行う。
@@ -26,6 +32,9 @@ final class MeetingEchoReducer: EchoReducer {
     private var received = 0, returned = 0
     /// gate の結果の先頭にある、余分な 1 ブロック
     private var skipped = EchoCanceller.block
+    /// 次に調べる位置
+    private var position = 0
+    var onJudge: ((EchoPresence.Judgement) -> Void)?
 
     func process(microphone: [Float], system: [Float]) -> [Float] {
         received += microphone.count
@@ -55,7 +64,9 @@ final class MeetingEchoReducer: EchoReducer {
     }
 
     private func step() -> [Float] {
-        let output = gate.process(canceller.process(microphone, system))
+        let cancelled = canceller.process(microphone, system), output = gate.process(cancelled)
+        onJudge?(.init(range: position..<position + EchoCanceller.chunk, weight: cancelled.weight, isAbsent: gate.isAbsent))
+        position += EchoCanceller.chunk
         microphone.removeFirst(EchoCanceller.chunk)
         system.removeFirst(EchoCanceller.chunk)
         let skip = min(skipped, output.count)
@@ -415,6 +426,12 @@ final class EchoGate {
     private static let ratioCount = 61, lowestRatio: Float = -40
     private var ratios = [Float](repeating: 0, count: bands * ratioCount)
     private var gained: Float = 0, weight: Float = 0, present = false
+    /// いちばん新しい区切りだけの gained / weight
+    private var latest: Float = 0
+    /// 回り込みがないと、はっきり言えるか。引いても小さくならず、かえって大きくなっている。
+    /// presence の線だけでは足りない。相手の側に雑音が続く小さい声では、回り込みがあっても 0.03〜0.12 になる。
+    /// 1 区切りでも線を超えたら取り消す。これまでの値だけで決めると、ヘッドホンを外してから気づくまでに最大 42 秒かかった（こうすれば 24 秒）
+    var isAbsent: Bool { gained < 0 && latest < Self.presence }
     private var random: UInt32 = 1
 
     /// 決まった分を返す。1 ブロック遅れて始まる
@@ -428,6 +445,7 @@ final class EchoGate {
             gained = gained * 0.7 + c.gained
             weight = weight * 0.7 + c.weight
             present = gained > weight * Self.presence
+            latest = c.gained / c.weight
             // まだ返していないところも、回り込みに気づいたら除く
             if present { for i in next - first..<frames.count { frames[i].present = true } }
         }

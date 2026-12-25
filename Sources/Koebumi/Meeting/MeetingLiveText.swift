@@ -106,13 +106,13 @@ final class MeetingLiveText {
     private var next = 0
 
     init(microphone: MeetingTrack, system: MeetingTrack?, drafts: MeetingDrafts, dependencies: Dependencies, settings: @escaping () -> AppSettings,
-         turn: SectionTurn, isDictating: @escaping () -> Bool) throws {
+         turn: SectionTurn, presence: EchoPresence? = nil, isDictating: @escaping () -> Bool) throws {
         self.drafts = drafts
         self.dependencies = dependencies
         self.settings = settings
         self.turn = turn
         self.isDictating = isDictating
-        reader = try LiveAudioReader(microphone: microphone, system: system)
+        reader = try LiveAudioReader(microphone: microphone, system: system, presence: presence)
         sides = system == nil ? [Side(speaker: .room)] : [Side(speaker: .others), Side(speaker: .me)]
         loop = Task { [weak self, reader, tick = dependencies.tick] in
             var ticks = 0
