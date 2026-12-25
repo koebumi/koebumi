@@ -530,6 +530,46 @@ extension EdgeDock {
         #expect(dock.hover.stage == .closed && dock.hover.nextCheck == nil)
     }
 
+    /// 押して閉じた後、つまみからゆっくり離れても、次に載せたら開く。知らせは、つまみのウインドウの中と、出たときの 1 回だけ届く
+    @Test(arguments: [EdgeSide.right, .left], [0.25, 1, 2]) func leavingSlowlyIsNoticed(_ side: EdgeSide, _ step: Double) async {
+        let bench = EdgeBench()
+        bench.saved = EdgePosition(side: side, height: 0.4, screen: "main")
+        let dock = bench.dock()
+        defer { dock.removeFromScreen() }
+        dock.show()
+        let inward: Double = side == .right ? -1 : 1, onTab = CGPoint(x: dock.tabFrame.midX, y: dock.tabFrame.maxY - 20)
+        bench.pointer = onTab
+        dock.pointerMoved()
+        dock.setPinned(true)
+        dock.pressed()
+        dock.released()
+        #expect(await EdgeBench.wait { !dock.windowPanel.isVisible })
+        var wasInside = true
+        while abs(bench.pointer.x - onTab.x) < 60 {
+            bench.pointer.x += step * inward
+            let isInside = dock.tabPanel.frame.contains(bench.pointer)
+            if isInside || wasInside { dock.pointerMoved() }
+            wasInside = isInside
+        }
+        #expect(!dock.hover.isInside && !dock.state.isExpanded)
+        bench.point(dock, at: onTab, for: 0.2)
+        #expect(dock.hover.stage == .open)
+    }
+
+    /// 窓の「×」を押して手を止めていても、窓が消えたら取っ手をしまう。ポインタは動かないので、知らせは来ない
+    @Test func aWindowClosingUnderTheHandFoldsTheGrip() async {
+        let bench = EdgeBench(), dock = bench.dock()
+        defer { dock.removeFromScreen() }
+        dock.show()
+        dock.peek(for: 9)
+        bench.pointer = CGPoint(x: dock.windowPanel.frame.midX, y: dock.windowPanel.frame.midY)
+        dock.pointerMoved()
+        #expect(dock.state.isExpanded)
+        dock.endPeek()
+        #expect(await EdgeBench.wait { !dock.windowPanel.isVisible && !dock.state.isExpanded })
+        #expect(!dock.hover.isInside)
+    }
+
     /// つかんで動かしている途中で録音が終わっても、動かした先を覚える
     @Test func hidingWhileDraggingRemembersThePlace() {
         let bench = EdgeBench(), dock = bench.dock()
@@ -771,6 +811,25 @@ extension EdgeDock {
         try await Task.sleep(for: .milliseconds(100))
         dock.windowPanel.contentView?.layoutSubtreeIfNeeded()
         #expect(!views(dock).contains { $0 is NSScrollView })
+    }
+
+    /// つまみを隠している間は、声が続いても棒を動かさない
+    @Test func theBarsRestWhileTheTabIsHidden() async throws {
+        let bench = EdgeBench(), log = Log(), (indicator, controller) = make(bench, log)
+        let dock = indicator.dock
+        defer { dock.removeFromScreen() }
+        let bars = try #require(all(dock.tabPanel.contentView!).compactMap { $0 as? EdgeLevelBars.Bars }.first)
+        controller.levels.others = 0.7
+        #expect(bars.isRunning)
+        log.isFront = true
+        indicator.update()
+        #expect(await EdgeBench.wait { !dock.tabPanel.isVisible && !bars.isRunning })
+        controller.levels.others = 0.8
+        #expect(!bars.isRunning)
+        log.isFront = false
+        indicator.update()
+        controller.levels.others = 0.7
+        #expect(bars.isRunning)
     }
 
     /// 答えと質問の欄は、渡されたときだけ出す。答えは、閉じていれば答えだけで開く

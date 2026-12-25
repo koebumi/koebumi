@@ -293,8 +293,8 @@ struct EdgeLevelBars: NSViewRepresentable {
 
         private func receive(_ value: Float) {
             level = value
-            // 部屋の雑音の中の揺れでは、動き出さない
-            guard timer == nil, value > EdgeBars.quiet else { return }
+            // 部屋の雑音の中の揺れでは、動き出さない。つまみを隠している間も動かさない
+            guard timer == nil, value > EdgeBars.quiet, window?.isVisible != false else { return }
             let timer = Timer(timeInterval: 0.1, repeats: true) { [weak self] timer in
                 MainActor.assumeIsolated {
                     guard let self else { return timer.invalidate() }
@@ -313,6 +313,7 @@ struct EdgeLevelBars: NSViewRepresentable {
 
         /// 0.1 秒進める。静かになって、棒が元の高さに戻ったら止まる
         func step() {
+            guard window?.isVisible != false else { return stop() }
             past = [level] + past.dropLast()
             let new = isCalm ? EdgeBars.calmHeights(past) : EdgeBars.heights(past)
             if new != heights {

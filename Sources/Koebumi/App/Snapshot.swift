@@ -354,7 +354,7 @@ enum Snapshot {
         /// メインの画面を、見本の履歴・辞書・統計で描く（本物の履歴は使わない）
         func renderMain(_ name: String, history: HistoryStore? = nil, stats other: StatsStore? = nil, palette: CommandPaletteModel? = nil, hoversChart: Bool = false,
                         settings: AppSettings? = nil, files: FilesPreview? = nil, meetings: MeetingsPreview? = nil,
-                        cues: MeetingCues? = nil, opensQuote: Bool = false) async {
+                        cues: MeetingCues? = nil, opensQuote: Bool = false, size: NSSize? = nil) async {
             Navigation.shared.showOnboarding = false
             Navigation.shared.showPalette = palette != nil
             let view = MainView()
@@ -372,7 +372,7 @@ enum Snapshot {
                 .environment(\.snapshotHoversChart, hoversChart)
                 .environment(\.meetingCues, cues)
                 .environment(\.previewsCueQuote, opensQuote)
-            await render(view, name, size: mainSize, titled: true)
+            await render(view, name, size: size ?? mainSize, titled: true)
             Navigation.shared.showPalette = false
         }
 
@@ -437,11 +437,11 @@ enum Snapshot {
 
             /// 会議を 1 つ開いた画面
             func open(_ name: String, _ meeting: Meeting, _ content: MeetingContent, settings: AppSettings? = nil, controller: MeetingController? = nil,
-                      state: MinutesCoordinator.State? = nil, tab: MeetingTab = .minutes, line: String? = nil, unread: Int? = nil, search: String? = nil, hovered: Int? = nil, choosingEngine: Bool = false) async {
+                      state: MinutesCoordinator.State? = nil, tab: MeetingTab = .minutes, line: String? = nil, unread: Int? = nil, search: String? = nil, hovered: Int? = nil, choosingEngine: Bool = false, size: NSSize? = nil) async {
                 Navigation.shared.open(meeting: meeting.id)
                 await renderMain(name, settings: settings ?? ready, meetings: MeetingsPreview(
                     store: MeetingStore(preview: [(meeting, content)]), controller: controller ?? MeetingController(preview: .idle),
-                    minutes: MinutesCoordinator(preview: state.map { [meeting.id: $0] } ?? [:]), tab: tab, openedLine: line, unread: unread, search: search, hoveredUtterance: hovered, choosingEngine: choosingEngine))
+                    minutes: MinutesCoordinator(preview: state.map { [meeting.id: $0] } ?? [:]), tab: tab, openedLine: line, unread: unread, search: search, hoveredUtterance: hovered, choosingEngine: choosingEngine), size: size)
             }
             func recorder(_ meeting: Meeting, since: Date = started, _ warnings: [MeetingController.Warning] = []) -> MeetingController {
                 let controller = MeetingController(preview: .recording, meetingID: meeting.id, startedAt: since, warnings: warnings)
@@ -520,6 +520,9 @@ enum Snapshot {
             await open("meeting-transcript", done, content, tab: .transcript)
             await open("meeting-transcript-hover", done, content, tab: .transcript, hovered: content.utterances.dropFirst().first?.id)
             await open("meeting-transcript-search", done, content, tab: .transcript, search: t("パンフレット", "brochure"))
+            // ウインドウのいちばん小さい大きさ
+            await open("meeting-transcript-narrow", done, content, tab: .transcript, size: NSSize(width: 900, height: 600))
+            await open("meeting-transcript-search-narrow", done, content, tab: .transcript, search: t("パンフレット", "brochure"), size: NSSize(width: 900, height: 600))
             await open("meeting-transcript-search-none", done, content, tab: .transcript, search: t("見つからない語", "nothing like this"))
             var inPerson = done
             inPerson.kind = .inPerson

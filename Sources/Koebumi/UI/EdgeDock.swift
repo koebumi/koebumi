@@ -230,8 +230,11 @@ final class EdgeDock {
 
     /// つまみとして反応する範囲。見えている形より少し広く、画面のいちばん端まで届く
     var tabReach: CGRect {
-        // ポインタは、画面のいちばん端の 1 列にも止まる
-        tabBody.insetBy(dx: -EdgeTabMetrics.reach - 1, dy: -EdgeTabMetrics.reach)
+        var reach = tabBody.insetBy(dx: -EdgeTabMetrics.reach, dy: -EdgeTabMetrics.reach)
+        // ポインタは、画面のいちばん端の 1 列にも止まる。内側は広げない。つまみのウインドウより広いと、出たときの知らせを「まだ中」と読む
+        reach.size.width += 1
+        if state.side == .left { reach.origin.x -= 1 }
+        return reach
     }
 
     /// 出入りの知らせは届かないことがあるので、知らせはきっかけにだけ使い、今の位置から決める
@@ -342,6 +345,13 @@ final class EdgeDock {
         timer?.invalidate()
         timer = nil
         if isShown, let next = hover.nextCheck { timer = schedule(after: max(0.005, next - environment.now()), repeats: false) { $0.tick() } }
+        // 離れた知らせは届かないことがある（ゆっくり離れた、載せていた窓が閉じた）。離れるまで、位置を読み続ける
+        if !isShown || (!hover.isInside && hover.stage == .closed) {
+            watch?.invalidate()
+            watch = nil
+        } else if watch == nil {
+            watch = schedule(after: 0.15, repeats: true) { $0.pointerMoved() }
+        }
 
         let expanded = isShown && (hover.isInside || hover.isDragging || hover.stage == .open)
         if state.isExpanded != expanded {
@@ -378,16 +388,12 @@ final class EdgeDock {
         windowPanel.orderFrontRegardless()
         fade(windowPanel, to: 1, Self.appearing)
         refreshShadow()
-        // 離れたことの知らせを受け取れなくても、閉じられるようにする
-        if watch == nil { watch = schedule(after: 0.15, repeats: true) { $0.pointerMoved() } }
     }
 
     private func closeWindow() {
         guard state.shown != .closed, !isClosing else { return }
         isClosing = true
         windowPanel.isLeaving = true
-        watch?.invalidate()
-        watch = nil
         watchEscape(false)
         windowPanel.endTyping()
         if state.isPointerInWindow { state.isPointerInWindow = false }

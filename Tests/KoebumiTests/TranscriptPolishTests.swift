@@ -56,6 +56,31 @@ private func utterance(_ id: Int, _ speaker: Utterance.Speaker, _ start: Double,
         let rows = TranscriptRow.rows([utterance(3, .me, 0), utterance(4, .me, 5)])
         #expect(TranscriptPlace.places(TranscriptItem.items(rows, missed: [])).map(\.id) == rows.map(\.anchor))
     }
+
+    /// 根拠から飛んだ目印は、地のある自分の発言でも、文の後ろに見える
+    @Test func theMarkShowsBehindEveryRemark() throws {
+        let rows = TranscriptRow.rows([utterance(1, .others, 0, "相手の発言です。"), utterance(2, .me, 5, "自分の発言です。")])
+        func draw(_ marked: Int?) throws -> NSBitmapImageRep {
+            let host = NSHostingView(rootView: VStack(spacing: 0) { ForEach(TranscriptPlace.places(TranscriptItem.items(rows, missed: []))) { TranscriptItemView(place: $0) } }
+                .frame(width: 600, height: 160, alignment: .top).background(Color.white).environment(\.highlightedAnchor, marked.map { AnyHashable($0) }))
+            host.appearance = NSAppearance(named: .aqua)
+            host.frame = NSRect(x: 0, y: 0, width: 600, height: 160)
+            host.layoutSubtreeIfNeeded()
+            let image = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+            host.cacheDisplay(in: host.bounds, to: image)
+            return image
+        }
+        let plain = try draw(nil), scale = plain.pixelsWide / 600
+        for id in [1, 2] {
+            let marked = try draw(id)
+            // 時刻の列を除いた、文の側だけを数える（pt）
+            var changed = 0
+            for y in stride(from: 0, to: plain.pixelsHigh, by: scale) {
+                for x in stride(from: 60 * scale, to: 580 * scale, by: scale) where plain.colorAt(x: x, y: y) != marked.colorAt(x: x, y: y) { changed += 1 }
+            }
+            #expect(changed > 10_000, "発言 \(id): \(changed)")
+        }
+    }
 }
 
 // MARK: - 新しい発言の数

@@ -206,12 +206,15 @@ private struct FinishedMeetingView: View {
             .foregroundStyle(Palette.textSecondary)
             HStack(spacing: 8) {
                 SegmentedControl(selection: Binding(get: { tab }, set: { target = nil; chosenTab = $0 }), options: MeetingTab.allCases, title: \.title)
+                    // 狭い窓で縮めるのは、検索の欄だけ
+                    .fixedSize()
                 Spacer(minLength: 4)
                 if tab == .transcript, !document.rows.isEmpty { TranscriptSearchField(search: search).layoutPriority(1) }
                 MenuButton(trailing: true, entries: exportEntries) {
                     Label(copied ? t("コピーしました", "Copied") : t("書き出す", "Export"), systemImage: copied ? "checkmark" : "square.and.arrow.up")
                 }
                 .buttonStyle(.aside)
+                .fixedSize()
                 MenuButton(trailing: true, entries: moreEntries) { Image(systemName: "ellipsis").frame(width: 14) }
                     .buttonStyle(.aside)
                     .help(t("その他", "More"))

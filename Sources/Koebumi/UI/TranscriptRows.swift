@@ -133,6 +133,7 @@ private struct PageTranscriptLine<Content: View>: View {
     @ViewBuilder var content: Content
     @State private var hovering = false
     @Environment(\.meetingsPreview) private var preview
+    @Environment(\.highlightedAnchor) private var highlighted
 
     var body: some View {
         let isHovered = hovering || (id != nil && preview?.hoveredUtterance == id)
@@ -178,8 +179,11 @@ private struct PageTranscriptLine<Content: View>: View {
     /// 続けて話した発言の地は、すき間なくつなげる
     private var ground: some View {
         let top = starts ? TranscriptStyle.radius : 0, bottom = ends ? TranscriptStyle.radius : 0
-        return UnevenRoundedRectangle(topLeadingRadius: top, bottomLeadingRadius: bottom, bottomTrailingRadius: bottom, topTrailingRadius: top, style: .continuous)
-            .fill(TranscriptStyle.mine)
+        let shape = UnevenRoundedRectangle(topLeadingRadius: top, bottomLeadingRadius: bottom, bottomTrailingRadius: bottom, topTrailingRadius: top, style: .continuous)
+        let isMarked = id.map { highlighted == AnyHashable($0) } ?? false
+        // 議事録の根拠から飛んできた印は、行の後ろに付く。この地に隠れるので、上にも重ねる
+        return shape.fill(TranscriptStyle.mine)
+            .overlay(shape.fill(Palette.selection).opacity(isMarked ? 1 : 0).motion(.fade, value: isMarked))
     }
 }
 
