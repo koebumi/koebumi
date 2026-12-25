@@ -202,20 +202,38 @@ enum DraftText {
         return String(rest[next...])
     }
 
-    /// head 全体と最もよく合う、text の先頭の長さ
-    private static func match(_ head: [Character], startOf text: [Character]) -> Int? {
-        if text.starts(with: head) { return head.count }
-        guard !text.isEmpty else { return nil }
+    /// head の終わりが、text の何字目まで来ているか。head の始まりは、text より前の話でもよい。合うところがなければ nil
+    static func reach(of head: String, in text: String) -> Int? {
+        let a = Letters(head).values, b = Letters(text).values
+        guard !a.isEmpty, !b.isEmpty else { return nil }
+        let column = differences(a, b, skipsHead: true)
+        // 違い 1 字は、合った 2.2 字で埋め合わせる（tolerance と同じ割合）。残りが 2 字に満たなければ、「〜きます」などが偶然合っただけかもしれない。
+        // 別々の文 12,037 組で取り違えたのは 2 組（下限がなければ 58 組）。下限を 4 字にすると、本物の続きも見逃した
+        func score(_ j: Int) -> Double { Double(j) - Double(column[j]) / tolerance }
+        let best = (1...b.count).max { score($0) < score($1) }!
+        return score(best) >= 2 ? best : nil
+    }
+
+    /// head と、text の先頭の 0 字から全部までとの、違う字の数。skipsHead なら、head の始まりの余りは数えない
+    private static func differences(_ head: [Character], _ text: [Character], skipsHead: Bool = false) -> [Int] {
         var column = Array(0...text.count)
         for (i, c) in head.enumerated() {
             var diagonal = column[0]
-            column[0] = i + 1
+            column[0] = skipsHead ? 0 : i + 1
             for j in 1...text.count {
                 let cost = min(diagonal + (text[j - 1] == c ? 0 : 1), column[j] + 1, column[j - 1] + 1)
                 diagonal = column[j]
                 column[j] = cost
             }
         }
+        return column
+    }
+
+    /// head 全体と最もよく合う、text の先頭の長さ
+    private static func match(_ head: [Character], startOf text: [Character]) -> Int? {
+        if text.starts(with: head) { return head.count }
+        guard !text.isEmpty else { return nil }
+        let column = differences(head, text)
         // 違いが 1 字多いところまでなら、最後の字が合うほうを選び、同じなら長いほうを選ぶ。
         // 「私が」と「わたしが」を合わせると違いは 3 字で、「私が」がなかったことにする（2 字）より多い。後者を選ぶと、同じ言葉が 2 回出る
         var best = 0, least = Int.max
