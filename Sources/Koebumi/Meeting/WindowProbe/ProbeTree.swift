@@ -133,13 +133,15 @@ struct ProbeTreeReader {
         var round = Round()
         changedAt = changedAt.filter { now - $0.value <= limits.recentFor && known[$0.key] != nil }
         // 最近変わった要素。その下に新しくできた要素も、続けて読む
-        var recent = changedAt.sorted { ($0.value, known[$1.key]?.id ?? 0) > ($1.value, known[$0.key]?.id ?? 0) }.prefix(limits.recent).map(\.key)[...]
+        var recent = changedAt.sorted { ($0.value, known[$1.key]?.id ?? 0) > ($1.value, known[$0.key]?.id ?? 0) }.prefix(limits.recent)
+            .map { (element: $0.key, parent: known[$0.key]?.parent) }[...]
         // 新しい木が大きくても、1 周を進める分を残す
-        while let element = recent.popFirst(), round.count < limits.elements / 2, hasTime() {
-            guard let old = known[element] else { continue }
-            let added = visit(element, parent: old.parent, at: now, &round, read, emit)
+        while round.count < limits.elements / 2, hasTime(), let (element, parent) = recent.popFirst() {
+            // 先に読んだ要素と一緒に消えた
+            if known[element] == nil, parent.map({ known[$0] == nil }) ?? true { continue }
+            let added = visit(element, parent: parent, at: now, &round, read, emit)
             if round.isBusy || round.isGone { return finished(round) }
-            recent = added[...] + recent
+            recent = added.map { (element: $0, parent: Optional(element)) }[...] + recent
         }
         if cursor >= queue.count { startPass() }
         while cursor < queue.count, round.count < limits.elements, hasTime() {

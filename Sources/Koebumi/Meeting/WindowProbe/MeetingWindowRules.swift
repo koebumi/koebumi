@@ -153,7 +153,7 @@ enum MeetingWindowRules {
         // Meet は、名前のない会議では番号、名前のある会議では en ダッシュの後に名前を出す
         if title.range(of: #"^meet\s*[-–]\s*[a-z]{3}-[a-z]{4}-[a-z]{3}(?![a-z])"#, options: .regularExpression) != nil || title.hasPrefix("meet – ") { return .meet }
         // 後ろに「 - Google Chrome」などと、プロファイルの名前が付く
-        let page = title.replacingOccurrences(of: #"\s[-–—]\s(google chrome|microsoft\u{200B}? edge|brave|mozilla firefox|chromium).*$"#, with: "", options: .regularExpression)
+        let page = title.replacingOccurrences(of: #"\s[-–—]\s(google chrome|microsoft\u200B? edge|brave|mozilla firefox|chromium).*$"#, with: "", options: .regularExpression)
         if isZoomTitle(page) { return .zoom }
         let parts = page.components(separatedBy: "|").map { $0.trimmingCharacters(in: .whitespaces) }
         return parts.count >= 2 && parts.last == "microsoft teams" ? .teams : nil

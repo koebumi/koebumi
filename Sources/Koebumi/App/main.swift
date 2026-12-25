@@ -1,5 +1,11 @@
 import AppKit
 
+// 開発用: `Koebumi --meeting-window-report <会議のフォルダ>` で、会議の画面の記録をまとめる（App/MeetingWindowReportCommand.swift）。
+// 記録を読むだけなので、モデルの場所を移す前に終える
+if CommandLine.arguments.contains("--meeting-window-report") {
+    MainActor.assumeIsolated { exit(CLI.meetingWindowReport(CommandLine.arguments)) }
+}
+
 // この Mac のモデルを Application Support に置く。古い版が Caches に置いたモデルは、ここで移す（Speech/LocalModelLocation.swift）。
 // CLI でも設定画面と同じモデルを使うよう、どのコマンドよりも先に呼ぶ
 LocalModelLocation.activate()
