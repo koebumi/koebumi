@@ -44,6 +44,8 @@ final class FakeCueOpenAI: URLProtocol, @unchecked Sendable {
         scripts.withLock { $0[host] = script }
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [FakeCueOpenAI.self]
+        // 既定の 60 秒で先に切れると、返事を待つ上限を確かめるテストが不具合を見逃す
+        configuration.timeoutIntervalForRequest = 600
         return Server(client: CueOpenAIClient(apiKey: "sk-fake", maxRetries: maxRetries, base: URL(string: "https://\(host)/v1")!, session: URLSession(configuration: configuration), silence: silence), host: host)
     }
 
