@@ -34,6 +34,26 @@ import Testing
         stage.cues.end()
     }
 
+    /// 途中でオンにした直後は、聞いた発言が自分のものだけのことがある
+    @Test func 自分の発言しか聞いていなければ確定の文にある相手の話に答える() async throws {
+        let stage = try await Stage()
+        await begin(stage) { [said("上限はいくらですか", .others, 0, 3)] }
+        stage.say("ええと", .me, at: 4, for: 1)
+        stage.cues.answerNow()
+        #expect(stage.cues.cues.last?.request.utterance == "上限はいくらですか" && stage.cues.cues.last?.request.context.map(\.text) == ["ええと"])
+        stage.cues.end()
+    }
+
+    /// オフの間も会議は進む
+    @Test func 聞いた発言より後の確定の文があればそちらに答える() async throws {
+        let stage = try await Stage()
+        await begin(stage) { [said("印刷の話です", .others, 0, 2), said("上限はいくらですか", .others, 20, 23)] }
+        stage.say("印刷の話です", .others, at: 0, for: 2)
+        stage.cues.answerNow()
+        #expect(stage.cues.cues.last?.request.utterance == "上限はいくらですか" && stage.cues.cues.last?.request.context.map(\.text) == ["印刷の話です"])
+        stage.cues.end()
+    }
+
     /// 答えない発言をまたいでつなぐと、その発言が質問にも会話にも入らない
     @Test func 自動で答えなかった発言は次の質問の会話に入る() async throws {
         let stage = try await Stage()

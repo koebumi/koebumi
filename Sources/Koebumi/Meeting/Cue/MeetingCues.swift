@@ -320,8 +320,14 @@ final class MeetingCues: ObservableObject {
     }
 
     private func answerLast() {
-        let talk = turns.isEmpty ? said : turns
-        guard canAsk, let last = talk.last(where: { $0.speaker != .me }) ?? talk.last else { return }
+        let said = said
+        /// 聞いた発言を先に選ぶ。途中でオンにしたか、オフの間に話が進んでいれば、確定の文のほうが新しい
+        func latest(mine: Bool) -> Turn? {
+            let heard = turns.last { ($0.speaker == .me) == mine }, final = said.last { ($0.speaker == .me) == mine }
+            guard let heard, let final else { return heard ?? final }
+            return final.start >= heard.end ? final : heard
+        }
+        guard canAsk, let last = latest(mine: false) ?? latest(mine: true) else { return }
         // 相手の最後の発言より後に自分が話したことも渡す
         start(CueRequest(kind: .manual, context: context(answering: [last]), utterance: last.text, speaker: Self.name(last.speaker)), question: last.text, time: last.start)
     }
