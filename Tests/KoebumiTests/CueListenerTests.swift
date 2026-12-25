@@ -463,8 +463,7 @@ private final class FakeEars: @unchecked Sendable {
         try bench.feed(silence(5))
         stage.cues.begin(meeting: UUID(), kind: .online, recorded: { recorded }) { onHeard, onProblem in
             made += 1
-            return try CueListener(microphone: bench.microphone.track, system: bench.system?.track, dependencies: bench.dependencies, settings: { bench.settings }, turn: bench.turn,
-                                   isDictating: { false }, now: { Double(bench.microphone.count) / Double(rate) }, onHeard: onHeard, onProblem: onProblem)
+            return try bench.listen(onHeard, onProblem)
         }
         await settle()
         #expect(made == 0, "オフの間は、音も読まない")
@@ -486,11 +485,7 @@ private final class FakeEars: @unchecked Sendable {
     @Test(arguments: [true, false])
     func 今の話から答えるは話の途中の文を待ち2回押しても1件だけ送る(isInTime: Bool) async throws {
         let bench = try Bench(), stage = try await MeetingCuesTests.Stage(catchesUpWithin: isInTime ? 60 : 0.3)
-        stage.cues.begin(meeting: UUID(), kind: .online, listen: { onHeard, onProblem in
-            try CueListener(microphone: bench.microphone.track, system: bench.system?.track, dependencies: bench.dependencies, settings: { bench.settings }, turn: bench.turn,
-                            isDictating: { false }, now: { Double(bench.microphone.count) / Double(rate) }, onHeard: onHeard, onProblem: onProblem)
-        })
-        await MeetingCuesTests.wait { stage.cues.preparation == .ready }
+        await bench.begin(stage)
         if isInTime {
             try bench.feed(silence(2), voice(12, 2))
         } else {
