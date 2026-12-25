@@ -162,9 +162,9 @@ import Testing
 
     // MARK: 小さな窓
 
-    @Test func indicatorStaysOnScreenAndOffTheVoiceBar() {
+    @Test func noticeStaysOnScreenAndOffTheVoiceBar() {
         let screen = CGRect(x: -1440, y: 100, width: 1440, height: 800), size = CGSize(width: 130, height: 60)
-        let place = { MeetingIndicatorPlacement.frame(size: size, in: screen, moved: $0) }
+        let place = { MeetingNoticePlacement.frame(size: size, in: screen, moved: $0, avoiding: []) }
         #expect(place(nil).maxX == screen.maxX)
         for point in [CGPoint(x: -9999, y: -9999), CGPoint(x: 9999, y: 9999), CGPoint(x: -720, y: 100), CGPoint(x: -980, y: 260)] {
             let frame = place(point)
@@ -181,31 +181,31 @@ import Testing
     }
 
     @Test func indicatorHidesWhileThePageIsInFront() async {
-        guard NSScreen.main != nil else { return }
         final class Front { var value = true }
         let front = Front()
         let indicator = MeetingIndicatorController(controller: MeetingController(preview: .recording, meetingID: UUID(), startedAt: Date()),
-                                                   settings: SettingsStore(preview: AppSettings()), navigation: Navigation(), isPageInFront: { front.value }, open: {})
-        defer { indicator.panel.orderOut(nil) }
+                                                   settings: SettingsStore(preview: AppSettings()), navigation: Navigation(), dock: EdgeBench().dock(),
+                                                   isPageInFront: { front.value }, open: {})
+        defer { indicator.dock.removeFromScreen() }
         indicator.update()
-        #expect(!indicator.panel.isVisible)
+        #expect(!indicator.dock.tabPanel.isVisible)
         front.value = false
         indicator.update()
-        #expect(await wait { indicator.panel.isVisible && indicator.panel.alphaValue == 1 })
-        #expect(!indicator.panel.isKeyWindow && !indicator.panel.canBecomeKey, "打っているアプリからフォーカスを奪わない")
-        #expect(indicator.panel.sharingType == .none)
+        #expect(await wait { indicator.dock.tabPanel.isVisible && indicator.dock.tabPanel.alphaValue == 1 })
+        #expect(!indicator.dock.tabPanel.isKeyWindow && !indicator.dock.tabPanel.canBecomeKey, "打っているアプリからフォーカスを奪わない")
+        #expect(indicator.dock.tabPanel.sharingType == .none)
         front.value = true
         indicator.update()
-        #expect(await wait { !indicator.panel.isVisible })
+        #expect(await wait { !indicator.dock.tabPanel.isVisible })
     }
 
     @Test func indicatorNeverShowsWithoutARecording() async {
         for phase in [MeetingController.Phase.idle, .starting] {
             let indicator = MeetingIndicatorController(controller: MeetingController(preview: phase), settings: SettingsStore(preview: AppSettings()),
-                                                       navigation: Navigation(), isPageInFront: { false }, open: {})
+                                                       navigation: Navigation(), dock: EdgeBench().dock(), isPageInFront: { false }, open: {})
             indicator.update()
             try? await Task.sleep(for: .milliseconds(50))
-            #expect(!indicator.panel.isVisible)
+            #expect(!indicator.dock.tabPanel.isVisible)
         }
     }
 

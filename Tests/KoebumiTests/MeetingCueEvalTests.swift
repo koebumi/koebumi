@@ -94,17 +94,16 @@ import Testing
         #expect(size(nil, nil).width == 280 && size(off, nil).width == 280 && size(on, nil).width == 340, "\(size(nil, nil)) \(size(off, nil)) \(size(on, nil))")
     }
 
-    @Test func 小さな窓は答えがあるときだけ札を足す() {
-        let settings = SettingsStore(preview: AppSettings()), controller = MeetingController(preview: .recording, meetingID: UUID(), startedAt: Date())
-        func size(_ glance: CueGlance?) -> CGSize {
-            NSHostingView(rootView: MeetingIndicatorView(controller: controller, settings: settings, notice: MeetingIndicatorNotice(), glance: glance).environment(\.isSnapshot, true)).fittingSize
+    @Test func 札は答えがあるときだけ出す() {
+        let settings = SettingsStore(preview: AppSettings())
+        func size(_ glance: CueGlance) -> CGSize {
+            NSHostingView(rootView: MeetingCueGlanceCard(glance: glance, settings: settings).environment(\.isSnapshot, true)).fittingSize
         }
         func glance(_ list: [MeetingCue]) -> CueGlance { CueGlance(MeetingCues(preview: list, settings: settings, materials: CueMaterialStore(file: nil))) }
-        let bar = size(nil)
-        #expect(size(glance([])) == bar && size(glance([SnapshotCues.thinking])) == bar)
+        #expect(size(glance([])).height == 0 && size(glance([SnapshotCues.thinking])).height == 0)
         let card = size(glance([SnapshotCues.brochures]))
-        #expect(card.width == MeetingCueGlanceCard.width + VoiceBarView.margin * 2 && card.height > bar.height + 60)
+        #expect(card.width == MeetingCueGlanceCard.width && card.height > 60)
         settings.settings.meetingCueGlance = false
-        #expect(size(glance([SnapshotCues.brochures])) == bar, "設定で消せる")
+        #expect(size(glance([SnapshotCues.brochures])).height == 0, "設定で消せる")
     }
 }

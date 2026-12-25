@@ -13,6 +13,10 @@ struct MeetingsPreview {
     var tab: MeetingTab = .minutes
     /// 根拠を開いておく行（MinutesView の行の名前）
     var openedLine: String?
+    /// 書き起こしで、読み返している間に増えた発言の数。検索に打った文。マウスを乗せた発言
+    var unread: Int?
+    var search: String?
+    var hoveredUtterance: Int?
     /// AI を選ぶ部品を出しておくか
     var choosingEngine = false
 }

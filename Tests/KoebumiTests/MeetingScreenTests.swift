@@ -117,15 +117,15 @@ private final class SilentCapture: MeetingCapture, @unchecked Sendable {
 
     /// 消え始めた直後に出すことになっても、透明のまま残らない
     @Test func theIndicatorComesBackWhileFadingOut() async throws {
-        guard NSScreen.main != nil else { return }
         final class Front { var value = false }
         let front = Front()
         let indicator = MeetingIndicatorController(controller: MeetingController(preview: .recording, meetingID: UUID(), startedAt: Date()),
-                                                   settings: SettingsStore(preview: AppSettings()), navigation: Navigation(), isPageInFront: { front.value }, open: {})
-        defer { indicator.panel.orderOut(nil) }
+                                                   settings: SettingsStore(preview: AppSettings()), navigation: Navigation(), dock: EdgeBench().dock(),
+                                                   isPageInFront: { front.value }, open: {})
+        defer { indicator.dock.removeFromScreen() }
         func shown() async throws -> Bool {
             for _ in 0..<300 {
-                if indicator.panel.isVisible, indicator.panel.alphaValue == 1 { return true }
+                if indicator.dock.tabPanel.isVisible, indicator.dock.tabPanel.alphaValue == 1 { return true }
                 try await Task.sleep(for: .milliseconds(10))
             }
             return false
@@ -161,7 +161,7 @@ private final class SilentCapture: MeetingCapture, @unchecked Sendable {
     // MARK: 小さな窓
 
     private func indicator(_ controller: MeetingController, _ navigation: Navigation, front: @escaping @MainActor () -> Bool) -> MeetingIndicatorController {
-        MeetingIndicatorController(controller: controller, settings: SettingsStore(preview: AppSettings()), navigation: navigation, isPageInFront: front, open: {})
+        MeetingIndicatorController(controller: controller, settings: SettingsStore(preview: AppSettings()), navigation: navigation, dock: EdgeBench().dock(), isPageInFront: front, open: {})
     }
 
     private func wait(_ condition: () -> Bool) async -> Bool {
@@ -171,40 +171,38 @@ private final class SilentCapture: MeetingCapture, @unchecked Sendable {
 
     /// 録音中に別の会議を読んでいると、画面のどこにも止めるボタンがない
     @Test func theIndicatorShowsWhileReadingAnotherMeeting() async {
-        guard NSScreen.main != nil else { return }
         let recording = UUID(), navigation = Navigation()
         let indicator = indicator(MeetingController(preview: .recording, meetingID: recording, startedAt: Date()), navigation) { true }
-        defer { indicator.panel.orderOut(nil) }
+        defer { indicator.dock.removeFromScreen() }
         navigation.open(meeting: UUID())
-        #expect(await wait { indicator.panel.isVisible && indicator.panel.alphaValue == 1 })
+        #expect(await wait { indicator.dock.tabPanel.isVisible && indicator.dock.tabPanel.alphaValue == 1 })
         navigation.open(meeting: recording)
-        #expect(await wait { !indicator.panel.isVisible })
+        #expect(await wait { !indicator.dock.tabPanel.isVisible })
     }
 
     /// 自分で止めていないときの理由は、閉じるか、議事録の画面を開くまで残る。一度開いたら、離れてもまた出さない
     @Test func theReasonStaysUntilItIsRead() async throws {
-        guard NSScreen.main != nil else { return }
         final class Front { var value = false }
         let front = Front()
         let indicator = indicator(MeetingController(preview: .idle), Navigation()) { front.value }
-        defer { indicator.panel.orderOut(nil) }
+        defer { indicator.dock.removeFromScreen() }
         indicator.show(stopReason: "Mac がスリープしたので録音を止めました。ここまでの録音は残っています。")
-        #expect(await wait { indicator.panel.isVisible && indicator.panel.alphaValue == 1 })
-        #expect(!indicator.panel.isKeyWindow)
+        #expect(await wait { indicator.dock.tabPanel.isVisible && indicator.dock.tabPanel.alphaValue == 1 })
+        #expect(!indicator.dock.tabPanel.isKeyWindow && indicator.dock.state.shown == .open, "窓を開いたまま出す")
         indicator.update()
-        #expect(indicator.panel.isVisible)
+        #expect(indicator.dock.tabPanel.isVisible && indicator.dock.windowPanel.isVisible)
         front.value = true
         indicator.update()
-        #expect(await wait { !indicator.panel.isVisible })
+        #expect(await wait { !indicator.dock.tabPanel.isVisible })
         front.value = false
         indicator.update()
         try await Task.sleep(for: .milliseconds(100))
-        #expect(!indicator.panel.isVisible)
+        #expect(!indicator.dock.tabPanel.isVisible)
 
         indicator.show(stopReason: "理由")
-        #expect(await wait { indicator.panel.isVisible && indicator.panel.alphaValue == 1 })
+        #expect(await wait { indicator.dock.tabPanel.isVisible && indicator.dock.tabPanel.alphaValue == 1 })
         indicator.show(stopReason: nil)
-        #expect(await wait { !indicator.panel.isVisible })
+        #expect(await wait { !indicator.dock.tabPanel.isVisible })
     }
 
     // MARK: 名前

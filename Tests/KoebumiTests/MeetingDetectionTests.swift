@@ -811,7 +811,7 @@ private final class FakeMonitor: AudioUseMonitoring, @unchecked Sendable {
         guard let screen = NSScreen.main?.visibleFrame else { return }
         let bench = Bench()
         let indicator = FloatingPanel()
-        let notice = MeetingNoticeController(detector: bench.detector, settings: bench.settings, indicator: indicator)
+        let notice = MeetingNoticeController(detector: bench.detector, settings: bench.settings, avoiding: [indicator])
         defer {
             notice.panel.orderOut(nil)
             indicator.orderOut(nil)
@@ -822,7 +822,7 @@ private final class FakeMonitor: AudioUseMonitoring, @unchecked Sendable {
         #expect(await bench.wait { notice.panel.isVisible && notice.panel.alphaValue == 1 })
         #expect(!notice.panel.isKeyWindow && !notice.panel.canBecomeKey && notice.panel.sharingType == .none)
         // 同じ場所に、録音中の小さな窓が後から出る
-        indicator.setFrame(MeetingIndicatorPlacement.frame(size: CGSize(width: 130, height: 60), in: notice.panel.screen?.visibleFrame ?? screen, moved: nil), display: false)
+        indicator.setFrame(EdgePlacement.tab(CGSize(width: 36, height: 80), at: nil, in: notice.panel.screen?.visibleFrame ?? screen), display: false)
         indicator.orderFrontRegardless()
         #expect(await bench.wait { !notice.panel.frame.intersects(indicator.frame) })
         bench.detector.dismiss()
@@ -831,9 +831,9 @@ private final class FakeMonitor: AudioUseMonitoring, @unchecked Sendable {
 
     @Test func theNoticeAvoidsTheIndicator() {
         let screen = CGRect(x: 0, y: 0, width: 1440, height: 800), size = CGSize(width: 340, height: 120)
-        let place = { MeetingNoticePlacement.frame(size: size, in: screen, moved: $0, avoiding: $1) }
-        let usual = MeetingIndicatorPlacement.frame(size: size, in: screen, moved: nil)
-        #expect(place(nil, nil) == usual)
+        let place = { (moved: CGPoint?, other: CGRect?) in MeetingNoticePlacement.frame(size: size, in: screen, moved: moved, avoiding: other.map { [$0] } ?? []) }
+        let usual = place(nil, nil)
+        #expect(usual.maxX == screen.maxX && usual.maxY == screen.maxY - 130)
         #expect(place(nil, CGRect(x: 0, y: 0, width: 130, height: 60)) == usual, "離れていれば動かさない")
         for y in stride(from: 0.0, through: 740, by: 20) {
             for x in [0.0, 500, 655, 1000, 1310] {
@@ -842,6 +842,15 @@ private final class FakeMonitor: AudioUseMonitoring, @unchecked Sendable {
                     let frame = place(moved, indicator)
                     #expect(screen.contains(frame) && !frame.intersects(indicator), "\(indicator) \(frame)")
                 }
+            }
+        }
+        // 開いた窓とも重ならない。窓が高くて上下に入らなければ、横に置く
+        for height in [290.0, 560, 780] {
+            for position in stride(from: 0.0, through: 1, by: 0.1) {
+                let tab = EdgePlacement.tab(CGSize(width: 36, height: 80), at: EdgePosition(side: .right, height: position, screen: ""), in: screen)
+                let window = EdgePlacement.window(CGSize(width: 340, height: height), tab: tab, side: .right, in: screen)
+                let frame = MeetingNoticePlacement.frame(size: size, in: screen, moved: nil, avoiding: [tab, window])
+                #expect(screen.contains(frame) && !frame.intersects(tab) && !frame.intersects(window), "\(height) \(position) \(frame)")
             }
         }
     }

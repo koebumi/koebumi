@@ -1,6 +1,7 @@
 import SwiftUI
 
-/// 録音中の小さな窓の下に出す、最新の答え 1 つ。いつ替えるかは CueGlance が決める
+/// 最新の答え 1 つの札。いつ替えるかは CueGlance が決める。
+/// まだどこにも出していない。端の窓（MeetingWindowAnswers）につなぐときに、中身を移して消す
 struct MeetingCueGlanceCard: View {
     @ObservedObject var glance: CueGlance
     @ObservedObject var settings: SettingsStore

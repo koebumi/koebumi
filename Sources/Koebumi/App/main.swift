@@ -15,6 +15,15 @@ if CommandLine.arguments.contains("--meeting-window-tree") {
     MainActor.assumeIsolated { exit(CLI.meetingWindowTree(CommandLine.arguments)) }
 }
 
+// 開発用: `Koebumi --edge-demo [秒数]` で、録音中のつまみと窓を試す（App/EdgeDemo.swift）。ファイルに触らないように、モデルの置き場を決めるより先に始める
+if CommandLine.arguments.contains("--edge-demo") {
+    MainActor.assumeIsolated {
+        NSApplication.shared.setActivationPolicy(.accessory)
+        EdgeDemo.start(CommandLine.arguments)
+        NSApplication.shared.run()
+    }
+}
+
 // この Mac のモデルを Application Support に置く。古い版が Caches に置いたモデルは、ここで移す（Speech/LocalModelLocation.swift）。
 // CLI でも設定画面と同じモデルを使うよう、どのコマンドよりも先に呼ぶ
 LocalModelLocation.activate()

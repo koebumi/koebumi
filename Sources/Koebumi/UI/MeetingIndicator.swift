@@ -2,49 +2,88 @@ import AppKit
 import Combine
 import SwiftUI
 
-/// 会議の録音中に、ほかのアプリの上に出す小さな窓。経過時間と止めるボタンだけを置く。
-/// 自分で止めていないのに録音が止まったときは、同じ場所に理由を残す。
-/// フォーカスを奪わない。押すと議事録の画面を開き、ドラッグで動かせる
+/// 会議の録音中に、画面の端に出すつまみと、そこから開く窓。つまみには、録音していることと、録れている音の大きさだけを出す（ボタンを置かない）。
+/// 窓には、書き起こし・最新の答え・質問の欄を出す。答えと質問は、答える部品が answers に渡したときだけ出す。
+/// 自分で止めていないのに録音が止まったときは、窓を開いて理由を残す。初めての録音では、使い方をつまみの横に 1 回だけ出す
 @MainActor
 final class MeetingIndicatorController {
-    let panel = FloatingPanel()
+    /// 質問に答える部品が、答えと質問の欄を渡す口
+    let answers = MeetingWindowAnswers()
+    let dock: EdgeDock
+    /// 初めての 1 回だけ出す、使い方の案内
+    struct Guide {
+        /// 出す必要がないか（もう出した、または自分で窓を開いた）
+        var isDone: @MainActor () -> Bool
+        var finish: @MainActor () -> Void
+        /// つまみが出てから案内を出すまでと、出しておく時間（秒）
+        var delay = 0.5, duration = 7.0
+
+        static func remembering(_ key: String, in defaults: UserDefaults = .standard) -> Guide {
+            Guide(isDone: { defaults.bool(forKey: key) }, finish: { defaults.set(true, forKey: key) })
+        }
+    }
+
+    private let guide: Guide?
+    private var guiding: Task<Void, Never>?
     private let controller: MeetingController
-    private let hosting: FirstMouseHostingView<MeetingIndicatorView>
     private let navigation: Navigation
-    private let notice = MeetingIndicatorNotice()
+    private let model: MeetingWindowModel
     /// 止まった理由を、まだ読んでいない
     private var hasNotice = false
-    /// 出しているつもりか。消える途中の alphaValue は 1 に見えることがあり、窓からは読み取れない
-    private var isShown = false
     /// 議事録の画面（一覧か、どれかの会議）が前にあるか
     private let isPageInFront: @MainActor () -> Bool
-    /// 動かした位置（右上の角）。下に答えが出ても、上の端が動かないようにする。アプリが動いている間は、次の会議でも同じところに出す
-    private var moved: NSPoint?
     private var cancellables: Set<AnyCancellable> = []
 
-    /// cues を渡すと、下に最新の答えを出す
-    init(controller: MeetingController, settings: SettingsStore, navigation: Navigation, cues: MeetingCues? = nil,
-         isPageInFront: @escaping @MainActor () -> Bool, open: @escaping @MainActor () -> Void) {
+    /// stop を渡すと、窓の「止める」で録音の代わりにそれを呼ぶ（見本用）
+    init(controller: MeetingController, settings: SettingsStore, navigation: Navigation, store: @escaping @MainActor () -> MeetingStore = { .shared },
+         dock: EdgeDock? = nil, guide: Guide? = nil, isPageInFront: @escaping @MainActor () -> Bool,
+         stop: (@MainActor () -> Void)? = nil, open: @escaping @MainActor () -> Void) {
+        let dock = dock ?? EdgeDock(.remembering("MeetingEdgePosition"))
         self.controller = controller
         self.navigation = navigation
+        self.dock = dock
+        self.guide = guide
         self.isPageInFront = isPageInFront
-        hosting = FirstMouseHostingView(rootView: MeetingIndicatorView(controller: controller, settings: settings, notice: notice, glance: cues.map { CueGlance($0) }))
-        panel.hasShadow = false
-        panel.contentView = hosting
-        // 画面共有に映りにくくする。macOS 15 以降は映ることがあるので、画面の文では約束しない
-        panel.sharingType = .none
-        hosting.rootView.open = open
-        hosting.rootView.moved = { [weak self] in self?.settle() }
-        hosting.rootView.onResize = { [weak self] in DispatchQueue.main.async { self?.place() } }
+        model = MeetingWindowModel()
+        model.actions = .init(
+            stop: stop ?? { controller.stop() },
+            open: { [weak dock] in
+                dock?.close()
+                open()
+            },
+            dismiss: { controller.stopReason = nil },
+            pin: { [weak dock] in dock?.setPinned($0) },
+            press: { [weak dock] in
+                dock?.pressed()
+                dock?.released()
+            },
+            watchEscape: { [weak dock] in dock?.watchEscape($0) })
+        dock.setContent(tab: MeetingTabContent(controller: controller, model: model),
+                        window: MeetingWindowView(controller: controller, model: model, answers: answers, store: store))
 
-        settings.$settings.map(\.voiceBarAppearance).removeDuplicates().receive(on: RunLoop.main).sink { [weak self] appearance in
+        settings.$settings.map(\.voiceBarAppearance).removeDuplicates().receive(on: RunLoop.main).sink { [weak dock] appearance in
             switch appearance {
-            case .theme: self?.panel.appearance = nil
-            case .light: self?.panel.appearance = NSAppearance(named: .aqua)
-            case .dark: self?.panel.appearance = NSAppearance(named: .darkAqua)
+            case .theme: dock?.appearance = nil
+            case .light: dock?.appearance = NSAppearance(named: .aqua)
+            case .dark: dock?.appearance = NSAppearance(named: .darkAqua)
             }
         }
         .store(in: &cancellables)
+        answers.peek = { [weak self] in self?.peek(for: $0) }
+        answers.extend = { [weak self] seconds in
+            if let self, !model.isGuiding { self.dock.extendPeek(for: seconds) }
+        }
+        answers.lowerPeek = { [weak self] in
+            // 案内が出ている間に、前の答えを下げられても、案内は閉じない
+            if let self, !model.isGuiding { self.dock.endPeek() }
+        }
+        // 窓を開くと、答えの場所にもポインタが載る。答えだけを出している間も同じ
+        dock.state.$isPointerInWindow.removeDuplicates().sink { [answers] in answers.isPointerInside = $0 }.store(in: &cancellables)
+        // つまみに触れるか、窓を開いたら、案内はもう要らない
+        dock.state.$isExpanded.filter { $0 }.sink { [weak self] _ in self?.endGuide() }.store(in: &cancellables)
+        dock.state.$shown.filter { $0 == .open }.sink { [weak self] _ in self?.learned() }.store(in: &cancellables)
+        controller.$warnings.filter { !$0.isEmpty }.sink { [weak self] _ in self?.endGuide() }.store(in: &cancellables)
+        controller.$startedAt.compactMap { $0 }.sink { [model] in model.start = $0 }.store(in: &cancellables)
 
         // 前にある画面が変わるもの。どれも変わった後の状態を読みたいので、次の回で確かめる
         let center = NotificationCenter.default
@@ -56,21 +95,19 @@ final class MeetingIndicatorController {
             .receive(on: RunLoop.main)
             .sink { [weak self] in self?.update() }
             .store(in: &cancellables)
-        // 画面を外したり、並べ方を変えたりしたとき
-        center.publisher(for: NSApplication.didChangeScreenParametersNotification).receive(on: RunLoop.main)
-            .sink { [weak self] _ in self?.place() }
-            .store(in: &cancellables)
+        // 打ちかけの質問を、次の会議に持ち越さない。欄が打つのをやめるとき（上の update）に文を書き戻すので、その後で消す
+        controller.$phase.removeDuplicates().filter { $0 != .recording }.receive(on: RunLoop.main).sink { [model] _ in model.question = "" }.store(in: &cancellables)
     }
 
     /// 録音中の会議か一覧を開いていれば、経過時間も止めるボタンもそこにある。別の会議を読んでいるときは出す
     private var isRecordingInFront: Bool { isPageInFront() && (navigation.meeting == nil || navigation.meeting == controller.meetingID) }
     private var shouldShow: Bool { hasNotice || (controller.phase == .recording && !isRecordingInFront) }
 
-    /// 自分で止めていないのに録音が止まった理由を出す。閉じるか、議事録の画面を開くまで残す。nil なら消す
+    /// 自分で止めていないのに録音が止まった理由を、窓を開いて出す。閉じるか、議事録の画面を開くまで残す。nil なら消す
     func show(stopReason: String?) {
         hasNotice = stopReason != nil
         if let stopReason {
-            notice.reason = stopReason
+            model.stop(because: stopReason)
             MeetingAnnouncement.post(stopReason)
         }
         update()
@@ -79,214 +116,477 @@ final class MeetingIndicatorController {
     func update() {
         // 議事録の画面の上端にも同じ理由が出る
         if hasNotice, isPageInFront() { hasNotice = false }
+        // 消える間は、中身をそのまま見せる
         guard shouldShow else {
-            guard isShown else { return }
-            isShown = false
-            // 消える間は、中身をそのまま見せる
-            ScreenPlacement.hide(panel) { [weak self] in self?.shouldShow ?? false }
-            return
+            guiding?.cancel()
+            return dock.hide()
         }
-        if !hasNotice { notice.reason = nil }
-        if isShown { return }
-        isShown = true
-        if !panel.isVisible {
-            panel.alphaValue = 0
-            place(on: ScreenPlacement.activeScreen)
-        }
-        panel.orderFrontRegardless()
-        NSAnimationContext.runAnimationGroup { context in
-            context.duration = Motion.fade.duration
-            panel.animator().alphaValue = 1
+        if !hasNotice, model.reason != nil { model.reason = nil }
+        let isNew = !dock.isShown
+        dock.show()
+        if dock.hover.isHeld != hasNotice { dock.setHeld(hasNotice) }
+        if isNew { startGuide() }
+    }
+
+    /// 答えだけの窓を出す。案内が出ていれば、答えに替える
+    private func peek(for seconds: Double) {
+        guiding?.cancel()
+        model.isGuiding = false
+        dock.peek(for: seconds)
+    }
+
+    // MARK: 初めての案内
+
+    private func startGuide() {
+        guiding?.cancel()
+        model.isGuiding = false
+        guard let guide, !guide.isDone(), !hasNotice else { return }
+        guiding = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(guide.delay))
+            // 警告や答えを優先し、次の録音に回す
+            guard !Task.isCancelled, let self, dock.hover.stage == .closed, !dock.hover.isInside, !dock.hover.isDragging, controller.warnings.isEmpty, !guide.isDone() else { return }
+            model.isGuiding = true
+            guide.finish()
+            dock.peek(for: .infinity)
+            try? await Task.sleep(for: .seconds(guide.duration))
+            if !Task.isCancelled { endGuide() }
         }
     }
 
-    /// 動かし終えたところで、画面の外と、音声バーの場所を避ける
-    private func settle() {
-        moved = NSPoint(x: panel.frame.maxX, y: panel.frame.maxY)
-        place()
-        moved = NSPoint(x: panel.frame.maxX, y: panel.frame.maxY)
-    }
-
-    private func place(on screen: NSScreen? = nil) {
-        hosting.layoutSubtreeIfNeeded()
-        let size = hosting.fittingSize
-        let moved = moved.map { NSPoint(x: $0.x - size.width, y: $0.y - size.height) }
-        let visible: NSRect?
-        if let moved {
-            let center = NSPoint(x: moved.x + size.width / 2, y: moved.y + size.height / 2)
-            visible = (NSScreen.screens.first { NSMouseInRect(center, $0.frame, false) } ?? screen ?? panel.screen ?? NSScreen.main)?.visibleFrame
-        } else {
-            visible = (screen ?? panel.screen ?? NSScreen.main)?.visibleFrame
+    /// 消えていく間は、案内の文をそのまま見せる
+    private func endGuide() {
+        guiding?.cancel()
+        guard model.isGuiding, dock.hover.stage == .peek else { return }
+        // 状態を変えている途中で呼ばれるので、次の回で閉じる
+        DispatchQueue.main.async { [weak self] in
+            if let self, model.isGuiding { dock.endPeek() }
         }
-        guard let visible, size.width > 0 else { return }
-        panel.place(MeetingIndicatorPlacement.frame(size: size, in: visible, moved: moved))
     }
-}
 
-enum MeetingIndicatorPlacement {
-    /// 音声バーと、その上の札が出る範囲（画面の下中央）。いちばん長い知らせ（幅 490pt ほど）と、2 行の札（上まで 160pt ほど）が入る
-    static let voiceBar = CGSize(width: 520, height: 170)
-    /// 右上は通知が出るので、その下に置く
-    static let top: CGFloat = 130
-
-    /// 出す場所。動かしていなければ右の端。動かしていれば、画面の中に収め、音声バーの範囲に入っていたら、その上へずらす
-    static func frame(size: CGSize, in visible: CGRect, moved: CGPoint?) -> CGRect {
-        var origin = moved ?? CGPoint(x: visible.maxX - size.width, y: visible.maxY - top - size.height)
-        origin.x = max(visible.minX, min(origin.x, visible.maxX - size.width))
-        origin.y = max(visible.minY, min(origin.y, visible.maxY - size.height))
-        let bar = CGRect(x: visible.midX - voiceBar.width / 2, y: visible.minY, width: voiceBar.width, height: voiceBar.height)
-        if CGRect(origin: origin, size: size).intersects(bar) { origin.y = bar.maxY }
-        return CGRect(origin: origin, size: size)
+    /// 自分で窓を開いた。止まった理由を出すために開いたときは、数えない
+    private func learned() {
+        guiding?.cancel()
+        if let guide, !dock.hover.isHeld, !hasNotice, !guide.isDone() { guide.finish() }
     }
 }
 
-/// 小さな窓に出す、録音が止まった理由
+/// 質問に答える部品が、会議の窓に渡すもの。何も渡さなければ、答えの場所も質問の欄も出さない
 @MainActor
-final class MeetingIndicatorNotice: ObservableObject {
-    @Published var reason: String?
+final class MeetingWindowAnswers: ObservableObject {
+    /// 質問の欄と「直前の話に答える」のボタン
+    struct Asking {
+        /// 今は送れない理由。欄の下に出し、Enter を押しても送らない
+        var problem: String?
+        /// 「直前の話に答える」を押せるか
+        var canAnswerNow = true
+        /// 打った文を渡す。受け取ったら true を返す。false なら、打った文を欄に残す
+        var ask: @MainActor (String) -> Bool
+        var answerNow: @MainActor () -> Void
+    }
+
+    /// 最新の答え。nil なら、場所ごと出さない
+    @Published private(set) var answer: AnyView?
+    /// nil なら、質問の欄を出さない
+    @Published var asking: Asking?
+    /// 答えを出している窓に、ポインタが載っているか。載っている間は、答えを替えない
+    @Published fileprivate(set) var isPointerInside = false
+    fileprivate var peek: @MainActor (Double) -> Void = { _ in }
+    fileprivate var extend: @MainActor (Double) -> Void = { _ in }
+    fileprivate var lowerPeek: @MainActor () -> Void = {}
+
+    /// 最新の答えを出す。閉じていれば、答えだけの窓を seconds の間開く。開いていれば、窓が閉じるときに、残りの時間だけ出す。
+    /// 中身だけが変わるとき（続きが届いたなど）は、opens を false にする。まだ出していれば時間を数え直し、もう閉じていれば出し直さない。
+    /// ポインタが載っている間は、時間を止める
+    func show(_ answer: some View, opens: Bool = true, for seconds: Double = 9) {
+        self.answer = AnyView(answer)
+        if opens { peek(seconds) } else { extend(seconds) }
+    }
+
+    /// 答えだけの窓を、時間を待たずに閉じる。答えは、開いた窓には残る
+    func lower() { lowerPeek() }
+
+    /// 答えをなくす
+    func clear() {
+        lower()
+        answer = nil
+    }
 }
 
-struct MeetingIndicatorView: View {
+/// つまみと窓が分け合う、会議の窓の状態
+@MainActor
+final class MeetingWindowModel: ObservableObject {
+    struct Actions {
+        var stop: @MainActor () -> Void = {}
+        /// 議事録の画面を開く
+        var open: @MainActor () -> Void = {}
+        /// 止まった理由を閉じる
+        var dismiss: @MainActor () -> Void = {}
+        var pin: @MainActor (Bool) -> Void = { _ in }
+        /// つまみを押す
+        var press: @MainActor () -> Void = {}
+        var watchEscape: @MainActor (Bool) -> Void = { _ in }
+    }
+
+    /// 録音が止まった理由
+    @Published var reason: String?
+    /// 止まったときの経過時間
+    @Published var stoppedAfter: TimeInterval?
+    /// 止めるかを確かめている
+    @Published var isConfirming = false
+    /// 答えの代わりに、初めての案内を出している
+    @Published var isGuiding = false
+    /// 打ちかけの質問。窓を閉じても残す
+    @Published var question = ""
+    /// 最後に録音を始めた時刻。消える間も、止める前の時間を出しておく
+    @Published var start: Date?
+    var actions = Actions()
+
+    func stop(because reason: String) {
+        self.reason = reason
+        stoppedAfter = start.map { Date().timeIntervalSince($0) }
+        isConfirming = false
+    }
+}
+
+// MARK: - つまみ
+
+/// つまみの中身。Koebumi の印と、録れている音の大きさ
+struct MeetingTabContent: View {
     @ObservedObject var controller: MeetingController
-    @ObservedObject var settings: SettingsStore
-    @ObservedObject var notice: MeetingIndicatorNotice
-    var glance: CueGlance? = nil
-    var open: @MainActor () -> Void = {}
-    var moved: @MainActor () -> Void = {}
-    /// 経過時間の桁が増えて幅が変わったとき
-    var onResize: @MainActor () -> Void = {}
-    /// 消える間も、止める前の時間を出しておく
-    @State private var lastStart: Date?
+    @ObservedObject var model: MeetingWindowModel
+    @Environment(\.isSnapshot) private var isSnapshot
 
     var body: some View {
-        VStack(alignment: .trailing, spacing: 8) {
+        let start = controller.startedAt ?? model.start ?? Date()
+        VStack(spacing: 8) {
+            KoebumiMark(size: 18).opacity(model.reason == nil ? 1 : 0.45)
+            // 直してほしいことがあるときは、棒を「!」に替える
             Group {
-                if let reason = notice.reason { stopped(reason) } else { recording }
+                if model.reason != nil || !controller.warnings.isEmpty {
+                    EdgeAlertBadge()
+                } else if isSnapshot {
+                    // Core Animation の層は画像に写らない
+                    let level = max(controller.levels.me, controller.levels.others)
+                    HStack(spacing: EdgeBars.spacing) {
+                        ForEach(Array(EdgeBars.heights([level, level, level]).enumerated()), id: \.offset) { _, height in
+                            RoundedRectangle(cornerRadius: EdgeBars.width / 2).fill(Palette.success).frame(width: EdgeBars.width, height: height)
+                        }
+                    }
+                } else {
+                    EdgeLevelBars(level: controller.levels.$me.combineLatest(controller.levels.$others).map { max($0, $1) }.eraseToAnyPublisher()).fixedSize()
+                }
             }
-            .modifier(BarSurface(appearance: settings.settings.voiceBarAppearance))
-            if let glance, notice.reason == nil { MeetingCueGlanceCard(glance: glance, settings: settings, open: open, moved: moved) }
+            .frame(height: EdgeBars.height)
         }
-        .fixedSize()
-        .padding(VoiceBarView.margin)
-        .onGeometryChange(for: CGSize.self, of: \.size) { _ in onResize() }
-        .onChange(of: controller.startedAt, initial: true) { _, start in if let start { lastStart = start } }
+        .modifier(TabAccessibility(start: start, warning: controller.warnings.first?.message, reason: model.reason))
+        .accessibilityAddTraits(.isButton)
+        .accessibilityHint(t("書き起こしの窓を開いたままにするか、閉じます", "Keeps the transcript window open, or closes it"))
+        .accessibilityAction { model.actions.press() }
+        .accessibilityActions {
+            if model.reason == nil {
+                Button(t("記録を止める", "Stop recording")) {
+                    model.actions.pin(true)
+                    model.isConfirming = true
+                }
+            }
+            Button(t("議事録の画面を開く", "Open the meeting")) { model.actions.open() }
+        }
+    }
+}
+
+private struct TabAccessibility: ViewModifier {
+    var start: Date
+    var warning: String?
+    var reason: String?
+
+    func body(content: Content) -> some View {
+        if let reason {
+            content.accessibilityElement(children: .ignore)
+                .accessibilityLabel(t("会議の録音が止まりました", "Meeting recording stopped"))
+                .accessibilityValue(reason)
+        } else {
+            content.modifier(ElapsedAccessibility(label: t("会議を録音中", "Recording a meeting"), start: start, warning: warning))
+        }
+    }
+}
+
+// MARK: - 窓
+
+struct MeetingWindowView: View {
+    @ObservedObject var controller: MeetingController
+    @ObservedObject var model: MeetingWindowModel
+    @ObservedObject var answers: MeetingWindowAnswers
+    var store: @MainActor () -> MeetingStore
+    @EnvironmentObject private var dock: EdgeDock.State
+    /// 最後に質問を送った時刻
+    @State private var sentAt: ContinuousClock.Instant?
+
+    static let transcriptHeight: CGFloat = 212
+
+    var body: some View {
+        Group {
+            if let reason = model.reason {
+                stopped(reason).frame(width: EdgeWindowMetrics.width)
+            } else if dock.shown == .peek {
+                if model.isGuiding {
+                    MeetingGuideView()
+                } else if let answer = answers.answer {
+                    CappedHeight(limit: 240) { answer.padding(.horizontal, 15).padding(.top, 12).padding(.bottom, 13) }.frame(width: EdgeWindowMetrics.width)
+                }
+            } else {
+                recording.frame(width: EdgeWindowMetrics.width)
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(t("会議の書き起こし", "Meeting transcript"))
+        // 窓から離れるか Esc で、止めるのをやめる
+        .onChange(of: dock.isPointerInWindow) { _, inside in if !inside { model.isConfirming = false } }
+        .onReceive(dock.escaped) { model.isConfirming = false }
+        .onChange(of: model.isConfirming, initial: true) { _, confirming in model.actions.watchEscape(confirming) }
+        .onDisappear {
+            model.isConfirming = false
+            // 消えた後の変更は、onChange に届かない
+            model.actions.watchEscape(false)
+        }
     }
 
     private var recording: some View {
-        let start = controller.startedAt ?? lastStart ?? Date()
-        return HStack(spacing: 0) {
-            HStack(spacing: 9) {
-                // 直してほしいことがあるときは、点を「!」に替える
-                if let warning = controller.warnings.first {
-                    SymbolBadge(symbol: "exclamationmark", size: 14).help(warning.message)
-                } else {
-                    StatusDot(color: Palette.text, pulsing: true).frame(width: 14)
+        VStack(alignment: .leading, spacing: 0) {
+            MeetingWindowHeader(model: model)
+            if !controller.warnings.isEmpty {
+                CappedHeight(limit: 140) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        ForEach(Array(controller.warnings.enumerated()), id: \.offset) { _, warning in message(warning.message) }
+                    }
+                    .padding(.horizontal, 15)
+                    .padding(.top, 2)
+                    .padding(.bottom, 8)
                 }
-                ElapsedTime(start: start)
-                    .font(.ui(13, .medium))
-                    .foregroundStyle(Palette.text)
-                    .fixedSize()
             }
-            .padding(.leading, 11)
-            .padding(.trailing, 9)
-            .frame(height: 36)
-            .overlay(PanelHandle(click: open, moved: moved).accessibilityHidden(true))
-            .modifier(ElapsedAccessibility(label: t("会議を録音中", "Recording a meeting"), start: start, warning: controller.warnings.first?.message))
-            .accessibilityAddTraits(.isButton)
-            .accessibilityHint(t("議事録の画面を開きます", "Opens the meeting"))
-            .accessibilityAction { open() }
-            StopButton { controller.stop() }
+            Group {
+                if let id = controller.meetingID {
+                    MeetingWindowTranscript(id: id, store: store(), drafts: controller.drafts).id(id)
+                } else {
+                    // 止めた後の、消えていく間
+                    Color.clear
+                }
+            }
+            // 警告が長いときも、小さい画面に収める
+            .frame(height: controller.warnings.isEmpty ? Self.transcriptHeight : 130)
+            // 文が増えても動かないように、書き起こしの外に置く。地は変えず、線だけで区切る
+            if let answer = answers.answer {
+                Rectangle().fill(Palette.divider).frame(height: 1).accessibilityHidden(true)
+                CappedHeight(limit: 200) { answer.padding(.horizontal, 14).padding(.top, 10).padding(.bottom, answers.asking == nil ? 13 : 5) }
+            }
+            if let asking = answers.asking { ask(asking) }
         }
-        .padding(.trailing, 5)
+    }
+
+    private func ask(_ asking: MeetingWindowAnswers.Asking) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            EdgeTextField(placeholder: t("会議について質問", "Ask about this meeting"), sendTitle: t("質問を送る", "Send the question"), text: $model.question,
+                          canSend: asking.problem == nil) { question in
+                guard asking.problem == nil, asking.ask(question) else { return false }
+                sentAt = .now
+                return true
+            } accessory: {
+                Button(t("直前の話に答える", "Answer the last remark")) {
+                    // 送ると、送るボタンのあった所にこのボタンが出る。続けて 2 回押しても、別の質問を送らない
+                    guard sentAt.map({ .now - $0 > .seconds(max(0.6, NSEvent.doubleClickInterval)) }) ?? true else { return }
+                    // 打った直後、送るボタンに替わる前に押された 1 回も、別の質問にしない
+                    guard model.question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+                    asking.answerNow()
+                }
+                .buttonStyle(EdgeButtonStyle(kind: .strong))
+                .disabled(asking.problem != nil || !asking.canAnswerNow)
+                .help(t("相手の直前の話に答えます", "Answers the last thing said"))
+                .fixedSize()
+            }
+            if let problem = asking.problem {
+                Text(problem).font(.ui(12)).foregroundStyle(Palette.textSecondary).fixedSize(horizontal: false, vertical: true).padding(.horizontal, 6).padding(.bottom, 2)
+            }
+        }
+        .padding(EdgeWindowMetrics.inset)
+    }
+
+    private func message(_ text: String) -> some View {
+        HStack(alignment: .top, spacing: 9) {
+            EdgeAlertBadge()
+            Text(text)
+                .font(.ui(12.5))
+                .foregroundStyle(Palette.text)
+                .lineSpacing(2)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .accessibilityElement(children: .combine)
     }
 
     private func stopped(_ reason: String) -> some View {
-        HStack(alignment: .top, spacing: 4) {
-            HStack(alignment: .top, spacing: 9) {
-                SymbolBadge(symbol: "exclamationmark", size: 16)
-                Text(reason)
-                    .font(.ui(12.5))
-                    .foregroundStyle(Palette.text)
-                    .lineSpacing(2)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(width: 236, alignment: .leading)
+        VStack(alignment: .leading, spacing: 11) {
+            HStack(alignment: .top, spacing: 4) {
+                message(reason).padding(.top, 6)
+                EdgeIconButton(symbol: "xmark", help: t("閉じる", "Close")) { model.actions.dismiss() }
             }
-            .padding(.vertical, 5)
-            .overlay(PanelHandle(click: open, moved: moved).accessibilityHidden(true))
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(t("会議の録音が止まりました", "Meeting recording stopped"))
-            .accessibilityValue(reason)
-            .accessibilityAddTraits(.isButton)
-            .accessibilityHint(t("議事録の画面を開きます", "Opens the meeting"))
-            .accessibilityAction { open() }
-            IconButton(symbol: "xmark", help: t("閉じる", "Close"), size: 26) { controller.stopReason = nil }
+            Button(t("議事録の画面を開く", "Open the meeting")) { model.actions.open() }
+                .buttonStyle(EdgeButtonStyle(kind: .outline))
+                .padding(.leading, 25)
         }
-        .padding(.leading, 12)
-        .padding(.trailing, 7)
-        .padding(.vertical, 8)
+        .padding(.leading, 14)
+        .padding([.top, .trailing], EdgeWindowMetrics.inset)
+        .padding(.bottom, 14)
     }
 }
 
-private struct StopButton: View {
-    var action: () -> Void
-    @State private var hovering = false
+/// 初めての録音で、つまみの横に 1 回だけ出す
+struct MeetingGuideView: View {
+    var body: some View {
+        Text(t("乗せると、書き起こしが開きます。\nつかむと、画面の端で動かせます。", "Point here to open the transcript.\nDrag to move it along the screen edge."))
+            .font(.ui(13))
+            .lineSpacing(3.5)
+            .foregroundStyle(Palette.text)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 11)
+    }
+}
+
+/// 窓のいちばん上。「記録を止める」は、つまみから遠い側に置く。押すと、同じ行で確かめる
+struct MeetingWindowHeader: View {
+    @ObservedObject var model: MeetingWindowModel
+    @EnvironmentObject private var dock: EdgeDock.State
+    @AccessibilityFocusState private var keepFocused: Bool
 
     var body: some View {
-        Button(action: action) {
-            Image(systemName: "stop.fill")
-                .font(.system(size: 10, weight: .bold))
-                .foregroundStyle(Palette.inverseText)
-                .frame(width: 26, height: 26)
-                .background(Circle().fill(Palette.inverse.opacity(hovering ? 0.82 : 1)))
-                .contentShape(Rectangle().inset(by: -5))
+        HStack(spacing: 4) {
+            if dock.side == .right {
+                far
+                Spacer(minLength: 0)
+                near
+            } else {
+                near
+                Spacer(minLength: 0)
+                far
+            }
         }
-        .buttonStyle(.plain)
-        .background(PointerTracker { hovering = $0 }.accessibilityHidden(true))
-        .help(t("会議の記録を止める", "Stop recording the meeting"))
-        .accessibilityLabel(t("会議の記録を止める", "Stop recording the meeting"))
+        .padding(.horizontal, EdgeWindowMetrics.inset)
+        .frame(height: 44)
+        .onChange(of: model.isConfirming, initial: true) { _, confirming in if confirming { keepFocused = true } }
+    }
+
+    /// 1 回目に押した所には、ボタンを置かない。続けて 2 回押しても止まらない
+    @ViewBuilder
+    private var far: some View {
+        if model.isConfirming {
+            Text(t("記録を止めますか？", "Stop recording?"))
+                .font(.ui(12.5, .medium))
+                .foregroundStyle(Palette.text)
+                .fixedSize()
+                .padding(.horizontal, 8)
+        } else {
+            Button { model.isConfirming = true } label: {
+                HStack(spacing: 7) {
+                    RoundedRectangle(cornerRadius: 2, style: .continuous).frame(width: 9, height: 9)
+                    Text(t("記録を止める", "Stop recording"))
+                }
+            }
+            .buttonStyle(EdgeButtonStyle())
+            .fixedSize()
+        }
+    }
+
+    @ViewBuilder
+    private var near: some View {
+        if model.isConfirming {
+            if dock.side == .left { yes }
+            // はじめに選ばれているのは、続けるほう
+            Button(t("続ける", "Keep recording")) { model.isConfirming = false }
+                .buttonStyle(EdgeButtonStyle(kind: .primary))
+                .keyboardShortcut(.defaultAction)
+                .accessibilityFocused($keepFocused)
+                .accessibilityHint(t("録音を止めずに続けます", "The recording won’t stop"))
+                .fixedSize()
+            if dock.side == .right { yes }
+        } else {
+            // 端から、ページ・固定・時間の順
+            if dock.side == .left { page }
+            if dock.side == .right { elapsed }
+            EdgeIconButton(symbol: dock.isPinned ? "pin.fill" : "pin", help: t("開いたままにする", "Keep open"), isOn: dock.isPinned) { model.actions.pin(!dock.isPinned) }
+            if dock.side == .left { elapsed }
+            if dock.side == .right { page }
+        }
+    }
+
+    @ViewBuilder
+    private var elapsed: some View {
+        if let start = model.start {
+            ElapsedTime(start: start)
+                .font(.ui(12.5))
+                .foregroundStyle(Palette.textSecondary)
+                .fixedSize()
+                .padding(.horizontal, 6)
+                // 経過時間は、つまみの値として読み上げる
+                .accessibilityHidden(true)
+        }
+    }
+
+    private var yes: some View {
+        Button(t("止める", "Stop")) {
+            model.isConfirming = false
+            model.actions.stop()
+        }
+        .buttonStyle(EdgeButtonStyle(kind: .outline))
+        .accessibilityHint(t("録音を止めて、残りを書き起こします", "Stops recording and transcribes the rest"))
+        .fixedSize()
+    }
+
+    private var page: some View {
+        EdgeIconButton(symbol: "arrow.up.forward.app", help: t("議事録の画面を開く", "Open the meeting")) { model.actions.open() }
     }
 }
 
-/// 押すと開き、ドラッグするとパネルを動かす場所。フォーカスを奪わないパネルでは、SwiftUI のジェスチャだけでは両方を見分けられない
-struct PanelHandle: NSViewRepresentable {
-    var click: @MainActor () -> Void
-    var moved: @MainActor () -> Void
+/// 窓を開いている間だけ、書き起こしを読んで並べる
+private struct MeetingWindowTranscript: View {
+    var id: UUID
+    @ObservedObject var store: MeetingStore
+    var drafts: MeetingDrafts
+    @StateObject private var document: MeetingDocument
 
-    func makeNSView(context: Context) -> HandleView { HandleView() }
-    func updateNSView(_ view: HandleView, context: Context) {
-        view.click = click
-        view.moved = moved
+    init(id: UUID, store: MeetingStore, drafts: MeetingDrafts) {
+        self.id = id
+        self.store = store
+        self.drafts = drafts
+        _document = StateObject(wrappedValue: MeetingDocument(id, store: store))
     }
 
-    final class HandleView: NSView {
-        var click: @MainActor () -> Void = {}
-        var moved: @MainActor () -> Void = {}
-        /// 押したときの、ポインタの位置とパネルの位置（画面の座標）
-        private var start: (pointer: NSPoint, origin: NSPoint)?
-        private var dragging = false
+    var body: some View {
+        LiveTranscriptView(document: document, drafts: drafts, missed: store.meeting(id)?.missed ?? [])
+            .environment(\.isCompactTranscript, true)
+    }
+}
 
-        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+/// 中身の高さで置き、limit を超えたら、その高さの中でスクロールする
+private struct CappedHeight<Content: View>: View {
+    var limit: CGFloat
+    @ViewBuilder var content: Content
 
-        override func mouseDown(with event: NSEvent) {
-            guard let window else { return }
-            start = (window.convertPoint(toScreen: event.locationInWindow), window.frame.origin)
-            dragging = false
+    var body: some View {
+        Cap(limit: limit) {
+            ScrollView { content.frame(maxWidth: .infinity, alignment: .leading) }
+                .scrollIndicators(.never)
+                .scrollBounceBehavior(.basedOnSize)
+        }
+    }
+
+    private struct Cap: Layout {
+        var limit: CGFloat
+
+        func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+            guard let ideal = subviews.first?.sizeThatFits(ProposedViewSize(width: proposal.width, height: nil)) else { return .zero }
+            return CGSize(width: proposal.width ?? ideal.width, height: min(limit, ideal.height))
         }
 
-        override func mouseDragged(with event: NSEvent) {
-            guard let window, let start else { return }
-            let now = window.convertPoint(toScreen: event.locationInWindow)
-            let dx = now.x - start.pointer.x, dy = now.y - start.pointer.y
-            // 押したときの手のぶれは、動かしたとみなさない
-            guard dragging || hypot(dx, dy) > 3 else { return }
-            dragging = true
-            window.setFrameOrigin(NSPoint(x: start.origin.x + dx, y: start.origin.y + dy))
-        }
-
-        override func mouseUp(with event: NSEvent) {
-            guard start != nil else { return }
-            start = nil
-            if dragging { moved() } else { click() }
+        func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+            subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
         }
     }
 }
