@@ -643,8 +643,9 @@ final class MeetingCues: ObservableObject {
 
     /// 一緒に送る直近の会話。話し終わった順。確定の文が届いている所は確定の文、まだの所だけ聞いた発言を使う。
     /// answering は、聞いたまま質問として送る発言。確定の文の区切りは最長 20 秒で、質問とその前の話が 1 つに入っていることがあるので、同じ話し手の確定の文は、質問の前に終わったものだけを使う
+    /// 確定の文（id が -1）に答えるときは、その文だけを除く。前の文は、時刻が少し重なっていても別の話
     private func context(answering: [Turn] = []) -> [CueTurn] {
-        let said = said.filter { said in !answering.contains { $0.speaker == said.speaker && $0.start < said.end } }
+        let said = said.filter { said in !answering.contains { $0.speaker == said.speaker && ($0.id < 0 ? $0.start == said.start : $0.start < said.end) } }
         let heard = turns.filter { turn in
             let covered = said.filter { $0.speaker == turn.speaker }.reduce(0) { $0 + max(0, min($1.end, turn.end) - max($1.start, turn.start)) }
             return covered < (turn.end - turn.start) / 2 && !answering.contains { $0.id == turn.id }

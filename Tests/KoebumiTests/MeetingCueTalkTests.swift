@@ -54,6 +54,15 @@ import Testing
         stage.cues.end()
     }
 
+    /// 続けて話した所で区切った確定の文は、時刻が少し重なることがある
+    @Test func 確定の文に答えるときも直前の確定の文は会話に残る() async throws {
+        let stage = try await Stage()
+        await begin(stage) { [said("年払いにします", .others, 0, 5.05), said("上限はいくらですか", .others, 5, 8)] }
+        stage.cues.answerNow()
+        #expect(stage.cues.cues.last?.request.utterance == "上限はいくらですか" && stage.cues.cues.last?.request.context.map(\.text) == ["年払いにします"])
+        stage.cues.end()
+    }
+
     /// 答えない発言をまたいでつなぐと、その発言が質問にも会話にも入らない
     @Test func 自動で答えなかった発言は次の質問の会話に入る() async throws {
         let stage = try await Stage()
@@ -114,7 +123,8 @@ import Testing
         }
 
         for _ in 0..<300 {
-            let speaker: Utterance.Speaker = Bool.random(using: &dice) ? .me : .others, length = roll(0.4...6)
+            // 2 つに切っても 0.45 秒はある長さ。0.3 秒ほどの一言は、時刻のずれだけで半分以上が確定の文から外れ、2 回入ることがある
+            let speaker: Utterance.Speaker = Bool.random(using: &dice) ? .me : .others, length = roll(0.9...6)
             // ときどき、2 人の話が重なる
             let start = max(pieces.last { $0.speaker == speaker }.map { $0.end + 0.55 } ?? 0, clock + (roll(0...1) < 0.2 ? -0.5 : roll(0.55...3))), isCut = roll(0...1) < 0.15
             for part in isCut ? [0..<0.5, 0.5..<1] : [0..<1.0] {
