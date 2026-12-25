@@ -303,8 +303,9 @@ final class StreamDraftTrack {
         let head = finals.filter { $0.position > first.start + DraftList.slack }.map(\.text).joined()
         var left: [TimedText]
         if first.start >= max(confirmedVoice - Self.gap, dropped) {
-            // 確定した声が終わった後の語は、次の文。「次の項目は〜です」のように字が似ていても、合わせない
-            left = words.map { trimmed($0, after: done) }
+            // 確定した声が終わった後の語は、次の文。「次の項目は〜です」のように字が似ていても、合わせない。
+            // 短い語は、確定した文の最後の 1 字のこともあるので、時刻で決める
+            left = words.compactMap { DraftText.letterCount($0.text) > Self.longWord ? trimmed($0, after: done) : rest(of: $0, after: done) }
         } else if var count = DraftText.reach(of: head, in: words.map(\.text).joined()) {
             left = words.compactMap { word in
                 let letters = DraftText.letterCount(word.text)
@@ -330,9 +331,9 @@ final class StreamDraftTrack {
     private func rest(of word: TimedText, after done: TimeInterval) -> TimedText? {
         let start = voiceStart(of: word.text, from: word.start, to: word.end), letters = DraftText.letterCount(word.text)
         guard start < done else { return trimmed(word, after: done) }
-        guard letters > Self.longWord else { return (start + word.end) / 2 < done ? nil : trimmed(word, after: done) }
         // 語の終わりには、後ろの黙っていた時間も含まれる
         guard voices.contains(where: { $0.upperBound > done && $0.lowerBound < word.end + Self.gap }) else { return nil }
+        guard letters > Self.longWord else { return (start + word.end) / 2 < done ? nil : trimmed(word, after: done) }
         // 長い文は、後ろの声だけで話しきれるなら、全部が続き
         if voices.reduce(0, { $0 + max(0, min($1.upperBound, word.end) - max($1.lowerBound, done)) }) >= Double(letters) * Self.letter { return trimmed(word, after: done) }
         return cut(TimedText(text: word.text, start: start, end: word.end), at: done).after.map { trimmed($0, after: done) }

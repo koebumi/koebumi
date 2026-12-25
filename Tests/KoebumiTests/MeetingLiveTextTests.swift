@@ -555,6 +555,17 @@ extension LiveAudioTests {
         #expect(track.list.spans.map(\.text) == [second])
     }
 
+    /// 最後の 1 字が分かれて届き、その終わりの時刻が、後ろの黙っている時間まで伸びていても、確定した文と一緒に消える
+    @Test(arguments: [(4.8, 4.4), (5.6, 4.8), (6, 4.4), (6.5, 4.4)]) func theLastLetterDoesNotStayAlone(end: TimeInterval, position: TimeInterval) async throws {
+        let streams = FakeStreams(), track = track(streams)
+        track.append(silence(2) + voice(2, 2) + silence(3) + voice(2, 2))
+        #expect(await wait { streams.made.value.first != nil })
+        streams.made.value[0].say([("資料", 2, 2.5), ("は", 2.5, 2.7), ("私が", 2.7, 3.1), ("作りま", 3.1, 3.8), ("す", 3.8, end), ("次は", 7, 7.6), ("田中さん", 7.6, 8.4)])
+        #expect(await wait { !track.list.spans.isEmpty })
+        track.confirm(until: position, text: "資料は私が作ります。")
+        #expect(track.list.spans.map(\.text).joined() == "次は田中さん")
+    }
+
     /// 声ではなかったと決まった語は、終わりの時刻が後でも、続きを残さない
     @Test func nothingStaysWithoutVoice() async throws {
         let streams = FakeStreams(), track = track(streams)
