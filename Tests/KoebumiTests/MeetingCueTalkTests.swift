@@ -195,9 +195,8 @@ import Testing
             await Task.yield()
             for (index, call) in stage.answers.calls.value.enumerated() where call.reply != nil && roll(0...1) < 0.7 { stage.answers.answer(index, .none) }
         }
-        print("TALK \(seed) \(checked) 件 抜け \(mostLost) 秒 重なり \(mostDoubled) 秒")
-        // 確定の文に入っていない所が 0.5 秒以下なら捨てる（区切りの時刻は 0.1 秒ずれるので、0.25 秒ごとの声では 0.75 秒まで）。字の合わない短い所は重なる
-        #expect(mostLost <= 0.75 && mostDoubled <= 1, "種 \(seed): 抜け \(mostLost) 秒、重なり \(mostDoubled) 秒")
+        // 確定の文に入っていない所が 0.5 秒以下なら捨てる（区切りの時刻は 0.1 秒ずれるので、0.25 秒ごとの声では 0.75 秒まで）。字の合わない短い所は重なる。480 通りの実測は、どちらも最大 0.5 秒
+        #expect(mostLost <= 0.75 && mostDoubled <= 0.5, "種 \(seed): 抜け \(mostLost) 秒、重なり \(mostDoubled) 秒")
         #expect(checked > 30 && splits > 30, "確かめたことにならない: \(checked) 件、発言の途中の区切り \(splits)")
         stage.cues.end()
     }

@@ -671,18 +671,22 @@ final class MeetingCues: ObservableObject {
     /// 残りが 0.5 秒か、発言の半分より短ければ、時刻のずれとみなして捨てる。字が合わなければ、抜けるより重なるほうを選んで残す
     private static func rest(of turn: Turn, after said: [Turn]) -> Turn? {
         let length = turn.end - turn.start, least = min(0.5, length / 2)
-        var rest = turn
+        var rest = turn, overlaps: [(text: String, coversStart: Bool)] = []
         for said in said where said.speaker == turn.speaker && min(said.end, rest.end) - max(said.start, rest.start) > min(0.3, length / 2) {
             let coversStart = said.start < rest.start + 0.5
             // 発言の中ほどだけの確定の文では、前と後ろのどちらも捨てられない
             guard coversStart || said.end > rest.end - 0.5 else { continue }
             if coversStart { rest.start = said.end } else { rest.end = said.start }
             guard rest.end - rest.start > least else { return nil }
-            func cut(_ text: String, _ said: String) -> String {
-                guard let count = DraftText.reach(of: said, in: text) else { return text }
-                return String(DraftText.split(text, after: count).rest.drop { !$0.isLetter && !$0.isNumber })
-            }
-            rest.text = coversStart ? cut(rest.text, said.text) : String(cut(String(rest.text.reversed()), String(said.text.reversed())).reversed())
+            overlaps.append((said.text, coversStart))
+        }
+        // 字を合わせるのは重いので、時刻で捨てる発言を除いた後にする
+        func cut(_ text: String, _ said: String) -> String {
+            guard let count = DraftText.reach(of: said, in: text) else { return text }
+            return String(DraftText.split(text, after: count).rest.drop { !$0.isLetter && !$0.isNumber })
+        }
+        for (said, coversStart) in overlaps {
+            rest.text = coversStart ? cut(rest.text, said) : String(cut(String(rest.text.reversed()), String(said.reversed())).reversed())
         }
         return rest.text.isEmpty ? nil : rest
     }
