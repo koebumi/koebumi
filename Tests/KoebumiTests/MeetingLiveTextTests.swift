@@ -230,7 +230,7 @@ extension LiveAudioTests {
     /// 相手の声が -50 dBFS より小さくても、声とみなしたところでは閉じる
     @Test func aQuietVoiceClosesTheGate() {
         let background = noise(-75, 5), quiet = noise(-53, 3)
-        #expect(open(background + quiet + background, voice: 0.01) < 5 + 5 - 0.4)
+        #expect(open(background + quiet + background, voice: 0.005) < 5 + 5 - 0.4)
     }
 
     /// 相手の側の小さな音（キー・消えていく音楽・呼吸・ざわめき）は、自分が普通の大きさで話していれば、閉じる理由にしない
@@ -246,6 +246,13 @@ extension LiveAudioTests {
         for sound in sounds { #expect(open(sound) > 19) }
         // 相手の声なら、同時に話していても閉じる
         #expect(open(noise(-40, 5)) < 0.1)
+    }
+
+    /// 声が小さい人でも、キーの音より十分に大きければ開けておく。差が小さければ、回り込んだ相手の声かもしれないので閉じる
+    @Test func aSmallVoiceIsComparedWithTheSound() {
+        let keys = noise(-52, 20).enumerated().map { $0.offset % 4000 < 960 ? $0.element : $0.element * 0.07 }
+        #expect(open(keys, voice: pow(10, -32 / 20)) > 19)
+        #expect(open(keys, voice: pow(10, -38 / 20)) < 1)
     }
 
     /// 相手の側に小さな雑音が続いても、閉じたままにしない
