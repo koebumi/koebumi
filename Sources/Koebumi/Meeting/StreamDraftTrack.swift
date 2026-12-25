@@ -92,7 +92,7 @@ final class StreamDraftTrack {
     /// 前の認識の結果は、もう書き直されないので、isFinal にして残す
     private var pieces: [LiveSpeechResult] = []
     private var confirmed: TimeInterval = 0
-    /// 確定した声のうち、最後の声の終わり
+    /// 確定した声のうち、最後の声の終わり。声の途中で確定したら、その位置
     private var confirmedVoice: TimeInterval = 0
     /// Apple が、もう書き直さないと決めた最後の位置
     private var settled: TimeInterval = 0
@@ -299,10 +299,13 @@ final class StreamDraftTrack {
     /// 確定の文の終わりを字の並びで探し、見つからないときだけ時刻で決める
     private func unconfirmed() -> [TimedText] {
         let words = pieces.flatMap(\.words), done = max(confirmed, dropped)
-        guard let first = words.first, first.start < done else { return words.map { trimmed($0, after: done) } }
+        guard let first = words.first else { return [] }
         let head = finals.filter { $0.position > first.start + DraftList.slack }.map(\.text).joined()
         var left: [TimedText]
-        if var count = DraftText.reach(of: head, in: words.map(\.text).joined()) {
+        if first.start >= max(confirmedVoice - Self.gap, dropped) {
+            // 確定した声が終わった後の語は、次の文。「次の項目は〜です」のように字が似ていても、合わせない
+            left = words.map { trimmed($0, after: done) }
+        } else if var count = DraftText.reach(of: head, in: words.map(\.text).joined()) {
             left = words.compactMap { word in
                 let letters = DraftText.letterCount(word.text)
                 defer { count = max(0, count - letters) }
@@ -328,6 +331,8 @@ final class StreamDraftTrack {
         let start = voiceStart(of: word.text, from: word.start, to: word.end), letters = DraftText.letterCount(word.text)
         guard start < done else { return trimmed(word, after: done) }
         guard letters > Self.longWord else { return (start + word.end) / 2 < done ? nil : trimmed(word, after: done) }
+        // 語の終わりには、後ろの黙っていた時間も含まれる
+        guard voices.contains(where: { $0.upperBound > done && $0.lowerBound < word.end + Self.gap }) else { return nil }
         // 長い文は、後ろの声だけで話しきれるなら、全部が続き
         if voices.reduce(0, { $0 + max(0, min($1.upperBound, word.end) - max($1.lowerBound, done)) }) >= Double(letters) * Self.letter { return trimmed(word, after: done) }
         return cut(TimedText(text: word.text, start: start, end: word.end), at: done).after.map { trimmed($0, after: done) }
@@ -380,7 +385,7 @@ final class StreamDraftTrack {
     func confirm(until position: TimeInterval, text: String?) {
         guard position > confirmed else { return }
         confirmed = position
-        confirmedVoice = voices.last { $0.upperBound < position }?.upperBound ?? confirmedVoice
+        confirmedVoice = voices.last { $0.lowerBound < position }.map { min($0.upperBound, position) } ?? confirmedVoice
         voices.removeAll { $0.upperBound < position }
         finals.removeAll { position - $0.position > Self.memory }
         if let text { finals.append((position, text)) }

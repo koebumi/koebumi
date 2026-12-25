@@ -152,6 +152,12 @@ private func wait(_ condition: () -> Bool) async -> Bool {
         #expect(DraftText.remainder(of: text, after: head) == rest)
     }
 
+    /// Apple が、確定の文の終わりを聞き落としたか、聞き間違えた。足りない分を、次の文の字で埋めない
+    @Test(arguments: [("歩けと言われた時のあの隆さんの顔な。", "歩けと言われた時のあの自爆テロ犯は元首相を", 11),
+                      ("歩けと言われた時のあの顔な。", "歩けと言われた時のあのほ自爆テロ犯は元首相を", 11),
+                      ("資料は私が作ります。", "資料は私が作ります。次の話ですが", 9)])
+    func theNextSentenceIsNotTheMissingEnd(head: String, text: String, count: Int) { #expect(DraftText.reach(of: head, in: text) == count) }
+
     @Test func unrelatedTextHasNoRest() { #expect(DraftText.remainder(of: "まったく別の話", after: "資料は私が作ります") == nil) }
 
     @Test func marksAloneDoNotRewriteTheRow() {
@@ -500,6 +506,31 @@ extension LiveAudioTests {
         track.confirm(until: 3.5, text: "田中さんはテニスができます。")
         streams.made.value[0].say([("病院で行きます", 2, 19)])
         #expect(await wait { track.list.spans.map(\.text) == ["病院で行きます"] })
+    }
+
+    /// 確定した声が終わった後に始まった語は、字が似ていても次の文
+    @Test(arguments: [("次の項目は売上です。", "次の項目は利益です。"), ("これは田中さんの担当です。", "鈴木さんの担当です。")])
+    func aSimilarNextSentenceStays(first: String, second: String) async throws {
+        let streams = FakeStreams(), track = track(streams)
+        track.append(voice(2, 2) + silence(1) + voice(2, 2))
+        #expect(await wait { !streams.made.value.isEmpty })
+        streams.made.value[0].say([(first, 0, 2)], isFinal: true)
+        // 語の始まりは、黙っていた時間も含む。句読点は、前の文のもの
+        streams.made.value[0].say([("。" + second, 2, 5)])
+        #expect(await wait { track.list.spans.count == 1 && track.list.spans[0].text.hasSuffix(second) || track.list.spans.count == 2 })
+        track.confirm(until: 2.5, text: first)
+        #expect(track.list.spans.map(\.text) == [second])
+    }
+
+    /// 声ではなかったと決まった語は、終わりの時刻が後でも、続きを残さない
+    @Test func nothingStaysWithoutVoice() async throws {
+        let streams = FakeStreams(), track = track(streams)
+        track.append(voice(2, 3) + silence(3))
+        #expect(await wait { !streams.made.value.isEmpty })
+        streams.made.value[0].say([("ご視聴ありがとうございました", 0, 5)])
+        #expect(await wait { !track.list.spans.isEmpty })
+        track.confirm(until: 3.6, text: nil)
+        #expect(track.list.spans.isEmpty)
     }
 
     /// 認識を作り直しても、前の認識の仮の文は、確定の文が届くまで残る
