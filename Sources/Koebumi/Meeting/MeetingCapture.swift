@@ -18,8 +18,14 @@ protocol MeetingCapture: AnyObject, Sendable {
     func stop() async
     /// 使うマイク。録音中に変わることがある。nil なら自動検出
     func selectMicrophone(_ uid: String?)
+    /// 音の出口（スピーカーやイヤホン）が替わったら呼ぶ。録り始める前に渡す
+    func watchOutput(_ changed: @escaping @Sendable () -> Void)
     /// ほかのアプリが音の出力を動かしているか
     var isOtherAppPlaying: Bool { get }
+}
+
+extension MeetingCapture {
+    func watchOutput(_ changed: @escaping @Sendable () -> Void) {}
 }
 
 /// マイクと、この Mac で鳴っている音
@@ -45,6 +51,8 @@ final class LiveMeetingCapture: MeetingCapture, @unchecked Sendable {
     }
 
     func selectMicrophone(_ uid: String?) { microphone.deviceUID = uid }
+
+    func watchOutput(_ changed: @escaping @Sendable () -> Void) { system.onReopen = changed }
 
     var isOtherAppPlaying: Bool { AudioProcess.isAnyOtherPlaying() }
 

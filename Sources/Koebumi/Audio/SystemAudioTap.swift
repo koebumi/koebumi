@@ -120,6 +120,8 @@ final class SystemAudioTap: @unchecked Sendable {
 
     /// 録音用のキューから呼ばれる。2 つ目は、最初のサンプルが鳴った時刻（mach_absolute_time）。分からなければ nil
     var onSamples: (([Float], UInt64?) -> Void)?
+    /// 既定の出力装置か音の形式が変わったか、録れなくなったので、録り直す。start の前に入れる
+    var onReopen: (() -> Void)?
 
     /// ヘッドセットをつなぐと、出力装置と音の形式が変わる。Koebumi 自身は、音を使い始めたときに一覧に現れる
     private static let changes = [address(kAudioHardwarePropertyDefaultOutputDevice), AudioProcess.listChange]
@@ -217,6 +219,7 @@ final class SystemAudioTap: @unchecked Sendable {
 
     /// 失敗したら、1 秒ごとの見直しでやり直す
     private func reopen(_ now: [AudioObjectID]) {
+        onReopen?()
         close()
         var failure: String?
         do { try open(now) } catch { failure = error.localizedDescription }

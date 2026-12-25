@@ -216,6 +216,8 @@ final class MeetingController: ObservableObject {
         let recorder = try MeetingRecorder(folder: folder, kind: kind, now: { capture.now })
         recorder.muteMicrophone(isDictating)
         capture.selectMicrophone(dependencies.settings().settings.microphoneUID)
+        let presence = EchoPresence()
+        capture.watchOutput { [weak capture] in capture.map { presence.outputChanged(at: $0.now) } }
         do {
             try await capture.start(kind) { [weak recorder] in recorder?.receive($0, $1, at: $2) }
             try Task.checkCancellation()
@@ -235,28 +237,28 @@ final class MeetingController: ObservableObject {
         startedAt = meeting.start
         phase = .recording
         watchRecording()
-        transcribe(meeting.id, kind: kind, microphone: recorder.microphone, system: recorder.system)
+        transcribe(meeting.id, kind: kind, microphone: recorder.microphone, system: recorder.system, presence: presence)
         // 録音が始まった後に、録音とは別に動かす。失敗しても、ここには伝わらない
         if kind == .online, let probe = dependencies.makeWindowProbe(folder, { capture.now }) {
             active?.windowProbe = probe
             probe.start()
         }
-        if let cue = dependencies.cue { answerQuestions(cue, in: meeting.id, kind, recorder, now: { capture.now }) }
+        if let cue = dependencies.cue { answerQuestions(cue, in: meeting.id, kind, recorder, presence, now: { capture.now }) }
         guard let live = dependencies.live else { return }
         do {
             active?.live = try MeetingLiveText(microphone: recorder.microphone, system: recorder.system, drafts: drafts, dependencies: live,
-                                               settings: { [dependencies] in dependencies.settings().settings }, turn: turn, isDictating: dependencies.isDictating)
+                                               settings: { [dependencies] in dependencies.settings().settings }, turn: turn, presence: presence, isDictating: dependencies.isDictating)
         } catch {
             NSLog("Koebumi: live meeting text is unavailable: \((error as NSError).domain) \((error as NSError).code)")
         }
     }
 
     /// 質問に答える部品に、この会議の始まりを伝える。オフなら、部品は音も読まない
-    private func answerQuestions(_ cue: CueListener.Dependencies, in id: UUID, _ kind: Meeting.Kind, _ recorder: MeetingRecorder, now: @escaping () -> TimeInterval) {
+    private func answerQuestions(_ cue: CueListener.Dependencies, in id: UUID, _ kind: Meeting.Kind, _ recorder: MeetingRecorder, _ presence: EchoPresence, now: @escaping () -> TimeInterval) {
         let cues = cue.cues()
         active?.cues = cues
         cues.begin(meeting: id, kind: kind, recorded: { [store] in store.content(id).utterances }) { [turn, dependencies] onHeard, onProblem in
-            try CueListener(microphone: recorder.microphone, system: recorder.system, dependencies: cue, settings: { dependencies.settings().settings }, turn: turn,
+            try CueListener(microphone: recorder.microphone, system: recorder.system, dependencies: cue, settings: { dependencies.settings().settings }, turn: turn, presence: presence,
                             isDictating: dependencies.isDictating, now: now, onHeard: onHeard, onProblem: onProblem)
         }
     }
@@ -388,9 +390,9 @@ final class MeetingController: ObservableObject {
     // MARK: - 書き起こし
 
     /// previous は、終わるのを待つ書き起こし。missing は、録音の片方がなくて書き起こせないところがあるときの理由
-    private func transcribe(_ id: UUID, kind: Meeting.Kind, microphone: MeetingTrack?, system: MeetingTrack?, missing: String? = nil, after previous: Task<Void, Never>? = nil) {
+    private func transcribe(_ id: UUID, kind: Meeting.Kind, microphone: MeetingTrack?, system: MeetingTrack?, presence: EchoPresence? = nil, missing: String? = nil, after previous: Task<Void, Never>? = nil) {
         let token = UUID()
-        let transcription = MeetingTranscription(id, kind: kind, microphone: microphone, system: system, store: store, dependencies: dependencies, turn: turn,
+        let transcription = MeetingTranscription(id, kind: kind, microphone: microphone, system: system, store: store, dependencies: dependencies, turn: turn, presence: presence,
                                                  isRecording: { [weak self] in self?.active?.id == id }, onProblem: { [weak self] problem in
             guard let self, jobs[id]?.token == token else { return }
             // 録音中は知らせに出す。止めた後は、一覧と会議の画面に出す

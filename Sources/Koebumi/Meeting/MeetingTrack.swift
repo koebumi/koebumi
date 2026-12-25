@@ -140,8 +140,9 @@ final class MeetingAudioSource: AudioSource, @unchecked Sendable {
 
     var duration: TimeInterval { Double(track.count) / MeetingTimeline.rate }
 
-    /// start 秒の位置から読む。system と reducer を渡すと、この Mac の音が回り込んだ分を除いて返す
-    init(_ track: MeetingTrack, from start: TimeInterval, system: MeetingTrack? = nil, reducer: EchoReducer? = nil) throws {
+    /// start 秒の位置から読む。system と reducer を渡すと、この Mac の音が回り込んだ分を除いて返す。
+    /// 会議の本筋の読み手だけが presence を渡し、回り込みがあるかを知らせる。慣らすために読む分も、同じ会議の音なので数える
+    init(_ track: MeetingTrack, from start: TimeInterval, system: MeetingTrack? = nil, reducer: EchoReducer? = nil, presence: EchoPresence? = nil) throws {
         self.track = track
         file = try FileHandle(forReadingFrom: track.url)
         position = Int((start * MeetingTimeline.rate).rounded())
@@ -153,6 +154,7 @@ final class MeetingAudioSource: AudioSource, @unchecked Sendable {
             cursor = position
         }
         discard = position - cursor
+        if let presence { reducer?.onJudge = presence.begin(from: cursor) }
     }
 
     func cancel() {

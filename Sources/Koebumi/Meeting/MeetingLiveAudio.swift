@@ -66,7 +66,8 @@ struct LiveVoice {
 
 /// マイクに回り込んだ相手の声を、「自分」の仮の文にしないための門。この Mac の音が鳴っている間と、その前後のマイクの音を無音にする。
 /// 確定の文に使う MeetingEchoReducer は 5.5〜8.5 秒遅れるので、仮の文には使えない。
-/// ヘッドホンで同時に話したときは、自分の仮の文が出ず、確定の文で埋まる。違う話し手で出すより、出さないほうを選ぶ。
+/// 回り込みがないと分かるまで（EchoPresence）は、ヘッドホンで同時に話しても、自分の仮の文が出ず、確定の文で埋まる。
+/// 違う話し手で出すより、出さないほうを選ぶ。
 ///
 /// 計算で作った 13 通りの録音（各 4〜5 分）を Haas で書き起こすと、相手だけが話している区間に出る字は 3,075 字から 0 字になった。
 /// 自分だけが話した発言の誤りは、回り込みのない録音とほぼ同じ。重なって話した発言は、9 割以上が出ない。
@@ -178,13 +179,16 @@ final class LiveAudioReader: @unchecked Sendable {
     private let queue = DispatchQueue(label: "Koebumi.LiveAudioReader", qos: .userInitiated)
     private let microphone: (track: MeetingTrack, file: FileHandle)
     private let system: (track: MeetingTrack, file: FileHandle)?
+    private let presence: EchoPresence?
     // ここから下は queue でだけ使う
     private var gate: LiveEchoGate
     private var microphonePosition: Int, systemPosition: Int
 
-    /// position（サンプル数）より前は読まない
-    init(microphone: MeetingTrack, system: MeetingTrack?, from position: Int = 0) throws {
+    /// position（サンプル数）より前は読まない。presence が、回り込みがないと分かっている間は、マイクを無音にしない
+    init(microphone: MeetingTrack, system: MeetingTrack?, from position: Int = 0, presence: EchoPresence? = nil, after: TimeInterval? = nil) throws {
         gate = LiveEchoGate(from: position)
+        if let after { gate.after = after }
+        self.presence = presence
         (microphonePosition, systemPosition) = (position, position)
         self.microphone = (microphone, try FileHandle(forReadingFrom: microphone.url))
         self.system = try system.map { ($0, try FileHandle(forReadingFrom: $0.url)) }
@@ -209,8 +213,13 @@ final class LiveAudioReader: @unchecked Sendable {
             limit = min(limit, hasMore ? known : max(known, limit - Self.patience))
         }
         let end = max(microphonePosition, min(limit, microphonePosition + Self.chunk))
-        var samples = try MeetingAudioSource.read(microphone.file, from: microphonePosition, count: end - microphonePosition)
-        let muted = system == nil ? IndexSet() : gate.close(&samples, at: microphonePosition)
+        var samples = try MeetingAudioSource.read(microphone.file, from: microphonePosition, count: end - microphonePosition), muted = IndexSet()
+        if system != nil {
+            // 開けている間も、いつ閉じてもよいように、鳴っている範囲を追い続ける
+            var closed = samples
+            let range = gate.close(&closed, at: microphonePosition)
+            if presence?.isAbsent(at: end) != true { (samples, muted) = (closed, range) }
+        }
         microphonePosition = end
         return Chunk(microphone: samples, system: heard, muted: muted, hasMore: hasMore || end < limit)
     }
