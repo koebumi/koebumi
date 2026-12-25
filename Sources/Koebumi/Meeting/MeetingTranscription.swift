@@ -24,6 +24,9 @@ final class SectionTurn {
         }
     }
 
+    /// 確定の文を認識している
+    var isBusy: Bool { isTaken }
+
     /// 空いているときだけ取る。待たない（仮の文の認識は、確定の文を遅らせない）
     func tryTake() -> Bool {
         guard !isTaken else { return false }

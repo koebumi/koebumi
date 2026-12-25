@@ -62,6 +62,8 @@ final class MeetingLiveText {
     private static let interval: TimeInterval = 0.5, lowPowerInterval: TimeInterval = 1.5
     /// まだ字が出ていない人は、早めに認識し直す（秒）
     private static let firstInterval: TimeInterval = 0.25
+    /// 流す認識に渡すのを待つ長さの上限（サンプル数）
+    private static let maxHeld = 10 * AudioFileReader.sampleRate
     /// 認識に続けて失敗したら、あきらめる回数。エンジンを変えるか、確定の文が届いたら、また始める
     private static let maxFailures = 5
     /// これより小さい音しかない区間は、認識に渡す前に大きくする（FileTranscriber と同じ）
@@ -76,6 +78,8 @@ final class MeetingLiveText {
         var local: LocalDraftTrack?
         var stream: StreamDraftTrack?
         var recognizedAt: ContinuousClock.Instant?
+        /// 流す認識に、まだ渡していない音声
+        var held: [Float] = []
 
         var spans: [DraftSpan] { old.spans + (local?.list.spans ?? []) + (stream?.list.spans ?? []) }
     }
@@ -153,7 +157,7 @@ final class MeetingLiveText {
         for i in sides.indices {
             sides[i].old.set(sides[i].spans)
             sides[i].stream?.stop()
-            (sides[i].local, sides[i].stream) = (nil, nil)
+            (sides[i].local, sides[i].stream, sides[i].held) = (nil, nil, [])
             let makeID: () -> Int = { [weak self] in self?.makeID() ?? 0 }
             switch new {
             case .local: sides[i].local = LocalDraftTrack(from: sides[i].position, makeID: makeID)
@@ -167,11 +171,18 @@ final class MeetingLiveText {
     }
 
     private func receive(_ chunk: LiveAudioReader.Chunk) {
+        // Apple の音声認識は、同じ音声でも 1〜2 字違う結果を返すことがある。同時に 2 つ動かすと、1 つのときには出ない違いも出た。
+        // 確定の文を Apple で認識している間は、仮の文の音声をためておき、終わってから渡す
+        let holds = turn.isBusy && settings().sttProvider == .apple
         for i in sides.indices {
             let samples = sides[i].speaker == .others ? chunk.system : chunk.microphone
             sides[i].position += samples.count
             sides[i].local?.append(samples)
-            sides[i].stream?.append(samples)
+            guard let stream = sides[i].stream else { continue }
+            sides[i].held += samples
+            if holds, sides[i].held.count < Self.maxHeld { continue }
+            stream.append(sides[i].held)
+            sides[i].held = []
         }
     }
 

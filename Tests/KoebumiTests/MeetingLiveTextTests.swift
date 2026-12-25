@@ -400,6 +400,8 @@ private func wait(_ condition: () -> Bool) async -> Bool {
         let isHeld = Locked(false)
         let failsDrafts = Locked(false)
         let failsFinals = Locked(false)
+        /// 確定の文の認識を、終わらせずに待たせる
+        let holdsFinals = Locked(false)
         let running = Locked((now: 0, most: 0))
         var isDictating = false
         var engine: MeetingLiveText.Engine = .local(.haas15, languages: ["ja-JP"], removesFillers: false)
@@ -414,11 +416,12 @@ private func wait(_ condition: () -> Bool) async -> Bool {
             dependencies.settings = { [settings] in settings }
             dependencies.makeCapture = { [capture] in capture }
             dependencies.makeEchoReducer = { NoEchoReducer() }
-            dependencies.transcriber = { [failsFinals, running] _ in
+            dependencies.transcriber = { [failsFinals, holdsFinals, running] _ in
                 FileTranscriber(recognize: { audio in
                     running.withLock { $0 = ($0.now + 1, max($0.most, $0.now + 1)) }
                     defer { running.withLock { $0.now -= 1 } }
                     try await Task.sleep(for: .milliseconds(5))
+                    while holdsFinals.value { try await Task.sleep(for: .milliseconds(5)) }
                     if failsFinals.value { throw Failure() }
                     return .text("確定\(Int((audio.peak * 10).rounded()))")
                 })
@@ -550,6 +553,26 @@ private func wait(_ condition: () -> Bool) async -> Bool {
         bench.controller.stop()
         await bench.controller.finishWork(id)
         #expect(bench.running.value.most == 1 && bench.drafted.value > 0)
+    }
+
+    /// Apple の認識を同時に 2 つ動かさない。確定の文を認識している間の音声は、終わってから渡す
+    @Test func theStreamWaitsForTheFinalTextOfTheSameEngine() async throws {
+        let bench = Bench()
+        bench.engine = .stream(language: "ja-JP")
+        bench.holdsFinals.value = true
+        #expect(bench.settings.settings.sttProvider == .apple)
+        _ = try await bench.start(.inPerson)
+        bench.capture.feed(silence(1) + voice(2, 1) + silence(5), silence(7))
+        #expect(await wait { bench.running.value.now == 1 })
+        try await Task.sleep(for: .milliseconds(100))
+        let heard = { bench.streams.made.value.first?.samples.value.count ?? 0 }
+        let before = heard()
+        bench.capture.feed(silence(2), silence(2))
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(heard() == before)
+        bench.holdsFinals.value = false
+        #expect(await wait { heard() == 9 * rate })
+        bench.controller.stop()
     }
 
     /// 止めてすぐに次の会議を始めても、前の会議の認識の結果は出ない
