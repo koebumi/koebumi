@@ -6,7 +6,11 @@ import Foundation
 /// 録音はファイルに書きながら進め、書き起こしはそのファイルを読む。アプリが途中で終わっても、録れた分から続けられる
 @MainActor
 final class MeetingController: ObservableObject {
-    static let shared = MeetingController()
+    static let shared: MeetingController = {
+        var dependencies = Dependencies()
+        dependencies.live = .app()
+        return MeetingController(dependencies)
+    }()
 
     enum Phase: Equatable, Sendable {
         case idle
@@ -46,6 +50,8 @@ final class MeetingController: ObservableObject {
             return FileTranscriber(settings: settings, language: settings.currentDictationLanguage, vocabulary: words.terms,
                                    dictionary: words.entries.map(DictionaryTerm.init), aliases: words.aliases)
         }
+        /// 話している途中の文を作る認識。nil なら、確定の文だけを出す。テストで本物の認識を動かさないように、アプリと CLI だけが渡す
+        var live: MeetingLiveText.Dependencies?
         /// 書き起こしを始められない理由
         var obstacle: @MainActor (AppSettings) -> String? = { settings in
             // 途中で消えたモデルに気付けるように、ファイルを見直す
@@ -85,6 +91,10 @@ final class MeetingController: ObservableObject {
     /// 自分で止めていないのに、録音が止まった理由（空きがない、スリープした）。録れた分は残っている
     @Published var stopReason: String?
     let levels = Levels()
+    /// 話している途中の文
+    let drafts = MeetingDrafts()
+    /// 話している途中の文を作る作りになっているか
+    var makesDrafts: Bool { dependencies.live != nil }
     /// 最後に始めた会議の種類。phase が変わる前に決まる
     private(set) var kind: Meeting.Kind?
 
@@ -111,6 +121,7 @@ final class MeetingController: ObservableObject {
         var kind: Meeting.Kind
         var capture: any MeetingCapture
         var recorder: MeetingRecorder
+        var live: MeetingLiveText?
         var folder: URL
         var health = MeetingHealth()
         var isChecking = false
@@ -130,8 +141,6 @@ final class MeetingController: ObservableObject {
         var transcription: MeetingTranscription
         var task: Task<Void, Never>
     }
-
-    convenience init() { self.init(Dependencies()) }
 
     init(_ dependencies: Dependencies) { self.dependencies = dependencies }
 
@@ -228,6 +237,13 @@ final class MeetingController: ObservableObject {
             active?.windowProbe = probe
             probe.start()
         }
+        guard let live = dependencies.live else { return }
+        do {
+            active?.live = try MeetingLiveText(microphone: recorder.microphone, system: recorder.system, drafts: drafts, dependencies: live,
+                                               settings: { [dependencies] in dependencies.settings().settings }, turn: turn, isDictating: dependencies.isDictating)
+        } catch {
+            NSLog("Koebumi: live meeting text is unavailable: \((error as NSError).domain) \((error as NSError).code)")
+        }
     }
 
     private static var diskFull: String {
@@ -245,6 +261,9 @@ final class MeetingController: ObservableObject {
         }
         active.watch?.cancel()
         active.windowProbe?.stop()
+        active.live?.stop()
+        // 止めたら、仮の文はすぐに消す。止めた後は会議の画面に移り、残りの確定の文は数秒で届く
+        drafts.clear()
         if let sleep = active.sleep { NSWorkspace.shared.notificationCenter.removeObserver(sleep) }
         let id = active.id, elapsed = active.capture.now
         self.active = nil
@@ -356,11 +375,15 @@ final class MeetingController: ObservableObject {
     private func transcribe(_ id: UUID, kind: Meeting.Kind, microphone: MeetingTrack?, system: MeetingTrack?, missing: String? = nil, after previous: Task<Void, Never>? = nil) {
         let token = UUID()
         let transcription = MeetingTranscription(id, kind: kind, microphone: microphone, system: system, store: store, dependencies: dependencies, turn: turn,
-                                                 isRecording: { [weak self] in self?.active?.id == id }) { [weak self] problem in
+                                                 isRecording: { [weak self] in self?.active?.id == id }, onProblem: { [weak self] problem in
             guard let self, jobs[id]?.token == token else { return }
             // 録音中は知らせに出す。止めた後は、一覧と会議の画面に出す
             if active?.id == id { updateWarnings() } else { store.update(id) { $0.problem = problem } }
-        }
+        }, onAdvance: { [weak self] speaker, position, section in
+            guard let active = self?.active, active.id == id else { return }
+            self?.drafts.advance(speaker, until: position, section)
+            active.live?.confirm(speaker, until: position, section)
+        })
         let task = Task {
             await previous?.value
             guard !Task.isCancelled else { return }

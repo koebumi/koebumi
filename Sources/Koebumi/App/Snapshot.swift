@@ -473,6 +473,15 @@ enum Snapshot {
             var room = live
             room.kind = .inPerson
             await open("meeting-recording-room", room, Samples.inRoom(plain), controller: recorder(room))
+            // 話している途中の文
+            for (name, spans) in Samples.drafts(after: plain.utterances.last?.end ?? 0) {
+                let controller = recorder(live)
+                for (speaker, spans) in spans { controller.drafts.show(spans, for: speaker) }
+                await open("meeting-recording-draft-\(name)", live, plain, controller: controller)
+            }
+            let first = recorder(live, since: Date().addingTimeInterval(-4))
+            first.drafts.show([DraftSpan(id: 1, start: 1, end: 4, text: t("おはようございます。では、", "Good morning, so"))], for: .others)
+            await open("meeting-recording-draft-first", live, MeetingContent(), controller: first)
 
             await open("meeting-transcribing", Samples.meeting(stage: .transcribing), plain)
             await open("meeting-transcribing-text", Samples.meeting(stage: .transcribing), plain, tab: .transcript)
@@ -949,6 +958,16 @@ private enum SnapshotSamples {
              .init(task: t("電源の数を会場に確かめる", "Ask the venue about the number of outlets"), owner: t("自分、会場の担当者", "Me, the venue's contact"), sources: [9, 10], isOwnerUnconfirmed: true),
              .init(task: t("午後の受付の担当を決めて連絡する", "Decide who covers reception in the afternoon"), owner: t("田村、佐藤、展示会の運営を手伝う営業部の担当者", "Tamura, Sato and someone from Sales who helps to run the exhibition"),
                    due: t("展示会の 2 週間前の定例まで", "the regular meeting two weeks before the exhibition"), sources: [7], isOwnerUnconfirmed: true, isDueUnconfirmed: true)]
+        }
+
+        /// 録音中の、話している途中の文。相手だけ、自分と相手の両方、長く話し続けた文
+        static func drafts(after end: TimeInterval) -> [(String, [Utterance.Speaker: [DraftSpan]])] {
+            let others = DraftSpan(id: 1, start: end + 2, end: end + 6, text: t("そうしたら、来週の月曜までに一度まとめて、", "Then I’ll put it together by next Monday and"))
+            let me = DraftSpan(id: 2, start: end + 5, end: end + 7, text: t("はい、それでお願いし", "Yes, that works for"))
+            let long = DraftSpan(id: 3, start: end + 2, end: end + 21, text: t(
+                "先に全体の流れをお話しすると、まず今月中に試作を終えて、社内の何人かに使ってもらいます。そこで出た意見をもとに、来月の前半で直すところを決めて、後半に直します。そのうえで、直したものをもう一度同じ人たちに見てもらって、問題がなければ公開の準備に",
+                "Let me start with the overall plan. We finish the prototype this month and ask a few people here to try it. Based on what they say, we decide what to fix in the first half of next month and fix it in the second half. Then the same people look at it again, and if it holds up we get ready to"))
+            return [("others", [.others: [others]]), ("both", [.others: [others], .me: [me]]), ("long", [.others: [long]])]
         }
 
         /// 対面の会議では、誰の声かを分けられない

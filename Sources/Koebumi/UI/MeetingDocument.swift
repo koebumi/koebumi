@@ -19,16 +19,19 @@ struct TranscriptRow: Identifiable, Equatable {
     }
 }
 
-/// 書き起こしに並べるもの。発言の間の、書き起こせなかったところも、その時刻の位置に出す
+/// 書き起こしに並べるもの。発言の間の、書き起こせなかったところと、録音中の仮の文も、その時刻の位置に出す
 enum TranscriptItem: Identifiable, Equatable {
     case row(TranscriptRow)
     case missed(Int, Meeting.Missed)
+    /// まだ確定していない、話している途中の文
+    case draft(MeetingDrafts.Row, showsSpeaker: Bool)
 
     /// 発言は PageTarget.anchor と同じ型と値にする。型が違うと、まだ並んでいない離れた行が見つからず、飛べない
     var id: AnyHashable {
         switch self {
         case .row(let row): return row.anchor
         case .missed(let i, _): return AnyHashable("missed-\(i)")
+        case .draft(let row, _): return AnyHashable("draft-\(row.id)")
         }
     }
 
@@ -53,6 +56,46 @@ enum TranscriptItem: Identifiable, Equatable {
             gap = gaps.next()
         }
         return items
+    }
+
+    /// 仮の文を、話し始めた時刻の位置に入れる。確定したら、同じ位置で発言に替わる
+    static func items(_ rows: [TranscriptRow], missed: [Meeting.Missed], drafts: [MeetingDrafts.Row]) -> [TranscriptItem] {
+        var items = items(rows, missed: missed)
+        guard let first = drafts.first else { return items }
+        // 仮の文は終わりのほうにだけある。長い会議でも、動かすのは後ろの数行だけにする
+        var tail: [TranscriptItem] = []
+        while let last = items.last, last.start > first.start { tail.append(items.removeLast()) }
+        for draft in drafts {
+            while let next = tail.last, next.start <= draft.start { items.append(tail.removeLast().named(after: items.last)) }
+            items.append(TranscriptItem.draft(draft, showsSpeaker: false).named(after: items.last))
+        }
+        while let next = tail.popLast() { items.append(next.named(after: items.last)) }
+        return items
+    }
+
+    private var start: TimeInterval {
+        switch self {
+        case .row(let row): row.utterance.start
+        case .missed(_, let missed): missed.start
+        case .draft(let row, _): row.start
+        }
+    }
+
+    /// 前と違う人が話したか、間が空いた後なら、名前を出す
+    private func named(after previous: TranscriptItem?) -> TranscriptItem {
+        let last: Utterance.Speaker? = switch previous {
+        case .row(let row): row.utterance.speaker
+        case .draft(let row, _): row.speaker
+        case .missed, nil: nil
+        }
+        func shows(_ speaker: Utterance.Speaker) -> Bool { speaker != last && !speaker.title.isEmpty }
+        switch self {
+        case .row(var row):
+            row.showsSpeaker = shows(row.utterance.speaker)
+            return .row(row)
+        case .draft(let row, _): return .draft(row, showsSpeaker: shows(row.speaker))
+        case .missed: return self
+        }
     }
 }
 
@@ -216,7 +259,8 @@ struct TranscriptFollow: Equatable {
         // 発言が増えたときは、位置はそのままで残りだけが増える。上へ動かしたのとは、位置が戻ったかどうかで見分ける
         if new.remaining <= Self.slack {
             isFollowing = true
-        } else if new.offset < old.offset - 0.5 {
+        } else if new.offset < old.offset - max(0, old.contentHeight - new.contentHeight) - 0.5 {
+            // 仮の文が消えて中身が縮むと、読み返していなくても、縮んだ分までは位置が戻る
             isFollowing = false
         }
     }
