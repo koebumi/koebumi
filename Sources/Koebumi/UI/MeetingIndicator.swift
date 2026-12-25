@@ -544,7 +544,6 @@ private struct MeetingWindowTranscript: View {
 
     var body: some View {
         LiveTranscriptView(document: document, drafts: drafts, missed: store.meeting(id)?.missed ?? [])
-            .padding(.leading, 15)
             .environment(\.isCompactTranscript, true)
     }
 }

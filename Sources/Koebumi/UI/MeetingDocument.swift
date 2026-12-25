@@ -73,7 +73,7 @@ enum TranscriptItem: Identifiable, Equatable {
         return items
     }
 
-    private var start: TimeInterval {
+    var start: TimeInterval {
         switch self {
         case .row(let row): row.utterance.start
         case .missed(_, let missed): missed.start
@@ -253,7 +253,13 @@ struct TranscriptFollow: Equatable {
 
     /// 下の端から、これだけ離れるまでは「いちばん下」とみなす
     static let slack: CGFloat = 24
-    var isFollowing = true
+    var isFollowing = true { didSet { if isFollowing { unread = 0 } } }
+    /// 読み返している間に増えた発言の数。仮の文は数えない
+    private(set) var unread = 0
+
+    init(isFollowing: Bool = true, unread: Int = 0) { (self.isFollowing, self.unread) = (isFollowing, unread) }
+
+    mutating func added(_ count: Int) { if !isFollowing { unread = max(0, unread + count) } }
 
     mutating func scrolled(from old: Geometry, to new: Geometry) {
         // 発言が増えたときは、位置はそのままで残りだけが増える。上へ動かしたのとは、位置が戻ったかどうかで見分ける

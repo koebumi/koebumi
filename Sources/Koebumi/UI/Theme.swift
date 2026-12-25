@@ -922,6 +922,8 @@ struct ProgressBar: View {
 struct Page<Content: View>: View {
     /// 上に固定の見出しを置く画面では、空きを狭くする
     var top: CGFloat = 46
+    /// 下の端を、なめらかに消す高さ
+    var fade: CGFloat = 40
     @ViewBuilder var content: Content
     @Environment(\.pageTarget) private var target
     @State private var highlighted: AnyHashable?
@@ -937,6 +939,7 @@ struct Page<Content: View>: View {
                     .frame(maxWidth: .infinity)
             }
             .environment(\.highlightedAnchor, highlighted)
+            .environment(\.pageProxy, proxy)
             .task(id: target) {
                 guard let target, let anchor = target.anchor else { return }
                 await reveal(anchor, inLongList: target.isInLongList, with: proxy)
@@ -944,7 +947,7 @@ struct Page<Content: View>: View {
                 if !Task.isCancelled { Navigation.shared.finish(target) }
             }
         }
-        .mask(EdgeFade())
+        .mask(EdgeFade(bottom: fade))
         // タイトルバーの安全領域に接していると、macOS 26 はスクロールビューをツールバーの下まで伸ばし、
         // トップバーのボタンへのクリックを奪う。1pt 離して伸ばさないようにする。
         .padding(.top, 1)
@@ -976,6 +979,8 @@ extension EnvironmentValues {
     @Entry var pageTarget: PageTarget? = nil
     /// いま色を付けている行
     @Entry var highlightedAnchor: AnyHashable? = nil
+    /// 画面の中の部品が、自分の行を見せるためのもの（検索など）
+    @Entry var pageProxy: ScrollViewProxy? = nil
 }
 
 private struct PageAnchorModifier: ViewModifier {

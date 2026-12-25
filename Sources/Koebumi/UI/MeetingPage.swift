@@ -139,6 +139,7 @@ private struct FinishedMeetingView: View {
     @State private var confirmRewrite = false
     @State private var copied = false
     @State private var saveError: String?
+    @StateObject private var search = TranscriptSearch()
 
     private var tab: MeetingTab { chosenTab ?? preview?.tab ?? .minutes }
     /// 議事録の元になる文があるか
@@ -156,13 +157,16 @@ private struct FinishedMeetingView: View {
             ZStack {
                 switch tab {
                 case .minutes: Page(top: 18) { minutes }.transition(.entrance())
-                case .transcript: Page(top: 18) { transcript }.environment(\.pageTarget, target).transition(.entrance())
+                case .transcript: Page(top: 6, fade: 18) { transcript }.environment(\.pageTarget, target).transition(.entrance())
                 case .notes: notes.transition(.entrance())
                 }
             }
             .motion(.fade, value: tab)
         }
         .onAppear { if !isReady && document.minutes == nil || preview?.choosingEngine == true { choosingEngine = true } }
+        .onAppear { if let words = preview?.search { search.query = words } }
+        .onChange(of: document.rows, initial: true) { search.update(document.rows) }
+        .onChange(of: tab) { search.leave() }
         // 書き起こしが終わって、自動で作り始めたとき
         .onChange(of: status) { if status == .writing { choosingEngine = false } }
         .confirmationDialog(t("この会議を削除しますか？", "Delete this meeting?"), isPresented: $confirmDelete) {
@@ -203,6 +207,7 @@ private struct FinishedMeetingView: View {
             HStack(spacing: 8) {
                 SegmentedControl(selection: Binding(get: { tab }, set: { target = nil; chosenTab = $0 }), options: MeetingTab.allCases, title: \.title)
                 Spacer(minLength: 4)
+                if tab == .transcript, !document.rows.isEmpty { TranscriptSearchField(search: search) }
                 MenuButton(trailing: true, entries: exportEntries) {
                     Label(copied ? t("コピーしました", "Copied") : t("書き出す", "Export"), systemImage: copied ? "checkmark" : "square.and.arrow.up")
                 }
@@ -477,7 +482,7 @@ private struct FinishedMeetingView: View {
                                message: t("音が小さすぎるか、話し声が入っていない録音です。", "The recording is too quiet or has no speech."))
             }
         } else {
-            TranscriptList(rows: document.rows, missed: meeting.missed)
+            TranscriptList(rows: document.rows, missed: meeting.missed, marks: search.found.marks, reveal: search.reveal)
         }
     }
 

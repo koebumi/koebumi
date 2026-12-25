@@ -1,128 +1,42 @@
 import SwiftUI
 
 extension EnvironmentValues {
-    /// 狭い窓に出す書き起こし。時刻の列を省き、文に幅を使う
+    /// 端の窓に出す書き起こし。時刻と名前を省き、文に幅を使う
     @Entry var isCompactTranscript = false
-}
-
-/// 行の頭の時刻
-private struct RowTime: View {
-    var time: TimeInterval
-    @Environment(\.isCompactTranscript) private var isCompact
-
-    var body: some View {
-        if !isCompact {
-            Text(playbackTime(time))
-                .font(.ui(12).monospacedDigit())
-                .foregroundStyle(Palette.textTertiary)
-                .frame(width: 48, alignment: .trailing)
-        }
-    }
-}
-
-/// 書き起こしの 1 行。時刻、話し手（変わったときだけ）、文
-struct TranscriptRowView: View {
-    var row: TranscriptRow
-
-    var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 14) {
-            RowTime(time: row.utterance.start)
-            VStack(alignment: .leading, spacing: 3) {
-                if row.showsSpeaker {
-                    Text(row.utterance.speaker.title)
-                        .font(.ui(12, .semibold))
-                        .foregroundStyle(row.utterance.speaker == .me ? Palette.text : Palette.textSecondary)
-                }
-                Text(row.utterance.text)
-                    .font(.ui(14))
-                    .foregroundStyle(Palette.text)
-                    .lineSpacing(4)
-                    .textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .padding(.top, row.showsSpeaker ? 8 : 0)
-        .accessibilityElement(children: .ignore)
-        // 名前を省いた行でも、読み上げでは話し手を付ける
-        .accessibilityLabel([row.utterance.speaker.title, row.utterance.text].filter { !$0.isEmpty }.joined(separator: "、"))
-        .accessibilityValue(playbackTime(row.utterance.start))
-    }
-}
-
-/// 話している途中の文。確定したら、同じ位置で TranscriptRowView に替わる。大きさと余白をそろえて、替わっても字が動かないようにする
-struct DraftRowView: View {
-    var row: MeetingDrafts.Row
-    var showsSpeaker: Bool
-
-    var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 14) {
-            RowTime(time: row.start)
-            VStack(alignment: .leading, spacing: 3) {
-                if showsSpeaker {
-                    Text(row.speaker.title)
-                        .font(.ui(12, .semibold))
-                        .foregroundStyle(row.speaker == .me ? Palette.text : Palette.textSecondary)
-                }
-                DraftLineView(line: row.line)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .padding(.top, showsSpeaker ? 8 : 0)
-        // 1 秒に何度も変わる文は読み上げない。確定した発言だけを読める
-        .accessibilityHidden(true)
-    }
-}
-
-/// 文が変わったときは、ここだけを描き直す
-private struct DraftLineView: View {
-    @ObservedObject var line: MeetingDrafts.Line
-
-    var body: some View {
-        Text(line.text)
-            .font(.ui(14))
-            .foregroundStyle(Palette.textSecondary)
-            .lineSpacing(4)
-            .fixedSize(horizontal: false, vertical: true)
-    }
-}
-
-/// 書き起こせなかったところ
-struct MissedRowView: View {
-    var missed: Meeting.Missed
-
-    var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 14) {
-            RowTime(time: missed.start)
-            HStack(alignment: .firstTextBaseline, spacing: 7) {
-                Image(systemName: "exclamationmark.circle").font(.system(size: 11, weight: .medium))
-                Text(t("書き起こせなかったところ  ", "Couldn’t be transcribed  ") + missed.label).font(.ui(12.5))
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .foregroundStyle(Palette.textSecondary)
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .padding(.vertical, 6)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(t("書き起こせなかったところ", "Couldn’t be transcribed"))
-        .accessibilityValue(missed.label)
-    }
 }
 
 /// 終わった会議の書き起こし。議事録の根拠から、その発言へ飛べる
 struct TranscriptList: View {
     var rows: [TranscriptRow]
     var missed: [Meeting.Missed] = []
+    /// 検索で合った所と、見せる発言
+    var marks: [Int: TranscriptMark] = [:]
+    var reveal: TranscriptSearch.Reveal?
+    @Environment(\.pageProxy) private var proxy
+    @State private var visible = VisibleRows()
+
+    /// 全体が見えている発言。変わっても描き直さない
+    private final class VisibleRows { var ids: Set<Int> = [] }
 
     var body: some View {
-        LazyVStack(alignment: .leading, spacing: 10) {
-            ForEach(TranscriptItem.items(rows, missed: missed)) { item in
-                switch item {
-                case .row(let row): TranscriptRowView(row: row).pageAnchor(row.id, outset: 6)
-                case .missed(_, let missed): MissedRowView(missed: missed)
-                // 終わった会議に、仮の文はない
-                case .draft: EmptyView()
+        LazyVStack(alignment: .leading, spacing: 0) {
+            ForEach(TranscriptPlace.places(TranscriptItem.items(rows, missed: missed))) { place in
+                if case .row(let row) = place.item {
+                    TranscriptItemView(place: place, mark: marks[row.id])
+                        .onScrollVisibilityChange(threshold: 0.95) { [visible] in if $0 { visible.ids.insert(row.id) } else { visible.ids.remove(row.id) } }
+                        .onDisappear { [visible] in visible.ids.remove(row.id) }
+                } else {
+                    TranscriptItemView(place: place)
                 }
+            }
+        }
+        .task(id: reveal) {
+            guard let reveal, let proxy, !visible.ids.contains(reveal.id) else { return }
+            // 離れた行は位置を見積もって進むので、周りの行が並ぶたびに合わせ直す
+            for i in 0..<6 {
+                proxy.scrollTo(AnyHashable(reveal.id), anchor: UnitPoint(x: 0.5, y: 0.35))
+                try? await Task.sleep(for: .milliseconds(60))
+                if Task.isCancelled || (i > 1 && visible.ids.contains(reveal.id)) { return }
             }
         }
     }
@@ -135,23 +49,27 @@ struct LiveTranscriptView: View {
     var missed: [Meeting.Missed] = []
     @State private var follow = TranscriptFollow()
     @State private var position = ScrollPosition(edge: .bottom)
+    @Environment(\.isCompactTranscript) private var isCompact
+    @Environment(\.meetingsPreview) private var preview
+
+    /// 画像の書き出しでは、読み返している途中を描ける
+    private var shown: TranscriptFollow { preview?.unread.map { TranscriptFollow(isFollowing: false, unread: $0) } ?? follow }
 
     var body: some View {
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 10) {
-                ForEach(TranscriptItem.items(document.rows, missed: missed, drafts: drafts.rows)) { item in
-                    switch item {
-                    case .row(let row): TranscriptRowView(row: row)
-                    case .missed(_, let missed): MissedRowView(missed: missed)
-                    case .draft(let row, let showsSpeaker): DraftRowView(row: row, showsSpeaker: showsSpeaker)
-                    }
-                }
+            LazyVStack(alignment: .leading, spacing: 0) {
+                ForEach(TranscriptPlace.places(TranscriptItem.items(document.rows, missed: missed, drafts: drafts.rows))) { TranscriptItemView(place: $0) }
             }
-            .padding(.vertical, 16)
-            .padding(.trailing, 20)
+            .padding(.top, isCompact ? 14 : 4)
+            .padding(.bottom, isCompact ? 12 : 17)
+            .padding(.leading, isCompact ? TranscriptStyle.compactInset : 0)
+            .padding(.trailing, isCompact ? TranscriptStyle.compactInset : 20)
         }
+        .scrollIndicators(isCompact ? .never : .automatic)
         .scrollPosition($position)
-        .defaultScrollAnchor(.bottom, for: .initialOffset)
+        .defaultScrollAnchor(preview?.unread == nil ? .bottom : .center, for: .initialOffset)
+        // 狭い窓では、発言が少ないうちも、下の欄の近くに置く
+        .defaultScrollAnchor(isCompact ? .bottom : nil, for: .alignment)
         .onScrollGeometryChange(for: TranscriptFollow.Geometry.self) {
             TranscriptFollow.Geometry(offset: $0.contentOffset.y + $0.contentInsets.top, contentHeight: $0.contentSize.height, viewHeight: $0.containerSize.height)
         } action: { old, new in
@@ -163,15 +81,20 @@ struct LiveTranscriptView: View {
         }
         // 2 つの音声を別々に書き起こすので、最後の発言の前に入ることもある。最後の発言ではなく、数で気付く
         .onChange(of: document.rows.count + missed.count) { if follow.isFollowing { toLatest() } }
-        .mask(EdgeFade(top: 10, bottom: 18))
+        .onChange(of: document.rows.count) { old, new in follow.added(new - old) }
+        // 並ぶ前の行の高さは見積もりで、動いている間に変わる。動き終わったら、いちばん下に合わせ直す（しないと 25 pt 手前で止まることがある）
+        .task(id: document.rows.count + missed.count) {
+            try? await Task.sleep(for: .seconds(Motion.page.duration + 0.12))
+            if !Task.isCancelled, follow.isFollowing { position.scrollTo(edge: .bottom) }
+        }
+        .mask(EdgeFade(top: isCompact ? 22 : 14, bottom: isCompact ? 12 : 18))
         .overlay {
             if document.rows.isEmpty, missed.isEmpty, drafts.rows.isEmpty { waiting }
         }
         .overlay(alignment: .bottom) {
-            if !follow.isFollowing {
-                Button { follow.isFollowing = true; toLatest() } label: { Label(t("最新へ", "Latest"), systemImage: "arrow.down") }
-                    .buttonStyle(.aside(.primary, compact: true))
-                    .padding(.bottom, 14)
+            if !shown.isFollowing {
+                TranscriptLatestButton(unread: shown.unread) { follow.isFollowing = true; toLatest() }
+                    .padding(.bottom, isCompact ? 10 : 16)
                     .transition(.entrance(y: 6))
             }
         }
@@ -184,11 +107,12 @@ struct LiveTranscriptView: View {
 
     private var waiting: some View {
         VStack(spacing: 6) {
-            Text(t("声を待っています", "Waiting for speech")).font(.ui(13.5, .medium)).foregroundStyle(Palette.textSecondary)
+            Text(t("声を待っています", "Waiting for speech")).font(.ui(13.5, .medium)).foregroundStyle(Palette.text)
             Text(t("話した言葉がここに出ます。\n薄い字は途中の文で、話し終わってから数秒〜20 秒ほどで確定します。",
                    "What people say appears here.\nLighter text is a draft. It becomes final a few to about 20 seconds after someone finishes speaking."))
                 .font(.ui(12.5))
-                .foregroundStyle(Palette.textTertiary)
+                .lineSpacing(2)
+                .foregroundStyle(Palette.textSecondary)
                 .multilineTextAlignment(.center)
         }
         .padding(24)

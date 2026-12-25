@@ -1,0 +1,304 @@
+import SwiftUI
+
+// 書き起こしの行の見た目。大きいページ（録音中・終わった会議）と、端の窓で、同じ決まりにそろえる
+
+/// 誰の声か。相手が何人いても、名前と自分かどうかだけで見た目を決める
+struct TranscriptVoice: Equatable {
+    var id: String
+    /// 空なら、誰の声かが分からない（対面の会議）。名前も地も出さない
+    var name: String
+    var isMine: Bool
+
+    init(_ speaker: Utterance.Speaker) { (id, name, isMine) = (speaker.rawValue, speaker.title, speaker == .me) }
+}
+
+/// 続けて話した発言を 1 つのまとまりに見せるための、行の位置
+struct TranscriptPlace: Identifiable, Equatable {
+    var item: TranscriptItem
+    /// まとまりの始めと終わり
+    var starts = true
+    var ends = true
+    var id: AnyHashable { item.id }
+
+    /// 誰の声か分からない会議では、全部が 1 つのまとまりになり、時刻が始めにしか出ない。これだけたつごとに分ける（秒）
+    static let unnamedLength: TimeInterval = 60
+
+    static func places(_ items: [TranscriptItem]) -> [TranscriptPlace] {
+        var places: [TranscriptPlace] = [], last: TranscriptVoice?, began: TimeInterval = 0
+        places.reserveCapacity(items.count)
+        for item in items {
+            let voice = item.voice
+            let continues = voice != nil && voice == last && !(voice!.name.isEmpty && item.start - began >= unnamedLength)
+            if continues { places[places.count - 1].ends = false } else { began = item.start }
+            places.append(TranscriptPlace(item: item, starts: !continues))
+            last = voice
+        }
+        return places
+    }
+}
+
+extension TranscriptItem {
+    /// 書き起こせなかったところは nil。前後の発言を、同じ人でも別のまとまりにする
+    var voice: TranscriptVoice? {
+        switch self {
+        case .row(let row): TranscriptVoice(row.utterance.speaker)
+        case .draft(let row, _): TranscriptVoice(row.speaker)
+        case .missed: nil
+        }
+    }
+}
+
+enum TranscriptStyle {
+    /// 自分の発言の地。Palette.card は、暗いほうで窓の地との差が足りない
+    static let mine = Color.dynamic(0xf1f3f5, 0x292a2f)
+    static let time: CGFloat = 44
+    /// 時刻の右の端から、文の左の端まで
+    static let gutter: CGFloat = 4, inset: CGFloat = 12
+    static let radius: CGFloat = 12
+    /// 狭い窓
+    static let compactRadius: CGFloat = 13, compactInset: CGFloat = 14
+}
+
+/// 文。仮の文も確定した文も、同じ字と行の間で置く
+private struct TranscriptText: View {
+    var text: String
+    var isDraft = false
+    var mark: TranscriptMark?
+    @Environment(\.isCompactTranscript) private var isCompact
+
+    var body: some View {
+        (mark.map { Text($0.highlighted(text)) } ?? Text(verbatim: text))
+            .font(.ui(isCompact ? 13.5 : 14.5))
+            .lineSpacing(isCompact ? 4.5 : 6)
+            .foregroundStyle(isDraft ? Palette.textSecondary : Palette.text)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+/// 文が変わったときは、ここだけを描き直す
+private struct DraftLineText: View {
+    @ObservedObject var line: MeetingDrafts.Line
+    var body: some View { TranscriptText(text: line.text, isDraft: true) }
+}
+
+/// 書き起こしの 1 行。発言、仮の文、書き起こせなかったところ
+struct TranscriptItemView: View {
+    var place: TranscriptPlace
+    var mark: TranscriptMark?
+    @Environment(\.isCompactTranscript) private var isCompact
+
+    var body: some View {
+        switch place.item {
+        case .row(let row):
+            line(TranscriptVoice(row.utterance.speaker), row.utterance.start, id: row.id, copies: row.utterance.text) {
+                TranscriptText(text: row.utterance.text, mark: mark).textSelection(.enabled)
+            }
+            .accessibilityElement(children: .ignore)
+            // 名前を省いた行でも、読み上げでは話し手を付ける
+            .accessibilityLabel([row.utterance.speaker.title, row.utterance.text].filter { !$0.isEmpty }.joined(separator: "、"))
+            .accessibilityValue(playbackTime(row.utterance.start))
+            .accessibilityAction(named: t("この発言をコピー", "Copy this remark")) { TranscriptCopyButton.copy(row.utterance.text) }
+        case .draft(let row, _):
+            line(TranscriptVoice(row.speaker), row.start, id: nil, copies: nil) { DraftLineText(line: row.line) }
+                // 1 秒に何度も変わる文は読み上げない。確定した発言だけを読める
+                .accessibilityHidden(true)
+        case .missed(_, let missed):
+            MissedRowView(missed: missed)
+                .padding(.leading, isCompact ? 0 : TranscriptStyle.time + TranscriptStyle.gutter + TranscriptStyle.inset)
+                .padding(.top, isCompact ? 9 : 14)
+        }
+    }
+
+    @ViewBuilder
+    private func line(_ voice: TranscriptVoice, _ start: TimeInterval, id: Int?, copies text: String?, @ViewBuilder content: () -> some View) -> some View {
+        if isCompact {
+            CompactTranscriptLine(isMine: voice.isMine, starts: place.starts, ends: place.ends, content: content)
+        } else {
+            PageTranscriptLine(id: id, voice: voice, start: start, starts: place.starts, ends: place.ends, copies: text, content: content)
+        }
+    }
+}
+
+/// 大きいページの行。左に時刻、まとまりの上に名前、自分の発言だけ薄い地
+private struct PageTranscriptLine<Content: View>: View {
+    var id: Int?
+    var voice: TranscriptVoice
+    var start: TimeInterval
+    var starts: Bool
+    var ends: Bool
+    /// コピーする文。仮の文では nil
+    var copies: String?
+    @ViewBuilder var content: Content
+    @State private var hovering = false
+    @Environment(\.meetingsPreview) private var preview
+
+    var body: some View {
+        let isHovered = hovering || (id != nil && preview?.hoveredUtterance == id)
+        VStack(alignment: .leading, spacing: voice.isMine ? 2 : 0) {
+            if starts, !voice.name.isEmpty {
+                Text(voice.name)
+                    .font(.ui(12, .semibold))
+                    .foregroundStyle(voice.isMine ? Palette.text : Palette.textSecondary)
+                    .padding(.leading, TranscriptStyle.time + TranscriptStyle.gutter + TranscriptStyle.inset)
+            }
+            if let id { row(isHovered).pageAnchor(id, outset: 2) } else { row(isHovered) }
+        }
+        .padding(.top, starts ? 14 : 0)
+    }
+
+    private func row(_ isHovered: Bool) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: TranscriptStyle.gutter) {
+            Text(playbackTime(start))
+                .font(.ui(12).monospacedDigit())
+                .foregroundStyle(Palette.textSecondary)
+                .fixedSize()
+                .frame(width: TranscriptStyle.time, alignment: .trailing)
+                .opacity(starts || isHovered ? 1 : 0)
+            content
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.leading, TranscriptStyle.inset)
+                // コピーのボタンが、文に重ならない
+                .padding(.trailing, 40)
+                // 発言の間は、1 つの発言の中の行の間より広くする
+                .padding(.top, voice.isMine && starts ? 10 : 7)
+                .padding(.bottom, voice.isMine && ends ? 10 : 7)
+                .background {
+                    RoundedRectangle(cornerRadius: TranscriptStyle.radius, style: .continuous).fill(isHovered ? Palette.hover : .clear)
+                }
+                .background { if voice.isMine { ground } }
+                .overlay(alignment: .topTrailing) {
+                    if let copies { TranscriptCopyButton(text: copies, isShown: isHovered).padding(.top, 4).padding(.trailing, 6) }
+                }
+        }
+        .contentShape(Rectangle())
+        .onHover { hovering = $0 }
+        .motion(.hover, value: isHovered)
+    }
+
+    /// 続けて話した発言の地は、すき間なくつなげる
+    private var ground: some View {
+        let top = starts ? TranscriptStyle.radius : 0, bottom = ends ? TranscriptStyle.radius : 0
+        return UnevenRoundedRectangle(topLeadingRadius: top, bottomLeadingRadius: bottom, bottomTrailingRadius: bottom, topTrailingRadius: top, style: .continuous)
+            .fill(TranscriptStyle.mine)
+    }
+}
+
+/// 端の窓の行。自分の発言は右に寄せて薄い地に、ほかは左の地の文に置く。名前と時刻は出さない
+private struct CompactTranscriptLine<Content: View>: View {
+    var isMine: Bool
+    var starts: Bool
+    var ends: Bool
+    @ViewBuilder var content: Content
+    /// 文を置ける幅
+    private static var width: CGFloat { EdgeWindowMetrics.width - TranscriptStyle.compactInset * 2 }
+
+    var body: some View {
+        HStack(spacing: 0) {
+            if isMine {
+                Spacer(minLength: Self.width * 0.18)
+                content
+                    .padding(.horizontal, 11)
+                    .padding(.vertical, 6)
+                    .background(shape.fill(TranscriptStyle.mine))
+            } else {
+                content
+                Spacer(minLength: Self.width * 0.08)
+            }
+        }
+        // 地のない文は、続きの発言と行の折り返しを見分けられるだけ空ける
+        .padding(.top, starts ? 11 : isMine ? 3 : 9)
+    }
+
+    /// 続けて話した発言は、右の角を小さくしてつなげる
+    private var shape: UnevenRoundedRectangle {
+        let radius = TranscriptStyle.compactRadius, joined: CGFloat = 5
+        return UnevenRoundedRectangle(topLeadingRadius: radius, bottomLeadingRadius: radius, bottomTrailingRadius: ends ? radius : joined, topTrailingRadius: starts ? radius : joined,
+                                      style: .continuous)
+    }
+}
+
+/// 発言の文だけをコピーする。ふだんは見えず、乗せるか、キーボードで選ぶと出る
+struct TranscriptCopyButton: View {
+    var text: String
+    var isShown: Bool
+    @State private var copied = false
+    @State private var reset: Task<Void, Never>?
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
+        Button {
+            Self.copy(text)
+            copied = true
+            reset?.cancel()
+            reset = Task {
+                try? await Task.sleep(for: .seconds(1.2))
+                if !Task.isCancelled { copied = false }
+            }
+        } label: {
+            Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(copied ? Palette.text : Palette.textSecondary)
+                .frame(width: 24, height: 24)
+                .background(shape.fill(Palette.control))
+                .overlay(shape.strokeBorder(Palette.controlBorder, lineWidth: 1))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .focused($focused)
+        .opacity(isShown || focused || copied ? 1 : 0)
+        .help(copied ? t("コピーしました", "Copied") : t("この発言をコピー", "Copy this remark"))
+    }
+
+    static func copy(_ text: String) {
+        TextInserter.copyToClipboard(text)
+        AccessibilityNotification.Announcement(t("コピーしました", "Copied")).post()
+    }
+}
+
+/// 書き起こせなかったところ
+struct MissedRowView: View {
+    var missed: Meeting.Missed
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 7) {
+            Image(systemName: "exclamationmark.circle").font(.system(size: 11, weight: .medium))
+            Text(t("書き起こせなかったところ  ", "Couldn’t be transcribed  ") + missed.label)
+                .font(.ui(12.5))
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .foregroundStyle(Palette.textSecondary)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.vertical, 2)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(t("書き起こせなかったところ", "Couldn’t be transcribed"))
+        .accessibilityValue(missed.label)
+    }
+}
+
+/// 読み返している間に出す、最新へ戻るボタン。増えた発言があれば、その数も出す
+struct TranscriptLatestButton: View {
+    /// 読み返している間に増えた発言の数
+    var unread: Int
+    var action: @MainActor () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Text(Self.title(unread)).monospacedDigit()
+                Image(systemName: "arrow.down").font(.system(size: 10.5, weight: .semibold)).accessibilityHidden(true)
+            }
+            .font(.ui(12.5, .medium))
+            .foregroundStyle(Palette.inverseText)
+            .padding(.horizontal, 13)
+            .frame(height: 30)
+            .background(Capsule().fill(Palette.inverse).shadow(color: .black.opacity(0.2), radius: 5, y: 3))
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+    }
+
+    static func title(_ unread: Int) -> String {
+        unread > 0 ? t("新しい発言 \(unread) 件", "\(unread) new") : t("最新へ", "Latest")
+    }
+}

@@ -434,11 +434,11 @@ enum Snapshot {
 
             /// 会議を 1 つ開いた画面
             func open(_ name: String, _ meeting: Meeting, _ content: MeetingContent, settings: AppSettings? = nil, controller: MeetingController? = nil,
-                      state: MinutesCoordinator.State? = nil, tab: MeetingTab = .minutes, line: String? = nil, choosingEngine: Bool = false) async {
+                      state: MinutesCoordinator.State? = nil, tab: MeetingTab = .minutes, line: String? = nil, unread: Int? = nil, search: String? = nil, hovered: Int? = nil, choosingEngine: Bool = false) async {
                 Navigation.shared.open(meeting: meeting.id)
                 await renderMain(name, settings: settings ?? ready, meetings: MeetingsPreview(
                     store: MeetingStore(preview: [(meeting, content)]), controller: controller ?? MeetingController(preview: .idle),
-                    minutes: MinutesCoordinator(preview: state.map { [meeting.id: $0] } ?? [:]), tab: tab, openedLine: line, choosingEngine: choosingEngine))
+                    minutes: MinutesCoordinator(preview: state.map { [meeting.id: $0] } ?? [:]), tab: tab, openedLine: line, unread: unread, search: search, hoveredUtterance: hovered, choosingEngine: choosingEngine))
             }
             func recorder(_ meeting: Meeting, since: Date = started, _ warnings: [MeetingController.Warning] = []) -> MeetingController {
                 let controller = MeetingController(preview: .recording, meetingID: meeting.id, startedAt: since, warnings: warnings)
@@ -467,6 +467,8 @@ enum Snapshot {
             await open("meeting-recording-waiting", live, MeetingContent(), controller: recorder(live, since: Date().addingTimeInterval(-4)))
             await open("meeting-recording-warnings", live, plain, controller: recorder(live, [.noSystemAudio, .transcription(Samples.failure)]))
             await open("meeting-recording-disk", live, plain, controller: recorder(live, since: Date().addingTimeInterval(-4210), [.noMicrophone, .lowDisk]))
+            await open("meeting-recording-reading-back", live, plain, controller: recorder(live), unread: 2)
+            await open("meeting-recording-reading-back-none", live, plain, controller: recorder(live), unread: 0)
             var room = live
             room.kind = .inPerson
             await open("meeting-recording-room", room, Samples.inRoom(plain), controller: recorder(room))
@@ -513,6 +515,12 @@ enum Snapshot {
             await open("meeting-notes-empty", done, MeetingContent(utterances: content.utterances, minutes: content.minutes), tab: .notes)
             await open("meeting-sources", done, content, line: "actions-0")
             await open("meeting-transcript", done, content, tab: .transcript)
+            await open("meeting-transcript-hover", done, content, tab: .transcript, hovered: content.utterances.dropFirst().first?.id)
+            await open("meeting-transcript-search", done, content, tab: .transcript, search: t("パンフレット", "brochure"))
+            await open("meeting-transcript-search-none", done, content, tab: .transcript, search: t("見つからない語", "nothing like this"))
+            var inPerson = done
+            inPerson.kind = .inPerson
+            await open("meeting-transcript-room", inPerson, Samples.inRoom(content), tab: .transcript)
             await open("meeting-notes", done, content, tab: .notes)
             await open("meeting-writing", done, plain, state: .writing)
             await open("meeting-rewriting", done, content, state: .writing)
@@ -580,7 +588,7 @@ enum Snapshot {
             enum Ground { case wallpaper, white, black }
             func edge(_ name: String, _ shown: EdgeHover.Stage, _ controller: MeetingController, content: MeetingContent? = nil, side: EdgeSide = .right, reason: String? = nil,
                       confirms: Bool = false, answer: DemoAnswer? = nil, asks: Bool = false, problem: String? = nil, question: String = "", isPinned: Bool = false, guides: Bool = false,
-                      touch: EdgeDock.State.Touch = .none, ground: Ground = .wallpaper) async {
+                      touch: EdgeDock.State.Touch = .none, ground: Ground = .wallpaper, unread: Int? = nil) async {
                 let model = MeetingWindowModel(), answers = MeetingWindowAnswers()
                 model.start = controller.startedAt ?? started
                 if let reason { model.stop(because: reason) }
@@ -599,6 +607,7 @@ enum Snapshot {
                     if side == .right { tab }
                 }
                 .environmentObject(state)
+                .environment(\.meetingsPreview, unread.map { MeetingsPreview(store: store, controller: controller, minutes: MinutesCoordinator(preview: [:]), unread: $0) })
                 let size = NSSize(width: shown == .closed ? 100 : 430, height: shown == .open && reason == nil ? 480 : 140)
                 await render(scene.padding(.top, 12).padding(.horizontal, EdgePlacement.edge).frame(width: size.width, height: size.height, alignment: side == .right ? .topTrailing : .topLeading)
                     .background {
@@ -630,6 +639,8 @@ enum Snapshot {
             await edge("guide-left", .peek, quiet(live), side: .left, guides: true)
             await edge("open", .open, recorder(live))
             await edge("open-waiting", .open, quiet(live), content: MeetingContent(), asks: true)
+            await edge("open-reading-back", .open, recorder(live), asks: true, unread: 2)
+            await edge("open-room", .open, recorder(room), content: Samples.inRoom(plain), asks: true)
             await edge("open-draft", .open, drafting, isPinned: true)
             await edge("open-answer", .open, drafting, answer: brochures, asks: true)
             await edge("open-answer-only", .open, drafting, answer: brochures)
