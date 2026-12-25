@@ -329,7 +329,7 @@ struct CueNotices: View {
             // 右の列では、失敗は札の中に出る
             CueNotice(text: t("「\(cue.question)」に答えられませんでした。", "Couldn’t answer “\(cue.question)”. ") + error, lines: 4) {
                 if cues.canAsk { Button(t("送り直す", "Send again")) { cues.retry(cue.id) }.buttonStyle(.aside(compact: true)) }
-                Button(t("閉じる", "Dismiss")) { cues.dismissFailures() }.buttonStyle(.aside(.ghost, compact: true))
+                Button(t("閉じる", "Dismiss")) { cues.dismissFailure(cue.id) }.buttonStyle(.aside(.ghost, compact: true))
             }
         }
     }

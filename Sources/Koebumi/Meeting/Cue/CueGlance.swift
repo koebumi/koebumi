@@ -41,6 +41,8 @@ final class CueGlance: ObservableObject {
     private var elapsed: Double { used + (since.map { (now() - $0) / .seconds(1) } ?? 0) }
     /// 今の答えを読み終わるまでの、残りの秒数。答えは出した後にも伸びるので、今の長さで決める
     var remaining: Double { shown.map { max(0, Self.holding($0.answer) - elapsed) } ?? 0 }
+    /// 今の文を読めた秒数。長く出ていても、後から伸びる分はまだ読めていない
+    private var readable: Double { elapsed.isFinite ? min(elapsed, Self.holding(shown?.answer)) : elapsed }
     private var isVisible: Bool { shown.map { window != .closed || $0.id <= listed ?? -1 } ?? false }
     /// 読み終わっていない中で、次に出す答え。自分で頼んだものを先にする
     private var next: MeetingCue? {
@@ -55,7 +57,10 @@ final class CueGlance: ObservableObject {
         if let id = shown?.id {
             // 書いている途中の答えは、同じ札の中で続きを足す。次の会議が始まって消えた答えは下げる
             if let same = answers.first(where: { $0.id == id }) {
-                if same.answer != shown?.answer || same.state != shown?.state || same.outcome.basis != shown?.outcome.basis { shown = same }
+                if same.answer != shown?.answer || same.state != shown?.state || same.outcome.basis != shown?.outcome.basis {
+                    (used, since) = (readable, since.map { _ in now() })
+                    shown = same
+                }
             } else {
                 shown = nil
             }
@@ -103,8 +108,8 @@ final class CueGlance: ObservableObject {
     func refresh() {
         timer?.cancel()
         if let next, !mustWait(next) {
-            // 右の列では、前の答えも見えたまま。見えないうちに、もっと新しい答えが来たら、前の答えはもう出さない
-            show(next, afterReading: window == .closed && (isVisible || remaining > 0) ? .infinity : elapsed)
+            // 右の列では、前の答えも見えたまま。見えないうちに、もっと新しい答えが来たら、前の自動の答えはもう出さない
+            show(next, afterReading: window == .closed && (isVisible || remaining > 0 && shown?.isAutomatic == true) ? .infinity : readable)
         }
         let waits = shown != nil && next != nil
         if hasNext != waits { hasNext = waits }
@@ -121,8 +126,8 @@ final class CueGlance: ObservableObject {
         if !next.isAutomatic, isNewer || shown.isAutomatic { return false }
         // 右の列に足した新しい答えは、もう見えている
         if isNewer, window == .closed, next.id <= listed ?? -1 { return false }
-        // 見えていなければ、すぐ替える。ただし、遅れて届いた古い答えのために、新しい答えを読み残さない
-        return isVisible ? isHovering || remaining > 0 : !isNewer && remaining > 0
+        // 見えていなければ、すぐ替える。ただし、遅れて届いた古い答えのために新しい答えを、自動の答えのために頼んだ答えを、読み残さない
+        return isVisible ? isHovering || remaining > 0 : (!isNewer || !shown.isAutomatic) && remaining > 0
     }
 
     /// seconds は、今の答えを読めた秒数
