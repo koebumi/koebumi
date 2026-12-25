@@ -71,7 +71,7 @@ import Testing
         var stream = CueOpenAIStream()
         for json in [#"{"type":"response.created","response":{"model":"gpt-6-luna","service_tier":"auto","usage":null}}"#,
                      #"{"type":"response.output_text.delta","delta":"月額"}"#, #"{"type":"response.output_text.delta","delta":"は"}"#] { try stream.receive(event(json)) }
-        #expect(stream.text == "月額は" && stream.hasBegun && !stream.isFinished)
+        #expect(stream.text == "月額は" && !stream.isFinished)
         #expect(stream.serviceTier == nil, "頼んだ値の auto を、実際の区分とみなさない")
         try stream.receive(event(#"""
         {"type":"response.completed","response":{"model":"gpt-6-luna","service_tier":"default","usage":{"input_tokens":12000,"output_tokens":50,
@@ -210,11 +210,11 @@ import Testing
     }
 
     @Test func 出典の番号を原文の一節にし資料にない番号は分けて残す() async {
-        let result = await run(FakeCueOpenAI.server { _, _ in .answer("出典: 3, 99, 1\n月額は 1,200 円です。") }).outcome
+        let result = await run(FakeCueOpenAI.server { _, _ in .answer("出典: 3, 1\n月額は 1,200 円です。") }).outcome
         #expect(result.citations.map(\.source) == ["b.pdf　2 ページ", "a.md"] && result.citations.last?.quote == "# 料金\n月額は 1,200 円。")
-        #expect(result.invalidSources == [99] && result.basis == .materials && result.answer?.headline == "月額は 1,200 円です。")
-        let wrong = await run(FakeCueOpenAI.server { _, _ in .answer("出典: 99\n月額は 1,200 円です。") }).outcome
-        #expect(wrong.citations.isEmpty && wrong.invalidSources == [99] && wrong.basis == .outside, "資料にない番号だけの答えは、資料にない答えとして見せる")
+        #expect(result.basis == .materials && result.answer?.headline == "月額は 1,200 円です。")
+        let wrong = await run(FakeCueOpenAI.server { _, _ in .answer("出典: 1, 99\n月額は 1,200 円です。") }).outcome
+        #expect(wrong.citations.isEmpty && wrong.reading?.unknownSources == [99] && wrong.basis == .outside, "資料にない番号が混ざれば、資料にない答えとして見せる")
     }
 
     @Test func 答えを書いている途中から見せ質問でなければ何も出さない() async {

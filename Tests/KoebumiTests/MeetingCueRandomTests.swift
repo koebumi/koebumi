@@ -29,6 +29,34 @@ import Testing
         var problems: [String] = []
         /// 通信の失敗での送り直しと、送り直した件数
         var resent = 0
+        /// この会議で使った金額と、使ってよい金額。超えた時刻と、その後に温めた回数
+        var spent = 0.0, allowance = MeetingCues.spendLimit, crossed: ContinuousClock.Instant?, warmed = 0
+        var crossings = 0
+        nonisolated let meeting = Locked(0)
+        weak var cues: MeetingCues?
+
+        func begin() {
+            meeting.withLock { $0 += 1 }
+            (spent, allowance, crossed, warmed) = (0, MeetingCues.spendLimit, nil, 0)
+        }
+
+        func spend(_ dollars: Double, meeting: Int) {
+            guard meeting == self.meeting.value else { return }
+            spent += dollars
+            if crossed == nil, spent >= allowance { (crossed, crossings) = (.now, crossings + 1) }
+        }
+
+        func keepSpending() { (allowance, crossed, warmed) = (spent + MeetingCues.spendLimit, nil, 0) }
+
+        /// 上限を超える前に始めたものは、超えた後に届いてもよい
+        private func checkMoney(_ request: CueRequest?) -> Bool {
+            guard let crossed else { return true }
+            guard let request else {
+                warmed += 1
+                return warmed <= 1
+            }
+            return cues?.cues.first { $0.isAutomatic && $0.state == .running && $0.request == request }?.started.map { $0 <= crossed } ?? true
+        }
 
         func send(_ materials: CueMaterials, _ request: CueRequest?, attempt: Int) {
             let what = request.map { "\($0.kind)" } ?? "温め"
@@ -39,6 +67,7 @@ import Testing
             check(hasVoice || isByUser, "声が聞こえる前に送った")
             check(kind == .online || (isByUser && asked > 0), "対面で、頼んでいないのに送った")
             check(calls <= MeetingCueRandomTests.totalLimit, "回数の上限を超えた")
+            check(checkMoney(request), "金額の上限を超えた後に、自動で送った")
             check(isGeneral || !materials.documents.isEmpty, "資料も一般的な知識もないのに送った")
             let text = materials.numberedText + (request.map { $0.utterance + $0.context.map(\.text).joined() } ?? "")
             for name in 0..<8 where text.contains("秘密\(name)。") { check(listed.contains("\(name).md"), "外した資料を送った") }
@@ -47,13 +76,18 @@ import Testing
 
     /// 遅い返事・失敗・送り直しを混ぜて返す
     private final class Engine: CueAnswering {
-        let materials: CueMaterials, log: Log
-        init(_ materials: CueMaterials, _ log: Log) { (self.materials, self.log) = (materials, log) }
+        let materials: CueMaterials, log: Log, meeting: Int, onSpend: @Sendable (Double) -> Void
+        init(_ materials: CueMaterials, _ log: Log, _ onSpend: @escaping @Sendable (Double) -> Void) {
+            (self.materials, self.log, self.onSpend, meeting) = (materials, log, onSpend, log.meeting.value)
+        }
 
         /// 本物と同じく、取り消されていたら送らない
         @MainActor private func send(_ request: CueRequest?, attempt: Int = 0) -> Bool {
             guard !Task.isCancelled else { return false }
             log.send(materials, request, attempt: attempt)
+            let dollars = Double.random(in: 0...0.5)
+            onSpend(dollars)
+            log.spend(dollars, meeting: meeting)
             return true
         }
 
@@ -95,11 +129,13 @@ import Testing
         app.meetingCueOn = true
         let settings = SettingsStore(preview: app)
         // 温め直しが、テストの間にも起きるようにする
-        let cues = MeetingCues(.init(settings: settings, materials: materials, key: { _ in "sk-fake" }, makeEngine: { materials, _, _ in Engine(materials, log) }, announce: { _ in },
+        let cues = MeetingCues(.init(settings: settings, materials: materials, key: { _ in "sk-fake" }, makeEngine: { materials, _, _, spend in Engine(materials, log, spend) }, announce: { _ in },
                                      automaticLimit: Self.automaticLimit, totalLimit: Self.totalLimit, cancelsWithin: 0.01, rewarmsAfter: 0.03))
+        log.cues = cues
         var clock = 0.0, history: [String] = []
         func begin(_ kind: Meeting.Kind) {
             cues.begin(meeting: UUID(), kind: kind)
+            log.begin()
             (log.kind, log.isActive, log.hasVoice, log.asked, log.calls, clock) = (kind, true, false, 0, 0, 0)
         }
         begin(.online)
@@ -131,7 +167,13 @@ import Testing
                 log.asked += 1
                 if .random(using: &dice) { cues.ask("質問") } else { cues.answerNow() }
             case 52..<58: if let cue = cues.cues.randomElement(using: &dice) { log.asked += 1; cues.retry(cue.id) }
-            case 58..<62: cues.resume()
+            case 58..<62:
+                if cues.pause?.isSpending == true, .random(using: &dice) {
+                    cues.keepSpending()
+                    log.keepSpending()
+                } else {
+                    cues.resume()
+                }
             case 62..<64:
                 log.isOn = false
                 cues.setOn(false)
@@ -141,7 +183,7 @@ import Testing
             case 66..<72:
                 let name = "\(Int.random(in: 0..<8, using: &dice)).md"
                 log.listed.insert(name)
-                materials.add([folder.appendingPathComponent(name)])
+                await materials.add([folder.appendingPathComponent(name)]).value
             case 72..<75:
                 if let item = materials.items.randomElement(using: &dice) {
                     materials.remove(item.id)
@@ -158,7 +200,7 @@ import Testing
             if !log.problems.isEmpty { break }
         }
         #expect(log.problems.isEmpty, "種 \(seed): \(Set(log.problems).sorted())、\(history.count) 手目")
-        #expect(log.all > 10 && log.resent > 0, "送ったものがなければ、確かめたことにならない \(log.all) \(log.resent)")
+        #expect(log.all > 10 && log.resent > 0 && log.crossings > 0, "送ったものがなければ、確かめたことにならない \(log.all) \(log.resent)")
         // どの札も、待ったままにならない
         cues.setOn(true)
         await MeetingCuesTests.wait { cues.cues.allSatisfy { $0.state == .finished } || cues.preparation.isBlocked }

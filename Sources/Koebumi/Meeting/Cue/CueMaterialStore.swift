@@ -1,6 +1,6 @@
 import Foundation
 
-/// 質問に答えるときの資料の一覧。覚えておくのはファイルの場所だけで、中身は写さない。中身は、足したときと、録音を始めるときに、別のプロセスで読む
+/// 質問に答えるときの資料の一覧。覚えておくのはファイルの場所だけで、中身は写さない。中身は、一覧を見せるときと録音を始めるときに、別のプロセスで読む
 @MainActor
 final class CueMaterialStore: ObservableObject {
     static let shared = CueMaterialStore(file: Storage.root.appendingPathComponent("meeting-materials.json"))
@@ -32,10 +32,23 @@ final class CueMaterialStore: ObservableObject {
     /// nil なら、ファイルに書かない（テストと画像の書き出し）
     private let file: URL?
     private let reader: Reader
-    /// 今の一覧を読んでいる途中のもの。足したときと録音を始めたときが重なっても、同じ資料を二重に読まない
-    private var loading: (items: [Item], task: Task<Result<CueMaterials, CueMaterialsOverflow>, Never>)?
-    /// 最後に始めた読み込み。遅れて終わった前の読み込みで、新しい状態を上書きしない
-    private var token = UUID()
+    /// 読んでいる途中のもの。別々の所から頼まれても、同じ資料は 1 度だけ読む。頼んだ所が全部やめたら、読むのもやめる
+    private var jobs: [UUID: Job] = [:]
+    /// 読んだ中身。変わっていない資料を読み直さないために、メモリにだけ置く。外した資料の分は、その場で捨てる
+    private var cache: [UUID: Cached] = [:]
+    /// 最後に足したもの。続けて足しても、足した順に一覧へ入れる
+    private var adding: (id: UUID, task: Task<Void, Never>)?
+    /// 足すファイルを確かめている途中
+    @Published private(set) var isAdding = false
+
+    private struct Job {
+        var id = UUID()
+        var task: Task<Void, Never>?
+        var owners: Set<UUID> = []
+    }
+
+    /// 頼んだ所がなくなってから、読むのをやめるまでの秒数。資料を足したときなど、すぐに頼み直すことがある
+    private static let handover = 0.1
 
     /// reader を変えるのは、テストだけ
     init(file: URL?, reader: @escaping Reader = { await MaterialProcess.read($0) }) {
@@ -83,26 +96,44 @@ final class CueMaterialStore: ObservableObject {
         return CueMaterialsOverflow(items.compactMap { if case .ready(let tokens) = states[$0.id] { (titles[$0.id] ?? "", tokens) } else { nil } })
     }
 
-    func add(_ urls: [URL]) {
+    /// 一覧に足す。中身は、一覧を見せている画面と、録音中の MeetingCues が読む。
+    /// リンクの解決と印を作るところでファイルに触る。ネットワークの遅いファイルで画面が止まらないよう、メインスレッドの外で行う
+    @discardableResult
+    func add(_ urls: [URL]) -> Task<Void, Never> {
         notice = nil
-        var known = Set(items.map { URL(fileURLWithPath: $0.path).resolvingSymlinksInPath().path })
-        var added = 0
-        for url in urls {
-            let url = url.resolvingSymlinksInPath()
-            guard known.insert(url.path).inserted else { continue }
-            guard items.count < Self.maxItems else {
-                notice = t("資料は \(Self.maxItems) 件までです", "Up to \(Self.maxItems) documents")
-                break
+        isAdding = true
+        let previous = adding?.task, id = UUID()
+        let task = Task {
+            await previous?.value
+            let paths = items.map(\.path)
+            let (known, found) = await Task.detached(priority: .userInitiated) { Self.resolve(urls, paths) }.value
+            // 確かめている間に外したものは、足し直せる
+            var seen = Set(items.map { known[$0.path] ?? $0.path })
+            let new = found.filter { seen.insert($0.path).inserted }, room = max(0, Self.maxItems - items.count)
+            if new.count > room { notice = t("資料は \(Self.maxItems) 件までです", "Up to \(Self.maxItems) documents") }
+            if room > 0, !new.isEmpty {
+                items += new.prefix(room)
+                save()
             }
-            items.append(Item(path: url.path, bookmark: try? url.bookmarkData()))
-            added += 1
+            if adding?.id == id { (adding, isAdding) = (nil, false) }
         }
-        guard added > 0 else { return }
-        save()
-        Task { await load() }
+        adding = (id, task)
+        return task
+    }
+
+    /// 一覧にある場所と、足すファイルの、リンクをたどった先。たどった先が一覧にあるものは、足さない
+    private nonisolated static func resolve(_ urls: [URL], _ paths: [String]) -> (known: [String: String], found: [Item]) {
+        let known = Dictionary(paths.map { ($0, URL(fileURLWithPath: $0).resolvingSymlinksInPath().path) }) { $1 }
+        let found = urls.map { url in
+            let url = url.resolvingSymlinksInPath()
+            return Item(path: url.path, bookmark: try? url.bookmarkData())
+        }
+        return (known, found)
     }
 
     func remove(_ id: UUID) {
+        jobs.removeValue(forKey: id)?.task?.cancel()
+        cache[id] = nil
         items.removeAll { $0.id == id }
         states[id] = nil
         notice = nil
@@ -115,45 +146,26 @@ final class CueMaterialStore: ObservableObject {
 
     // MARK: 読む
 
-    /// 今のファイルの中身を読み直す。読めない資料は外し、理由を states に残す。合計が多すぎれば CueMaterialsOverflow を返す
+    /// 今のファイルの中身を集める。変わった資料だけを読み、読めない資料は外して、理由を states に残す。合計が多すぎれば CueMaterialsOverflow を返す。
+    /// 取り消すと、ほかに頼んだ所がなければ、読むのもやめる
     @discardableResult
     func load() async -> Result<CueMaterials, CueMaterialsOverflow> {
-        if let loading, loading.items == items { return await loading.task.value }
-        let token = UUID(), items = items
-        self.token = token
-        let task = Task { await read(items, token) }
-        loading = (items, task)
-        let result = await task.value
-        if self.token == token { loading = nil }
-        return result
-    }
-
-    private func read(_ items: [Item], _ token: UUID) async -> Result<CueMaterials, CueMaterialsOverflow> {
-        let titles = titles, reader = reader
-        for item in items where states[item.id] == nil { states[item.id] = .reading }
-        let results = await Task.detached(priority: .userInitiated) { await Self.read(items, titles, reader) }.value
-        var materials = CueMaterials(), sizes: [(title: String, tokens: Int)] = []
-        var moved = false
-        for (item, result) in zip(items, results) {
-            // 読んでいる間に外した資料は、送らない
-            guard let index = self.items.firstIndex(where: { $0.id == item.id }) else { continue }
-            let state: State
-            switch result.content {
-            case .success(let (document, tokens)):
-                materials.documents.append(document)
-                sizes.append((document.title, tokens))
-                state = .ready(tokens: tokens)
-            case .failure(let problem):
-                state = .problem(problem.localizedDescription)
-            }
-            guard self.token == token else { continue }
-            if states[item.id] != state { states[item.id] = state }
-            if result.item != item {
-                self.items[index] = result.item
-                moved = true
-            }
+        let owner = UUID(), items = items
+        let tasks = items.compactMap { join($0, owner) }
+        await withTaskCancellationHandler {
+            for task in tasks { await task.value }
+        } onCancel: {
+            Task { @MainActor in self.leave(owner) }
         }
-        if moved { save() }
+        leave(owner)
+        let titles = titles
+        var materials = CueMaterials(), sizes: [(title: String, tokens: Int)] = []
+        // 読んでいる間に外した資料は、送らない
+        for item in self.items where items.contains(where: { $0.id == item.id }) {
+            guard let title = titles[item.id], case .success(let content) = cache[item.id]?.content else { continue }
+            materials.documents.append(MaterialDocument(title: title, blocks: content.blocks))
+            sizes.append((title, content.tokens))
+        }
         // 名前の順にする。順が変わると、前の会議のキャッシュに当たらない
         materials.documents.sort { $0.title < $1.title }
         if let overflow = CueMaterialsOverflow(sizes) { return .failure(overflow) }
@@ -162,60 +174,117 @@ final class CueMaterialStore: ObservableObject {
 
     /// 量を画面に出すために、まだ読んでいない資料があれば読む
     func loadIfNeeded() async {
-        if file != nil, items.contains(where: { states[$0.id] == nil }) { await load() }
+        if file != nil, items.contains(where: { states[$0.id] == nil || states[$0.id] == .reading }) { await load() }
+    }
+
+    /// 時間切れのように、次は読めるかもしれない失敗を忘れて、次の load で読み直す
+    func forgetTemporary() {
+        cache = cache.filter { if case .failure(let problem) = $0.value.content { !problem.isTemporary } else { true } }
+    }
+
+    /// 読んでいる途中ならそれに加わり、なければ始める
+    private func join(_ item: Item, _ owner: UUID) -> Task<Void, Never>? {
+        if jobs[item.id] == nil {
+            var job = Job()
+            let cached = cache[item.id], reader = reader, id = job.id
+            job.task = Task.detached(priority: .userInitiated) { [weak self] in
+                let reading = await Self.read(item, cached, reader)
+                await self?.finish(id, reading)
+            }
+            jobs[item.id] = job
+            if states[item.id] == nil { states[item.id] = .reading }
+        }
+        jobs[item.id]?.owners.insert(owner)
+        return jobs[item.id]?.task
+    }
+
+    private func leave(_ owner: UUID) {
+        for (item, job) in jobs where job.owners.contains(owner) {
+            jobs[item]?.owners.remove(owner)
+            guard jobs[item]?.owners.isEmpty == true else { continue }
+            Task {
+                try? await Task.sleep(for: .seconds(Self.handover))
+                if let now = jobs[item], now.id == job.id, now.owners.isEmpty { cancel(item) }
+            }
+        }
+    }
+
+    private func cancel(_ item: UUID) {
+        jobs.removeValue(forKey: item)?.task?.cancel()
+        // 読んでいる途中のまま、止まって見えないようにする
+        if states[item] == .reading { states[item] = nil }
+    }
+
+    private func finish(_ job: UUID, _ reading: Reading) {
+        let id = reading.item.id
+        // やめたものは jobs から消してある
+        guard jobs[id]?.id == job else { return }
+        jobs[id] = nil
+        guard let index = items.firstIndex(where: { $0.id == id }) else { return }
+        cache[id] = reading.cached
+        let state: State
+        switch reading.cached.content {
+        case .success(let content): state = .ready(tokens: content.tokens)
+        case .failure(let problem): state = .problem(problem.localizedDescription)
+        }
+        if states[id] != state { states[id] = state }
+        if items[index] != reading.item {
+            items[index] = reading.item
+            save()
+        }
+    }
+
+    /// ファイルが変わったかを見分ける印
+    private struct Stamp: Equatable, Sendable {
+        var device: Int32, inode: UInt64, size: Int64, modified: [Int], changed: [Int]
+
+        init?(_ path: String) {
+            var info = stat()
+            guard stat(path, &info) == 0 else { return nil }
+            (device, inode, size) = (info.st_dev, info.st_ino, info.st_size)
+            modified = [info.st_mtimespec.tv_sec, info.st_mtimespec.tv_nsec]
+            changed = [info.st_ctimespec.tv_sec, info.st_ctimespec.tv_nsec]
+        }
+    }
+
+    private struct Cached: Sendable {
+        /// 読む前の印。nil なら、次も読む
+        var stamp: Stamp?
+        var content: Result<(blocks: [MaterialDocument.Block], tokens: Int), MaterialReader.Problem>
     }
 
     private struct Reading: Sendable {
         var item: Item
-        var content: Result<(document: MaterialDocument, tokens: Int), MaterialReader.Problem>
+        var cached: Cached
     }
 
-    /// 同時に読む数。多いと、録音と書き起こしの邪魔になる
-    private nonisolated static let width = 4
-
-    /// 結果は items と同じ順。番号付けとトークンの計算も、画面を止めないようここで済ませる
-    private nonisolated static func read(_ items: [Item], _ titles: [UUID: String], _ reader: @escaping Reader) async -> [Reading] {
-        await withTaskGroup(of: (Int, Reading).self) { group in
-            var results = [Reading?](repeating: nil, count: items.count), next = 0
-            func add() {
-                guard next < items.count else { return }
-                let index = next, item = items[index]
-                next += 1
-                group.addTask { (index, await read(item, title: titles[item.id] ?? (item.path as NSString).lastPathComponent, reader)) }
-            }
-            for _ in 0..<width { add() }
-            for await (index, reading) in group {
-                results[index] = reading
-                add()
-            }
-            return results.compactMap { $0 }
-        }
-    }
-
-    /// 書き換えの保存では、同じ場所に別のファイルが置かれることが多いので、まず元の場所を見る。なければ、名前や場所を変えたファイルを探す
-    private nonisolated static func read(_ item: Item, title: String, _ reader: Reader) async -> Reading {
+    /// 書き換えの保存では、同じ場所に別のファイルが置かれることが多いので、まず元の場所を見る。なければ、名前や場所を変えたファイルを探す。
+    /// トークンの計算も、画面を止めないようここで済ませる
+    private nonisolated static func read(_ item: Item, _ cached: Cached?, _ reader: Reader) async -> Reading {
         var item = item
         var url = URL(fileURLWithPath: item.path)
         if !FileManager.default.fileExists(atPath: url.path) {
             var isStale = false
             guard let bookmark = item.bookmark, let found = try? URL(resolvingBookmarkData: bookmark, options: [.withoutUI, .withoutMounting], bookmarkDataIsStale: &isStale),
-                  FileManager.default.fileExists(atPath: found.path), !found.pathComponents.contains(".Trash") else { return Reading(item: item, content: .failure(.missing)) }
+                  FileManager.default.fileExists(atPath: found.path), !found.pathComponents.contains(".Trash") else { return Reading(item: item, cached: Cached(content: .failure(.missing))) }
             // 足したときと同じ形の場所にそろえる（見つかる場所は /private/var、足したときは /var のように食い違う）
             url = found.resolvingSymlinksInPath()
             item.path = url.path
         }
+        let stamp = Stamp(url.path)
+        if let cached, let stamp, cached.stamp == stamp { return Reading(item: item, cached: cached) }
         switch await reader(url) {
         case .success(let blocks):
             // 置き換わったファイルも、次から追えるようにする
             if let bookmark = try? url.bookmarkData() { item.bookmark = bookmark }
-            let document = MaterialDocument(title: title, blocks: blocks)
-            return Reading(item: item, content: .success((document, TokenEstimate.tokens(CueMaterials(documents: [document]).numberedText))))
-        case .failure(let problem): return Reading(item: item, content: .failure(problem))
+            let tokens = TokenEstimate.tokens(CueMaterials(documents: [MaterialDocument(title: url.lastPathComponent, blocks: blocks)]).numberedText)
+            return Reading(item: item, cached: Cached(stamp: stamp, content: .success((blocks, tokens))))
+        case .failure(let problem): return Reading(item: item, cached: Cached(stamp: stamp, content: .failure(problem)))
         }
     }
 
     private static func titles(_ items: [Item]) -> [UUID: String] {
-        let paths = items.map { ($0.id, URL(fileURLWithPath: $0.path).pathComponents) }
+        let paths = items.map { ($0.id, ($0.path as NSString).pathComponents) }
         var titles: [UUID: String] = [:]
         for (id, parts) in paths {
             let others = paths.filter { $0.0 != id && $0.1.last == parts.last }.map(\.1)

@@ -192,13 +192,12 @@ struct CueOpenAIStream {
     /// completed か、途中で終わった理由（max_output_tokens など）
     private(set) var stopReason: String?
     private(set) var isFinished = false
-    /// 応答を作り始めた。ここから先で通信が切れると、費用がかかっていることがある
-    private(set) var hasBegun = false
+    /// OpenAI が受け付けた。ここから先で通信が切れると、費用がかかっていることがある
+    var hasBegun = false
 
     mutating func receive(_ event: [String: Any]) throws {
         let type = event["type"] as? String ?? ""
         if let response = event["response"] as? [String: Any] {
-            hasBegun = true
             usage = response["usage"] as? [String: Any] ?? usage
             // 終わるまでは、頼んだ値の「auto」が届く。実際に使われた区分だけを残す
             if let tier = response["service_tier"] as? String, tier != "auto" { serviceTier = tier }
@@ -310,6 +309,8 @@ final class CueOpenAIClient: Sendable {
     private let silence: Double
     /// 最後に届いた usage。usage が届く前に終わった呼び出しの見積もりに使う
     private let last = Locked<CueUsage?>(nil)
+    /// 1 回送るたびに、使った金額（ドル）を渡す。温め・送り直し・取り消した呼び出しも含む
+    private let onSpend: @Sendable (Double) -> Void
 
     /// 会話と資料を送る先。設定や環境変数では変えられない
     static let official = URL(string: "https://api.openai.com/v1")!
@@ -317,7 +318,9 @@ final class CueOpenAIClient: Sendable {
     private static let ephemeral = URLSession(configuration: .ephemeral)
 
     /// base を変えるのは、テストと `--meeting-cue-eval`（偽のサーバー）だけ。session と silence を変えるのは、テストだけ
-    init(apiKey: String, maxRetries: Int = 2, base: URL = CueOpenAIClient.official, session: URLSession? = nil, silence: Double = 10) {
+    init(apiKey: String, maxRetries: Int = 2, base: URL = CueOpenAIClient.official, session: URLSession? = nil, silence: Double = 10,
+         onSpend: @escaping @Sendable (Double) -> Void = { _ in }) {
+        self.onSpend = onSpend
         (self.apiKey, self.maxRetries, self.base, self.session, self.silence) = (apiKey, maxRetries, base, session ?? Self.ephemeral, silence)
     }
 
@@ -348,6 +351,7 @@ final class CueOpenAIClient: Sendable {
                     let headers = Dictionary((http?.allHeaderFields ?? [:]).map { ("\($0.key)".lowercased(), "\($0.value)") }) { $1 }
                     throw OpenAIFailure((try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:], status: http?.statusCode, headers: headers)
                 }
+                stream.hasBegun = true
                 var parser = SSEParser()
                 func receive(_ data: String) throws {
                     guard let event = try? JSONSerialization.jsonObject(with: Data(data.utf8)) as? [String: Any] else { return }
@@ -414,8 +418,9 @@ final class CueOpenAIClient: Sendable {
         return error is URLError ? (retries == 0 ? 0 : pow(2, Double(retries - 1))) : nil
     }
 
-    /// 費用がかかったかもしれない失敗か。断られた呼び出しにはかからない
+    /// 費用がかかったかもしれない失敗か。断られた呼び出しと、つながる前の失敗にはかからない
     private static func isBilled(_ error: Error?, _ stream: CueOpenAIStream) -> Bool {
+        if !stream.hasBegun, let code = (error as? URLError)?.code { return !unsent.contains(code) }
         guard let failure = error as? OpenAIFailure else { return stream.hasBegun || error is CancellationError }
         switch failure.kind {
         case .noReply, .stalled: return true
@@ -423,6 +428,12 @@ final class CueOpenAIClient: Sendable {
         default: return !stream.text.isEmpty
         }
     }
+
+    /// 送る前に失敗したと分かるもの。ほかの通信の失敗は、送った後に切れたのかもしれない
+    private static let unsent: Set<URLError.Code> = [
+        .notConnectedToInternet, .dataNotAllowed, .internationalRoamingOff, .cannotFindHost, .dnsLookupFailed, .cannotConnectToHost, .secureConnectionFailed,
+        .serverCertificateUntrusted, .serverCertificateHasBadDate, .serverCertificateNotYetValid, .serverCertificateHasUnknownRoot,
+    ]
 
     /// isResent は、この後に送り直した試み。費用がかかっていなければ残さない（回数は、最後の記録の retries に入る）
     private func record(_ stream: CueOpenAIStream, _ body: [String: Any], role: String, start: ContinuousClock.Instant, retries: Int = 0, waited: Double = 0,
@@ -447,6 +458,7 @@ final class CueOpenAIClient: Sendable {
             return
         }
         call.dollars = CuePrice.dollars(call.usage)
+        onSpend(call.dollars)
         calls.withLock { $0.append(call) }
     }
 }

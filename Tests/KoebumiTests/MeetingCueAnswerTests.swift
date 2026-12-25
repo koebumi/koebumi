@@ -52,7 +52,7 @@ import Testing
         return (1...text.count).compactMap { count in
             let part = String(text.prefix(count))
             isFirstLineReady = isFirstLineReady || CueAnswer.hasFirstLine(part)
-            return isFirstLineReady || count == text.count ? CueAnswer(part) : nil
+            return isFirstLineReady || count == text.count ? CueAnswer(part, isWriting: count < text.count) : nil
         }
     }
 
@@ -66,51 +66,24 @@ import Testing
     }
 
     @Test func 書きかけの印は答えとして出さない() {
-        #expect(CueAnswer("") == nil && CueAnswer("[NO") == nil)
+        #expect(CueAnswer("") == nil && CueAnswer("[NO", isWriting: true) == nil)
         #expect(!CueAnswer.hasFirstLine("月額は") && CueAnswer.hasFirstLine("月額は 1,200 円です。\n"))
     }
 
+    /// 決めた形の行は、どこにあっても隠して根拠にする。書いている途中も、行の書きかけを答えとして見せない
     @Test(arguments: [
-        ("月額は 1,200 円です。\n- 年払いもあります\n出典: 12, 34", [12, 34]),
-        ("出典: 12, 34\n月額は 1,200 円です。\n- 年払いもあります", [12, 34]),
-        ("**出典**：［１２］、［３４］\n\n月額は 1,200 円です。\n- 年払いもあります\n", [12, 34]),
-        ("月額は 1,200 円です。\n出典: 12\n- 年払いもあります\n出典: 34, 12", [12, 34]),
-        ("月額は 1,200 円です。\n- 年払いもあります（出典: 12, 34）", [12, 34]),
-        ("月額は 1,200 円です。\n- 年払いもあります 出典: 12", [12]),
-        ("月額は 1,200 円です。\n- 年払いもあります", []),
-        ("出典: なし\n月額は 1,200 円です。\n- 年払いもあります", []),
-        ("出典: 会話\n月額は 1,200 円です。\n- 年払いもあります", []),
-        ("出典: 一般知識\n月額は 1,200 円です。\n- 年払いもあります", []),
-        ("月額は 1,200 円です。\n- 年払いもあります（出典: 一般知識）", []),
-    ])
-    func 出典の行はどこにあっても出さず番号だけを読む(text: String, sources: [Int]) throws {
+        ("月額は 1,200 円です。\n- 年払いもあります\n出典: 12, 34", [12, 34], nil), ("出典: 12, 34\n月額は 1,200 円です。\n- 年払いもあります", [12, 34], nil),
+        ("**出典**：１２、３４\n\n月額は 1,200 円です。\n- 年払いもあります\n", [12, 34], nil), ("月額は 1,200 円です。\n- 出典: 12,34\n- 年払いもあります", [12, 34], nil),
+        ("出典: 1-3, 7\n月額は 1,200 円です。\n- 年払いもあります", [1, 2, 3, 7], nil), ("出典: 1〜5\n月額は 1,200 円です。\n- 年払いもあります", [1, 2, 3, 4, 5], nil),
+        ("出典: 会話\n月額は 1,200 円です。\n- 年払いもあります", [], .conversation), ("月額は 1,200 円です。\n- 年払いもあります\n**出典**：一般知識", [], .general),
+        ("月額は 1,200 円です。\n- 年払いもあります", [], nil),
+    ] as [(String, [Int], CueAnswer.Mark?)])
+    func 決めた形の根拠の行は隠して番号か印を読む(text: String, sources: [Int], mark: CueAnswer.Mark?) throws {
         let whole = try #require(CueAnswer(text))
-        #expect(whole.sources == sources && whole.headline == "月額は 1,200 円です。" && whole.points == ["年払いもあります"])
+        #expect(whole.sources == sources && whole.mark == mark && whole.headline == "月額は 1,200 円です。" && whole.points == ["年払いもあります"])
         let steps = shown(text)
         #expect(!steps.isEmpty)
-        for step in steps {
-            #expect(step.headline == "月額は 1,200 円です。", "途中でも、1 行目に別の文を出さない")
-            #expect(!step.text.contains("出"), "書きかけの「出」「出典」も出さない: \(step.text)")
-        }
-    }
-
-    @Test(arguments: [
-        ("出典: 会話\n来週です。", CueAnswer.Mark.conversation), ("出典: 一般知識\n来週です。", .general), ("出典: 12, 一般知識\n来週です。", .general),
-        ("出典: 会話、一般知識\n来週です。", .general), ("**出典**：一般知識\n来週です。", .general), ("出典: 12\n来週です。", nil), ("来週です。", nil),
-    ])
-    func 資料のほかの根拠の印を読む(text: String, mark: CueAnswer.Mark?) {
-        #expect(CueAnswer(text)?.mark == mark && CueAnswer(text)?.headline == "来週です。")
-    }
-
-    @Test func 印が欠けていれば資料にない答えとして扱う() {
-        func basis(_ text: String, cited: Bool) -> CueBasis {
-            CueOutcome(isQuestion: true, text: text, citations: cited ? [CueCitation(document: "a", quote: "b", number: 12)] : [], completed: 1).basis
-        }
-        #expect(basis("出典: 12\n来週です。", cited: true) == .materials)
-        #expect(basis("出典: 会話\n来週です。", cited: false) == .conversation)
-        #expect(basis("来週です。", cited: false) == .outside)
-        #expect(basis("出典: 99\n来週です。", cited: false) == .outside, "資料にない番号だけ")
-        #expect(basis("出典: 12, 一般知識\n来週です。", cited: true) == .outside, "一般的な知識が混ざれば、確かめてもらう")
+        for step in steps { #expect(step.headline == "月額は 1,200 円です。" && !step.text.contains("出"), "途中でも、書きかけの根拠を出さない: \(step.text)") }
     }
 
     @Test func 資料にないことの前に出典があっても読む() throws {
@@ -123,7 +96,7 @@ import Testing
         #expect(CueAnswer("出典は、画面の下に出ます。")?.headline == "出典は、画面の下に出ます。")
         #expect(CueAnswer("出張費は会社が持ちます。")?.headline == "出張費は会社が持ちます。")
         #expect(CueAnswer("会話は記録しません。")?.headline == "会話は記録しません。")
-        #expect(CueAnswer("出典") == nil && CueAnswer("出典: 3") == nil && CueAnswer("出典: 3\n") == nil)
+        #expect(CueAnswer("出典", isWriting: true) == nil && CueAnswer("出典: 3") == nil && CueAnswer("出典: 3\n", isWriting: true) == nil)
         #expect(!CueAnswer.hasFirstLine("出典: 3\n月額は"), "1 行目が出典なら、次の行が終わるまで待つ")
         #expect(CueAnswer("資料にありません\n出典: 3")?.isExact == true)
     }
@@ -132,31 +105,8 @@ import Testing
     func 印がどこかにあれば質問ではない(text: String) {
         #expect(CueAnswer(text)?.kind == .notQuestion)
         for count in 1...text.count {
-            #expect(CueAnswer(String(text.prefix(count)))?.text.contains("[") != true, "書きかけの印を出さない")
+            #expect(CueAnswer(String(text.prefix(count)), isWriting: true)?.text.contains("[") != true, "書きかけの印を出さない")
         }
-    }
-
-    @Test(arguments: [
-        ("出典: 1 月額は 1,200 円です。", "月額は 1,200 円です。", [1]),
-        ("出典: 12, 34 月額は 1,200 円です。", "月額は 1,200 円です。", [12, 34]),
-        ("出典: [12][34] 月額は 1,200 円です。", "月額は 1,200 円です。", [12, 34]),
-        ("出典: 1、3 つあります。", "3 つあります。", [1]),
-        ("出典: 1, 1,200 円です。", "1,200 円です。", [1]),
-        ("出典: 5 3 つあります。", "3 つあります。", [5]),
-        ("出典: 5, 30% 引きです。", "30% 引きです。", [5]),
-        ("出典: 5, 10:30 に始まります。", "10:30 に始まります。", [5]),
-        ("出典: 5, 6 日本語に対応しています。", "日本語に対応しています。", [5, 6]),
-        ("出典: 5。年払いもあります。", "年払いもあります。", [5]),
-    ])
-    func 出典と同じ行に続く答えを消さない(text: String, headline: String, sources: [Int]) throws {
-        let cue = try #require(CueAnswer(text + "\n- 年払いもあります"))
-        #expect(cue.headline == headline && cue.sources == sources && cue.points == ["年払いもあります"])
-    }
-
-    @Test(arguments: ["出典: 12", "出典: 12, 34", "出典: 12 番", "出典: 12（料金.md）", "出典: 12 料金.md p.3", "（出典: 12）", "出典: [12]、[34]。"])
-    func 番号だけの出典の行は答えにしない(line: String) throws {
-        let cue = try #require(CueAnswer(line + "\n月額は 1,200 円です。"))
-        #expect(cue.headline == "月額は 1,200 円です。" && cue.points.isEmpty && cue.sources.first == 12)
     }
 
     // MARK: 合否

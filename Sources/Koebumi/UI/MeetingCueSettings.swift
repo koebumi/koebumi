@@ -21,8 +21,8 @@ private struct MeetingCueSettingRows: View {
         SectionLabel(t("会議の質問への答え", "Answers during meetings"))
         SettingsGroup {
             ToggleRow(title: t("会議で出た質問に答える", "Answer questions asked in meetings"),
-                      subtitle: t("録音中に最初の声が聞こえると、答えを早く出すために、下の資料の文字を先に OpenAI に送ります。その後は、相手が話し終わるたびに、その発言と直近の会話、資料の文字を送り、質問なら答えを画面に出します。音は送りません。対面の会議では、頼んだときだけ送ります。画面を共有していると、答えが相手に見えることがあります。OpenAI の API の料金は、\(cost)です。",
-                                  "While recording, the text of the documents below is sent to OpenAI as soon as someone speaks, so answers come faster. After that, each time the other side finishes speaking, their words, the recent conversation and the document text are sent. If it was a question, the answer appears on screen. Audio is never sent. In person, text is sent only when you ask. If you share your screen, others may see the answers. OpenAI charges \(cost)."),
+                      subtitle: t("録音中に最初の声が聞こえると、答えを早く出すために、下の資料の文字を先に OpenAI に送ります。その後は、相手が話し終わるたびに、その発言と直近の会話、資料の文字を送り、質問なら答えを画面に出します。音は送りません。対面の会議では、頼んだときだけ送ります。画面を共有していると、答えが相手に見えることがあります。OpenAI の API の料金は、普通は\(cost)です。1 回の会議で \(limit) に達すると、自動で答えるのを止めます。",
+                                  "While recording, the text of the documents below is sent to OpenAI as soon as someone speaks, so answers come faster. After that, each time the other side finishes speaking, their words, the recent conversation and the document text are sent. If it was a question, the answer appears on screen. Audio is never sent. In person, text is sent only when you ask. If you share your screen, others may see the answers. OpenAI usually charges \(cost). Automatic answers stop once a meeting reaches \(limit)."),
                       isOn: $settingsStore.settings.meetingCueOn)
             ToggleRow(title: t("資料にないことは、一般的な知識で答える", "Use general knowledge when documents don’t have it"),
                       subtitle: t("言葉の意味や広く知られたことだけに答え、「資料にない答え」の印を付けます。答えの正しさは、まだ測っていません。",
@@ -34,10 +34,12 @@ private struct MeetingCueSettingRows: View {
             RowContent {
                 Text(t("答えに使う資料", "Documents for answers")).font(.ui(13.5, .medium)).foregroundStyle(Palette.text)
                 CueMaterialsList(materials: materials, isGeneral: s.meetingCueGeneral)
+                CueMaterialsAdding(materials: materials)
             }
         }
     }
 
+    private var limit: String { "$\(Int(MeetingCues.spendLimit))" }
     private var cost: String { CueEstimate(tokens: materials.tokens, instructions: s.meetingCueGeneral ? .general : .materialsOnly).label }
 }
 
@@ -69,13 +71,9 @@ struct CueMaterialsList: View {
                     note(t("使える資料がありません。", "No usable documents. ") + Self.emptyNote(isGeneral: isGeneral))
                 }
             }
-            if let notice = materials.notice { CueMark(text: notice) }
-            HStack(alignment: .center, spacing: 10) {
-                Button { Self.choose(materials) } label: { Label(t("資料を足す", "Add documents"), systemImage: "plus") }.buttonStyle(.aside(compact: true))
-                Text(verbatim: "PDF, Word, PowerPoint, Markdown, CSV, HTML, RTF, TXT").font(.ui(11.5)).foregroundStyle(Palette.textTertiary).lineLimit(2)
-            }
         }
-        .task { await materials.loadIfNeeded() }
+        // 資料が増えるか減るたびに、読んでいないものを読む。一覧を閉じると、読むのをやめる
+        .task(id: materials.items.map(\.id)) { await materials.loadIfNeeded() }
     }
 
     private func note(_ text: String) -> some View {
@@ -107,6 +105,22 @@ struct CueMaterialsList: View {
     }
 }
 
+/// 資料を足すボタン。一覧が長くても隠れないよう、スクロールの外に置く
+private struct CueMaterialsAdding: View {
+    @ObservedObject var materials: CueMaterialStore
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if let notice = materials.notice { CueMark(text: notice) }
+            HStack(alignment: .center, spacing: 10) {
+                Button { CueMaterialsList.choose(materials) } label: { Label(t("資料を足す", "Add documents"), systemImage: "plus") }.buttonStyle(.aside(compact: true))
+                Text(materials.isAdding ? t("ファイルを確かめています…", "Checking the files…") : "PDF, Word, PowerPoint, Markdown, CSV, HTML, RTF, TXT")
+                    .font(.ui(11.5)).foregroundStyle(Palette.textTertiary).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+}
+
 struct CueMaterialsSheet: View {
     @ObservedObject var materials: CueMaterialStore
     var isGeneral: Bool
@@ -116,7 +130,8 @@ struct CueMaterialsSheet: View {
         SheetLayout(title: t("答えに使う資料", "Documents for answers"),
                     subtitle: t("質問に答えるとき、ここにある資料の文字だけを OpenAI に送ります。Koebumi が覚えるのは、ファイルの場所だけです。",
                                 "The text of these documents is sent to OpenAI when answering. Koebumi remembers only where the files are."), width: 480) {
-            ScrollView { CueMaterialsList(materials: materials, isGeneral: isGeneral).frame(maxWidth: .infinity, alignment: .leading) }.frame(maxHeight: 340)
+            ScrollView { CueMaterialsList(materials: materials, isGeneral: isGeneral).frame(maxWidth: .infinity, alignment: .leading) }.frame(maxHeight: 290)
+            CueMaterialsAdding(materials: materials).frame(maxWidth: .infinity, alignment: .leading)
         } buttons: {
             Spacer()
             Button(t("完了", "Done")) { dismiss() }.buttonStyle(.aside(.primary)).keyboardShortcut(.defaultAction)

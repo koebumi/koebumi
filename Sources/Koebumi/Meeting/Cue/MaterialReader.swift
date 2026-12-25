@@ -17,7 +17,7 @@ enum MaterialReader {
     static let maxCharacters = 400_000
 
     enum Problem: LocalizedError, Equatable, Codable, Sendable {
-        case missing, notFile, unsupported(String), tooLarge, tooManyPages, tooLong, tooHeavy, broken, locked, empty, emptyPDF
+        case missing, notFile, unsupported(String), tooLarge, tooManyPages, tooLong, tooHeavy, timedOut, notReadable, broken, locked, empty, emptyPDF
 
         var errorDescription: String? {
             let formats = "md, txt, csv, html, rtf, docx, pdf, pptx"
@@ -29,6 +29,10 @@ enum MaterialReader {
             case .tooLarge: return t("大きすぎます（\(maxBytes / 1_000_000) MB まで）", "Too large (up to \(maxBytes / 1_000_000) MB)")
             case .tooManyPages: return t("ページが多すぎます（\(maxPages) ページまで）", "Too many pages (up to \(maxPages))")
             case .tooLong: return t("文字が多すぎます（資料は合計で\(MaterialsSize.characters(CueMaterials.limit))まで）", "Too much text (up to \(MaterialsSize.characters(CueMaterials.limit)) for all documents)")
+            // iCloud やネットワークから届くのを待って終わらないこともあるので、中身のせいとは言わない
+            case .timedOut: return t("\(Int(MaterialProcess.timeLimit)) 秒で読み終わりませんでした。iCloud やネットワークにある資料は、この Mac に写してから足してください",
+                                     "Couldn’t finish reading it in \(Int(MaterialProcess.timeLimit)) seconds. If it’s in iCloud or on a network drive, copy it to this Mac first")
+            case .notReadable: return t("読む権限がありません", "You don’t have permission to read it")
             case .tooHeavy: return t("中身が複雑すぎて、読むのを途中でやめました", "Stopped reading it because its contents are too complex")
             case .broken: return t("壊れているか、中身の形式が違うので読めません", "Can’t read it. The file is damaged or in another format")
             case .locked: return t("パスワードがかかっているので読めません", "Can’t read it because it’s password-protected")
@@ -36,6 +40,9 @@ enum MaterialReader {
             case .emptyPDF: return t("文字がありません（画像だけの PDF は読めません）", "No text in it (image-only PDFs can’t be read)")
             }
         }
+
+        /// ファイルが同じでも、次に読めば読めるかもしれない
+        var isTemporary: Bool { [.timedOut, .notReadable, .tooHeavy].contains(self) }
     }
 
     /// 段落・箇条書き・表の行に分けた中身。時間とメモリを使い切ることがあるので、アプリからは MaterialProcess を通して呼ぶ。
@@ -48,7 +55,12 @@ enum MaterialReader {
         let ext = url.pathExtension.lowercased()
         guard extensions.contains(ext) else { throw Problem.unsupported(ext) }
         guard (values.fileSize ?? 0) <= maxBytes else { throw Problem.tooLarge }
-        guard let data = try? Data(contentsOf: url) else { throw Problem.broken }
+        let data: Data
+        do {
+            data = try Data(contentsOf: url)
+        } catch {
+            throw (error as? CocoaError)?.code == .fileReadNoPermission ? Problem.notReadable : Problem.broken
+        }
         let blocks = try blocks(data, ext)
         guard blocks.contains(where: { $0.text.contains { !$0.isWhitespace } }) else { throw ext == "pdf" ? Problem.emptyPDF : Problem.empty }
         guard blocks.reduce(0, { $0 + $1.text.utf16.count }) <= maxCharacters else { throw Problem.tooLong }

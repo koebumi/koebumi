@@ -209,17 +209,13 @@ import Testing
 
     // MARK: 一覧
 
-    /// 足したときに始まる読み込みと入れ替わらないよう、それを追い越さずに読む
-    @MainActor private func loaded(_ store: CueMaterialStore) async throws -> CueMaterials {
-        _ = await store.load()
-        return try await store.load().get()
-    }
+    @MainActor private func loaded(_ store: CueMaterialStore) async throws -> CueMaterials { try await store.load().get() }
 
     @MainActor @Test func 次に開いたときも残り中身は写さない() async throws {
         let folder = try Folder(), list = folder.url.appendingPathComponent("list.json")
         let store = CueMaterialStore(file: list)
-        store.add([try folder.write("b.md", "秘密の中身"), try folder.write("a.md", "二つ目")])
-        store.add([folder.url.appendingPathComponent("a.md")])
+        await store.add([try folder.write("b.md", "秘密の中身"), try folder.write("a.md", "二つ目")]).value
+        await store.add([folder.url.appendingPathComponent("a.md")]).value
         #expect(store.items.count == 2, "同じファイルは二度足さない")
         #expect(try await loaded(store).documents.map(\.title) == ["a.md", "b.md"], "名前の順にそろえて、キャッシュに当てる")
         #expect(try !String(contentsOf: list, encoding: .utf8).contains("秘密"))
@@ -231,7 +227,7 @@ import Testing
 
     @MainActor @Test func 読めない資料だけを外しほかの資料で答える() async throws {
         let folder = try Folder(), store = CueMaterialStore(file: nil)
-        store.add([try folder.write("good.md", "月額は 1,200 円。"), try folder.write("bad.docx", "x"), try folder.write("empty.txt", "")])
+        await store.add([try folder.write("good.md", "月額は 1,200 円。"), try folder.write("bad.docx", "x"), try folder.write("empty.txt", "")]).value
         let materials = try await loaded(store)
         #expect(materials.documents.map(\.title) == ["good.md"] && store.usableCount == 1 && store.tokens > 0)
         #expect(store.items.map { store.states[$0.id] }.dropFirst() == [.problem(MaterialReader.Problem.broken.localizedDescription), .problem(MaterialReader.Problem.empty.localizedDescription)])
@@ -239,18 +235,18 @@ import Testing
 
     @MainActor @Test func 同じ名前の資料はフォルダの名前で見分ける() async throws {
         let folder = try Folder(), store = CueMaterialStore(file: nil)
-        store.add([try folder.write("x/2026/料金.md", "a"), try folder.write("y/2026/料金.md", "b"), try folder.write("z.md", "c")])
+        await store.add([try folder.write("x/2026/料金.md", "a"), try folder.write("y/2026/料金.md", "b"), try folder.write("z.md", "c")]).value
         #expect(try await loaded(store).documents.map(\.title) == ["x/2026/料金.md", "y/2026/料金.md", "z.md"])
     }
 
     @MainActor @Test func 書き換えと移動と削除に付いていく() async throws {
         let folder = try Folder(), store = CueMaterialStore(file: nil), file = try folder.write("a.md", "古い")
-        store.add([file])
-        #expect(try await loaded(store).documents[0].blocks[0].text == "古い\n")
+        await store.add([file]).value
+        #expect(try await loaded(store).documents.first?.blocks.first?.text == "古い\n")
         // 多くのアプリの保存は、別のファイルを同じ場所に置き換える
         try FileManager.default.removeItem(at: file)
         try folder.write("a.md", "新しい")
-        #expect(try await loaded(store).documents[0].blocks[0].text == "新しい\n")
+        #expect(try await loaded(store).documents.first?.blocks.first?.text == "新しい\n")
         let moved = folder.url.appendingPathComponent("名前を変えた.md")
         try FileManager.default.moveItem(at: file, to: moved)
         #expect(try await loaded(store).documents.map(\.title).count == 1 && store.items[0].path == moved.path)
@@ -262,8 +258,8 @@ import Testing
     @MainActor @Test func 合計が多すぎれば送らずに外せばよい資料を示す() async throws {
         let folder = try Folder(), store = CueMaterialStore(file: nil)
         // 1 字 0.85 トークン。合わせて約 10.7 万トークン
-        store.add([try folder.write("big.txt", String(repeating: "あいうえおかきくけこ\n\n", count: 10_000)), try folder.write("mid.txt", String(repeating: "あいうえおかきくけこ\n\n", count: 1400)),
-                   try folder.write("small.txt", "a")])
+        await store.add([try folder.write("big.txt", String(repeating: "あいうえおかきくけこ\n\n", count: 10_000)), try folder.write("mid.txt", String(repeating: "あいうえおかきくけこ\n\n", count: 1400)),
+                   try folder.write("small.txt", "a")]).value
         _ = await store.load()
         guard case .failure(let overflow) = await store.load() else { return #expect(Bool(false), "断っていない") }
         #expect(overflow.removable == ["mid.txt"] || overflow.removable == ["big.txt"], "\(overflow)")
@@ -273,9 +269,9 @@ import Testing
         #expect(CueMaterialsOverflow([("a", 50)], limit: 50) == nil)
     }
 
-    @MainActor @Test func 件数の上限を超えた分は足さずに伝える() throws {
+    @MainActor @Test func 件数の上限を超えた分は足さずに伝える() async throws {
         let folder = try Folder(), store = CueMaterialStore(file: nil)
-        store.add((0...CueMaterialStore.maxItems).map { folder.url.appendingPathComponent("\($0).md") })
+        await store.add((0...CueMaterialStore.maxItems).map { folder.url.appendingPathComponent("\($0).md") }).value
         #expect(store.items.count == CueMaterialStore.maxItems && store.notice != nil)
     }
 }

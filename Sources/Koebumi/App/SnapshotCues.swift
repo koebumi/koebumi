@@ -8,11 +8,7 @@ enum SnapshotCues {
                             change: (inout CueOutcome) -> Void = { _ in }) -> MeetingCue {
         var cue = MeetingCue(id: id, utterances: [id], question: question, time: time, request: CueRequest(kind: time == nil ? .typed : .automatic, context: [], utterance: question))
         cue.state = state
-        cue.outcome.isQuestion = true
-        cue.outcome.text = text
-        cue.outcome.citations = citations
-        cue.outcome.firstLine = text.isEmpty ? nil : 1.2
-        cue.outcome.completed = state == .finished ? 2.4 : nil
+        cue.outcome = CueOutcome(isQuestion: true, text: text, citations: citations, firstLine: text.isEmpty ? nil : 1.2, completed: state == .finished ? 2.4 : nil)
         change(&cue.outcome)
         return cue
     }

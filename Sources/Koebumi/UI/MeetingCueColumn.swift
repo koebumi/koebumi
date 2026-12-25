@@ -157,6 +157,7 @@ struct MeetingCueColumn: View {
         } else if let pause = cues.pause {
             CueNotice(text: pause.reason) {
                 if let link = pause.link { Link(t("OpenAI のページを開く", "Open OpenAI"), destination: link).buttonStyle(.aside(compact: true)) }
+                if pause.isSpending { Button(t("続ける", "Continue")) { cues.keepSpending() }.buttonStyle(.aside(compact: true)) }
                 if pause.canResume { Button(t("もう一度", "Try again")) { cues.resume() }.buttonStyle(.aside(.ghost, compact: true)) }
             }
         } else if let failure = cues.failure {
@@ -375,12 +376,10 @@ struct MeetingCueCard: View {
     private var basis: some View {
         VStack(alignment: .leading, spacing: 7) {
             switch cue.outcome.basis {
-            case .materials: EmptyView()
+            case .materials: ForEach(Array(cue.outcome.citations.enumerated()), id: \.offset) { index, citation in source(citation, index) }
             case .conversation: Text(t("この会議で前に話したことから", "From earlier in this meeting")).font(.ui(12)).foregroundStyle(Palette.textSecondary)
             case .outside: CueMark(text: CueMark.outside)
             }
-            // 一般的な知識を足した答えでも、資料から引いた所は確かめられるようにする
-            ForEach(Array(cue.outcome.citations.enumerated()), id: \.offset) { index, citation in source(citation, index) }
         }
     }
 

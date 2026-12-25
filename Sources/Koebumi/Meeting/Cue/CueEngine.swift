@@ -69,8 +69,10 @@ enum CueBasis: Equatable, Sendable {
 /// 1 つの発言への結果。時間は、始めてからの秒数
 struct CueOutcome: Sendable {
     var isQuestion: Bool?
-    var text = ""
-    var citations: [CueCitation] = []
+    /// 届いた文と、それを読んだ結果。読むのは文が変わったときだけにし、画面を描くたびには読まない
+    private(set) var text = ""
+    private(set) var reading: CueAnswer?
+    private(set) var citations: [CueCitation] = []
     var stopReason: String?
     var judged: Double?
     /// 答えの最初の文字が届いた
@@ -87,21 +89,33 @@ struct CueOutcome: Sendable {
     var isCancelled = false
     /// 上限超過や返事がないために、送り直している
     var isRetrying = false
-    /// モデルが書いた出典の番号のうち、資料にないもの
-    var invalidSources: [Int] = []
+
+    init(isQuestion: Bool? = nil, text: String = "", citations: [CueCitation] = [], firstLine: Double? = nil, completed: Double? = nil, error: String? = nil,
+         needsUser: Bool = false, isCancelled: Bool = false, isRetrying: Bool = false) {
+        (self.isQuestion, self.firstLine, self.completed, self.error) = (isQuestion, firstLine, completed, error)
+        (self.needsUser, self.isCancelled, self.isRetrying) = (needsUser, isCancelled, isRetrying)
+        read(text, isWriting: completed == nil) { number in citations.first { $0.number == number } }
+    }
+
+    /// 届いた文を読む。cite は、番号を資料の一節にする。資料にない番号なら nil
+    mutating func read(_ text: String, isWriting: Bool, cite: (Int) -> CueCitation?) {
+        self.text = text
+        reading = CueAnswer(text, isWriting: isWriting) { cite($0) != nil }
+        citations = reading?.sources.compactMap(cite) ?? []
+    }
 
     /// 画面に出してよい答え。まだ 1 行目が書き終わっていなければ nil
     var answer: CueAnswer? {
-        guard isQuestion == true, firstLine != nil, let answer = CueAnswer(text, titles: citations.map(\.document)), answer.kind != .notQuestion else { return nil }
-        return answer
+        guard isQuestion == true, firstLine != nil, let reading, reading.kind != .notQuestion else { return nil }
+        return reading
     }
 
-    /// 何を元にした答えか。資料の答えとするのは、最後まで届き、根拠の行を確かに読めて、番号の一節が資料にあるときだけ。
+    /// 何を元にした答えか。資料の答えとするのは、最後まで届き、根拠の行を確かに読めたとき（CueAnswer の 3 つの決まり）だけ。
     /// 根拠の断りは答えの後ろに来ることもあるので、書いている途中は資料の答えと言わない
     var basis: CueBasis {
-        guard completed != nil else { return .outside }
-        switch CueAnswer(text, titles: citations.map(\.document))?.mark {
-        case .general, .unclear: return .outside
+        guard completed != nil, error == nil else { return .outside }
+        switch reading?.mark {
+        case .general: return .outside
         case .conversation: return .conversation
         case nil: return citations.isEmpty ? .outside : .materials
         }
@@ -128,14 +142,12 @@ final class CueEngine: CueAnswering {
     private let client: CueOpenAIClient
     /// 送る資料。毎回作り直さず、同じ文字列を使う
     private let numbered: String
-    private let titles: [String]
 
     init(materials: CueMaterials, instructions: CueInstructions = .materialsOnly, client: CueOpenAIClient) {
         self.materials = materials
         self.instructions = instructions
         self.client = client
         numbered = materials.numberedText
-        titles = materials.documents.map(\.title)
     }
 
     private func body(_ tail: String) -> [String: Any] { OpenAIRequest.body(rules: instructions.rules, materials: numbered, tail: tail) }
@@ -161,18 +173,18 @@ final class CueEngine: CueAnswering {
             }
             if now.isQuestion != nil { onProgress(now) }
         }
+        /// 印は後から出てくることもあるので、届くたびに決め直す
+        func judge(_ state: inout CueOutcome) {
+            guard request.kind == .automatic, let cue = state.reading else { return }
+            state.isQuestion = cue.kind != .notQuestion
+            state.judged = state.judged ?? start.elapsed
+        }
         func receive(_ text: String) {
             update {
-                $0.text = text
+                $0.read(text, isWriting: true, cite: materials.citation)
                 $0.isRetrying = false
                 $0.firstText = $0.firstText ?? start.elapsed
-                guard let cue = CueAnswer(text, titles: titles) else { return }
-                // 印は後から出てくることもあるので、届くたびに決め直す
-                if request.kind == .automatic {
-                    $0.isQuestion = cue.kind != .notQuestion
-                    $0.judged = $0.judged ?? start.elapsed
-                }
-                cite(cue, &$0)
+                judge(&$0)
             }
         }
         do {
@@ -189,12 +201,17 @@ final class CueEngine: CueAnswering {
             case "completed", nil: break
             case .some: throw LLMError.interrupted
             }
-            guard let cue = CueAnswer(reply.text, titles: titles) else { throw LLMError.badResponse }
+            // 書き終わったので、書きかけとして隠していた行も含めて読み直す
+            var last = state.value
+            last.read(reply.text, isWriting: false, cite: materials.citation)
+            guard let cue = last.reading else { throw LLMError.badResponse }
             // 質問かどうかを聞いていないのに、質問ではないと返した
             if request.kind != .automatic, cue.kind == .notQuestion {
                 throw LLMError.unavailable(t("答えることが見つかりませんでした", "Couldn’t find anything to answer"))
             }
+            judge(&last)
             update {
+                $0 = last
                 $0.completed = start.elapsed
                 $0.isRetrying = false
                 // 1 行だけの答えは、書き終わったときに読めるようになる
@@ -215,16 +232,6 @@ final class CueEngine: CueAnswering {
         var outcome = state.value
         outcome.calls = calls.value
         return outcome
-    }
-
-    /// 出典の番号を、原文の一節にする
-    private func cite(_ cue: CueAnswer, _ outcome: inout CueOutcome) {
-        guard cue.kind == .answer else {
-            (outcome.citations, outcome.invalidSources) = ([], [])
-            return
-        }
-        outcome.citations = cue.sources.compactMap { materials.citation(number: $0) }
-        outcome.invalidSources = cue.sources.filter { materials.citation(number: $0) == nil }
     }
 }
 

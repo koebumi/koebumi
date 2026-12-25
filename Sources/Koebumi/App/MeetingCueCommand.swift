@@ -209,7 +209,7 @@ enum MeetingCueCommand {
         let basis: Any = answer?.kind == .answer ? "\(outcome.basis)" : NSNull()
         return [
             "id": item.id, "kind": item.kind.rawValue, "utterance": item.request.utterance, "text": outcome.text, "pass": grade.pass, "reason": grade.reason,
-            "shown": answer != nil && outcome.error == nil, "basis": basis, "sources": outcome.citations.map(\.source), "invalid_sources": outcome.invalidSources,
+            "shown": answer != nil && outcome.error == nil, "basis": basis, "sources": outcome.citations.map(\.source), "invalid_sources": outcome.reading?.unknownSources ?? [],
             "error": outcome.error ?? NSNull(), "cost_usd": rounded(outcome.dollars, 6), "retried": outcome.calls.contains { $0.retries > 0 || $0.isResent },
             "first_line": rounded(outcome.firstLine), "completed": rounded(outcome.completed), "cache_read": outcome.calls.reduce(0) { $0 + $1.usage.cacheRead },
         ]

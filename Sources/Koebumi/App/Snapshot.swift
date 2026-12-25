@@ -609,6 +609,8 @@ enum Snapshot {
                 ("cue-unchecked", live, Samples.cues(live, [Samples.booth], failure: keyless), false),
                 ("cue-no-key", live, Samples.cues(live, preparation: .blocked(CueKey.missing)), false),
                 ("cue-paused", live, Samples.cues(live, [Samples.booth], pause: .init(reason: t("OpenAI の残高がありません。", "Your OpenAI account is out of credit."), link: URL(string: "https://platform.openai.com"))), false),
+                ("cue-budget", live, Samples.cues(live, [Samples.booth], pause: .init(reason: t("この会議で約 $1 使ったので、自動で答えるのを止めました", "Stopped answering automatically: this meeting has used about $1"),
+                                                                                     canResume: false, isSpending: true)), false),
                 ("cue-no-materials", live, Samples.cues(live, materials: Samples.noMaterials, preparation: .noMaterials), false),
                 ("cue-unreadable", live, Samples.cues(live, [Samples.booth], materials: Samples.unreadable, preparation: .noMaterials), false),
                 ("cue-general-only", live, Samples.cues(live, isGeneral: true, materials: Samples.noMaterials), false),

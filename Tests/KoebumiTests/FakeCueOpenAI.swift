@@ -20,6 +20,8 @@ final class FakeCueOpenAI: URLProtocol, @unchecked Sendable {
         var steps: [Step]
         var closes = true
         var status = 200
+        /// 応答を返さずに、通信が切れたことにする
+        var failure: URLError.Code?
 
         static let silent = Script(steps: [.created], closes: false)
         static func answer(_ text: String = "出典: 1\n月額は 1,200 円です。", after: Double = 0) -> Script { Script(steps: [.created, .text(text, after: after), .completed]) }
@@ -40,14 +42,14 @@ final class FakeCueOpenAI: URLProtocol, @unchecked Sendable {
 
     /// script には、何回目の要求か（1 から）と、要求の本文を渡す
     /// silence は、混んだ Mac で返事が遅れても送り直しが起きないよう、本物の 10 秒より長くしておく
-    static func server(maxRetries: Int = 2, silence: Double = 300, _ script: @escaping @Sendable (_ count: Int, _ body: String) -> Script) -> Server {
+    static func server(maxRetries: Int = 2, silence: Double = 300, onSpend: @escaping @Sendable (Double) -> Void = { _ in }, _ script: @escaping @Sendable (_ count: Int, _ body: String) -> Script) -> Server {
         let host = "\(UUID().uuidString.lowercased()).invalid"
         scripts.withLock { $0[host] = script }
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [FakeCueOpenAI.self]
         // 既定の 60 秒で先に切れると、返事を待つ上限を確かめるテストが不具合を見逃す
         configuration.timeoutIntervalForRequest = 3000
-        return Server(client: CueOpenAIClient(apiKey: "sk-fake", maxRetries: maxRetries, base: URL(string: "https://\(host)/v1")!, session: URLSession(configuration: configuration), silence: silence), host: host)
+        return Server(client: CueOpenAIClient(apiKey: "sk-fake", maxRetries: maxRetries, base: URL(string: "https://\(host)/v1")!, session: URLSession(configuration: configuration), silence: silence, onSpend: onSpend), host: host)
     }
 
     override class func canInit(with request: URLRequest) -> Bool { request.url?.host?.hasSuffix(".invalid") == true }
@@ -57,6 +59,7 @@ final class FakeCueOpenAI: URLProtocol, @unchecked Sendable {
         let host = request.url!.host!, body = Self.body(request)
         let count = Self.received.withLock { $0[host, default: []].append(body); return $0[host]!.count }
         let script = Self.scripts.value[host]!(count, body)
+        if let failure = script.failure { return client?.urlProtocol(self, didFailWithError: URLError(failure)) ?? () }
         client?.urlProtocol(self, didReceive: HTTPURLResponse(url: request.url!, statusCode: script.status, httpVersion: nil, headerFields: ["Content-Type": "text/event-stream"])!, cacheStoragePolicy: .notAllowed)
         playing = Task {
             for step in script.steps {

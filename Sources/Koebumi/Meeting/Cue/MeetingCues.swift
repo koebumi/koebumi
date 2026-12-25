@@ -66,8 +66,9 @@ final class MeetingCues: ObservableObject {
         /// OpenAI のキー。なければ nil
         var key: @MainActor (SettingsStore) -> String? = { CueKey.resolve($0.settings, read: $0.apiKey) }
         /// 資料に番号を付けるのに時間がかかるので、メインスレッドの外で呼ぶ
-        var makeEngine: @Sendable (CueMaterials, CueInstructions, String) -> any CueAnswering = {
-            CueEngine(materials: $0, instructions: $1, client: CueOpenAIClient(apiKey: $2))
+        /// 最後の引数には、送るたびに使った金額（ドル）を渡す
+        var makeEngine: @Sendable (CueMaterials, CueInstructions, String, @escaping @Sendable (Double) -> Void) -> any CueAnswering = {
+            CueEngine(materials: $0, instructions: $1, client: CueOpenAIClient(apiKey: $2, onSpend: $3))
         }
         /// 新しい答えを VoiceOver に読ませる
         var announce: @MainActor (String) -> Void = CueAnnouncement.post
@@ -104,6 +105,8 @@ final class MeetingCues: ObservableObject {
         var link: URL?
         /// 「もう一度」で始め直せるか。回数の上限は、始め直しても戻らない
         var canResume = true
+        /// 金額の上限で止めた。「続ける」で、上限を足して始め直せる
+        var isSpending = false
     }
 
     /// 質問か決まる前に失敗した発言。読んでいる答えの列には混ぜない
@@ -117,6 +120,9 @@ final class MeetingCues: ObservableObject {
     /// どんなときも 1 回の会議で 3,300 回を超えて送らない
     nonisolated static let automaticLimit = 1000
     nonisolated static let totalLimit = 1100
+    /// 1 回の会議で、自動の答えと資料の温めに使ってよい金額（ドル）。「続ける」を押すたびに、同じだけ足す。自分で頼んだ質問は、超えた後も送る。
+    /// 資料が上限いっぱいでも、普通は 1 時間で約 0.33 ドル（CueEstimate）。これに達するのは、長い会議か、キャッシュに当たり続けないときだけ
+    static let spendLimit = 1.0
     /// 同時に送る数。普段の返事は 2 秒ほどなので、これを超えるのは返事が遅いときだけ
     static let concurrency = 3
     /// 順番を待たせる自動の発言の数。古い話への答えは、遅れて出ても使えない
@@ -189,6 +195,10 @@ final class MeetingCues: ObservableObject {
     private var nextCue = 0
     private var sentAutomatically = 0
     private var sent = 0
+    /// この会議で使った金額（ドル）。会議ごとに作り直すので、前の会議の呼び出しが遅れて届いても混ざらない
+    private var spent = Locked(0.0)
+    /// ここまで使ったら、自動の答えと温めを止める
+    private var allowance = MeetingCues.spendLimit
     /// 今の資料を最後に送った時刻。まだ送っていなければ nil
     private var lastUse: ContinuousClock.Instant?
     /// 最後に資料を送ってから、声を聞いた。録音の止め忘れで、誰も話していないのに送り続けないため
@@ -236,8 +246,10 @@ final class MeetingCues: ObservableObject {
         forgetTalk()
         cues = []
         (sent, sentAutomatically, isExhausted) = (0, 0, false)
+        (spent, allowance) = (Locked(0), Self.spendLimit)
         (lastUse, hasHeard) = (nil, false)
         (pause, failure) = (nil, nil)
+        materials.forgetTemporary()
         meetingID = meeting
         self.kind = kind
         isActive = true
@@ -360,7 +372,17 @@ final class MeetingCues: ObservableObject {
     /// 止まっていた自動の答えを、もう一度始める。キーや資料を直したときも、ここから。送った回数は戻さない
     func resume() {
         (pause, failure) = (nil, nil)
+        materials.forgetTemporary()
         prepare()
+    }
+
+    /// 金額の上限で止まった自動の答えを続ける。ここから、もう一度上限と同じだけ使える
+    func keepSpending() {
+        guard pause?.isSpending == true else { return }
+        allowance = spent.value + Self.spendLimit
+        pause = nil
+        pump()
+        warm()
     }
 
     /// オンとオフは、次の会議でも同じになるように設定に残す
@@ -376,6 +398,8 @@ final class MeetingCues: ObservableObject {
             cancelAll()
             (preparation, pause, failure) = (.none, nil, nil)
         } else if isOn, !wasOn || isGeneral != wasGeneral {
+            // 前の設定で動いているものと待っているものを、新しい設定の用意ができるまで送らない
+            if wasOn, isActive { withdraw() }
             // 設定の変わった後の値を読ませる（この時点では、まだ前の値が入っている）
             DispatchQueue.main.async { [weak self] in self?.prepare() }
         }
@@ -385,6 +409,8 @@ final class MeetingCues: ObservableObject {
     private func materialsChanged(_ ids: [UUID]) {
         let isRemoved = !Set(materialIDs).isSubset(of: ids)
         materialIDs = ids
+        // 外した資料の中身を、覚えたままにしない
+        if isRemoved { given = nil }
         guard isOn, isActive else { return }
         if isRemoved { withdraw() }
         // 知らせが届くのは、一覧が変わる直前
@@ -418,8 +444,10 @@ final class MeetingCues: ObservableObject {
                 let isGeneral = isGeneral
                 guard isGeneral || !materials.documents.isEmpty else { return block(.noMaterials, CueMaterialStore.needed) }
                 guard let key = dependencies.key(settings) else { return block(.blocked(CueKey.missing), CueKey.missing) }
-                let make = dependencies.makeEngine
-                let made = await Task.detached(priority: .userInitiated) { make(materials, isGeneral ? .general : .materialsOnly, key) }.value
+                let make = dependencies.makeEngine, spent = spent
+                let made = await Task.detached(priority: .userInitiated) {
+                    make(materials, isGeneral ? .general : .materialsOnly, key) { dollars in spent.withLock { $0 += dollars } }
+                }.value
                 guard !Task.isCancelled, epoch == self.epoch else { return }
                 // 同じ資料なら、OpenAI に残っているキャッシュを使える
                 if given?.materials != materials || given?.isGeneral != isGeneral { lastUse = nil }
@@ -440,7 +468,7 @@ final class MeetingCues: ObservableObject {
     /// 資料をキャッシュに入れて、次の答えを早くする。前に使ってから声を聞いていて、キャッシュの期限が近いか、まだ入れていないときだけ。
     /// 対面では、頼んだときにしか送らない
     private func warm() {
-        guard let engine, kind == .online, pause == nil, hasHeard, given?.materials.documents.isEmpty == false,
+        guard let engine, kind == .online, pause == nil, !isOverspent, hasHeard, given?.materials.documents.isEmpty == false,
               lastUse.map({ $0.elapsed >= dependencies.rewarmsAfter }) ?? true, count() else { return }
         use()
         let epoch = epoch
@@ -454,6 +482,8 @@ final class MeetingCues: ObservableObject {
             } catch {
                 // 温められなくても、答えることはできる
             }
+            // 温めだけで上限に達したことも、案内する
+            if !Task.isCancelled, epoch == self.epoch { pump() }
         }
     }
 
@@ -509,12 +539,24 @@ final class MeetingCues: ObservableObject {
         return true
     }
 
+    /// 自動で使ってよい金額に達した
+    private var isOverspent: Bool { spent.value >= allowance }
+
+    private var spentReason: String {
+        let amount = String(format: "$%.2f", spent.value).replacingOccurrences(of: ".00", with: "")
+        return t("この会議で約 \(amount) 使ったので、自動で答えるのを止めました", "Stopped answering automatically: this meeting has used about \(amount)")
+    }
+
     private var totalReason: String {
         t("この会議で送れる回数（\(dependencies.totalLimit) 回）に達しました", "This meeting reached the limit of \(dependencies.totalLimit) requests")
     }
 
     /// 空いていれば、待っているものを送る。自分で頼んだものを先に、その後は新しい順（今の話に近いものほど要る）
     private func pump() {
+        if isOverspent, kind == .online, isActive {
+            // 先に別の理由で止まっていても、待っている自動の発言は送らない
+            if pause == nil { stopAutomatic(spentReason, canResume: false, isSpending: true) } else { giveUpWaiting(spentReason) { $0.isAutomatic } }
+        }
         while let engine, running.count < Self.concurrency,
               let index = cues.lastIndex(where: { $0.state == .waiting && !$0.isAutomatic }) ?? cues.lastIndex(where: { $0.state == .waiting }) {
             let cue = cues[index]
@@ -586,8 +628,8 @@ final class MeetingCues: ObservableObject {
     }
 
     /// 自動で答えるのを止める。待っている自動の発言は送らない
-    private func stopAutomatic(_ reason: String, link: URL? = nil, canResume: Bool = true) {
-        pause = Pause(reason: reason, link: link, canResume: canResume)
+    private func stopAutomatic(_ reason: String, link: URL? = nil, canResume: Bool = true, isSpending: Bool = false) {
+        pause = Pause(reason: reason, link: link, canResume: canResume, isSpending: isSpending)
         giveUpWaiting(reason) { $0.isAutomatic }
         joined = []
     }

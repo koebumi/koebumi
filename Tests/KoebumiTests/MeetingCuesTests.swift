@@ -45,19 +45,27 @@ final class FakeCueAnswers: CueAnswering, @unchecked Sendable {
         }
     }
 
+    /// 届いていない件に答えたら、そのテストだけを落とす。添字の間違いで落ちると、同じ組の残りのテストが流れない
     func answer(_ index: Int, _ outcome: CueOutcome) {
         calls.withLock { calls -> CheckedContinuation<CueOutcome, Never>? in
+            guard calls.indices.contains(index) else {
+                Issue.record("\(index + 1) 件目が届いていない")
+                return nil
+            }
             defer { calls[index].reply = nil }
             return calls[index].reply
         }?.resume(returning: outcome)
     }
 
-    func progress(_ index: Int, _ outcome: CueOutcome) { calls.value[index].onProgress(outcome) }
+    func progress(_ index: Int, _ outcome: CueOutcome) {
+        let calls = calls.value
+        if calls.indices.contains(index) { calls[index].onProgress(outcome) } else { Issue.record("\(index + 1) 件目が届いていない") }
+    }
 }
 
 extension CueOutcome {
     static func answered(_ text: String = "月額は 1,200 円です。") -> CueOutcome {
-        CueOutcome(isQuestion: true, text: text, citations: [CueCitation(document: "a.md", quote: "月額 1,200 円", number: 1)], firstLine: 0.5, completed: 1)
+        CueOutcome(isQuestion: true, text: text + "\n出典: 1", citations: [CueCitation(document: "a.md", quote: "月額 1,200 円", number: 1)], firstLine: 0.5, completed: 1)
     }
     static let none = CueOutcome(isQuestion: false, text: "[NONE]", completed: 1)
     static func failed(_ error: String, isQuestion: Bool? = nil, needsUser: Bool = false) -> CueOutcome {
@@ -76,6 +84,8 @@ extension CueOutcome {
         let materials = CueMaterialStore(file: nil, reader: Stage.read)
         let announced = Locked<[String]>([])
         let made = Locked<[(tokens: Int, isGeneral: Bool, key: String)]>([])
+        /// 今の答える部品として、金額（ドル）を使ったことにする
+        let spend = Locked<@Sendable (Double) -> Void>({ _ in })
         var key: String? = "sk-fake"
         private(set) var cues: MeetingCues!
         /// 資料を読む所と、資料に番号を付ける所が、メインスレッドで動いた
@@ -86,7 +96,7 @@ extension CueOutcome {
             do { return .success(try MaterialReader.blocks(url)) } catch { return .failure(error as? MaterialReader.Problem ?? .broken) }
         }
 
-        init(isOn: Bool = true, answers: FakeCueAnswers = FakeCueAnswers(), cancelsWithin: Double = 60, automaticLimit: Int = 1000, totalLimit: Int = 1100, hasMaterials: Bool = true, isGeneral: Bool = false, rewarmsAfter: Double = 1000) throws {
+        init(isOn: Bool = true, answers: FakeCueAnswers = FakeCueAnswers(), cancelsWithin: Double = 60, automaticLimit: Int = 1000, totalLimit: Int = 1100, hasMaterials: Bool = true, isGeneral: Bool = false, rewarmsAfter: Double = 1000) async throws {
             self.answers = answers
             var app = AppSettings()
             (app.meetingCueOn, app.meetingCueGeneral) = (isOn, isGeneral)
@@ -94,11 +104,12 @@ extension CueOutcome {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             if hasMaterials {
                 try "月額は 1,200 円。".write(to: folder.appendingPathComponent("a.md"), atomically: true, encoding: .utf8)
-                materials.add([folder.appendingPathComponent("a.md")])
+                await materials.add([folder.appendingPathComponent("a.md")]).value
             }
-            cues = MeetingCues(.init(settings: settings, materials: materials, key: { [weak self] _ in self?.key }, makeEngine: { [made] in
+            cues = MeetingCues(.init(settings: settings, materials: materials, key: { [weak self] _ in self?.key }, makeEngine: { [made, spend] in
                 if pthread_main_np() != 0 { Stage.blocksMain.value = true }
                 made.withLock { [m = $0, i = $1, k = $2] in $0.append((TokenEstimate.tokens(m.numberedText), i.isGeneral, k)) }
+                spend.value = $3
                 return answers
             }, announce: { [announced] text in announced.withLock { $0.append(text) } }, automaticLimit: automaticLimit, totalLimit: totalLimit, cancelsWithin: cancelsWithin, rewarmsAfter: rewarmsAfter))
         }
@@ -115,7 +126,10 @@ extension CueOutcome {
             cues.hear(CueHeard(speaker: speaker, text: text, start: start, end: start + length, endsTurn: ends))
         }
 
-        func sent(_ count: Int) async { await MeetingCuesTests.wait { self.answers.reached(count) } }
+        func sent(_ count: Int) async throws {
+            await MeetingCuesTests.wait { self.answers.reached(count) }
+            try #require(answers.reached(count), "\(count) 件目が届かない")
+        }
     }
 
     nonisolated static func wait(_ seconds: Double = 10, until condition: @MainActor () -> Bool) async {
@@ -127,14 +141,14 @@ extension CueOutcome {
     // MARK: 送る時
 
     @Test func 相手の話が終わるたびに送り自分の話では送らない() async throws {
-        let stage = try Stage()
+        let stage = try await Stage()
         await stage.begin()
         stage.say("資料は届きました", .me, at: 0)
         stage.say("料金は", at: 2, ends: false)
         await settle()
         #expect(stage.answers.requests.isEmpty, "話の終わりまで待つ")
         stage.say("いくらですか", at: 3)
-        await stage.sent(1)
+        try await stage.sent(1)
         #expect(stage.answers.requests == [CueRequest(context: [CueTurn(speaker: "自分", text: "資料は届きました")], utterance: "料金はいくらですか")])
         #expect(stage.cues.shown.isEmpty && stage.cues.isChecking, "質問と分かるまでは、札を出さない")
         stage.answers.answer(0, .answered())
@@ -144,12 +158,12 @@ extension CueOutcome {
     }
 
     @Test func 文を渡した後で終わりだけが届いても送る() async throws {
-        let stage = try Stage()
+        let stage = try await Stage()
         await stage.begin()
         stage.say("Koebumi Pro", at: 0, ends: false)
         stage.say("is how much?", at: 1, ends: false)
         stage.say("", at: 2, ends: true)
-        await stage.sent(1)
+        try await stage.sent(1)
         #expect(stage.answers.requests.map(\.utterance) == ["Koebumi Pro is how much?"])
         stage.say("", at: 3, ends: true)
         await settle()
@@ -157,19 +171,19 @@ extension CueOutcome {
     }
 
     @Test func 直近の会話は12発言まで送る() async throws {
-        let stage = try Stage()
+        let stage = try await Stage()
         await stage.begin()
         for i in 0..<20 { stage.say("話 \(i)", .me, at: Double(i) * 5) }
         stage.say("質問", at: 200)
-        await stage.sent(1)
+        try await stage.sent(1)
         #expect(stage.answers.requests[0].context.map(\.text) == (8..<20).map { "話 \($0)" })
     }
 
     @Test func 相づちでは札を出さず読み上げない() async throws {
-        let stage = try Stage()
+        let stage = try await Stage()
         await stage.begin()
         stage.say("なるほど", at: 0)
-        await stage.sent(1)
+        try await stage.sent(1)
         stage.answers.answer(0, .none)
         await Self.wait { !stage.cues.isChecking }
         #expect(stage.cues.cues.isEmpty && stage.cues.failure == nil && stage.announced.value.isEmpty)
@@ -178,12 +192,12 @@ extension CueOutcome {
     // MARK: つなぎ直しと取り消し
 
     @Test func 判定の前に続きが来たらつないで送り直す() async throws {
-        let stage = try Stage()
+        let stage = try await Stage()
         await stage.begin()
         stage.say("料金なんですけど", at: 0)
-        await stage.sent(1)
+        try await stage.sent(1)
         stage.say("年払いだといくらですか", at: 1.8)
-        await stage.sent(2)
+        try await stage.sent(2)
         #expect(stage.answers.requests.map(\.utterance) == ["料金なんですけど", "料金なんですけど 年払いだといくらですか"])
         #expect(stage.answers.cancelled == [true, false] && stage.cues.cues.count == 1)
         stage.answers.answer(1, .answered())
@@ -192,49 +206,49 @@ extension CueOutcome {
     }
 
     @Test func 続けて取り消すのは2回までにする() async throws {
-        let stage = try Stage()
+        let stage = try await Stage()
         await stage.begin()
         for i in 0..<5 {
             stage.say("\(i)", at: Double(i) * 2)
-            await stage.sent(i + 1)
+            try await stage.sent(i + 1)
         }
         #expect(stage.answers.requests.map(\.utterance) == ["0", "0 1", "0 1 2", "3", "3 4"])
         #expect(stage.answers.cancelled == [true, true, false, true, false])
     }
 
     @Test func 間が空いたか始めてから時間がたった呼び出しは取り消さない() async throws {
-        let stage = try Stage()
+        let stage = try await Stage()
         await stage.begin()
         stage.say("一つ目", at: 0)
-        await stage.sent(1)
+        try await stage.sent(1)
         stage.say("二つ目", at: 3.5)
-        await stage.sent(2)
+        try await stage.sent(2)
         #expect(stage.answers.cancelled == [false, false], "2 秒より空いたら、別の話")
         #expect(stage.answers.requests[1].context == [CueTurn(speaker: "相手", text: "一つ目")])
 
-        let slow = try Stage(cancelsWithin: 0.05)
+        let slow = try await Stage(cancelsWithin: 0.05)
         await slow.begin()
         slow.say("一つ目", at: 0)
-        await slow.sent(1)
+        try await slow.sent(1)
         try await Task.sleep(for: .milliseconds(100))
         slow.say("二つ目", at: 1.5)
-        await slow.sent(2)
+        try await slow.sent(2)
         #expect(slow.answers.cancelled == [false, false], "返事が遅いときに取り消し続けない")
     }
 
     @Test func 送り直している呼び出しと答えの出た質問は取り消さない() async throws {
-        let stage = try Stage()
+        let stage = try await Stage()
         await stage.begin()
         stage.say("一つ目", at: 0)
-        await stage.sent(1)
+        try await stage.sent(1)
         stage.answers.progress(0, CueOutcome(isRetrying: true))
         await Self.wait { stage.cues.cues.first?.outcome.isRetrying == true }
         stage.say("二つ目", at: 1.5)
-        await stage.sent(2)
+        try await stage.sent(2)
         stage.answers.progress(1, CueOutcome(isQuestion: true, text: "答えは"))
         await Self.wait { stage.cues.shown.count == 1 }
         stage.say("お願いします", at: 3)
-        await stage.sent(3)
+        try await stage.sent(3)
         #expect(stage.answers.cancelled == [false, false, false])
         #expect(stage.answers.requests.map(\.utterance) == ["一つ目", "二つ目", "お願いします"])
     }
@@ -242,35 +256,35 @@ extension CueOutcome {
     // MARK: 自分で頼む
 
     @Test func 対面の会議では自動で送らず頼んだときだけ答える() async throws {
-        let stage = try Stage()
+        let stage = try await Stage()
         await stage.begin(.inPerson)
         stage.say("料金はいくらですか", .room, at: 0)
         await settle()
         #expect(stage.answers.requests.isEmpty && !stage.cues.isAutomatic && stage.cues.canAsk && stage.cues.hasTalk)
         stage.cues.answerNow()
-        await stage.sent(1)
+        try await stage.sent(1)
         #expect(stage.answers.requests == [CueRequest(kind: .manual, context: [], utterance: "料金はいくらですか", speaker: "参加者")])
         #expect(stage.cues.shown.count == 1, "頼んだものは、待っている間も見せる")
     }
 
     @Test func 話している途中でもここまでの話から答える() async throws {
-        let stage = try Stage()
+        let stage = try await Stage()
         await stage.begin()
         stage.cues.answerNow()
         #expect(stage.cues.cues.isEmpty, "話がなければ送らない")
         stage.say("前の話", .me, at: 0)
         stage.say("それで料金って", at: 2, ends: false)
         stage.cues.answerNow()
-        await stage.sent(1)
+        try await stage.sent(1)
         #expect(stage.answers.requests == [CueRequest(kind: .manual, context: [CueTurn(speaker: "自分", text: "前の話")], utterance: "それで料金って")])
     }
 
     @Test func 自分で打った質問に答える() async throws {
-        let stage = try Stage()
+        let stage = try await Stage()
         await stage.begin()
         stage.cues.ask("  \n")
         stage.cues.ask(" 返金はできますか ")
-        await stage.sent(1)
+        try await stage.sent(1)
         #expect(stage.answers.requests == [CueRequest(kind: .typed, context: [], utterance: "返金はできますか")])
         stage.answers.answer(0, .answered("資料にありません"))
         await Self.wait { stage.cues.shown.first?.isComplete == true }
@@ -278,44 +292,45 @@ extension CueOutcome {
     }
 
     @Test func 失敗したら送り直せる() async throws {
-        let stage = try Stage()
+        let stage = try await Stage()
         await stage.begin()
         stage.cues.ask("返金は")
-        await stage.sent(1)
+        try await stage.sent(1)
         stage.answers.answer(0, .failed("OpenAI から返事がありません", isQuestion: true))
         await Self.wait { stage.cues.shown.first?.state == .finished }
-        #expect(stage.cues.shown[0].outcome.error == "OpenAI から返事がありません" && stage.cues.pause == nil && stage.announced.value.isEmpty)
-        stage.cues.retry(stage.cues.shown[0].id)
-        await stage.sent(2)
+        let failed = try #require(stage.cues.shown.first)
+        #expect(failed.outcome.error == "OpenAI から返事がありません" && stage.cues.pause == nil && stage.announced.value.isEmpty)
+        stage.cues.retry(failed.id)
+        try await stage.sent(2)
         #expect(stage.answers.requests[0] == stage.answers.requests[1] && stage.cues.shown.count == 1)
 
         // 質問かどうかも分からない失敗は、札にせずに知らせる
         stage.say("料金は", at: 0)
-        await stage.sent(3)
+        try await stage.sent(3)
         stage.answers.answer(2, .failed("通信できませんでした"))
         await Self.wait { stage.cues.failure != nil }
         #expect(stage.cues.shown.count == 1 && stage.cues.failure?.question == "料金は")
         stage.cues.retry(try #require(stage.cues.failure).cue)
-        await stage.sent(4)
+        try await stage.sent(4)
         #expect(stage.cues.failure == nil && stage.answers.requests[3] == stage.answers.requests[2])
     }
 
     // MARK: 上限と停止
 
     @Test func 同時に送るのは3つまでで古い自動の発言は送らない() async throws {
-        let stage = try Stage()
+        let stage = try await Stage()
         await stage.begin()
         for i in 0..<8 { stage.say("話 \(i)", at: Double(i) * 10) }
         stage.cues.ask("自分の質問")
-        await stage.sent(3)
+        try await stage.sent(3)
         await settle()
         #expect(stage.answers.requests.map(\.utterance).sorted() == ["話 0", "話 1", "話 2"])
         stage.answers.answer(0, .none)
-        await stage.sent(3)
+        try await stage.sent(3)
         await Self.wait { stage.answers.requests.count == 4 }
         #expect(stage.answers.requests.last?.utterance == "自分の質問", "自分で頼んだものを先に送る")
         for (index, text) in [(1, "話 7"), (2, "話 6"), (3, "話 5")] {
-            await Self.wait { stage.answers.calls.value[index].reply != nil }
+            try await stage.sent(index + 1)
             stage.answers.answer(index, .none)
             await Self.wait { stage.answers.requests.last?.utterance == text }
             #expect(stage.answers.requests.last?.utterance == text, "新しい話から送る")
@@ -324,7 +339,7 @@ extension CueOutcome {
     }
 
     @Test func 回数の上限に達したら自動を止めて理由を出し頼んだものは送る() async throws {
-        let stage = try Stage(automaticLimit: 2, totalLimit: 4)
+        let stage = try await Stage(automaticLimit: 2, totalLimit: 4)
         await stage.begin()
         for i in 0..<3 {
             stage.say("話 \(i)", at: Double(i) * 10)
@@ -332,7 +347,7 @@ extension CueOutcome {
         }
         #expect(stage.answers.requests.count == 2 && stage.cues.pause?.reason.contains("2 回") == true && !stage.cues.isAutomatic)
         stage.cues.ask("質問 1")
-        await stage.sent(3)
+        try await stage.sent(3)
         #expect(stage.cues.canAsk)
         stage.answers.answer(0, .none)
         stage.cues.ask("質問 2")
@@ -344,10 +359,10 @@ extension CueOutcome {
     }
 
     @Test func 残高切れなどでは自動を止めもう一度始められる() async throws {
-        let stage = try Stage()
+        let stage = try await Stage()
         await stage.begin()
         stage.say("料金は", at: 0)
-        await stage.sent(1)
+        try await stage.sent(1)
         var outcome = CueOutcome.failed("OpenAI の残高がありません", needsUser: true)
         outcome.link = OpenAIFailure.billing
         stage.answers.answer(0, outcome)
@@ -359,14 +374,14 @@ extension CueOutcome {
         stage.cues.resume()
         await Self.wait { stage.cues.preparation == .ready }
         stage.say("解約は", at: 20)
-        await stage.sent(2)
+        try await stage.sent(2)
         #expect(stage.cues.pause == nil && stage.answers.requests.last?.utterance == "解約は")
     }
 
     @Test func 温めでキーの間違いが分かれば自動を止める() async throws {
         let answers = FakeCueAnswers()
         answers.warming = OpenAIFailure(kind: .invalidKey)
-        let stage = try Stage(answers: answers)
+        let stage = try await Stage(answers: answers)
         await stage.begin()
         stage.say("よろしくお願いします", .me, at: 0)
         await Self.wait { stage.cues.pause != nil }
@@ -376,11 +391,11 @@ extension CueOutcome {
     // MARK: オフ・終わり・始め直し
 
     @Test func オフにしたら取り消し直後に届いた返事も出さない() async throws {
-        let stage = try Stage(answers: FakeCueAnswers(ignoresCancel: true))
+        let stage = try await Stage(answers: FakeCueAnswers(ignoresCancel: true))
         await stage.begin()
         stage.say("料金は", at: 0)
         stage.cues.ask("返金は")
-        await stage.sent(2)
+        try await stage.sent(2)
         stage.cues.setOn(false)
         #expect(stage.answers.cancelled == [true, true] && stage.cues.cues.isEmpty && !stage.cues.canAsk)
         stage.answers.progress(0, .answered())
@@ -395,16 +410,16 @@ extension CueOutcome {
         stage.cues.setOn(true)
         await Self.wait { stage.cues.preparation == .ready }
         stage.say("オンにした後の質問", at: 20)
-        await stage.sent(3)
+        try await stage.sent(3)
         #expect(stage.answers.requests[2].context.map(\.text) == ["料金は", "オフの間の話"])
     }
 
     @Test func 会議を続けて始めたら前の会議の答えと返事を混ぜない() async throws {
-        let stage = try Stage(answers: FakeCueAnswers(ignoresCancel: true))
+        let stage = try await Stage(answers: FakeCueAnswers(ignoresCancel: true))
         await stage.begin()
         stage.cues.ask("前の会議の質問 1")
         stage.cues.ask("前の会議の質問 2")
-        await stage.sent(2)
+        try await stage.sent(2)
         stage.answers.answer(0, .answered())
         await Self.wait { stage.cues.shown.contains(where: \.isComplete) }
         let first = stage.cues.meetingID
@@ -424,15 +439,15 @@ extension CueOutcome {
         await Self.wait { stage.answers.requests.count == 4 }
         stage.answers.answer(2, .answered("古い"))
         await settle()
-        #expect(stage.cues.shown.map(\.question) == ["三つ目の会議の質問"] && stage.cues.shown[0].answer == nil)
-        #expect(stage.answers.requests[3].context.isEmpty, "前の会議の話を送らない")
+        #expect(stage.cues.shown.map(\.question) == ["三つ目の会議の質問"] && stage.cues.shown.first?.answer == nil)
+        #expect(stage.answers.requests.last?.context.isEmpty == true, "前の会議の話を送らない")
     }
 
     @Test func 書いている途中で止めたら途中まで残す() async throws {
-        let stage = try Stage()
+        let stage = try await Stage()
         await stage.begin()
         stage.cues.ask("質問")
-        await stage.sent(1)
+        try await stage.sent(1)
         stage.answers.progress(0, CueOutcome(isQuestion: true, text: "出典: 1\n月額は 1,200 円です。\n- 年", firstLine: 1))
         await Self.wait { stage.cues.shown.first?.answer != nil }
         stage.cues.end()
@@ -441,7 +456,7 @@ extension CueOutcome {
     }
 
     @Test func オフのままなら何も読まず何も送らない() async throws {
-        let stage = try Stage(isOn: false)
+        let stage = try await Stage(isOn: false)
         stage.cues.begin(meeting: UUID(), kind: .online)
         stage.say("料金は", at: 0)
         stage.cues.answerNow()
@@ -454,25 +469,25 @@ extension CueOutcome {
     // MARK: 準備
 
     @Test func 用意ができる前の質問は待たせて送る() async throws {
-        let stage = try Stage()
+        let stage = try await Stage()
         stage.cues.begin(meeting: UUID(), kind: .online)
         stage.cues.ask("早い質問")
         #expect(stage.cues.preparation == .reading && stage.cues.shown.first?.state == .waiting)
-        await stage.sent(1)
+        try await stage.sent(1)
         #expect(stage.answers.requests.map(\.utterance) == ["早い質問"])
     }
 
     @Test func 資料がなくても使え温めない() async throws {
-        let stage = try Stage(hasMaterials: false, isGeneral: true)
+        let stage = try await Stage(hasMaterials: false, isGeneral: true)
         await stage.begin()
         #expect(stage.cues.preparation == .ready)
         stage.say("料金は", at: 0)
-        await stage.sent(1)
+        try await stage.sent(1)
         #expect(stage.made.value.map(\.tokens) == [0] && stage.answers.warms.value == 0)
     }
 
     @Test func キーがなければ何をすればよいかを出し送らない() async throws {
-        let stage = try Stage()
+        let stage = try await Stage()
         stage.key = nil
         await stage.begin()
         #expect(stage.cues.preparation == .blocked(CueKey.missing) && !stage.cues.canAsk && CueKey.missing.contains("設定"))
@@ -486,10 +501,10 @@ extension CueOutcome {
     }
 
     @Test func 会議の途中で資料と指示を替えたら作り直す() async throws {
-        let stage = try Stage()
+        let stage = try await Stage()
         await stage.begin()
         try "返金はしません。".write(to: stage.folder.appendingPathComponent("b.md"), atomically: true, encoding: .utf8)
-        stage.materials.add([stage.folder.appendingPathComponent("b.md")])
+        await stage.materials.add([stage.folder.appendingPathComponent("b.md")]).value
         await Self.wait { stage.made.value.count == 2 }
         #expect(stage.made.value.count == 2 && stage.made.value[1].tokens > stage.made.value[0].tokens)
         stage.settings.settings.meetingCueGeneral = true
@@ -498,7 +513,7 @@ extension CueOutcome {
     }
 
     @Test func 答えは決めた数だけ残す() async throws {
-        let stage = try Stage()
+        let stage = try await Stage()
         await stage.begin()
         for i in 0..<(MeetingCues.keptAnswers + 5) {
             stage.cues.ask("質問 \(i)")
@@ -518,7 +533,7 @@ extension CueOutcome {
         app.meetingCueOn = true
         let announced = Locked<[String]>([])
         let cues = MeetingCues(.init(settings: SettingsStore(preview: app), materials: materials, key: { _ in "sk-fake" },
-                                     makeEngine: { materials, instructions, _ in CueEngine(materials: materials, instructions: instructions, client: server.client) }, announce: { text in announced.withLock { $0.append(text) } }))
+                                     makeEngine: { materials, instructions, _, _ in CueEngine(materials: materials, instructions: instructions, client: server.client) }, announce: { text in announced.withLock { $0.append(text) } }))
         return (cues, announced)
     }
 
@@ -528,7 +543,7 @@ extension CueOutcome {
         defer { try? FileManager.default.removeItem(at: folder) }
         try "# 料金\n月額は 1,200 円です。\n\n返金はしません。".write(to: folder.appendingPathComponent("料金.md"), atomically: true, encoding: .utf8)
         let materials = CueMaterialStore(file: nil)
-        materials.add([folder.appendingPathComponent("料金.md")])
+        await materials.add([folder.appendingPathComponent("料金.md")]).value
         let server = FakeCueOpenAI.server { _, body in
             if body.contains(CueRequest.warming) { return .answer("はい") }
             guard let utterance = body.range(of: "<発言 話者") else { return .answer("出典: 会話\n来週の水曜です。") }
@@ -550,8 +565,8 @@ extension CueOutcome {
         #expect(cues.shown.map(\.question) == ["次の会議はいつ", "GDPR って何ですか", "為替の影響は", "月額はいくらですか"])
         #expect(cues.shown.map(\.outcome.basis) == [.conversation, .outside, .outside, .materials])
         #expect(cues.shown.map { $0.answer?.kind } == [.answer, .answer, .notInMaterials, .answer])
-        #expect(cues.shown[3].outcome.citations.first?.quote == "# 料金\n月額は 1,200 円です。" && cues.shown[3].answer?.points == ["税別です"])
-        #expect(announced.value.count == 4 && announced.value[2].hasPrefix("資料にない答え。"))
+        #expect(cues.shown.last?.outcome.citations.first?.quote == "# 料金\n月額は 1,200 円です。" && cues.shown.last?.answer?.points == ["税別です"])
+        #expect(announced.value.count == 4 && announced.value.dropFirst(2).first?.hasPrefix("資料にない答え。") == true)
         #expect(server.bodies.allSatisfy { $0.contains("\"store\":false") && $0.contains("返金はしません。") })
         cues.end()
     }
@@ -563,7 +578,7 @@ extension CueOutcome {
         (app.meetingCueOn, app.meetingCueGeneral) = (true, true)
         // 返事 3 秒・発言の間隔 2 秒・1.5 秒までは取り消す、を 1/5 の時間で確かめる
         let cues = MeetingCues(.init(settings: SettingsStore(preview: app), materials: materials, key: { _ in "sk-fake" },
-                                     makeEngine: { materials, instructions, _ in CueEngine(materials: materials, instructions: instructions, client: server.client) }, announce: { _ in }, cancelsWithin: 0.3))
+                                     makeEngine: { materials, instructions, _, _ in CueEngine(materials: materials, instructions: instructions, client: server.client) }, announce: { _ in }, cancelsWithin: 0.3))
         cues.begin(meeting: UUID(), kind: .online)
         await Self.wait { cues.preparation == .ready }
         var first: Int?
@@ -614,7 +629,7 @@ extension CueOutcome {
 
     @Test func 読んでいる途中の答えは替えず次があることだけを知らせる() async throws {
         let now = Locked(ContinuousClock.now)
-        let glance = CueGlance(try Stage().cues, now: { now.value })
+        let glance = CueGlance(try await Stage().cues, now: { now.value })
         glance.receive([cue(0)])
         #expect(glance.shown?.id == 0 && !glance.hasNext)
         glance.receive([cue(0), cue(1)])
@@ -636,7 +651,7 @@ extension CueOutcome {
 
     @Test func 閉じた答えは二度出さず新しい答えで出る() async throws {
         let now = Locked(ContinuousClock.now)
-        let glance = CueGlance(try Stage().cues, now: { now.value })
+        let glance = CueGlance(try await Stage().cues, now: { now.value })
         glance.receive([cue(0)])
         glance.dismiss()
         now.value += .seconds(60)
@@ -650,7 +665,7 @@ extension CueOutcome {
 
     @Test func 秒数が過ぎたら自分で次に替える() async throws {
         let base = ContinuousClock.now, offset = Locked(Duration.zero)
-        let glance = CueGlance(try Stage().cues, now: { ContinuousClock.now + offset.value })
+        let glance = CueGlance(try await Stage().cues, now: { ContinuousClock.now + offset.value })
         glance.receive([cue(0)])
         offset.value = .seconds(7.8)
         glance.receive([cue(0), cue(1)])
@@ -664,15 +679,15 @@ extension CueOutcome {
 
     /// 上を見ていれば新しい答えに合わせ、古い答えを読んでいれば、上に足されても読んでいる所を動かさない
     @Test func 古い答えを読んでいる間は新しい答えで動かない() async throws {
-        let stage = try Stage(isOn: true)
+        let stage = try await Stage(isOn: true)
         await stage.begin()
-        func answer(_ index: Int) async {
+        func answer(_ index: Int) async throws {
             stage.say("質問 \(index) です", at: Double(index) * 10)
-            await stage.sent(index + 1)
+            try await stage.sent(index + 1)
             stage.answers.answer(index, .answered("答え \(index)。" + String(repeating: "長い答えです。", count: 12)))
             await Self.wait { stage.cues.shown.count == index + 1 && stage.cues.shown[0].isComplete }
         }
-        for index in 0..<8 { await answer(index) }
+        for index in 0..<8 { try await answer(index) }
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 320), styleMask: .titled, backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = NSHostingView(rootView: CueList(cues: stage.cues, holding: { _ in 0 }) { EmptyView() }.frame(width: 300, height: 320))
@@ -689,7 +704,7 @@ extension CueOutcome {
         func height() -> CGFloat { scroll.documentView?.frame.height ?? 0 }
         #expect(offset() < 2)
         var old = height()
-        await answer(8)
+        try await answer(8)
         try await settle()
         #expect(height() > old + 50 && offset() < 2, "上を見ているときは、新しい答えを見せる \(offset())")
 
@@ -702,7 +717,7 @@ extension CueOutcome {
         let reading = offset()
         old = height()
         #expect(reading > 200)
-        await answer(9)
+        try await answer(9)
         try await settle()
         #expect(abs((offset() - reading) - (height() - old)) < 3, "足された分だけずらして、同じ文を見せ続ける \(reading) \(offset()) \(height() - old)")
     }

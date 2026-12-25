@@ -8,6 +8,10 @@ enum MaterialProcess {
     /// 使ってよいメモリ（バイト）と時間（秒）。資料 1 つごと
     static let memoryLimit: UInt64 = 1_000_000_000
     static let timeLimit = 30.0
+    /// 止めても終わらないときに、強制的に終わらせるまでの秒数
+    private static let killsAfter = 0.5
+    /// 同時に動かす数は、アプリ全体で 4 つまで。多いと、録音と書き起こしの邪魔になる
+    static let gate = AsyncGate(4)
     /// メモリの上限を超えて、自分で終わったときの番号
     private static let tooHeavy: Int32 = 77
 
@@ -20,12 +24,16 @@ enum MaterialProcess {
 
     static func read(_ url: URL) async -> Result<[MaterialDocument.Block], MaterialReader.Problem> { await read(url, timeLimit: timeLimit) }
 
-    /// timeLimit を変えるのは、テストだけ
+    /// timeLimit を変えるのは、テストだけ。順番を待つ時間は含めない
     static func read(_ url: URL, timeLimit: Double) async -> Result<[MaterialDocument.Block], MaterialReader.Problem> {
-        guard let executable, let result = try? await CommandLineTool.run(executable, arguments: [flag, url.path], environment: ProcessInfo.processInfo.environment, timeout: timeLimit)
-        else { return .failure(.broken) }
+        guard let executable else { return .failure(.broken) }
+        let run = await gate.run {
+            try? await CommandLineTool.run(executable, arguments: [flag, url.path], environment: ProcessInfo.processInfo.environment, timeout: timeLimit, killsAfter: killsAfter)
+        }
+        guard let result = run ?? nil else { return .failure(.broken) }
+        if result.timedOut { return .failure(.timedOut) }
         // 9 は、メモリが足りなくなった macOS に止められたとき
-        if result.timedOut || result.status == tooHeavy || result.status == SIGKILL { return .failure(.tooHeavy) }
+        if result.status == tooHeavy || result.status == SIGKILL { return .failure(.tooHeavy) }
         guard result.status == 0, let output = try? JSONDecoder().decode(Output.self, from: result.stdout) else { return .failure(.broken) }
         return output.problem.map { .failure($0) } ?? .success(output.blocks)
     }
@@ -77,5 +85,50 @@ enum MaterialProcess {
         }
         thread.qualityOfService = .userInteractive
         thread.start()
+    }
+}
+
+/// 同時に動かす数を決める順番待ち。待っている間に取り消されたものは、始めない
+final class AsyncGate: Sendable {
+    private struct State {
+        var free: Int
+        var waiting: [(id: UUID, enter: CheckedContinuation<Bool, Never>)] = []
+    }
+    private let state: Locked<State>
+
+    init(_ width: Int) { state = Locked(State(free: width)) }
+
+    /// 始める前に取り消されたら nil
+    func run<T: Sendable>(_ body: @Sendable () async -> T) async -> T? {
+        guard await enter() else { return nil }
+        defer { leave() }
+        return await body()
+    }
+
+    private func enter() async -> Bool {
+        let id = UUID()
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { enter in
+                let answer = state.withLock { state -> Bool? in
+                    if Task.isCancelled { return false }
+                    guard state.free == 0 else { state.free -= 1; return true }
+                    state.waiting.append((id, enter))
+                    return nil
+                }
+                if let answer { enter.resume(returning: answer) }
+            }
+        } onCancel: {
+            state.withLock { state in
+                state.waiting.firstIndex { $0.id == id }.map { state.waiting.remove(at: $0).enter }
+            }?.resume(returning: false)
+        }
+    }
+
+    private func leave() {
+        state.withLock { state -> CheckedContinuation<Bool, Never>? in
+            guard state.waiting.isEmpty else { return state.waiting.removeFirst().enter }
+            state.free += 1
+            return nil
+        }?.resume(returning: true)
     }
 }
