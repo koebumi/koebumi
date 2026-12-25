@@ -92,6 +92,12 @@ if CommandLine.arguments.contains("--snapshot") {
     }
 }
 
+// ここまでに当てはまらない `--…` は、`--help` か打ち間違い。アプリとして起動すると、使っているアプリの設定やスキルに触るので、使い方だけを出す
+if CommandLine.arguments.dropFirst().contains(where: { $0.hasPrefix("--") }) {
+    print(CLI.usage)
+    exit(CommandLine.arguments.contains("--help") ? 0 : 1)
+}
+
 MainActor.assumeIsolated {
     let app = NSApplication.shared
     let delegate = AppDelegate()
