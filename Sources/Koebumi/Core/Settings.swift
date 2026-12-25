@@ -76,6 +76,12 @@ struct AppSettings: Codable, Equatable {
     var detectMeetings = true
     /// 会議が始まっても、記録するかを聞かないアプリ（bundle ID → 名前。名前が分からなければ空）
     var silencedMeetingApps: [String: String] = [:]
+    /// 会議で出た質問に答える（MeetingCues）。オンの間は、相手の発言と資料の文字を OpenAI に送る
+    var meetingCueOn = false
+    /// 資料にない質問に、一般的な知識でも答える
+    var meetingCueGeneral = false
+    /// ほかのアプリを見ている間、最新の答えを小さな窓に出す
+    var meetingCueGlance = true
     /// 共通の API キーを入れたときの接続先（キーの名前 → https://host:port）。"" なら、決められなかった。
     /// 議事録の接続先がこれと違えば、そのキーを使わない
     var apiKeyOrigins: [String: String] = [:]
@@ -333,6 +339,9 @@ struct AppSettings: Codable, Equatable {
         keepMeetingAudio = v(.keepMeetingAudio, d.keepMeetingAudio)
         detectMeetings = v(.detectMeetings, d.detectMeetings)
         silencedMeetingApps = v(.silencedMeetingApps, d.silencedMeetingApps)
+        meetingCueOn = v(.meetingCueOn, d.meetingCueOn)
+        meetingCueGeneral = v(.meetingCueGeneral, d.meetingCueGeneral)
+        meetingCueGlance = v(.meetingCueGlance, d.meetingCueGlance)
         historyRetention = v(.historyRetention, d.historyRetention)
         keepAudio = v(.keepAudio, d.keepAudio)
         keepResultInClipboard = v(.keepResultInClipboard, d.keepResultInClipboard)
