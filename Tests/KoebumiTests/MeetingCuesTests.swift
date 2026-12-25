@@ -96,7 +96,7 @@ extension CueOutcome {
             do { return .success(try MaterialReader.blocks(url)) } catch { return .failure(error as? MaterialReader.Problem ?? .broken) }
         }
 
-        init(isOn: Bool = true, answers: FakeCueAnswers = FakeCueAnswers(), cancelsWithin: Double = 60, automaticLimit: Int = 1000, totalLimit: Int = 1100, hasMaterials: Bool = true, isGeneral: Bool = false, rewarmsAfter: Double = 1000) async throws {
+        init(isOn: Bool = true, answers: FakeCueAnswers = FakeCueAnswers(), cancelsWithin: Double = 60, automaticLimit: Int = 1000, totalLimit: Int = 1100, hasMaterials: Bool = true, isGeneral: Bool = false, rewarmsAfter: Double = 1000, catchesUpWithin: Double = 1.5) async throws {
             self.answers = answers
             var app = AppSettings()
             (app.meetingCueOn, app.meetingCueGeneral) = (isOn, isGeneral)
@@ -111,7 +111,7 @@ extension CueOutcome {
                 made.withLock { [m = $0, i = $1, k = $2] in $0.append((TokenEstimate.tokens(m.numberedText), i.isGeneral, k)) }
                 spend.value = $3
                 return answers
-            }, announce: { [announced] text in announced.withLock { $0.append(text) } }, automaticLimit: automaticLimit, totalLimit: totalLimit, cancelsWithin: cancelsWithin, rewarmsAfter: rewarmsAfter))
+            }, announce: { [announced] text in announced.withLock { $0.append(text) } }, automaticLimit: automaticLimit, totalLimit: totalLimit, cancelsWithin: cancelsWithin, rewarmsAfter: rewarmsAfter, catchesUpWithin: catchesUpWithin))
         }
 
         deinit { try? FileManager.default.removeItem(at: folder) }

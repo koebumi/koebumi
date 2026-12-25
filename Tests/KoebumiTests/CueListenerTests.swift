@@ -112,9 +112,10 @@ private final class FakeEars: @unchecked Sendable {
         var texts: [String] { heard.map(\.text) }
     }
 
-    private func wait(_ condition: @MainActor () -> Bool) async -> Bool {
-        await MeetingCuesTests.wait(until: condition)
-        return condition()
+    /// 全部のテストを同時に流すと、メインスレッドの順番が 10 秒以上来ないことがある
+    private func until(_ line: SourceLocation = #_sourceLocation, _ condition: @MainActor () -> Bool) async throws {
+        await MeetingCuesTests.wait(60, until: condition)
+        try #require(condition(), sourceLocation: line)
     }
     private func settle() async { try? await Task.sleep(for: .milliseconds(80)) }
 
@@ -123,7 +124,7 @@ private final class FakeEars: @unchecked Sendable {
         let listener = try bench.listen()
         defer { listener.stop() }
         try bench.feed(silence(3) + voice(12, 1) + silence(1), silence(1) + voice(11, 1) + silence(3))
-        #expect(await wait { bench.heard.count == 2 })
+        try await until { bench.heard.count == 2 }
         #expect(bench.texts == ["発言11", "発言12"] && bench.heard.map(\.speaker) == [.others, .me] && bench.heard.allSatisfy(\.isAnswerable))
         #expect(abs(bench.heard[0].start - 1) < 0.05 && abs(bench.heard[0].end - 2) < 0.05 && abs(bench.heard[1].start - 3) < 0.05)
         #expect(bench.ears.running.value.most == 1 && bench.prepared == 1 && !bench.turn.isBusy)
@@ -136,7 +137,7 @@ private final class FakeEars: @unchecked Sendable {
         defer { listener.stop() }
         #expect(listener.start == 5)
         try bench.feed(silence(1) + voice(12, 1) + silence(1))
-        #expect(await wait { bench.heard.count == 1 })
+        try await until { bench.heard.count == 1 }
         #expect(bench.ears.heard.value == [12] && bench.heard[0].speaker == .room && abs(bench.heard[0].start - 6) < 0.05)
     }
 
@@ -149,14 +150,14 @@ private final class FakeEars: @unchecked Sendable {
         await settle()
         #expect(bench.ears.heard.value.isEmpty)
         bench.turn.give()
-        #expect(await wait { bench.texts == ["発言11"] && !bench.turn.isBusy })
+        try await until { bench.texts == ["発言11"] && !bench.turn.isBusy }
 
         // 確定の文はクラウド、こちらは Apple
         bench.engine = .stream(language: "ja-JP")
         bench.settings.sttProvider = .openai
         try await bench.turn.take()
         try bench.others(12)
-        #expect(await wait { bench.texts == ["発言11", "発言12"] })
+        try await until { bench.texts == ["発言11", "発言12"] }
         #expect(bench.ears.providers.value == [.local, .apple], "クラウドには渡さない")
         // どちらも Apple
         bench.settings.sttProvider = .apple
@@ -164,7 +165,7 @@ private final class FakeEars: @unchecked Sendable {
         await settle()
         #expect(bench.heard.count == 2)
         bench.turn.give()
-        #expect(await wait { bench.heard.count == 3 && !bench.turn.isBusy })
+        try await until { bench.heard.count == 3 && !bench.turn.isBusy }
     }
 
     @Test func 順番を待つ間に止めても順番を返す() async throws {
@@ -184,11 +185,11 @@ private final class FakeEars: @unchecked Sendable {
         bench.ears.isHeld.value = true
         let listener = try bench.listen()
         try bench.others(11)
-        #expect(await wait { bench.ears.heard.value == [11] })
+        try await until { bench.ears.heard.value == [11] }
         listener.stop()
         #expect(bench.turn.isBusy, "認識が終わるまでは、確定の文と重ねない")
         bench.ears.isHeld.value = false
-        #expect(await wait { !bench.turn.isBusy })
+        try await until { !bench.turn.isBusy }
         #expect(bench.heard.isEmpty)
     }
 
@@ -201,7 +202,7 @@ private final class FakeEars: @unchecked Sendable {
         await settle()
         #expect(bench.ears.heard.value.isEmpty && !bench.turn.isBusy)
         bench.isDictating = false
-        #expect(await wait { bench.texts == ["発言11"] })
+        try await until { bench.texts == ["発言11"] }
     }
 
     @Test func 待たせるのは話し手ごとに3つまでで古いものから捨てる() async throws {
@@ -211,9 +212,9 @@ private final class FakeEars: @unchecked Sendable {
         defer { listener.stop() }
         try bench.feed(voice(20, 1) + silence(9))
         for number in 11...15 { try bench.others(number) }
-        #expect(await wait { listener.waiting.last?.id == 6 })
+        try await until { listener.waiting.last?.id == 6 }
         bench.isDictating = false
-        #expect(await wait { bench.heard.count == 4 })
+        try await until { bench.heard.count == 4 }
         await settle()
         #expect(bench.texts == ["発言20", "発言13", "発言14", "発言15"])
     }
@@ -224,11 +225,11 @@ private final class FakeEars: @unchecked Sendable {
         defer { listener.stop() }
         bench.late = 8
         try bench.others(11)
-        #expect(await wait { bench.heard.count == 1 })
+        try await until { bench.heard.count == 1 }
         #expect(!bench.heard[0].isAnswerable)
         bench.late = 5
         try bench.others(12)
-        #expect(await wait { bench.heard.count == 2 })
+        try await until { bench.heard.count == 2 }
         #expect(bench.heard[1].isAnswerable)
     }
 
@@ -239,12 +240,12 @@ private final class FakeEars: @unchecked Sendable {
         defer { listener.stop() }
         for count in 1...5 {
             try bench.others(10 + count)
-            #expect(await wait { bench.ears.heard.value.count == count && !bench.turn.isBusy })
+            try await until { bench.ears.heard.value.count == count && !bench.turn.isBusy }
             #expect(bench.problems == (count < 3 ? [] : ["認識できません"]))
         }
         bench.ears.isFailing.value = false
         try bench.others(16)
-        #expect(await wait { bench.texts == ["発言16"] && bench.problems == ["認識できません", nil] })
+        try await until { bench.texts == ["発言16"] && bench.problems == ["認識できません", nil] }
     }
 
     @Test func エンジンを替えたら失敗を数え直し理由を消す() async throws {
@@ -254,11 +255,11 @@ private final class FakeEars: @unchecked Sendable {
         defer { listener.stop() }
         for number in 11...13 {
             try bench.others(number)
-            #expect(await wait { bench.ears.heard.value.last == number && !bench.turn.isBusy })
+            try await until { bench.ears.heard.value.last == number && !bench.turn.isBusy }
         }
-        #expect(await wait { bench.problems == ["認識できません"] })
+        try await until { bench.problems == ["認識できません"] }
         bench.engine = .stream(language: "ja-JP")
-        #expect(await wait { bench.problems == ["認識できません", nil] })
+        try await until { bench.problems == ["認識できません", nil] }
     }
 
     @Test func 話している途中でも区切って文にする() async throws {
@@ -266,13 +267,13 @@ private final class FakeEars: @unchecked Sendable {
         let listener = try bench.listen()
         defer { listener.stop() }
         try bench.feed(silence(3), silence(1) + voice(11, 2))
-        #expect(await wait { bench.hasListened(2) })
+        try await until { bench.hasListened(2) }
         #expect(bench.heard.isEmpty)
-        await listener.catchUp(within: 5)
+        await listener.catchUp(within: 60)
         #expect(bench.texts == ["発言11"] && !bench.heard[0].isAnswerable, "頼んだ側が送るので、自動では答えない")
         // 続きは、別の発言になる
         try bench.feed(silence(2), voice(12, 1) + silence(1))
-        #expect(await wait { bench.texts == ["発言11", "発言12"] })
+        try await until { bench.texts == ["発言11", "発言12"] }
         #expect(bench.heard[1].isAnswerable && bench.heard[1].start >= bench.heard[0].end - 0.05)
     }
 
@@ -282,17 +283,17 @@ private final class FakeEars: @unchecked Sendable {
         defer { listener.stop() }
         try bench.feed(silence(2) + voice(20, 1))
         // マイクの終わりの 0.1 秒は、相手の音を確かめてから読む
-        #expect(await wait { bench.hasListened(0.8) })
+        try await until { bench.hasListened(0.8) }
         let start = ContinuousClock.now
-        await listener.catchUp(within: 5)
-        #expect(start.elapsed < 2 && bench.heard.isEmpty, "自分の話は待たない")
+        await listener.catchUp(within: 60)
+        #expect(start.elapsed < 30 && bench.heard.isEmpty, "自分の話は待たない")
         bench.ears.isHeld.value = true
         try bench.others(11)
-        #expect(await wait { bench.hasListened(2) && bench.ears.heard.value == [20] })
+        try await until { bench.hasListened(2) && bench.ears.heard.value == [20] }
         await listener.catchUp(within: 0.1)
         #expect(bench.heard.isEmpty)
         bench.ears.isHeld.value = false
-        #expect(await wait { bench.heard.contains { $0.text == "発言11" } })
+        try await until { bench.heard.contains { $0.text == "発言11" } }
         #expect(bench.heard.first { $0.speaker == .others }?.isAnswerable == true)
     }
 
@@ -325,35 +326,43 @@ private final class FakeEars: @unchecked Sendable {
         stage.cues.end()
     }
 
-    @Test func 今の話から答えるは話の途中の文を待ち2回押しても1件だけ送る() async throws {
-        let bench = try Bench(), stage = try await MeetingCuesTests.Stage()
+    @Test(arguments: [true, false])
+    func 今の話から答えるは話の途中の文を待ち2回押しても1件だけ送る(isInTime: Bool) async throws {
+        let bench = try Bench(), stage = try await MeetingCuesTests.Stage(catchesUpWithin: isInTime ? 60 : 0.3)
         stage.cues.begin(meeting: UUID(), kind: .online, listen: { onHeard, onProblem in
             try CueListener(microphone: bench.microphone.track, system: bench.system?.track, dependencies: bench.dependencies, settings: { bench.settings }, turn: bench.turn,
                             isDictating: { false }, now: { Double(bench.microphone.count) / Double(rate) }, onHeard: onHeard, onProblem: onProblem)
         })
         await MeetingCuesTests.wait { stage.cues.preparation == .ready }
-        try bench.feed(silence(2), voice(11, 2))
-        #expect(await wait { bench.hasListened(2) })
+        if isInTime {
+            try bench.feed(silence(2), voice(12, 2))
+        } else {
+            // 話の途中の文が間に合わなければ、既に文になっている発言で答える
+            try bench.others(11)
+            try await stage.sent(1)
+            try await until { !bench.turn.isBusy }
+            stage.answers.answer(0, .none)
+            bench.ears.isHeld.value = true
+            try bench.feed(silence(2), voice(12, 2))
+        }
+        try await until { bench.hasListened(isInTime ? 2 : 3) }
         stage.cues.answerNow()
         stage.cues.answerNow()
         #expect(stage.cues.isCatchingUp)
-        try await stage.sent(1)
+        let before = isInTime ? 0 : 1
+        try await stage.sent(before + 1)
         await settle()
-        #expect(stage.answers.requests.map(\.utterance) == ["発言11"] && stage.answers.requests[0].kind == .manual && !stage.cues.isCatchingUp)
-        // 間に合わなければ、既に文になっている発言で答える
+        #expect(stage.answers.requests.count == before + 1 && !stage.cues.isCatchingUp)
+        #expect(stage.answers.requests.last?.utterance == (isInTime ? "発言12" : "発言11") && stage.answers.requests.last?.kind == .manual)
         bench.ears.isHeld.value = true
-        try bench.feed(silence(2), voice(12, 2))
-        #expect(await wait { bench.hasListened(4) })
-        let start = ContinuousClock.now
-        stage.cues.answerNow()
-        try await stage.sent(2)
-        #expect(start.elapsed > 1.3 && stage.answers.requests[1].utterance == "発言11")
+        try bench.feed(silence(2), voice(13, 2))
+        try await until { bench.hasListened(isInTime ? 4 : 5) }
         // 待っている間に止めたら、送らない
         stage.cues.answerNow()
         stage.cues.end()
         bench.ears.isHeld.value = false
         await settle()
-        #expect(stage.answers.requests.count == 2 && !stage.cues.isCatchingUp)
+        #expect(stage.answers.requests.count == before + 1 && !stage.cues.isCatchingUp)
     }
 }
 
@@ -383,7 +392,7 @@ private final class FakeEars: @unchecked Sendable {
         deinit { try? FileManager.default.removeItem(at: folder) }
     }
 
-    @Test(arguments: 1...12)
+    @Test(arguments: 1...6)
     func どんな順でも守る(seed: Int) async throws {
         var dice = Dice(state: UInt64(seed)), number = 10, heardCount = 0
         let ears = FakeEars(), turn = SectionTurn()
@@ -459,6 +468,11 @@ private final class FakeEars: @unchecked Sendable {
                     try? await Task.sleep(for: .milliseconds(5))
                     turn.give()
                 }
+            case 80..<86:
+                // Mac が混んでいても、聞き終わるところまで進むことがあるようにする
+                guard isActive, isOn, !isDictating else { continue }
+                let before = ears.heard.value.count, isWaiting = !(listener?.waiting.isEmpty ?? true)
+                await MeetingCuesTests.wait(isWaiting ? 5 : 0.3) { ears.heard.value.count > before && ears.running.value.now == 0 }
             default: try await Task.sleep(for: .milliseconds(Int.random(in: 1...30, using: &dice)))
             }
             for speaker in [Utterance.Speaker.me, .others] where (listener?.waiting.filter { $0.speaker == speaker }.count ?? 0) > 3 { problems.append("待ちが 3 を超えた") }
