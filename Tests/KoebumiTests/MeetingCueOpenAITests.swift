@@ -60,7 +60,9 @@ import Testing
         let client = CueOpenAIClient(apiKey: "sk-fake", base: URL(string: "http://127.0.0.1:\(server.port)/v1")!)
         let result = await send(client)
         #expect(result.error?.kind == .redirected && result.error?.needsUser == true)
-        #expect(server.requests.count == 1 && other.requests.isEmpty, "送り直さず、転送先には何も送らない")
+        #expect(other.requests.isEmpty, "転送先には何も送らない")
+        // Mac が混んでいると、返事が遅れたとみなして 1 回だけ送り直すことがある
+        #expect(server.requests.count == 1, "送り直さない")
     }
 
     // MARK: ストリーム

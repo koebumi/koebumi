@@ -145,7 +145,7 @@ struct MeetingCueColumn: View {
                 CueList(cues: cues, retry: cues.retry) { if canWait { empty } }
                 if cues.isOn {
                     // 案内は下に置く。出ても消えても、上の答えの位置が変わらない
-                    CueNotices(cues: cues, materials: materials) { showsMaterials = true }
+                    CueNotices(cues: cues, materials: materials, showMaterials: { showsMaterials = true })
                     MeetingAskBox(asking: MeetingWindowAnswers.Asking(cues, note: cues.askingProblem),
                                   // 狭い列では、欄の中の案内とボタンが 1 行に入らない
                                   isNarrow: width < (L10n.current == .en ? 325 : 265))

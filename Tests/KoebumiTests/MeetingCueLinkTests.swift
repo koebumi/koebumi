@@ -379,7 +379,7 @@ import Testing
         #expect(probes().isEmpty, "答えだけの窓や閉じた窓には、書き起こしがない")
         dock.setPinned(true)
         #expect(await EdgeBench.wait { probes().count == 1 })
-        weak var probe = probes().first
+        weak let probe = probes().first
         dock.setPinned(false)
         bench.point(dock, at: .zero, for: 1)
         #expect(await EdgeBench.wait { probe?.window == nil && probes().isEmpty })
