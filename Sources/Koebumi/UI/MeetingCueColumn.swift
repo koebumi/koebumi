@@ -210,36 +210,72 @@ struct CueList<Empty: View>: View {
     @ObservedObject var cues: MeetingCues
     var retry: ((Int) -> Void)?
     @ViewBuilder var empty: Empty
-    @State private var position: Int?
+    @State private var position = ScrollPosition(edge: .top)
+    @State private var reading = Reading()
     /// 列の上の端を見ているか
     @State private var isAtTop = true
+    /// 上を見ていない間に来た答えがある
+    @State private var hasNew = false
+
+    /// 描き直しに使わない、今の位置
+    private final class Reading {
+        var offset: CGFloat = 0
+        /// 札の上の端と下の端
+        var cards: [Int: ClosedRange<CGFloat>] = [:]
+        /// 見えている中で、いちばん上の札
+        var top: Int? { cards.filter { $0.value.upperBound > offset }.min { $0.value.lowerBound < $1.value.lowerBound }?.key }
+    }
 
     var body: some View {
         let shown = cues.shown
         ScrollView {
             VStack(alignment: .leading, spacing: 10) {
                 if shown.isEmpty { empty }
-                ForEach(shown) { cue in MeetingCueCard(cue: cue, retry: cues.canAsk ? retry : nil).id(cue.id) }
+                ForEach(shown) { cue in
+                    MeetingCueCard(cue: cue, retry: cues.canAsk ? retry : nil)
+                        .onGeometryChange(for: ClosedRange<CGFloat>.self) { let frame = $0.frame(in: .named("cues")); return frame.minY...max(frame.minY, frame.maxY) }
+                            action: { old, new in moved(cue.id, new) }
+                        .onDisappear { reading.cards[cue.id] = nil }
+                }
             }
-            .scrollTargetLayout()
+            .coordinateSpace(.named("cues"))
             .frame(maxWidth: .infinity, alignment: .leading)
+            // 読んでいる所を保つ間は、動きを付けない（動いている途中の位置に合わせてしまう）
+            .transaction { if !isAtTop { $0.animation = nil } }
         }
         .scrollIndicators(.never)
-        .scrollPosition(id: $position, anchor: .top)
-        .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top < 12 } action: { _, top in isAtTop = top }
-        .onChange(of: shown.first?.id) { old, new in
+        .scrollPosition($position)
+        .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y + $0.contentInsets.top } action: { _, offset in
+            reading.offset = offset
+            if isAtTop != (offset < 12) { isAtTop = offset < 12 }
+            if isAtTop { hasNew = false }
+        }
+        .onChange(of: shown.first?.id) {
+            guard let first = shown.first, !isAtTop else { return }
             // 自分で頼んだ質問は、どこを読んでいても見せる
-            if isAtTop || position == nil || position == old || shown.first?.isAutomatic == false { withMotion(.reveal) { position = new } }
+            if first.isAutomatic { hasNew = true } else { scrollToTop() }
         }
         .overlay(alignment: .top) {
-            if !isAtTop, let first = shown.first, position != first.id {
-                Button { withMotion(.reveal) { position = first.id } } label: { Label(t("新しい答えへ", "Newest answer"), systemImage: "arrow.up") }
+            if hasNew, !isAtTop {
+                Button(action: scrollToTop) { Label(t("新しい答えへ", "Newest answer"), systemImage: "arrow.up") }
                     .buttonStyle(.aside(.primary, compact: true))
                     .padding(.top, 6)
                     .transition(.entrance())
             }
         }
+        .motion(.reveal, value: hasNew)
         .motion(.reveal, value: shown.map(\.id))
+    }
+
+    private func scrollToTop() { withMotion(.reveal) { position.scrollTo(edge: .top) } }
+
+    /// 上に答えが足されたか、上の答えが書き足されて、読んでいる札が下へずれた分だけ進める
+    private func moved(_ id: Int, _ frame: ClosedRange<CGFloat>) {
+        let old = reading.cards[id], isReading = !isAtTop && reading.top == id
+        reading.cards[id] = frame
+        guard isReading, let old, old.lowerBound != frame.lowerBound else { return }
+        reading.offset += frame.lowerBound - old.lowerBound
+        position.scrollTo(y: reading.offset)
     }
 }
 
@@ -467,7 +503,9 @@ struct MeetingCueIntroduction: View {
                 "Each time the other side finishes speaking, their words, the recent conversation and the text of your documents are sent to OpenAI. Audio is never sent.")
             : t("対面の会議では、あなたが頼んだときだけ、直近の会話と選んだ資料の文字を OpenAI に送ります。音は送りません。",
                 "In person, the recent conversation and the text of your documents are sent to OpenAI only when you ask. Audio is never sent."),
-         t("OpenAI の API の料金がかかります。目安は、\(cost)です。", "OpenAI charges your API account: \(cost), as a guide."),
+         // 頼んだときだけ送る会議では、1 時間の目安は当てはまらない
+         kind == .online ? t("OpenAI の API の料金がかかります。目安は、\(cost)です。", "OpenAI charges your API account: \(cost), as a guide.")
+                         : t("頼むたびに、OpenAI の API の料金がかかります。", "OpenAI charges your API account each time you ask."),
          t("画面を共有していると、答えが相手に見えることがあります。", "If you share your screen, others may see the answers.")]
     }
 }

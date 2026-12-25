@@ -1,6 +1,7 @@
 import AppKit
 import Combine
 import Foundation
+import SwiftUI
 import Testing
 @testable import Koebumi
 
@@ -651,6 +652,53 @@ private extension CueOutcome {
         await Self.wait { glance.shown?.id == 1 }
         #expect(glance.shown?.id == 1)
         #expect(CueGlance.holding(CueAnswer("短い")) == 8 && CueGlance.holding(CueAnswer(String(repeating: "長", count: 300))) == 20 && CueGlance.holding(CueAnswer("資料にありません")) == 5)
+    }
+
+    // MARK: 列
+
+    /// 上を見ていれば新しい答えに合わせ、古い答えを読んでいれば、上に足されても読んでいる所を動かさない
+    @Test func 古い答えを読んでいる間は新しい答えで動かない() async throws {
+        let stage = try Stage(isOn: true)
+        await stage.begin()
+        func answer(_ index: Int) async {
+            stage.say("質問 \(index) です", at: Double(index) * 10)
+            await stage.sent(index + 1)
+            stage.answers.answer(index, .answered("答え \(index)。" + String(repeating: "長い答えです。", count: 12)))
+            await Self.wait { stage.cues.shown.count == index + 1 && stage.cues.shown[0].isComplete }
+        }
+        for index in 0..<8 { await answer(index) }
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 320), styleMask: .titled, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = NSHostingView(rootView: CueList(cues: stage.cues) { EmptyView() }.frame(width: 300, height: 320))
+        func settle(_ milliseconds: Int = 600) async throws {
+            for _ in 0..<(milliseconds / 20) {
+                try await Task.sleep(for: .milliseconds(20))
+                window.contentView?.layoutSubtreeIfNeeded()
+            }
+        }
+        func all(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(all) }
+        try await settle()
+        let scroll = try #require(all(window.contentView!).compactMap { $0 as? NSScrollView }.first)
+        func offset() -> CGFloat { scroll.contentView.bounds.minY }
+        func height() -> CGFloat { scroll.documentView?.frame.height ?? 0 }
+        #expect(offset() < 2)
+        var old = height()
+        await answer(8)
+        try await settle()
+        #expect(height() > old + 50 && offset() < 2, "上を見ているときは、新しい答えを見せる \(offset())")
+
+        for _ in 0..<5 {
+            let event = try #require(CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: -80, wheel2: 0, wheel3: 0))
+            scroll.scrollWheel(with: try #require(NSEvent(cgEvent: event)))
+            try await settle(40)
+        }
+        try await settle()
+        let reading = offset()
+        old = height()
+        #expect(reading > 200)
+        await answer(9)
+        try await settle()
+        #expect(abs((offset() - reading) - (height() - old)) < 3, "足された分だけずらして、同じ文を見せ続ける \(reading) \(offset()) \(height() - old)")
     }
 }
 

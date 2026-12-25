@@ -624,7 +624,7 @@ enum Snapshot {
             await render(MeetingCueReviewSheet(cues: Samples.cues(live, Samples.answers, isActive: false)).background(Palette.panel), "cue-review", size: NSSize(width: 520, height: 600))
             // オンにする前の説明。会議と対面で、送るときの説明が違う
             let introductions = HStack(alignment: .top, spacing: 40) {
-                ForEach([live, room]) { meeting in
+                ForEach([live, room], id: \.kind) { meeting in
                     let cues = Samples.cues(meeting, isOn: false)
                     MeetingCueColumn(cues: cues, materials: cues.materials).frame(width: 276)
                 }
