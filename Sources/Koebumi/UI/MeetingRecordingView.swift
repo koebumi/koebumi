@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// 録音中の会議。左に書き起こし、右に自分のメモ
+/// 録音中の会議。左に書き起こし、右に自分のメモと、質問への答え
 struct MeetingRecordingView: View {
     var meeting: Meeting
     let document: MeetingDocument
@@ -26,12 +26,7 @@ struct MeetingRecordingView: View {
                 }
                 .frame(maxWidth: .infinity)
                 Rectangle().fill(Palette.divider).frame(width: 1)
-                VStack(alignment: .leading, spacing: 12) {
-                    columnTitle(t("メモ", "Notes"))
-                    MeetingNotesEditor(draft: document.notes).frame(maxHeight: .infinity)
-                }
-                .padding(.leading, 20)
-                .frame(minWidth: 210, idealWidth: 280, maxWidth: 300)
+                MeetingSideColumn(meeting: meeting.id) { MeetingNotesEditor(draft: document.notes) }
             }
             .frame(maxHeight: .infinity)
         }

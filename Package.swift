@@ -22,6 +22,7 @@ let package = Package(
                 .product(name: "MossTranscribe", package: "speech-swift"),
                 .product(name: "CohereTranscribeASR", package: "speech-swift"),
                 .product(name: "NemotronStreamingASR", package: "speech-swift"),
+                .product(name: "SpeechVAD", package: "speech-swift"),
                 .product(name: "MLX", package: "mlx-swift"),
                 .product(name: "Sparkle", package: "Sparkle"),
             ],

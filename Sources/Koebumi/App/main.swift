@@ -1,5 +1,9 @@
 import AppKit
 
+// アプリの中から起動する: `Koebumi --read-material <ファイル>` で、会議の質問に答える資料を 1 つ読む（Meeting/Cue/MaterialProcess.swift）。
+// 設定・履歴・モデルの置き場所に触らないよう、何よりも先に分ける
+if CommandLine.arguments.dropFirst().first == MaterialProcess.flag { MaterialProcess.run(CommandLine.arguments) }
+
 // 開発用: `Koebumi --meeting-window-report <会議のフォルダ>` で、会議の画面の記録をまとめる（App/MeetingWindowReportCommand.swift）。
 // 記録を読むだけなので、モデルの場所を移す前に終える
 if CommandLine.arguments.contains("--meeting-window-report") {
@@ -62,6 +66,12 @@ if ["--eval", "--read-context", "--detect-agent", "--context-demo", "--stt-terms
 // 開発用: `Koebumi --minutes <書き起こしの JSON>` / `--minutes-eval <フォルダ>`（App/MinutesCommand.swift）
 if CommandLine.arguments.contains("--minutes") || CommandLine.arguments.contains("--minutes-eval") {
     Task { @MainActor in exit(await MinutesCommand.run(CommandLine.arguments)) }
+    dispatchMain()
+}
+
+// 開発用: `Koebumi --meeting-cue-eval --cases <json> --materials <ファイルかフォルダ>…` で、会議の質問への答えを採点する（App/MeetingCueCommand.swift）
+if CommandLine.arguments.contains("--meeting-cue-eval") {
+    Task { @MainActor in exit(await MeetingCueCommand.run(CommandLine.arguments)) }
     dispatchMain()
 }
 

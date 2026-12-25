@@ -31,6 +31,8 @@ struct SettingsScreenState {
     var presentModels: Set<LocalSpeechModel> = []
     /// 会議を録音しているか
     var meetingPhase = MeetingController.Phase.idle
+    /// 会議の質問に答える設定を、画面に出しているか（環境の値 meetingCues を渡しているか）
+    var answersInMeetings = false
 
     @MainActor static func current(_ settings: AppSettings) -> SettingsScreenState {
         SettingsScreenState(settings: settings, updaterAvailable: Updater.shared.isAvailable,
@@ -158,6 +160,12 @@ struct SettingEntry {
             .init(page: .engines, ja: "議事録を書く AI", en: "AI for meeting minutes", keywords: ["会議", "モデル", "Claude", "ChatGPT", "meeting", "model"]),
             .init(page: .engines, ja: "会議の始まりと終わりを知らせる", en: "Tell me when meetings start and end",
                   keywords: ["議事録", "検知", "自動", "通知", "Zoom", "Meet", "Teams", "detect", "notify", "auto stop"]),
+            .init(page: .engines, ja: "会議で出た質問に答える", en: "Answer questions asked in meetings",
+                  keywords: ["会議", "資料", "カンペ", "回答", "OpenAI", "meeting", "documents", "cue"], isShown: state.answersInMeetings),
+            .init(page: .engines, ja: "資料にないことは、一般的な知識で答える", en: "Use general knowledge when documents don’t have it",
+                  keywords: ["会議", "質問", "meeting", "question"], isShown: state.answersInMeetings),
+            .init(page: .engines, ja: "ほかのアプリの上に、最新の答えを出す", en: "Show the latest answer over other apps",
+                  keywords: ["会議", "質問", "小さな窓", "meeting", "question"], isShown: state.answersInMeetings),
         ]
     }
 

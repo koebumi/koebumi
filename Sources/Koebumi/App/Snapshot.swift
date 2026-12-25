@@ -353,7 +353,8 @@ enum Snapshot {
 
         /// メインの画面を、見本の履歴・辞書・統計で描く（本物の履歴は使わない）
         func renderMain(_ name: String, history: HistoryStore? = nil, stats other: StatsStore? = nil, palette: CommandPaletteModel? = nil, hoversChart: Bool = false,
-                        settings: AppSettings? = nil, files: FilesPreview? = nil, meetings: MeetingsPreview? = nil) async {
+                        settings: AppSettings? = nil, files: FilesPreview? = nil, meetings: MeetingsPreview? = nil,
+                        cues: MeetingCues? = nil, opensQuote: Bool = false) async {
             Navigation.shared.showOnboarding = false
             Navigation.shared.showPalette = palette != nil
             let view = MainView()
@@ -369,6 +370,8 @@ enum Snapshot {
                 .environment(\.meetingsPreview, meetings ?? MeetingsPreview(store: MeetingStore(preview: []), controller: MeetingController(preview: .idle),
                                                                              minutes: MinutesCoordinator(preview: [:])))
                 .environment(\.snapshotHoversChart, hoversChart)
+                .environment(\.meetingCues, cues)
+                .environment(\.previewsCueQuote, opensQuote)
             await render(view, name, size: mainSize, titled: true)
             Navigation.shared.showPalette = false
         }
@@ -588,6 +591,67 @@ enum Snapshot {
             }
             await render(icons.foregroundStyle(Palette.text).frame(width: 240, height: 40).background(Palette.panel), "meeting-menubar", size: NSSize(width: 240, height: 40))
             Navigation.shared.go(.meetings)
+        }
+
+        /// 会議で出た質問への答え
+        func renderCues() async {
+            typealias Samples = SnapshotCues
+            let live = SnapshotSamples.Meetings.meeting(stage: .recording), content = SnapshotSamples.Meetings.content(minutes: false)
+            var room = live
+            room.kind = .inPerson
+            let controller = MeetingController(preview: .recording, meetingID: live.id, startedAt: Date().addingTimeInterval(-754))
+            let keyless = MeetingCues.Failure(cue: 9, question: t("それっていつまでですか", "When is that due?"), reason: t("OpenAI から 10 秒返事がありませんでした。", "No response from OpenAI for 10 seconds."))
+            let states: [(String, Meeting, MeetingCues, Bool)] = [
+                ("cue-answers", live, Samples.cues(live, Samples.answers), false),
+                ("cue-quote", live, Samples.cues(live, [Samples.brochures]), true),
+                ("cue-thinking", live, Samples.cues(live, [Samples.brochures, Samples.thinking, Samples.writing]), false),
+                ("cue-failed", live, Samples.cues(live, [Samples.missing, Samples.cutOff, Samples.failed]), false),
+                ("cue-unchecked", live, Samples.cues(live, [Samples.booth], failure: keyless), false),
+                ("cue-no-key", live, Samples.cues(live, preparation: .blocked(CueKey.missing)), false),
+                ("cue-paused", live, Samples.cues(live, [Samples.booth], pause: .init(reason: t("OpenAI の残高がありません。", "Your OpenAI account is out of credit."), link: URL(string: "https://platform.openai.com"))), false),
+                ("cue-budget", live, Samples.cues(live, [Samples.booth], pause: .init(reason: t("この会議で約 $1 使ったので、自動で答えるのを止めました", "Stopped answering automatically: this meeting has used about $1"),
+                                                                                     canResume: false, isSpending: true)), false),
+                ("cue-no-materials", live, Samples.cues(live, materials: Samples.noMaterials, preparation: .noMaterials), false),
+                ("cue-unreadable", live, Samples.cues(live, [Samples.booth], materials: Samples.unreadable, preparation: .noMaterials), false),
+                ("cue-general-only", live, Samples.cues(live, isGeneral: true, materials: Samples.noMaterials), false),
+                ("cue-waiting", live, Samples.cues(live, Samples.asked), false),
+                ("cue-room", room, Samples.cues(room), false),
+                ("cue-off", live, Samples.cues(live, isOn: false), false),
+            ]
+            for (name, meeting, cues, quote) in states {
+                Navigation.shared.open(meeting: meeting.id)
+                await renderMain(name, meetings: MeetingsPreview(store: MeetingStore(preview: [(meeting, content)]), controller: controller, minutes: MinutesCoordinator(preview: [:])),
+                                 cues: cues, opensQuote: quote)
+            }
+            Navigation.shared.go(.engines, to: .setting(t("会議で出た質問に答える", "Answer questions asked in meetings")))
+            await renderMain("cue-settings", settings: Samples.settings(isOn: true), cues: Samples.cues(live))
+            await renderMain("cue-settings-empty", settings: Samples.settings(isOn: true), cues: Samples.cues(live, materials: Samples.noMaterials))
+            await render(CueMaterialsSheet(materials: Samples.materials(), isGeneral: false).background(Palette.panel), "cue-materials", size: NSSize(width: 480, height: 420))
+            await render(MeetingCueReviewSheet(cues: Samples.cues(live, Samples.answers, isActive: false)).background(Palette.panel), "cue-review", size: NSSize(width: 520, height: 600))
+            // 小さな窓。次の答えがあるとき、資料にない答え、資料にありません、書いている途中
+            let settings = SettingsStore(preview: Samples.settings(isOn: true))
+            func glance(_ first: MeetingCue, then next: MeetingCue? = nil) -> some View {
+                let glance = CueGlance(Samples.cues(live, [first]))
+                if let next { glance.receive([first, next]) }
+                return MeetingIndicatorView(controller: controller, settings: settings, notice: MeetingIndicatorNotice(), glance: glance)
+            }
+            let grid = VStack(alignment: .trailing, spacing: 10) {
+                HStack(alignment: .top, spacing: 10) {
+                    glance(Samples.brochures)
+                    glance(Samples.brochures, then: Samples.invoice)
+                }
+                HStack(alignment: .top, spacing: 10) {
+                    glance(Samples.invoice)
+                    glance(Samples.missing)
+                }
+                HStack(alignment: .top, spacing: 10) { glance(Samples.writing) }
+            }
+            await render(grid.frame(width: 780, height: 660).background(SnapshotWallpaper()), "cue-glance", size: NSSize(width: 780, height: 660))
+            Navigation.shared.go(.home)
+        }
+        if only == "cues" {
+            await renderCues()
+            return 0
         }
 
         for item in SidebarItem.allCases where only == nil || only == item.rawValue {

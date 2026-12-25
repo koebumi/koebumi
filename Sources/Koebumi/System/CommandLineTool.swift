@@ -11,6 +11,9 @@ enum CommandLineTool {
     }
 
     private static let found = Locked<[String: URL]>([:])
+    /// 全体の上限の時刻を見る列。共有の列（global）は、パイプを読むスレッドでふさがることがあり、そこで待つと時間切れが効かない。
+    /// silence の時計は、出力を読む側と同じ共有の列に置く。読む側だけが遅れたときに、出力の途絶えと取り違えないため
+    static let clock = DispatchQueue(label: "koebumi.command.clock", qos: .userInitiated)
 
     /// よく入れられる場所（公式インストーラー・Homebrew・npm・bun・volta）
     static func candidateDirectories(home: String = NSHomeDirectory()) -> [String] {
@@ -64,9 +67,10 @@ enum CommandLineTool {
 
     /// コマンドを動かし、標準入力に input を渡して、終わるまで待つ。タスクを取り消すとコマンドも止める。
     /// onOutput には、標準出力を届いた分から渡す（別のスレッドから、届いた順に呼ぶ）。
-    /// timeout は全体の上限。silence は、標準出力が届かないまま待つ秒数で、過ぎたら止める（onOutput を渡したときだけ使う）
+    /// timeout は全体の上限。silence は、標準出力が届かないまま待つ秒数で、過ぎたら止める（onOutput を渡したときだけ使う）。
+    /// killsAfter を渡すと、止めてもその秒数で終わらないコマンドを、強制的に終わらせる
     static func run(_ executable: URL, arguments: [String], input: String? = nil, directory: URL? = nil,
-                    environment: [String: String]? = nil, timeout: TimeInterval = 60,
+                    environment: [String: String]? = nil, timeout: TimeInterval = 60, killsAfter: TimeInterval? = nil,
                     silence: (@Sendable () -> TimeInterval)? = nil, onOutput: (@Sendable (Data) -> Void)? = nil) async throws -> Output {
         let process = Process()
         process.executableURL = executable
@@ -77,7 +81,7 @@ enum CommandLineTool {
         process.standardInput = input == nil ? FileHandle.nullDevice : stdin
         process.standardOutput = stdout
         process.standardError = stderr
-        let handle = ProcessHandle(process)
+        let handle = ProcessHandle(process, killsAfter: killsAfter)
 
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Output, Error>) in
@@ -134,7 +138,7 @@ enum CommandLineTool {
                         try? writer.close()
                     }
                 }
-                DispatchQueue.global().asyncAfter(deadline: .now() + timeout) { handle.stop(timedOut: true) }
+                clock.asyncAfter(deadline: .now() + timeout) { handle.stop(timedOut: true) }
             }
         } onCancel: {
             handle.stop(timedOut: false)
@@ -145,10 +149,11 @@ enum CommandLineTool {
 /// 別スレッドから止められるようにした Process
 final class ProcessHandle: @unchecked Sendable {
     private let process: Process
+    private let killsAfter: TimeInterval?
     private let lock = NSLock()
     private var didTimeOut = false
 
-    init(_ process: Process) { self.process = process }
+    init(_ process: Process, killsAfter: TimeInterval? = nil) { (self.process, self.killsAfter) = (process, killsAfter) }
 
     var timedOut: Bool { lock.withLock { didTimeOut } }
 
@@ -157,6 +162,10 @@ final class ProcessHandle: @unchecked Sendable {
             guard process.isRunning else { return }
             if timedOut { didTimeOut = true }
             process.terminate()
+            guard let killsAfter else { return }
+            CommandLineTool.clock.asyncAfter(deadline: .now() + killsAfter) { [self] in
+                lock.withLock { if process.isRunning { _ = kill(process.processIdentifier, SIGKILL) } }
+            }
         }
     }
 }
