@@ -41,7 +41,7 @@ private final class SilentCapture: MeetingCapture, @unchecked Sendable {
         let meeting = Meeting(start: Date().addingTimeInterval(-900), kind: .online, stage: .recording)
         let store = MeetingStore(preview: [(meeting, MeetingContent(utterances: (0..<60).map { utterance($0, .others, Double($0) * 10) }))])
         let document = MeetingDocument(meeting.id, store: store)
-        let window = window(LiveTranscriptView(document: document))
+        let window = window(LiveTranscriptView(document: document, drafts: MeetingDrafts()))
         try await settle(window)
         let scroll = try #require(all(window.contentView!).compactMap { $0 as? NSScrollView }.first)
         func remaining() -> CGFloat { (scroll.documentView?.frame.height ?? 0) - scroll.contentView.bounds.maxY }

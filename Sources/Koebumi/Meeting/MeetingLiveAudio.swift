@@ -6,11 +6,13 @@ struct LiveVoice {
     /// 1 枠のサンプル数（10 ミリ秒）
     static let frame = 160
     /// 近くの静かなところより、これだけ大きければ声とみなす（dB）
-    private static let margin: Float = 9
+    private static let margin: Float = 8
     /// 雑音の見積もりの上限と、声とみなす大きさの下限（dBFS）。話し続けている間に、声を雑音と取り違えない
-    private static let loudestNoise: Float = -42, quietestVoice: Float = -56
-    /// 雑音の見積もりに使う枠の数（10 秒）と、見積もり直す間隔
-    private static let history = 1000, interval = 25
+    private static let loudestNoise: Float = -46, quietestVoice: Float = -56
+    /// 雑音の見積もりに使う枠の数（20 秒）と、見積もり直す間隔
+    private static let history = 2000, interval = 25
+    /// 静かなほうからこの割合にある枠を、雑音とみなす。0.1（10 秒）では、大きい声が続いた後の小さい声の半分を落とした
+    private static let quietest = 0.03
     /// 続く 8 枠のうち 5 枠が大きければ声。キーを打つ音のような一瞬の音は数えない
     private static let run = 8, enough = 5
 
@@ -53,20 +55,24 @@ struct LiveVoice {
     private mutating func estimate() {
         untilEstimate = Self.interval
         if levels.count > Self.history { levels.removeFirst(levels.count - Self.history) }
-        let noise = levels.sorted()[levels.count / 10]
+        let noise = levels.sorted()[Int(Double(levels.count) * Self.quietest)]
         threshold = max(min(noise, Self.loudestNoise) + Self.margin, Self.quietestVoice)
     }
 }
 
 /// マイクに回り込んだ相手の声を、「自分」の仮の文にしないための門。この Mac の音が鳴っている間と、その前後のマイクの音を無音にする。
 /// 確定の文に使う MeetingEchoReducer は 5.5〜8.5 秒遅れるので、仮の文には使えない。
-/// ヘッドホンで同時に話したときは、自分の仮の文が出ず、確定の文で埋まる。違う話し手で出すより、出さないほうを選ぶ
+/// ヘッドホンで同時に話したときは、自分の仮の文が出ず、確定の文で埋まる。違う話し手で出すより、出さないほうを選ぶ。
+///
+/// 計算で作った 13 通りの録音（各 4〜5 分）を Haas で書き起こすと、相手だけが話している区間に出る字は 3,075 字から 0 字になった。
+/// 自分だけが話した発言の誤りは、回り込みのない録音とほぼ同じ。重なって話した発言は、9 割以上が出ない。
+/// 余韻は、0.2 秒では 0.3 秒遅れて届く回り込みが漏れ、0.6 秒ではすぐ返した返事がほとんど消えた
 struct LiveEchoGate {
     /// この Mac の音がこれより大きければ、鳴っているとみなす（dBFS、10 ミリ秒ごと）
     var threshold: Float = -50
     /// 鳴り始める前と、鳴り終わった後に、無音にする長さ（秒）。2 本の録音の位置は最大 40 ミリ秒ずれる
     var before: TimeInterval = 0.1
-    var after: TimeInterval = 0.6
+    var after: TimeInterval = 0.4
 
     private static let frame = LiveVoice.frame
     private var rest: [Float] = []

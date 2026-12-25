@@ -4,7 +4,7 @@ import Foundation
 /// 認識は外で行い、ここでは、いつ・どこを認識するかと、結果の置き方だけを決める
 struct LocalDraftTrack {
     /// 認識する区間
-    struct Request {
+    struct Request: Equatable {
         var id: Int
         /// 会議の始まりからの位置（サンプル数）
         var range: Range<Int>

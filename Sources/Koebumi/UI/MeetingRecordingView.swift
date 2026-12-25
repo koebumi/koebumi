@@ -22,7 +22,7 @@ struct MeetingRecordingView: View {
             HStack(alignment: .top, spacing: 0) {
                 VStack(alignment: .leading, spacing: 4) {
                     columnTitle(t("書き起こし", "Transcript"))
-                    LiveTranscriptView(document: document, missed: meeting.missed)
+                    LiveTranscriptView(document: document, drafts: controller.drafts, missed: meeting.missed)
                 }
                 .frame(maxWidth: .infinity)
                 Rectangle().fill(Palette.divider).frame(width: 1)

@@ -91,6 +91,8 @@ final class MeetingController: ObservableObject {
     let levels = Levels()
     /// 話している途中の文
     let drafts = MeetingDrafts()
+    /// 話している途中の文を作る作りになっているか
+    var makesDrafts: Bool { dependencies.live != nil }
     /// 最後に始めた会議の種類。phase が変わる前に決まる
     private(set) var kind: Meeting.Kind?
 

@@ -26,6 +26,8 @@ final class MeetingLiveText {
     /// 認識と、間隔。テストで差し替える
     struct Dependencies {
         var engine: @MainActor (AppSettings) -> Engine
+        /// この Mac のモデルを、初めの声を待たずに読み込む。待つと、初めの文が約 1.5 秒遅れる
+        var prepare: @MainActor (AppSettings) -> Void = { _ in }
         /// この Mac のモデルでの認識
         var recognize: @MainActor (AppSettings) -> @Sendable (RecordedAudio) async throws -> String
         var stream: @MainActor (_ language: String) -> StreamDraftTrack.Make
@@ -41,7 +43,7 @@ final class MeetingLiveText {
             let words = DictionaryStore.shared
             return (words.terms, words.entries.map(DictionaryTerm.init), words.aliases)
         }) -> Dependencies {
-            Dependencies(engine: { Engine($0) { $0.isDownloaded } }, recognize: { settings in
+            Dependencies(engine: { Engine($0) { $0.isDownloaded } }, prepare: { LocalSpeechRuntime.shared.prewarm($0.localSpeechModel) }, recognize: { settings in
                 let words = words()
                 let request = TranscriptionRequest(languages: settings.sttLanguages(current: settings.currentDictationLanguage), vocabulary: words.vocabulary, dictionary: words.dictionary)
                 let transcriber = LocalModelTranscriber(model: settings.localSpeechModel, removeFillers: settings.removeFillersInTranscript)
@@ -146,6 +148,7 @@ final class MeetingLiveText {
         let settings = settings(), new = dependencies.engine(settings)
         guard new != engine else { return }
         engine = new
+        if case .local = new { dependencies.prepare(settings) }
         failures = 0
         for i in sides.indices {
             sides[i].old.set(sides[i].spans)

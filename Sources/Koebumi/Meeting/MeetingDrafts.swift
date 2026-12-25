@@ -181,10 +181,11 @@ enum DraftText {
                 column[j] = cost
             }
         }
-        // 違いの数が同じなら、最後の字が合うところ、次に長いところを選ぶ。同じ字を 2 回見せない
+        // 違いが 1 字多いところまでなら、最後の字が合うほうを選び、同じなら長いほうを選ぶ。
+        // 「私が」と「わたしが」を合わせると違いは 3 字で、「私が」がなかったことにする（2 字）より多い。後者を選ぶと、同じ言葉が 2 回出る
         var best = 0, least = Int.max
         for j in 0...text.count {
-            let cost = column[j] * 2 + (j > 0 && text[j - 1] == head[head.count - 1] ? 0 : 1)
+            let cost = column[j] * 2 + (j > 0 && text[j - 1] == head[head.count - 1] ? 0 : 2)
             if cost <= least { (best, least) = (j, cost) }
         }
         return best > 0 && Double(column[best]) <= tolerance * Double(head.count) ? best : nil

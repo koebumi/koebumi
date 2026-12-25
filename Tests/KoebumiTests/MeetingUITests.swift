@@ -339,6 +339,45 @@ import Testing
         #expect(step < 0.05)
     }
 
+    /// 話している途中の文は 1 秒に何度も変わる。文が伸びるだけなら、1,000 発言の行を描き直さない
+    @Test func draftsStayCheapInALongMeeting() throws {
+        let small = Screen(20), screen = Screen(1000)
+        _ = try #require(screen.scroll)
+        func grow(_ s: Screen) -> Double {
+            s.cost(100) { s.controller.drafts.show([DraftSpan(id: 1, start: 8000, end: 8010, text: String(repeating: "話している途中の文", count: 1 + $0 / 10))], for: .others) }
+        }
+        let grow20 = grow(small), grow1000 = grow(screen)
+        let rows = screen.cost(50) { screen.controller.drafts.show((0...($0 % 3)).map { DraftSpan(id: $0, start: 8000 + Double($0), end: 8010, text: "行\($0)") }, for: .others) }
+        func ms(_ s: Double) -> String { String(format: "%.1f ms", s * 1000) }
+        print("1,000 発言の会議の仮の文: 文が伸びる \(ms(grow1000))（20 発言なら \(ms(grow20))）、行が増減する \(ms(rows))")
+        #expect(grow1000 < 0.05)
+        #expect(rows < 0.1)
+    }
+
+    /// 下まで見ているときは、仮の文が伸びても最新が見え続ける。読み返しているときは動かさない
+    @Test func followsAGrowingDraftUnlessReadingBack() throws {
+        let screen = Screen(200)
+        _ = try #require(screen.scroll)
+        func say(_ count: Int) { screen.controller.drafts.show([DraftSpan(id: 1, start: 8000, end: 8010, text: String(repeating: "話している途中の文です。", count: count))], for: .others) }
+        for i in 1..<30 { say(i); screen.pump(0.04) }
+        screen.pump(0.8)
+        #expect(screen.remaining <= TranscriptFollow.slack, "残り \(screen.remaining)")
+        // 確定して縮んでも、下に付いたまま
+        screen.store.append(Self.utterance(200), to: screen.meeting.id)
+        say(2)
+        screen.pump(0.5)
+        for i in 2..<20 { say(i); screen.pump(0.04) }
+        screen.pump(0.8)
+        #expect(screen.remaining <= TranscriptFollow.slack, "残り \(screen.remaining)")
+        screen.scroll(to: max(0, (screen.scroll?.contentView.bounds.minY ?? 0) - 1500))
+        screen.pump(0.3)
+        let before = screen.scroll?.contentView.bounds.minY ?? -1
+        for i in 20..<40 { say(i); screen.pump(0.04) }
+        screen.controller.drafts.clear()
+        screen.pump(0.5)
+        #expect(abs((screen.scroll?.contentView.bounds.minY ?? 0) - before) < 1, "読み返している間は動かさない")
+    }
+
     /// 根拠から飛ぶと、離れた発言でも画面の中に出る
     @Test func jumpsToAFarUtterance() async throws {
         final class Frames { var shown: [Int: CGRect] = [:] }

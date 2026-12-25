@@ -69,6 +69,10 @@ final class StreamDraftTrack {
     private var failures = 0, stalls = 0
     private var voice: LiveVoice
     private var lastVoice: TimeInterval?
+    /// まだ確定していない、声の続いた範囲（秒）
+    private var voices: [ClosedRange<TimeInterval>] = []
+    /// これより短い間は、声が続いているとみなす（秒）
+    private static let gap: TimeInterval = 0.3
     /// 最後の結果より後に、初めて声が出たところ
     private var unanswered: TimeInterval?
     /// 確定の文が届いていない結果
@@ -89,9 +93,11 @@ final class StreamDraftTrack {
         guard !samples.isEmpty else { return }
         let start = position
         position += Double(samples.count) / MeetingTimeline.rate
-        if let last = voice.append(samples).last {
-            lastVoice = Double(last) / MeetingTimeline.rate
-            if unanswered == nil { unanswered = lastVoice }
+        for frame in voice.append(samples) {
+            let time = Double(frame) / MeetingTimeline.rate
+            if let last = voices.last, time - last.upperBound < Self.gap { voices[voices.count - 1] = last.lowerBound...time } else { voices.append(time...time) }
+            lastVoice = time
+            if unanswered == nil { unanswered = time }
         }
         if case .waiting(let until) = state, start >= until { state = .idle }
         switch state {
@@ -169,13 +175,19 @@ final class StreamDraftTrack {
         var result = result
         result.start += offset
         result.end += offset
-        result.words = result.words.map { TimedText(text: $0.text, start: $0.start + offset, end: $0.end + offset) }
+        result.words = result.words.map { TimedText(text: $0.text, start: voiceStart(from: $0.start + offset, to: $0.end + offset), end: $0.end + offset) }
         // 同じところの前の結果を置き換える（ProgressiveTranscript と同じ決め方）
         pieces.removeAll { !$0.isFinal && ($0.end > result.start && (!result.isFinal || $0.start < result.end) || result.isFinal && $0.end <= result.end) }
         // 確定の文が先に届いたところは、出さない
         result.words.removeAll { ($0.start + $0.end) / 2 < confirmed }
         if !result.words.isEmpty { pieces.append(result) }
         show()
+    }
+
+    /// 黙った後の初めの語は、黙っていた時間も含めた時刻で届く。声が始まったところまで縮める
+    private func voiceStart(from start: TimeInterval, to end: TimeInterval) -> TimeInterval {
+        guard let voice = voices.first(where: { $0.upperBound >= start }), voice.lowerBound < end else { return start }
+        return max(start, voice.lowerBound)
     }
 
     /// 届いている結果を、行に分ける。長い間か、長くなった文の切れ目で分ける
@@ -211,6 +223,7 @@ final class StreamDraftTrack {
     func confirm(until position: TimeInterval, text: String?) {
         guard position > confirmed else { return }
         confirmed = position
+        voices.removeAll { $0.upperBound < position }
         for i in pieces.indices { pieces[i].words.removeAll { ($0.start + $0.end) / 2 < position } }
         pieces.removeAll { $0.words.isEmpty }
         // 上限を超えて行を捨てたら、元の結果も捨てる
