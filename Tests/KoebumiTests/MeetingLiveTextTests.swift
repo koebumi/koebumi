@@ -395,6 +395,27 @@ extension LiveAudioTests {
         #expect(abs(track.list.spans[0].start - 4) < 0.1)
     }
 
+    /// 書き直される間は、何文もつながった文が 1 語として届く。確定した文を、仮の行に残さない
+    @Test func confirmedSentencesLeaveALongResult() async throws {
+        let streams = FakeStreams(), track = track(streams)
+        track.append(voice(2, 6) + silence(0.5) + voice(2, 6))
+        #expect(await wait { !streams.made.value.isEmpty })
+        let stream = streams.made.value[0]
+        stream.say([("自爆テロハンは首相に向けて発砲したが球はそれたノルマン人が英国を征服した", 0, 12.5)])
+        #expect(await wait { !track.list.spans.isEmpty })
+        track.confirm(until: 6.2, text: "自爆テロ犯は首相に向けて発砲したが、球はそれた。")
+        #expect(track.list.spans.map(\.text) == ["ノルマン人が英国を征服した"] && abs(track.list.spans[0].start - 6.5) < 0.1)
+        // その後の書き直しにも、確定した文が入っている
+        track.append(silence(0.5) + voice(2, 3))
+        stream.say([("自爆テロハンは首相に向けて発砲したが球はそれたノルマン人が英国を征服したことが影響した魚と肉", 0, 16)])
+        #expect(await wait { track.list.spans.map(\.text) == ["ノルマン人が英国を征服したことが影響した魚と肉"] })
+        track.confirm(until: 12.7, text: "ノルマン人が英国を征服したことが影響した。")
+        #expect(track.list.spans.map(\.text) == ["魚と肉"] && track.list.spans[0].start > 12.9)
+        stream.say([("自爆テロハンは首相に向けて発砲したが球はそれた。", 0, 6), ("ノルマン人が英国を征服したことが影響した。", 6, 12.6), ("魚と肉は", 13, 16)], isFinal: true)
+        #expect(await wait { track.list.spans.map(\.text) == ["魚と肉は"] })
+        #expect(track.list.spans[0].id == 1)
+    }
+
     /// 前の文を聞き落とすと、次の語の時刻に、聞き落とした長さまで含まれる
     @Test func aWordAfterAMissedSentenceStartsAtItsOwnVoice() async throws {
         let streams = FakeStreams(), track = track(streams)

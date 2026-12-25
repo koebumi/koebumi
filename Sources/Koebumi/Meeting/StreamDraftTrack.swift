@@ -93,7 +93,9 @@ final class StreamDraftTrack {
     private var confirmed: TimeInterval = 0
     /// 上限を超えて捨てた行の終わり。ここより前は、もう出さない
     private var dropped: TimeInterval = 0
-    /// 声の範囲を覚えておく長さ（秒）。これより前の結果は届かない
+    /// 届いた確定の文と、その書き起こしが済んだ位置
+    private var finals: [(position: TimeInterval, text: String)] = []
+    /// 声の範囲と確定の文を覚えておく長さ（秒）。これより前の結果は届かない
     private static let memory: TimeInterval = 600
     /// 持っている結果と、声の範囲の数（テスト用）
     var kept: (pieces: Int, voices: Int) { (pieces.count, voices.count) }
@@ -234,11 +236,14 @@ final class StreamDraftTrack {
         var result = result
         result.start += offset
         result.end += offset
+        let done = max(confirmed, dropped)
         result.words = result.words.compactMap { word in
             let start = word.start + offset, end = word.end + offset
+            // 確定の文が先に届いたところと、上限を超えて捨てたところは、出さない
+            guard end > done else { return nil }
             // 声のないところから、「あ」のような字を返すことがある。黙っている人の文にしない
             guard voices.contains(where: { $0.upperBound > start - Self.gap && $0.lowerBound < end + Self.gap }) else { return nil }
-            return TimedText(text: word.text, start: voiceStart(of: word.text, from: start, to: end), end: end)
+            return unconfirmed(TimedText(text: word.text, start: start, end: end))
         }
         if let replaced {
             self.replaced = nil
@@ -246,9 +251,6 @@ final class StreamDraftTrack {
         }
         // 同じところの前の結果を置き換える（ProgressiveTranscript と同じ決め方）
         pieces.removeAll { !$0.isFinal && ($0.end > result.start && (!result.isFinal || $0.start < result.end) || result.isFinal && $0.end <= result.end) }
-        // 確定の文が先に届いたところと、上限を超えて捨てたところは、出さない
-        let done = max(confirmed, dropped)
-        result.words.removeAll { ($0.start + $0.end) / 2 < done }
         if !result.words.isEmpty { pieces.append(result) }
         show()
     }
@@ -269,6 +271,28 @@ final class StreamDraftTrack {
         }
         return max(start, voices[first].lowerBound)
     }
+
+    /// 語の、まだ確定していない続き。なければ nil。
+    /// 書き直される間は、何文もつながった長い文が 1 語として届く。時刻だけで残すか捨てるかを決めると、確定した文が仮の行にも残る
+    private func unconfirmed(_ word: TimedText) -> TimedText? {
+        let done = max(confirmed, dropped), start = voiceStart(of: word.text, from: word.start, to: word.end), letters = DraftText.letterCount(word.text)
+        let head = finals.filter { $0.position > word.start + DraftList.slack && $0.position <= done }.map(\.text).joined()
+        guard word.start < done - DraftList.slack, letters > Self.longWord, !head.isEmpty else {
+            return (start + word.end) / 2 < done ? nil : TimedText(text: word.text, start: start, end: word.end)
+        }
+        var text = word.text
+        if let rest = DraftText.remainder(of: text, after: head) {
+            text = rest
+        } else if voices.reduce(0, { $0 + max(0, $1.upperBound - max($1.lowerBound, done)) }) < Double(letters) * Self.letter {
+            // 確定の文と合わないのに、確定した後の声だけでは話しきれない長さ。時間の割合で切る
+            text = DraftText.split(text, after: Int(Double(letters) * (done - word.start) / (word.end - word.start))).rest
+        }
+        guard DraftText.letterCount(text) > 0 else { return nil }
+        return TimedText(text: text, start: max(done, voiceStart(of: text, from: done, to: word.end)), end: word.end)
+    }
+
+    /// 字の数がこれを超える語は、長い文かもしれない
+    private static let longWord = 4
 
     /// 真ん中の時刻で選んだ語を捨てる
     private func removeWords(where isRemoved: (TimeInterval) -> Bool) {
@@ -318,7 +342,10 @@ final class StreamDraftTrack {
         guard position > confirmed else { return }
         confirmed = position
         voices.removeAll { $0.upperBound < position }
-        removeWords { $0 < position }
+        finals.removeAll { position - $0.position > Self.memory }
+        if let text { finals.append((position, text)) }
+        for i in pieces.indices { pieces[i].words = pieces[i].words.compactMap { $0.end > position ? unconfirmed($0) : nil } }
+        pieces.removeAll { $0.words.isEmpty }
         show()
     }
 }
