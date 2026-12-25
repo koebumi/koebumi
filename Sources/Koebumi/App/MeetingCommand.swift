@@ -79,6 +79,7 @@ final class FileMeetingCapture: MeetingCapture, @unchecked Sendable {
 
 extension CLI {
     /// `--meeting-transcribe --mic FILE --system FILE`。会議の録音と同じ経路（書き足す → 読みながら書き起こす）で書き起こし、発言を時刻順に出す。
+    /// `--live` を付けると、話している途中の文（仮の文）も、届いた時刻と一緒に標準エラーに出す（`--realtime` と一緒に使う）。
     /// 会議の保存先には触らず、一時フォルダに置いて、終わったら消す
     static func transcribeMeeting(_ args: [String]) async -> Int32 {
         func value(_ flag: String) -> String? {
@@ -122,7 +123,12 @@ extension CLI {
         dependencies.isDictating = { false }
         dependencies.requestMicrophone = { true }
         dependencies.onFinished = { _, _ in }
+        if args.contains("--live") { dependencies.live = .app { (words.vocabulary, words.dictionary, words.aliases) } }
         let controller = MeetingController(dependencies)
+        // 行の番号と声の始まりを付けて、変わるたびに出す。消えた行は、文が空になる
+        controller.drafts.onChange = { row, text in
+            log(String(format: "[%.2fs] 仮 %@ #%d %.1fs: ", capture.now, row.speaker.rawValue, row.id, row.start) + text)
+        }
         let started = Date()
         controller.start(system == nil ? .inPerson : .online)
         while controller.phase == .starting { try? await Task.sleep(for: .milliseconds(5)) }

@@ -196,7 +196,7 @@ final class MeetingAudioSource: AudioSource, @unchecked Sendable {
     }
 
     /// 足りないところは無音にする（書けた長さより短く読めることは、もう片方が短いときのほかにはない）
-    private static func read(_ file: FileHandle, from start: Int, count: Int) throws -> [Float] {
+    static func read(_ file: FileHandle, from start: Int, count: Int) throws -> [Float] {
         try file.seek(toOffset: UInt64(start * 2))
         let data = try file.read(upToCount: count * 2) ?? Data()
         var samples = [Float](repeating: 0, count: count)

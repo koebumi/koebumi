@@ -24,6 +24,13 @@ final class SectionTurn {
         }
     }
 
+    /// 空いているときだけ取る。待たない（仮の文の認識は、確定の文を遅らせない）
+    func tryTake() -> Bool {
+        guard !isTaken else { return false }
+        isTaken = true
+        return true
+    }
+
     func give() {
         if waiting.isEmpty { isTaken = false } else { waiting.removeFirst().continuation.resume() }
     }
@@ -84,6 +91,8 @@ final class MeetingTranscription {
     private let isRecording: () -> Bool
     /// 止まっている理由が変わった。nil なら書き起こせている
     private let onProblem: (String?) -> Void
+    /// ある話し手の書き起こしが、この位置（秒）まで済んだ。発言があれば、保存した直後に呼ぶ
+    private let onAdvance: (Utterance.Speaker, TimeInterval, TranscribedSection?) -> Void
 
     private var positions: [Utterance.Speaker: TimeInterval] = [:]
     private var problems: [Utterance.Speaker: String] = [:]
@@ -97,13 +106,15 @@ final class MeetingTranscription {
 
     /// microphone と system は、ファイルが残っているものだけを渡す
     init(_ id: UUID, kind: Meeting.Kind, microphone: MeetingTrack?, system: MeetingTrack?, store: MeetingStore,
-         dependencies: MeetingController.Dependencies, turn: SectionTurn, isRecording: @escaping () -> Bool, onProblem: @escaping (String?) -> Void) {
+         dependencies: MeetingController.Dependencies, turn: SectionTurn, isRecording: @escaping () -> Bool, onProblem: @escaping (String?) -> Void,
+         onAdvance: @escaping (Utterance.Speaker, TimeInterval, TranscribedSection?) -> Void = { _, _, _ in }) {
         self.id = id
         self.store = store
         self.dependencies = dependencies
         self.turn = turn
         self.isRecording = isRecording
         self.onProblem = onProblem
+        self.onAdvance = onAdvance
         switch kind {
         case .online:
             tracks = (microphone.map { [Track(speaker: .me, audio: $0, echo: system)] } ?? []) + (system.map { [Track(speaker: .others, audio: $0)] } ?? [])
@@ -227,6 +238,7 @@ final class MeetingTranscription {
                 try store.skip(.init(speaker: speaker, start: Double(voice.lowerBound) / MeetingTimeline.rate, end: Double(voice.upperBound) / MeetingTimeline.rate),
                                resume: resume, in: id)
                 positions[speaker] = resume
+                onAdvance(speaker, resume, nil)
                 setProblem(nil, speaker)
                 return true
             }
@@ -364,6 +376,7 @@ final class MeetingTranscription {
                 try store.setTranscribed(speaker, until: position, in: id)
             }
             positions[speaker] = max(positions[speaker] ?? 0, position)
+            onAdvance(speaker, position, section)
             if section != nil { setProblem(nil, speaker) }
         } catch {
             NSLog("Koebumi: could not save the transcript: \((error as NSError).domain) \((error as NSError).code)")
