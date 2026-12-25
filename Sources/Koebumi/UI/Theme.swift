@@ -761,7 +761,6 @@ struct SearchField: View {
     }
 }
 
-/// スライドする選択インジケータ付きのセグメント
 /// タブに付ける、小さな丸の印
 struct SegmentMark {
     var color: Color
@@ -769,6 +768,7 @@ struct SegmentMark {
     var label: String
 }
 
+/// スライドする選択インジケータ付きのセグメント
 struct SegmentedControl<Value: Hashable>: View {
     @Binding var selection: Value
     var options: [Value]

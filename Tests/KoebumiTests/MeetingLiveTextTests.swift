@@ -1128,7 +1128,7 @@ extension LiveAudioTests {
 @MainActor
 @Suite struct WindowVisibilityTests {
     /// 見えているかを、テストで決めるウインドウ。画面には出さない
-    private final class FakeWindow: NSWindow {
+    final class FakeWindow: NSWindow {
         var isShown = false
         override var occlusionState: NSWindow.OcclusionState { isShown ? .visible : [] }
         func show(_ shown: Bool) {

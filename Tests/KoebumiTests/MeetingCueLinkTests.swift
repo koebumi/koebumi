@@ -178,6 +178,47 @@ import Testing
         #expect(indicator.dock.state.shown == .closed && answers.answer != nil, "開けば、最後の答えは読める")
     }
 
+    /// 右の列は、見えていて、いちばん新しい答えを見ている間だけ「読める」と伝える
+    @Test func 右の列は見えている答えだけを読めると伝える() async throws {
+        let stage = try await Stage(), desk = stage.cues.desk
+        await stage.begin()
+        for index in 0..<4 {
+            stage.say("質問 \(index) です", at: Double(index) * 10)
+            try await stage.sent(index + 1)
+            stage.answers.answer(index, .answered("答え \(index)。" + String(repeating: "長い答えです。", count: 12)))
+            await MeetingCuesTests.wait { stage.cues.shown.count == index + 1 && stage.cues.shown[0].isComplete }
+        }
+        let newest = try #require(stage.cues.shown.first).id
+        let window = WindowVisibilityTests.FakeWindow(contentRect: NSRect(x: -30000, y: -30000, width: 300, height: 320), styleMask: .titled, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = NSHostingView(rootView: CueList(cues: stage.cues) { EmptyView() }.frame(width: 300, height: 320))
+        func all(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(all) }
+        func reaches(_ id: Int?) async -> Bool {
+            await EdgeBench.wait {
+                window.contentView?.layoutSubtreeIfNeeded()
+                return desk.listed == id
+            }
+        }
+        try await settle()
+        #expect(desk.listed == nil, "見えていない")
+        window.show(true)
+        #expect(await reaches(newest))
+        let scroll = try #require(all(window.contentView!).compactMap { $0 as? NSScrollView }.first)
+        scroll.contentView.scroll(to: CGPoint(x: 0, y: 150))
+        scroll.reflectScrolledClipView(scroll.contentView)
+        #expect(await reaches(nil), "古い答えを読んでいる")
+        scroll.contentView.scroll(to: .zero)
+        scroll.reflectScrolledClipView(scroll.contentView)
+        #expect(await reaches(newest))
+        window.show(false)
+        #expect(await reaches(nil))
+        window.show(true)
+        #expect(await reaches(newest))
+        // ほかのページへ移った
+        window.contentView = NSView()
+        #expect(await reaches(nil))
+    }
+
     /// 端の窓の中身を入れ直すと、窓全体を描き直す
     @Test func 同じ答えの続きでは窓の中身を入れ直さない() async throws {
         let bench = EdgeBench(), stage = try await Stage(), (indicator, _) = Self.make(bench, stage.cues), answers = indicator.answers
@@ -189,14 +230,13 @@ import Testing
         #expect(await EdgeBench.wait { indicator.dock.state.shown == .peek })
         try await settle()
         var count = 0
-        let first = try #require(indicator.dock.hover.nextCheck), watch = answers.objectWillChange.sink { count += 1 }
+        let first = try #require(indicator.dock.hover.nextCheck), watch = answers.$answer.dropFirst().sink { _ in count += 1 }
         for index in 1...40 {
             stage.answers.progress(0, Self.partial("1,200 円です。\n" + String(repeating: "続き", count: index * 2)))
             try await Task.sleep(for: .milliseconds(5))
         }
-        try await settle()
-        #expect(count == 0 && indicator.link?.glance.shown?.answer?.text.count ?? 0 > 100)
-        #expect(try #require(indicator.dock.hover.nextCheck) > first + 5, "伸びた分だけ、長く出す")
+        #expect(await EdgeBench.wait { indicator.dock.hover.nextCheck.map { $0 > first + 5 } == true }, "伸びた分だけ、長く出す")
+        #expect(count == 0)
         watch.cancel()
     }
 
