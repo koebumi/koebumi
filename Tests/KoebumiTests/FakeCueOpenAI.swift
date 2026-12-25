@@ -25,6 +25,11 @@ final class FakeCueOpenAI: URLProtocol, @unchecked Sendable {
 
         static let silent = Script(steps: [.created], closes: false)
         static func answer(_ text: String = "出典: 1\n月額は 1,200 円です。", after: Double = 0) -> Script { Script(steps: [.created, .text(text, after: after), .completed]) }
+        /// 使った量のうち、キャッシュの読み出しと書き込みを決めて答える
+        static func answer(usage: (read: Int, write: Int)) -> Script {
+            let json = #"{"type":"response.completed","response":{"model":"gpt-6-luna","status":"completed","usage":{"input_tokens":\#(usage.read + usage.write),"output_tokens":50,"input_tokens_details":{"cached_tokens":\#(usage.read),"cache_write_tokens":\#(usage.write)}}}}"#
+            return Script(steps: [.created, .text("出典: 1\n月額は 1,200 円です。"), Step(event: json)])
+        }
         static func failure(_ status: Int, _ json: String) -> Script { Script(steps: [Step(event: json)], status: status) }
     }
 

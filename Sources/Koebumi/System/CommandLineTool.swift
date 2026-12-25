@@ -13,7 +13,7 @@ enum CommandLineTool {
     private static let found = Locked<[String: URL]>([:])
     /// 全体の上限の時刻を見る列。共有の列（global）は、パイプを読むスレッドでふさがることがあり、そこで待つと時間切れが効かない。
     /// silence の時計は、出力を読む側と同じ共有の列に置く。読む側だけが遅れたときに、出力の途絶えと取り違えないため
-    fileprivate static let clock = DispatchQueue(label: "koebumi.command.clock", qos: .userInitiated)
+    static let clock = DispatchQueue(label: "koebumi.command.clock", qos: .userInitiated)
 
     /// よく入れられる場所（公式インストーラー・Homebrew・npm・bun・volta）
     static func candidateDirectories(home: String = NSHomeDirectory()) -> [String] {

@@ -49,6 +49,10 @@ final class CueMaterialStore: ObservableObject {
 
     /// 頼んだ所がなくなってから、読むのをやめるまでの秒数。資料を足したときなど、すぐに頼み直すことがある
     private static let handover = 0.1
+    /// 一覧に足すときと、中身を読む前後に、ファイルの場所を確かめるのを待つ秒数。応答しないネットワーク上のファイルでは、終わらないことがある
+    private static let addsWithin = 5.0, locatesWithin = 15.0
+    /// 読んでいる間に書き換わったら、読み直す回数
+    private nonisolated static let rereads = 2
 
     /// reader を変えるのは、テストだけ
     init(file: URL?, reader: @escaping Reader = { await MaterialProcess.read($0) }) {
@@ -106,7 +110,8 @@ final class CueMaterialStore: ObservableObject {
         let task = Task {
             await previous?.value
             let paths = items.map(\.path)
-            let (known, found) = await Task.detached(priority: .userInitiated) { Self.resolve(urls, paths) }.value
+            // 確かめられなければ、渡された場所のまま足す。読めない理由は、読むときに出る
+            let (known, found) = await Blocking.run(within: Self.addsWithin) { Self.resolve(urls, paths) } ?? ([:], urls.map { Item(path: $0.path) })
             // 確かめている間に外したものは、足し直せる
             var seen = Set(items.map { known[$0.path] ?? $0.path })
             let new = found.filter { seen.insert($0.path).inserted }, room = max(0, Self.maxItems - items.count)
@@ -221,6 +226,8 @@ final class CueMaterialStore: ObservableObject {
         guard jobs[id]?.id == job else { return }
         jobs[id] = nil
         guard let index = items.firstIndex(where: { $0.id == id }) else { return }
+        // 名前を変えた資料を、新しい名前でもう一度足していた。同じ資料を 2 回送らない
+        if items[index].path != reading.item.path, items.contains(where: { $0.id != id && $0.path == reading.item.path }) { return remove(id) }
         cache[id] = reading.cached
         let state: State
         switch reading.cached.content {
@@ -258,29 +265,42 @@ final class CueMaterialStore: ObservableObject {
         var cached: Cached
     }
 
-    /// 書き換えの保存では、同じ場所に別のファイルが置かれることが多いので、まず元の場所を見る。なければ、名前や場所を変えたファイルを探す。
-    /// トークンの計算も、画面を止めないようここで済ませる
-    private nonisolated static func read(_ item: Item, _ cached: Cached?, _ reader: Reader) async -> Reading {
+    /// 書き換えの保存では、同じ場所に別のファイルが置かれることが多いので、まず元の場所を見る。なければ、名前や場所を変えたファイルを探す
+    private nonisolated static func locate(_ item: Item) -> (item: Item, stamp: Stamp?)? {
+        if FileManager.default.fileExists(atPath: item.path) { return (item, Stamp(item.path)) }
+        var isStale = false
+        guard let bookmark = item.bookmark, let found = try? URL(resolvingBookmarkData: bookmark, options: [.withoutUI, .withoutMounting], bookmarkDataIsStale: &isStale),
+              FileManager.default.fileExists(atPath: found.path), !found.pathComponents.contains(".Trash") else { return nil }
+        // 足したときと同じ形の場所にそろえる（見つかる場所は /private/var、足したときは /var のように食い違う）
         var item = item
-        var url = URL(fileURLWithPath: item.path)
-        if !FileManager.default.fileExists(atPath: url.path) {
-            var isStale = false
-            guard let bookmark = item.bookmark, let found = try? URL(resolvingBookmarkData: bookmark, options: [.withoutUI, .withoutMounting], bookmarkDataIsStale: &isStale),
-                  FileManager.default.fileExists(atPath: found.path), !found.pathComponents.contains(".Trash") else { return Reading(item: item, cached: Cached(content: .failure(.missing))) }
-            // 足したときと同じ形の場所にそろえる（見つかる場所は /private/var、足したときは /var のように食い違う）
-            url = found.resolvingSymlinksInPath()
-            item.path = url.path
-        }
-        let stamp = Stamp(url.path)
+        item.path = found.resolvingSymlinksInPath().path
+        return (item, Stamp(item.path))
+    }
+
+    /// トークンの計算も、画面を止めないようここで済ませる
+    private nonisolated static func read(_ old: Item, _ cached: Cached?, _ reader: Reader) async -> Reading {
+        guard let found = await Blocking.run(within: locatesWithin, { locate(old) }) else { return Reading(item: old, cached: Cached(content: .failure(.timedOut))) }
+        guard var (item, stamp) = found else { return Reading(item: old, cached: Cached(content: .failure(.missing))) }
         if let cached, let stamp, cached.stamp == stamp { return Reading(item: item, cached: cached) }
-        switch await reader(url) {
-        case .success(let blocks):
+        let url = URL(fileURLWithPath: item.path)
+        for turn in 0... {
+            let result = await reader(url)
             // 置き換わったファイルも、次から追えるようにする
-            if let bookmark = try? url.bookmarkData() { item.bookmark = bookmark }
-            let tokens = TokenEstimate.tokens(CueMaterials(documents: [MaterialDocument(title: url.lastPathComponent, blocks: blocks)]).numberedText)
-            return Reading(item: item, cached: Cached(stamp: stamp, content: .success((blocks, tokens))))
-        case .failure(let problem): return Reading(item: item, cached: Cached(stamp: stamp, content: .failure(problem)))
+            guard let (now, bookmark) = await Blocking.run(within: locatesWithin, { (Stamp(url.path), try? url.bookmarkData()) }) else { break }
+            // 読んでいる間に書き換わったら、古い中身を渡さない。書き換わり続けるファイルでは、最後に読んだ分を使う（印が違うので、次も読む）
+            if now != stamp, now != nil, turn < rereads, !Task.isCancelled {
+                stamp = now
+                continue
+            }
+            switch result {
+            case .success(let blocks):
+                if let bookmark { item.bookmark = bookmark }
+                let tokens = TokenEstimate.tokens(CueMaterials(documents: [MaterialDocument(title: url.lastPathComponent, blocks: blocks)]).numberedText)
+                return Reading(item: item, cached: Cached(stamp: stamp, content: .success((blocks, tokens))))
+            case .failure(let problem): return Reading(item: item, cached: Cached(stamp: stamp, content: .failure(problem)))
+            }
         }
+        return Reading(item: item, cached: Cached(content: .failure(.timedOut)))
     }
 
     private static func titles(_ items: [Item]) -> [UUID: String] {
@@ -294,5 +314,21 @@ final class CueMaterialStore: ObservableObject {
             titles[id] = parts.suffix(depth).joined(separator: "/")
         }
         return titles
+    }
+}
+
+/// 終わらないかもしれない処理（応答しないネットワーク上のファイルなど）を、別のスレッドで行う
+enum Blocking {
+    /// 止まったスレッドがたまっても、ほかの処理の共有スレッドを使い切らないように分ける
+    private static let queue = DispatchQueue(label: "koebumi.blocking", qos: .userInitiated, attributes: .concurrent)
+
+    /// seconds 秒で終わらなければ nil。処理そのものは止められないので、結果だけを捨てる
+    static func run<T: Sendable>(within seconds: Double, _ body: @escaping @Sendable () -> T) async -> T? {
+        await withCheckedContinuation { (continuation: CheckedContinuation<T?, Never>) in
+            let waiting = Locked<CheckedContinuation<T?, Never>?>(continuation)
+            func finish(_ value: T?) { waiting.withLock { waiting in defer { waiting = nil }; return waiting }?.resume(returning: value) }
+            queue.async { finish(body()) }
+            CommandLineTool.clock.asyncAfter(deadline: .now() + seconds) { finish(nil) }
+        }
     }
 }

@@ -61,7 +61,7 @@ import Testing
         #expect(cue.kind == .answer && cue.headline == "月額は 1,200 円です。")
         #expect(cue.points == ["年払いは 10% 引き", "最低 3 人から"] && cue.missing == "返金の条件")
         #expect(CueAnswer("資料にありません。")?.isExact == true)
-        #expect(CueAnswer("資料にありません。ただし一般には可能です。")?.isExact == false)
+        #expect(CueAnswer("資料にありません。ただし一般には可能です。")?.kind == .answer, "続きを消さず、資料にない答えとして見せる")
         #expect(CueAnswer("[NONE]")?.kind == .notQuestion)
     }
 

@@ -307,8 +307,9 @@ final class CueOpenAIClient: Sendable {
     private let session: URLSession
     /// 文字が届かないまま待つ上限（秒）。普段は 2 秒以内に届く
     private let silence: Double
-    /// 最後に届いた usage。usage が届く前に終わった呼び出しの見積もりに使う
-    private let last = Locked<CueUsage?>(nil)
+    /// 最後に届いた usage。usage が届く前に終わった呼び出しの見積もりに使う。
+    /// isFirst は、資料をキャッシュに書くはずの呼び出し（温めか、最初の答え）だったか
+    private let last = Locked<(usage: CueUsage, isFirst: Bool)?>(nil)
     /// 1 回送るたびに、使った金額（ドル）を渡す。温め・送り直し・取り消した呼び出しも含む
     private let onSpend: @Sendable (Double) -> Void
 
@@ -442,15 +443,13 @@ final class CueOpenAIClient: Sendable {
                            answeredModel: stream.model, serviceTier: stream.serviceTier, isResent: isResent)
         if let json = stream.usage {
             call.usage = CueUsage(openAI: json)
-            last.value = call.usage
+            last.withLock { $0 = (call.usage, isFirst: $0 == nil || role == "warm") }
         } else if Self.isBilled(error, stream) {
-            // usage は最後に届くので、途中で終わると分からない。前の呼び出しと同じだけ使ったとみなす。最初の呼び出しなら、送った全部をキャッシュに書いたとみなす
-            var usage = last.value ?? CueUsage()
-            if last.value == nil {
-                usage.cacheWrite = OpenAIRequest.promptTokens(body)
-            } else {
-                (usage.cacheRead, usage.cacheWrite) = (usage.cacheRead + usage.cacheWrite, 0)
-            }
+            // usage は最後に届くので、途中で終わると分からない。前の呼び出しと同じだけ使ったとみなす。最初の呼び出しなら、送った全部をキャッシュに書いたとみなす。
+            // 前の呼び出しが資料を書いたのなら、今度は読み出したとみなす。書くはずのない呼び出しでも書いていたら、キャッシュに当たっていないので、今度も書いたとみなす
+            let last = last.value
+            var usage = last?.usage ?? CueUsage(cacheWrite: OpenAIRequest.promptTokens(body))
+            if last?.isFirst == true { (usage.cacheRead, usage.cacheWrite) = (usage.cacheRead + usage.cacheWrite, 0) }
             usage.output = max(usage.output, stream.text.count)
             call.usage = usage
             call.isEstimated = true

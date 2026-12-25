@@ -60,10 +60,11 @@ struct CueAnswer: Equatable, Sendable {
         if isAhead.count < lines.count { lines = Array(lines[isAhead.count...] + isAhead) } else if isWriting { return nil }
 
         guard let first = lines.first else { return nil }
-        if first.hasPrefix(Self.notFound) {
+        // 「資料にありませんが、一般には 3 日です」のように続きがあれば、答えとして全部見せる
+        if first.trimmingCharacters(in: CharacterSet(charactersIn: "。 ")) == Self.notFound {
             kind = .notInMaterials
             headline = Self.notFound
-            isExact = lines.count == 1 && first.trimmingCharacters(in: CharacterSet(charactersIn: "。")) == Self.notFound
+            isExact = lines.count == 1
             return
         }
         kind = .answer
@@ -71,14 +72,14 @@ struct CueAnswer: Equatable, Sendable {
         for line in lines {
             if missing == nil, line.hasPrefix(Self.missingLabel) {
                 missing = line.dropFirst(Self.missingLabel.count).trimmingCharacters(in: CharacterSet(charactersIn: ":： "))
-            } else if headline.isEmpty {
+            } else if headline.isEmpty, !Self.isGroundsLike(line) {
                 headline = line
             } else {
                 points.append(line)
             }
         }
-        // 答えられない部分しか書いていなければ、それを見せる
-        if headline.isEmpty { headline = Self.missingLabel + ": " + (missing ?? "") }
+        // 答えられない部分しか書いていなければ、それを見せる。同じ文を 2 回は出さない
+        if headline.isEmpty { (headline, missing) = (missing.map { Self.missingLabel + ": " + $0 } ?? points.removeFirst(), nil) }
     }
 
     /// 答えの最初の 1 行が書き終わったか。根拠の行は数えない
@@ -102,8 +103,9 @@ struct CueAnswer: Equatable, Sendable {
         return String(line)
     }
 
-    /// 書いている途中の最後の行のうち、見せてよい分。印・根拠の行・「資料にないこと」になるかもしれない書きかけは、まだ見せない
+    /// 書いている途中の最後の行のうち、見せてよい分。印・根拠の行・「資料にないこと」・強調の記号になるかもしれない書きかけは、まだ見せない
     private static func visible(_ line: String, isFirst: Bool) -> String {
+        let line = line.hasSuffix("*") ? String(line.dropLast()) : line
         guard !line.isEmpty, !labels.contains(where: { line.hasPrefix($0) || $0.hasPrefix(line) }), isFirst || !missingLabel.hasPrefix(line) else { return "" }
         let length = (1..<skipMark.count).last { line.hasSuffix(skipMark.prefix($0)) } ?? 0
         return String(line.dropLast(length))

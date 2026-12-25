@@ -40,6 +40,23 @@ import Testing
         #expect(CueAnswer("-5 度まで使えます。\n- -3 度なら 1 時間です")?.text == "-5 度まで使えます。\n-3 度なら 1 時間です", "符号を消さない")
     }
 
+    /// 3 回目のレビュー
+    @Test func 資料にありませんに続きがあれば答えとして全部見せる() throws {
+        let general = try #require(CueAnswer("資料にありませんが、一般には 3 日です。\n出典: 一般知識"))
+        #expect(general.kind == .answer && general.headline == "資料にありませんが、一般には 3 日です。" && general.mark == .general)
+        for text in ["資料にありません", "資料にありません。", "**資料にありません。**"] { #expect(CueAnswer(text)?.kind == .notInMaterials && CueAnswer(text)?.isExact == true) }
+        #expect(CueAnswer("資料にありません。\n資料にないこと: 返金")?.isExact == false)
+    }
+
+    @Test func 資料にないことだけの答えは1回だけ見せ根拠の行を見出しにしない() throws {
+        let only = try #require(CueAnswer("資料にないこと: 返金\n出典: 3.5"))
+        #expect(only.headline == "資料にないこと: 返金" && only.missing == nil && only.points == ["出典: 3.5"])
+        #expect(CueAnswer("出典: 3 ほか")?.text == "出典: 3 ほか")
+        // 強調の記号の書きかけを見せない
+        let text = "**月額は 1,200 円です。**\n**税別**です"
+        #expect((1...text.count).allSatisfy { CueAnswer(String(text.prefix($0)), isWriting: true)?.text.contains("*") != true })
+    }
+
     @Test func 書いている途中に資料の答えや根拠の書きかけを見せない() {
         for text in ["出典: 3\n月額は 1,200 円です。\n（一般知識で補足）", "月額は 1,200 円です。\n出典: 3\n根拠: 一般知識", "出典: 3.5\n月額は 1,200 円です。\n税別です", "月額は 1,200 円です。\n出典: 3, 4", "**出典**: 会話\n月額は 1,200 円です。\n"] {
             for count in 1..<text.count {
@@ -107,6 +124,56 @@ import Testing
         store.forgetTemporary()
         _ = await store.load()
         #expect(reader.count.value == 5)
+    }
+
+    /// 3 回目のレビュー
+    @Test func 読んでいる間に書き換わったら読み直す() async throws {
+        let urls = try files("a.md"), url = urls[0], reads = Locked(0)
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        let store = CueMaterialStore(file: nil) { url in
+            let text = (try? String(contentsOf: url, encoding: .utf8)) ?? ""
+            // 1 回目を読んだ直後に、利用者が保存した
+            if reads.withLock({ $0 += 1; return $0 }) == 1 { try? "新しい価格".write(to: url, atomically: true, encoding: .utf8) }
+            return .success([.init(text: text)])
+        }
+        await store.add(urls).value
+        #expect(try await store.load().get().documents.first?.blocks.map(\.text) == ["新しい価格"] && reads.value == 2)
+        _ = await store.load()
+        #expect(reads.value == 2)
+    }
+
+    @Test func 書き換わり続ける資料でも読み終える() async throws {
+        let urls = try files("a.md"), reads = Locked(0)
+        defer { try? FileManager.default.removeItem(at: urls[0].deletingLastPathComponent()) }
+        let store = CueMaterialStore(file: nil) { url in
+            let count = reads.withLock { $0 += 1; return $0 }
+            try? "\(count)".write(to: url, atomically: true, encoding: .utf8)
+            return .success([.init(text: "\(count) 回目")])
+        }
+        await store.add(urls).value
+        #expect(try await store.load().get().documents.first?.blocks.map(\.text) == ["3 回目"])
+        _ = await store.load()
+        #expect(reads.value > 3, "最後に読んだ後にも変わっているので、次も読む")
+    }
+
+    @Test func 名前を変えた資料を足し直しても1件にまとめる() async throws {
+        let store = CueMaterialStore(file: nil, reader: Reader().read), urls = try files("a.md", "c.md")
+        let folder = urls[0].deletingLastPathComponent(), renamed = folder.appendingPathComponent("b.md")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        await store.add(urls).value
+        _ = await store.load()
+        try FileManager.default.moveItem(at: urls[0], to: renamed)
+        await store.add([renamed]).value
+        #expect(store.items.count == 3)
+        #expect(try await store.load().get().documents.map(\.title) == ["b.md", "c.md"] && store.items.count == 2 && store.states.count == 2)
+    }
+
+    @Test func 終わらない処理は待つのをやめる() async {
+        let isOpen = DispatchSemaphore(value: 0), start = ContinuousClock.now
+        #expect(await Blocking.run(within: 0.2) { isOpen.wait() } == nil)
+        #expect(start.elapsed >= 0.2)
+        isOpen.signal()
+        #expect(await Blocking.run(within: 60) { 3 } == 3)
     }
 
     @Test func 頼んだ所がなくなれば読むのをやめ読んでいる途中のままにしない() async throws {
@@ -274,6 +341,25 @@ import Testing
             #expect(abs(result.spent - result.calls.reduce(0) { $0 + $1.dollars }) < 1e-12 && result.spent > 0)
         }
         #expect(await calls(.init(steps: [], failure: .notConnectedToInternet)).calls.map(\.isEstimated) == [false], "つながる前の失敗には、費用がかからない")
+    }
+
+    /// 3 回目のレビュー。キャッシュに当たっていないのに、切れた呼び出しだけを安く数えると、上限が効かない
+    @Test(arguments: [true, false])
+    func 切れた呼び出しはキャッシュに当たっていないなら書き込みとして数える(isHit: Bool) async throws {
+        let server = FakeCueOpenAI.server(maxRetries: 0) { count, _ in count == 4 ? .init(steps: [.created]) : .answer(usage: isHit && count > 1 ? (read: 90_000, write: 0) : (read: 0, write: 90_000)) }
+        let engine = CueEngine(materials: CueMaterials(documents: [.init(title: "a.md", blocks: [.init(text: "月額は 1,200 円。")])]), client: server.client)
+        var calls: [CueCall] = []
+        for _ in 0..<4 { calls += await engine.run(CueRequest(context: [], utterance: "月額は")) { _ in }.calls }
+        #expect(calls.map(\.isEstimated) == [false, false, false, true])
+        #expect(abs(calls[3].dollars - calls[2].dollars) < 1e-9 && (calls[0].dollars > calls[3].dollars * 5) == isHit)
+    }
+
+    @Test func 最初の呼び出しの次が切れたら読み出しとして数える() async throws {
+        let server = FakeCueOpenAI.server(maxRetries: 0) { count, _ in count == 2 ? .init(steps: [.created]) : .answer(usage: (read: 0, write: 90_000)) }
+        let engine = CueEngine(materials: CueMaterials(documents: [.init(title: "a.md", blocks: [.init(text: "月額は 1,200 円。")])]), client: server.client)
+        var calls: [CueCall] = []
+        for _ in 0..<2 { calls += await engine.run(CueRequest(context: [], utterance: "月額は")) { _ in }.calls }
+        #expect(calls[1].isEstimated && calls[1].usage.cacheRead == 90_000 && calls[1].usage.cacheWrite == 0)
     }
 
     // MARK: 一般的な知識の切り替え

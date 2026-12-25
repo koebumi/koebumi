@@ -26,11 +26,11 @@ enum MaterialProcess {
 
     /// timeLimit を変えるのは、テストだけ。順番を待つ時間は含めない
     static func read(_ url: URL, timeLimit: Double) async -> Result<[MaterialDocument.Block], MaterialReader.Problem> {
-        guard let executable else { return .failure(.broken) }
+        guard let executable else { return .failure(.notStarted) }
         let run = await gate.run {
             try? await CommandLineTool.run(executable, arguments: [flag, url.path], environment: ProcessInfo.processInfo.environment, timeout: timeLimit, killsAfter: killsAfter)
         }
-        guard let result = run ?? nil else { return .failure(.broken) }
+        guard let result = run ?? nil else { return .failure(.notStarted) }
         if result.timedOut { return .failure(.timedOut) }
         // 9 は、メモリが足りなくなった macOS に止められたとき
         if result.status == tooHeavy || result.status == SIGKILL { return .failure(.tooHeavy) }
