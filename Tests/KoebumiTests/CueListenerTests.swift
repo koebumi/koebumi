@@ -33,6 +33,22 @@ private final class LoudGate: VoiceGate {
     }
 }
 
+/// 話し終わりを決める枠を見分けている間、テストが決めるまで止まる
+private final class StoppingGate: VoiceGate {
+    let isArmed: Locked<Bool>, hasReached: Locked<Bool>
+    private var quiet = 0
+    init(_ isArmed: Locked<Bool>, _ hasReached: Locked<Bool>) { (self.isArmed, self.hasReached) = (isArmed, hasReached) }
+    func isVoice(_ chunk: [Float]) -> Bool {
+        let isLoud = chunk.reduce(0) { max($0, abs($1)) } > 0.0005
+        quiet = isLoud ? 0 : quiet + 1
+        if quiet == 15 {
+            hasReached.value = true
+            while isArmed.value { usleep(200) }
+        }
+        return isLoud
+    }
+}
+
 /// 渡された音の大きさから、話した番号を返す。返事は、テストが決めるまで待たせられる
 private final class FakeEars: @unchecked Sendable {
     let heard = Locked<[Int]>([])
@@ -81,6 +97,10 @@ private final class FakeEars: @unchecked Sendable {
         var heard: [CueHeard] = []
         var problems: [String?] = []
         var prepared = 0
+        var recognizesWithin = 30.0
+        var makeGate: (@Sendable () async -> VoiceGate)?
+        /// 確定の文
+        var recorded: [Utterance] = []
 
         init(isOnline: Bool = true) throws {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -92,13 +112,25 @@ private final class FakeEars: @unchecked Sendable {
 
         var dependencies: CueListener.Dependencies {
             .init(cues: { fatalError("使わない") }, engine: { [unowned self] _ in engine }, prepare: { [unowned self] _ in prepared += 1 },
-                  transcriber: { [ears] settings, engine in ears.transcriber(CueListener.onDevice(settings, engine)) }, makeGate: { [voiced] in LoudGate(voiced) }, tick: .milliseconds(2))
+                  transcriber: { [ears] settings, engine in ears.transcriber(CueListener.onDevice(settings, engine)) }, makeGate: makeGate ?? { [voiced] in LoudGate(voiced) },
+                  tick: .milliseconds(2), recognizesWithin: recognizesWithin)
         }
 
-        func listen() throws -> CueListener {
+        func listen(_ onHeard: @escaping (CueHeard) -> Void = { _ in }, _ onProblem: @escaping (String?) -> Void = { _ in }) throws -> CueListener {
             try CueListener(microphone: microphone.track, system: system?.track, dependencies: dependencies, settings: { [unowned self] in settings }, turn: turn,
                             isDictating: { [unowned self] in isDictating }, now: { [unowned self] in Double(microphone.count) / Double(rate) + late },
-                            onHeard: { [unowned self] in heard.append($0) }, onProblem: { [unowned self] in problems.append($0) })
+                            onHeard: { [unowned self] in
+                heard.append($0)
+                onHeard($0)
+            }, onProblem: { [unowned self] in
+                problems.append($0)
+                onProblem($0)
+            })
+        }
+        /// 答える部品と、会議につなぐ
+        func begin(_ stage: MeetingCuesTests.Stage) async {
+            stage.cues.begin(meeting: UUID(), kind: system == nil ? .inPerson : .online, recorded: { [unowned self] in recorded }, listen: { [unowned self] in try listen($0, $1) })
+            await MeetingCuesTests.wait { stage.cues.preparation != .reading }
         }
 
         func feed(_ me: [Float], _ others: [Float]? = nil) throws {
@@ -287,6 +319,8 @@ private final class FakeEars: @unchecked Sendable {
         await listener.catchUp(within: 60)
         #expect(start.elapsed < 30 && bench.heard.isEmpty, "自分の話は待たない")
         bench.ears.isHeld.value = true
+        // すぐ後に相手が話すと、自分の話の終わりが無音になる
+        try bench.feed(silence(1))
         try bench.others(11)
         try await until { bench.hasListened(2) && bench.ears.heard.value == [20] }
         await listener.catchUp(within: 0.1)
@@ -294,6 +328,130 @@ private final class FakeEars: @unchecked Sendable {
         bench.ears.isHeld.value = false
         try await until { bench.heard.contains { $0.text == "発言11" } }
         #expect(bench.heard.first { $0.speaker == .others }?.isAnswerable == true)
+    }
+
+    // MARK: 1 回目のレビューの指摘
+
+    /// 同時に話すと、回り込みを消すために、自分の声の一部が無音になる。言葉の抜けた文で、逆の意味にしない
+    @Test func 一部を無音にした自分の発言は使わず確定の文が届いたら全文を使う() async throws {
+        let bench = try Bench(), stage = try await MeetingCuesTests.Stage()
+        await bench.begin(stage)
+        // 自分が 1〜5 秒に話す間に、相手が 2〜3 秒に相づちを打つ。自分の 8 秒からの話は、相手と重ならない。12 秒からの返事は、相手の声の余韻に頭がかかる
+        try bench.feed(silence(1) + voice(20, 4) + silence(3) + voice(21, 1) + silence(3) + voice(22, 1) + silence(2),
+                       silence(2) + voice(11, 1) + silence(8) + voice(12, 1) + silence(3))
+        try await until { bench.hasListened(6) && bench.texts.contains("発言12") }
+        await settle()
+        #expect(bench.texts == ["発言11", "発言21", "発言12"])
+        stage.cues.ask("届く前")
+        await MeetingCuesTests.wait { stage.answers.requests.contains { $0.utterance == "届く前" } }
+        #expect(stage.answers.requests.last?.context.map(\.text) == ["発言11", "発言21", "発言12"])
+        bench.recorded = [Utterance(id: 0, speaker: .me, start: 1, end: 5, text: "自分の全文"), Utterance(id: 1, speaker: .others, start: 2, end: 3, text: "相づち")]
+        stage.cues.ask("届いた後")
+        await MeetingCuesTests.wait { stage.answers.requests.contains { $0.utterance == "届いた後" } }
+        #expect(stage.answers.requests.last?.context.map(\.text) == ["相づち", "自分の全文", "発言21", "発言12"])
+        stage.cues.end()
+    }
+
+    /// 確定の文は、最長 20 秒で区切る。オンにした時刻は、その途中になる
+    @Test func 途中でオンにしたときまたがる確定の文も1回だけ入る() async throws {
+        let bench = try Bench(), stage = try await MeetingCuesTests.Stage(isOn: false)
+        try bench.feed(silence(5))
+        await bench.begin(stage)
+        stage.cues.setOn(true)
+        await MeetingCuesTests.wait { stage.cues.preparation == .ready }
+        try bench.feed(silence(1) + voice(20, 1) + silence(1) + voice(21, 1) + silence(1))
+        try await until { bench.texts == ["発言20", "発言21"] }
+        bench.recorded = [Utterance(id: 0, speaker: .others, start: 0, end: 2, text: "前の話"), Utterance(id: 1, speaker: .me, start: 2.5, end: 7, text: "またがる話と発言20")]
+        try bench.others(11)
+        try await stage.sent(1)
+        #expect(stage.answers.requests[0].context.map(\.text) == ["前の話", "またがる話と発言20", "発言21"] && stage.answers.requests[0].utterance == "発言11")
+        stage.cues.end()
+    }
+
+    @Test(arguments: [false, true])
+    func 認識が返ってこなければ順番を返し返るまで次を始めない(isStopped: Bool) async throws {
+        let bench = try Bench()
+        bench.recognizesWithin = 0.1
+        bench.ears.isHeld.value = true
+        let listener = try bench.listen()
+        defer { listener.stop() }
+        try bench.others(11)
+        try await until { bench.ears.heard.value == [11] }
+        if isStopped { listener.stop() }
+        try await bench.turn.take()
+        #expect(bench.ears.running.value.now == 1, "認識は、まだ返っていない")
+        bench.turn.give()
+        if !isStopped {
+            #expect(bench.problems.count == 1)
+            try bench.others(12)
+            try await until { !listener.waiting.isEmpty }
+            await settle()
+        }
+        #expect(bench.ears.heard.value == [11] && !bench.turn.isBusy)
+        bench.recognizesWithin = 30
+        // 遅れて返っても、返した順番を 2 回返さない
+        try await bench.turn.take()
+        bench.ears.isHeld.value = false
+        await settle()
+        #expect(bench.turn.isBusy && bench.heard.isEmpty)
+        bench.turn.give()
+        if !isStopped { try await until { bench.texts == ["発言12"] && bench.problems.last == .some(nil) } }
+    }
+
+    /// 話し終わりを決めている最中に押す。どちらが先に戻っても、その発言に答える
+    @Test func 話し終わる瞬間に押しても最後の発言に答える() async throws {
+        for _ in 0..<30 {
+            let bench = try Bench(isOnline: false), stage = try await MeetingCuesTests.Stage(catchesUpWithin: 60)
+            let isArmed = Locked(false), hasReached = Locked(false)
+            bench.makeGate = { StoppingGate(isArmed, hasReached) }
+            await bench.begin(stage)
+            try bench.feed(voice(11, 0.5) + silence(1))
+            try await until { bench.texts == ["発言11"] }
+            (hasReached.value, isArmed.value) = (false, true)
+            try bench.feed(voice(12, 0.5) + silence(0.6))
+            try await until { hasReached.value }
+            stage.cues.answerNow()
+            await Task.yield()
+            isArmed.value = false
+            try await stage.sent(1)
+            #expect(stage.answers.requests.map(\.utterance) == ["発言12"])
+            stage.cues.end()
+        }
+    }
+
+    @Test func 初めの話の途中でも押せて待つ間は資料を温めない() async throws {
+        let bench = try Bench(), stage = try await MeetingCuesTests.Stage(catchesUpWithin: 60)
+        await bench.begin(stage)
+        try bench.feed(silence(1) + voice(20, 1))
+        try await until { bench.hasListened(0.8) }
+        await settle()
+        #expect(!stage.cues.hasTalk, "自分の話の途中では、答える話がない")
+        // 自分の話は続いたまま、相手が話し始める。自分の話は、無音にした所があるので届かない
+        try bench.feed(silence(3), voice(11, 3))
+        try await until { bench.hasListened(3.8) }
+        await settle()
+        #expect(stage.cues.hasTalk && bench.heard.isEmpty)
+        stage.cues.answerNow()
+        try await stage.sent(1)
+        await settle()
+        #expect(stage.answers.requests.map(\.utterance) == ["発言11"] && stage.answers.warms.value == 0)
+        stage.cues.end()
+        #expect(!stage.cues.hasTalk)
+    }
+
+    @Test func 声の見分け方は2人分を同時に読み込む() async throws {
+        let bench = try Bench(), loading = Locked((now: 0, most: 0))
+        bench.makeGate = {
+            loading.withLock { $0 = ($0.now + 1, max($0.most, $0.now + 1)) }
+            try? await Task.sleep(for: .milliseconds(200))
+            loading.withLock { $0.now -= 1 }
+            return LoudGate()
+        }
+        let listener = try bench.listen()
+        defer { listener.stop() }
+        try bench.others(11)
+        try await until { bench.texts == ["発言11"] }
+        #expect(loading.value.most == 2)
     }
 
     // MARK: 答える部品と会議につなぐ

@@ -124,19 +124,23 @@ struct LiveEchoGate {
         if let last = spans.last, last.upperBound >= span.lowerBound { spans[spans.count - 1] = last.lowerBound..<span.upperBound } else { spans.append(span) }
     }
 
-    /// start の位置から始まるマイクの音の、鳴っている間を 0 にする
-    mutating func close(_ microphone: inout [Float], at start: Int) {
+    /// start の位置から始まるマイクの音の、鳴っている間を 0 にし、その範囲（会議の始まりからの位置）を返す
+    @discardableResult
+    mutating func close(_ microphone: inout [Float], at start: Int) -> IndexSet {
         for i in stride(from: 0, to: microphone.count, by: Self.frame) where LiveVoice.level(microphone[i..<min(i + Self.frame, microphone.count)]) > Self.ownVoice {
             extend(&own, start + i, by: Int(Self.hold * MeetingTimeline.rate))
         }
-        let all = start..<start + microphone.count, original = microphone
-        func each(_ spans: inout [Range<Int>], _ body: (Int) -> Void) {
+        let all = start..<start + microphone.count
+        var muted = IndexSet()
+        func each(_ spans: inout [Range<Int>], _ body: (Range<Int>) -> Void) {
             spans.removeAll { $0.upperBound <= start }
-            for span in spans { for i in span.clamped(to: all) { body(i - start) } }
+            for span in spans where span.overlaps(all) { body(span.clamped(to: all)) }
         }
-        each(&quiet) { microphone[$0] = 0 }
-        each(&own) { microphone[$0] = original[$0] }
-        each(&loud) { microphone[$0] = 0 }
+        each(&quiet) { muted.insert(integersIn: $0) }
+        each(&own) { muted.remove(integersIn: $0) }
+        each(&loud) { muted.insert(integersIn: $0) }
+        for range in muted.rangeView { for i in range { microphone[i - start] = 0 } }
+        return muted
     }
 }
 
@@ -152,6 +156,8 @@ final class LiveAudioReader: @unchecked Sendable {
     struct Chunk: Sendable {
         var microphone: [Float]
         var system: [Float]
+        /// microphone のうち、回り込みを消すために無音にした範囲（会議の始まりからの位置）
+        var muted: IndexSet
         /// 続きがもう書けているか
         var hasMore: Bool
     }
@@ -191,8 +197,8 @@ final class LiveAudioReader: @unchecked Sendable {
         }
         let end = max(microphonePosition, min(limit, microphonePosition + Self.chunk))
         var samples = try MeetingAudioSource.read(microphone.file, from: microphonePosition, count: end - microphonePosition)
-        if system != nil { gate.close(&samples, at: microphonePosition) }
+        let muted = system == nil ? IndexSet() : gate.close(&samples, at: microphonePosition)
         microphonePosition = end
-        return Chunk(microphone: samples, system: heard, hasMore: hasMore || end < limit)
+        return Chunk(microphone: samples, system: heard, muted: muted, hasMore: hasMore || end < limit)
     }
 }

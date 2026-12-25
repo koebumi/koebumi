@@ -29,6 +29,8 @@ final class CueListener {
         var makeGate: @Sendable () async -> VoiceGate = { await VoiceGates.make() }
         /// 音声を読みに行く間隔
         var tick: Duration = .milliseconds(100)
+        /// 1 つの認識を待つ長さの上限（秒）。普段は、25 秒の発言でも数秒で返る
+        var recognizesWithin: TimeInterval = 30
         /// 認識が 1 つ済んだ（CLI で測るため）。聞き取れなかった発言では、文が空になる
         var onRecognized: @MainActor (Spoken, String) -> Void = { _, _ in }
 
@@ -81,6 +83,12 @@ final class CueListener {
     /// 続けて文にできない理由。直ったら nil
     private let onProblem: (String?) -> Void
 
+    /// 相手の話を聞いているか、文にしているところか。替わったときに呼ぶ
+    var onHearing: (Bool) -> Void = { _ in }
+    private var isHearing = false {
+        didSet { if isHearing != oldValue { onHearing(isHearing) } }
+    }
+
     private var loop: Task<Void, Never>?
     /// 声を見分ける用意ができるまでは nil
     private var detector: Detector?
@@ -112,9 +120,10 @@ final class CueListener {
         let reader = try LiveAudioReader(microphone: microphone, system: system, from: position)
         loop = Task { [weak self, start, speakers, makeGate = dependencies.makeGate, tick = dependencies.tick] in
             // モデルを読み込む間に話したことも、ファイルに残っているので、後から聞ける
-            var gates: [Utterance.Speaker: UncheckedBox<VoiceGate>] = [:]
-            for speaker in speakers { gates[speaker] = UncheckedBox(await makeGate()) }
-            let detector = Detector(gates, from: start)
+            let detector = await withTaskGroup(of: (Utterance.Speaker, UncheckedBox<VoiceGate>).self) { group in
+                for speaker in speakers { group.addTask { (speaker, UncheckedBox(await makeGate())) } }
+                return Detector(await group.reduce(into: [:]) { $0[$1.0] = $1.1 }, from: start)
+            }
             self?.detector = detector
             var ticks = 0
             while !Task.isCancelled {
@@ -122,10 +131,11 @@ final class CueListener {
                     if ticks % 10 == 0 { self?.chooseEngine() }
                     ticks += 1
                     let chunk = try await reader.read()
-                    let spoken = await detector.append(chunk)
+                    let isSpeaking = await detector.append(chunk)
                     guard let self, !isStopped else { return }
-                    receive(spoken)
+                    receive(detector.take())
                     recognizeNext()
+                    isHearing = isSpeaking || current.map { $0.speaker != .me } ?? false || waiting.contains { $0.speaker != .me }
                     if !chunk.hasMore { try? await Task.sleep(for: tick) }
                 } catch {
                     NSLog("Koebumi: the meeting question listener cannot read the recording: \((error as NSError).domain) \((error as NSError).code)")
@@ -144,7 +154,7 @@ final class CueListener {
         loop?.cancel()
         // 始めた認識は取り消さない。順番は、終わったときに返す
         if isWaitingForTurn { recognizing?.cancel() }
-        waiting = []
+        (waiting, isHearing) = ([], false)
         stopAsking()
     }
 
@@ -160,8 +170,9 @@ final class CueListener {
                 if asked?.token == token { stopAsking() }
             }
             Task {
-                if let spoken = await detector?.cut(speakers[0]), !isStopped { receive([spoken]) }
+                await detector?.cut(speakers[0])
                 guard asked?.token == token else { return }
+                receive(detector?.take() ?? [])
                 let last = waiting.last { $0.speaker != .me } ?? current.flatMap { $0.speaker == .me ? nil : $0 }
                 guard let last else { return stopAsking() }
                 asked?.spoken = last.id
@@ -178,7 +189,7 @@ final class CueListener {
 
     // MARK: 認識
 
-    /// 認識している発言。音は、認識に渡したので持たない
+    /// 返事を待っている発言。音は、認識に渡したので持たない。待つのを諦めたら nil
     private var current: Spoken?
 
     private func receive(_ spoken: [Spoken]) {
@@ -249,10 +260,26 @@ final class CueListener {
         let section = AudioSection(samples: spoken.samples, offset: voice.lowerBound, voice: voice, resume: voice.upperBound)
         spoken.samples = []
         current = spoken
+        // 返ってこない認識が、確定の文の順番をふさぎ続けないようにする。次の認識は、これが本当に返るまで始めない
+        let limit = Task { [spoken] in
+            try await Task.sleep(for: .seconds(dependencies.recognizesWithin))
+            finish(spoken, .failure(NoReply()), holdsTurn: holdsTurn)
+        }
         let result: Result<String, Error>
         do { result = .success(try await dependencies.transcriber(settings(), engine).transcribe(section)?.text ?? "") } catch { result = .failure(error) }
-        if holdsTurn { turn.give() }
+        limit.cancel()
+        finish(spoken, result, holdsTurn: holdsTurn)
+    }
+
+    private struct NoReply: LocalizedError {
+        var errorDescription: String? { t("音声認識から返事がありません", "Speech recognition isn’t responding") }
+    }
+
+    /// 1 つの発言で、返事か時間切れの、先に来たほうだけを使う
+    private func finish(_ spoken: Spoken, _ result: Result<String, Error>, holdsTurn: Bool) {
+        guard current?.id == spoken.id else { return }
         current = nil
+        if holdsTurn { turn.give() }
         guard !isStopped else { return }
         let isAsked = asked?.spoken == spoken.id
         defer { if isAsked { stopAsking() } }
@@ -266,7 +293,8 @@ final class CueListener {
             NSLog("Koebumi: a meeting utterance could not be recognized: \((error as NSError).domain) \((error as NSError).code)")
             // 替える前のエンジンの失敗は数えない
             guard !chooseEngine() else { return }
-            failures += 1
+            // 返事がない間は次を試せないので、すぐに理由を出す
+            failures += error is NoReply ? Self.maxFailures : 1
             guard failures >= Self.maxFailures, !hasProblem else { return }
             hasProblem = true
             onProblem(error.localizedDescription)
@@ -279,26 +307,53 @@ private final class Detector: @unchecked Sendable {
     private let queue = DispatchQueue(label: "Koebumi.CueListener", qos: .userInitiated)
     private let endpointers: [Utterance.Speaker: SpeechEndpointer]
     private let start: TimeInterval
+    /// 自分の声のうち、無音にした範囲。queue でだけ使う
+    private var muted = IndexSet()
+    /// 区切ったが、まだ受け取られていない発言
+    private let segmented = Locked<[CueListener.Spoken]>([])
 
     init(_ gates: [Utterance.Speaker: UncheckedBox<VoiceGate>], from start: TimeInterval) {
         endpointers = gates.mapValues { SpeechEndpointer(gate: $0.value) }
         self.start = start
     }
 
-    func append(_ chunk: LiveAudioReader.Chunk) async -> [CueListener.Spoken] {
-        await run {
-            $0.endpointers.flatMap { speaker, endpointer in
-                endpointer.append(speaker == .others ? chunk.system : chunk.microphone).map { self.spoken($0, speaker) }
-            }.sorted { $0.decided < $1.decided }
+    /// 相手の声が続いているかを返す。区切った発言は take で受け取る
+    func append(_ chunk: LiveAudioReader.Chunk) async -> Bool {
+        await run { detector in
+            detector.muted.formUnion(chunk.muted)
+            // 1 つの発言は、25 秒より長くならない
+            if let last = detector.muted.last { detector.muted.remove(integersIn: 0..<max(0, last - 40 * AudioFileReader.sampleRate)) }
+            for (speaker, endpointer) in detector.endpointers {
+                detector.keep(endpointer.append(speaker == .others ? chunk.system : chunk.microphone), speaker)
+            }
+            return detector.endpointers.contains { $0.key != .me && $0.value.isSpeaking }
         }
     }
 
-    func cut(_ speaker: Utterance.Speaker) async -> CueListener.Spoken? {
-        await run { detector in detector.endpointers[speaker]?.cut().map { detector.spoken($0, speaker) } }
+    func cut(_ speaker: Utterance.Speaker) async {
+        await run { detector in detector.keep([detector.endpointers[speaker]?.cut()].compactMap { $0 }, speaker) }
     }
 
-    private func spoken(_ segment: SpokenSegment, _ speaker: Utterance.Speaker) -> CueListener.Spoken {
-        .init(speaker: speaker, start: start + segment.start, end: start + segment.voiceEnd, decided: start + segment.decidedAt, samples: segment.samples)
+    /// 区切った発言を、残らず受け取る。append と cut のどちらが先に戻っても、話し終わっている発言を見落とさない
+    func take() -> [CueListener.Spoken] {
+        segmented.withLock { spoken in
+            defer { spoken = [] }
+            return spoken.sorted { $0.decided < $1.decided }
+        }
+    }
+
+    private func keep(_ segments: [SpokenSegment], _ speaker: Utterance.Speaker) {
+        let spoken = segments.map {
+            CueListener.Spoken(speaker: speaker, start: start + $0.start, end: start + $0.voiceEnd, decided: start + $0.decidedAt, samples: $0.samples)
+        }.filter { speaker != .me || !isMuted($0) }
+        segmented.withLock { $0 += spoken }
+    }
+
+    /// 一部を無音にした発言は、言葉が抜けて逆の意味になることがあるので使わない。確定の文は、音を消さずに作るので全文が届く。
+    /// 無音の端で始まるか終わる発言も、頭か終わりが欠けている。声の始まりと終わりの見分けは、数枠ずれる
+    private func isMuted(_ spoken: CueListener.Spoken) -> Bool {
+        let rate = MeetingTimeline.rate, margin = 0.1
+        return muted.intersects(integersIn: max(0, Int((spoken.start - margin) * rate))..<Int((spoken.end + margin) * rate))
     }
 
     private func run<T: Sendable>(_ work: @escaping @Sendable (Detector) -> T) async -> T {
