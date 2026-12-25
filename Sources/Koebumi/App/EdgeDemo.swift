@@ -3,7 +3,7 @@ import SwiftUI
 
 /// 開発用: `Koebumi --edge-demo [秒数] [--en] [--light|--dark]` で、録音をせずに、画面の端のつまみと窓を試す。
 /// 作り物の会話を流し、秒数（初めは 120）が過ぎたら自分で終わる。マイク・許可・設定ファイル・ネットワークは使わない。
-/// `--measure closed|open|peek [--utterances 1000]` を付けると、画面の外に出し、使った CPU を測って終わる
+/// `--measure closed|open|peek [--utterances 1000] [--voice]` を付けると、画面の外に出し、使った CPU を測って終わる。--voice は、ずっと声が続く場合
 @MainActor
 enum EdgeDemo {
     private static var parts: [Any] = []
@@ -43,7 +43,8 @@ enum EdgeDemo {
         }
         let dock = EdgeDock(environment)
         let indicator = MeetingIndicatorController(
-            controller: controller, settings: SettingsStore(preview: settings), navigation: Navigation(), store: { store }, dock: dock, isPageInFront: { page.isInFront },
+            controller: controller, settings: SettingsStore(preview: settings), navigation: Navigation(), store: { store }, dock: dock,
+            guide: .init(isDone: { measured != nil }, finish: {}), isPageInFront: { page.isInFront },
             stop: { leave("記録を止めました（見本なので、3 秒後にまた出ます）") }, open: { leave("議事録の画面を開きました（見本なので、3 秒後にまた出ます）") })
         page.indicator = indicator
         let answers = DemoAnswers(indicator.answers)
@@ -52,7 +53,8 @@ enum EdgeDemo {
         })
         indicator.update()
         let talk = Task { await play(meeting.id, store, controller.drafts, from: count, answers: measured == nil ? answers : nil) }
-        parts = [indicator, talk]
+        let sound = Task { await hum(controller, always: args.contains("--voice")) }
+        parts = [indicator, talk, sound]
 
         guard let measured else {
             print("\(Int(seconds)) 秒で終わります。途中で終わるときは、ここで Control + C を押してください。")
@@ -69,9 +71,19 @@ enum EdgeDemo {
             let start = cpu()
             DispatchQueue.main.asyncAfter(deadline: .now() + seconds) {
                 let used = cpu() - start
-                print(measured, "\(count) 発言", String(format: "%.0f 秒で CPU %.2f 秒（1 コアの %.1f%%）", seconds, used, used / seconds * 100))
+                print(measured, args.contains("--voice") ? "声あり" : "静か", "\(count) 発言", String(format: "%.0f 秒で CPU %.2f 秒（1 コアの %.1f%%）", seconds, used, used / seconds * 100))
                 exit(0)
             }
+        }
+    }
+
+    /// 録音中と同じ間隔で、音の大きさを変える。途中の文が出ている間は声、ほかは部屋の雑音にする
+    private static func hum(_ controller: MeetingController, always: Bool) async {
+        while !Task.isCancelled {
+            let speaks = always || !controller.drafts.rows.isEmpty
+            controller.levels.me = .random(in: 0.02...0.15)
+            controller.levels.others = speaks ? .random(in: 0.25...0.75) : 0
+            try? await Task.sleep(for: .milliseconds(100))
         }
     }
 
@@ -157,13 +169,13 @@ struct DemoAnswer: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 4) {
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: 2) {
                 Text(t("「\(question)」", "“\(question)”")).font(.ui(12)).foregroundStyle(Palette.textSecondary).lineLimit(1)
-                Text(answer).font(.ui(14.5, .semibold)).foregroundStyle(Palette.text).fixedSize(horizontal: false, vertical: true)
-                Text(source).font(.ui(12)).foregroundStyle(Palette.textSecondary)
+                Text(answer).font(.ui(15, .semibold)).lineSpacing(3).foregroundStyle(Palette.text).fixedSize(horizontal: false, vertical: true)
+                Text(source).font(.ui(12)).foregroundStyle(Palette.textSecondary).fixedSize(horizontal: false, vertical: true)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            IconButton(symbol: "xmark", help: t("この答えを閉じる", "Close this answer"), size: 22, action: close).padding(.top, -4).padding(.trailing, -6)
+            EdgeIconButton(symbol: "xmark", help: t("この答えを閉じる", "Close this answer"), size: 24, action: close).padding(.top, -5).padding(.trailing, -7)
         }
     }
 }

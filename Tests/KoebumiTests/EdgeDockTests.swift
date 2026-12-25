@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 import Testing
 @testable import Koebumi
@@ -12,6 +13,7 @@ final class EdgeBench {
     var pointer = CGPoint(x: -29280, y: -29500)
     var isButtonDown = false
     var now = 0.0
+    var isMotionReduced = false
     var saved: EdgePosition?
 
     func environment() -> EdgeDock.Environment {
@@ -21,6 +23,7 @@ final class EdgeBench {
         e.pointer = { self.pointer }
         e.isButtonDown = { self.isButtonDown }
         e.now = { self.now }
+        e.isMotionReduced = { self.isMotionReduced }
         e.takesKeyboard = false
         e.load = { self.saved }
         e.save = { self.saved = $0 }
@@ -29,7 +32,7 @@ final class EdgeBench {
 
     func dock() -> EdgeDock {
         let dock = EdgeDock(environment())
-        dock.setContent(tab: Color.clear.frame(width: 20, height: 25), window: Color.clear.frame(height: 300))
+        dock.setContent(tab: Color.clear.frame(width: 20, height: 25), window: Color.clear.frame(width: EdgeWindowMetrics.width, height: 300))
         return dock
     }
 
@@ -50,6 +53,12 @@ final class EdgeBench {
         dock.released()
     }
 
+    /// 離したつまみが、端に着くまで進める
+    func land(_ dock: EdgeDock) {
+        now += EdgePlacement.settleTime + 0.001
+        dock.settle()
+    }
+
     static func wait(_ condition: () -> Bool) async -> Bool {
         for _ in 0..<300 where !condition() { try? await Task.sleep(for: .milliseconds(10)) }
         return condition()
@@ -61,11 +70,11 @@ extension EdgeDock {
 }
 
 @Suite struct EdgePlacementTests {
-    private let visible = CGRect(x: -1440, y: 100, width: 1440, height: 800), tab = CGSize(width: 46, height: 66)
+    private let visible = CGRect(x: -1440, y: 100, width: 1440, height: 800), tab = CGSize(width: 36, height: 80)
 
     @Test func theTabStartsBelowNotificationsOnTheRight() {
         let frame = EdgePlacement.tab(tab, at: nil, in: visible)
-        #expect(frame.maxX == visible.maxX && frame.maxY == visible.maxY - 130)
+        #expect(frame.maxX == visible.maxX - 4 && frame.maxY == visible.maxY - 130)
     }
 
     /// 高さは割合で覚えるので、解像度や Dock が変わっても、画面の中に収まる
@@ -74,37 +83,59 @@ extension EdgeDock {
             for side in [EdgeSide.left, .right] {
                 let frame = EdgePlacement.tab(tab, at: EdgePosition(side: side, height: height, screen: ""), in: area)
                 #expect(area.contains(frame))
-                #expect(side == .left ? frame.minX == area.minX : frame.maxX == area.maxX)
+                #expect(side == .left ? frame.minX == area.minX + 4 : frame.maxX == area.maxX - 4)
             }
         }
     }
 
-    @Test func draggingFollowsThePointerAndSwitchesSidesAtTheMiddle() throws {
-        let screens = [EdgeBench.main, EdgeBench.second], main = EdgeBench.main
-        func place(_ x: CGFloat, _ y: CGFloat) throws -> (EdgePosition, CGRect) {
-            let position = try #require(EdgePlacement.position(pointer: CGPoint(x: x, y: y), grab: 30, size: tab, screens: screens))
+    /// 離すと、つまみの真ん中から近いほうの端に付く。高さは、離した所のまま
+    @Test func droppingChoosesTheNearerEdge() throws {
+        let screens = [EdgeBench.main, EdgeBench.second], main = EdgeBench.main, second = EdgeBench.second
+        func drop(_ midX: CGFloat, top: CGFloat) throws -> (EdgePosition, CGRect) {
+            let dropped = CGRect(x: midX - tab.width / 2, y: top - tab.height, width: tab.width, height: tab.height)
+            let position = try #require(EdgePlacement.position(dropping: dropped, pointer: CGPoint(x: midX, y: top - 20), screens: screens))
             return (position, EdgePlacement.tab(tab, at: position, in: screens.first { $0.id == position.screen }!.visible))
         }
-        let (right, frame) = try place(main.frame.midX + 1, -29600)
-        #expect(right.side == .right && abs(frame.maxY - (-29600 + 30)) < 0.001, "つかんだ所が、ポインタの下に残る")
-        #expect(try place(main.frame.midX - 1, -29600).0.side == .left)
-        #expect(try place(EdgeBench.second.frame.minX + 5, -29600).0 == EdgePosition(side: .left, height: right.height, screen: "second").with(height: place(EdgeBench.second.frame.minX + 5, -29600).0.height))
-        #expect(EdgeBench.main.visible.contains(try place(main.frame.midX + 1, -30000).1), "Dock の上に落としても、画面の中に収まる")
+        let (right, frame) = try drop(main.frame.midX + 1, top: -29600)
+        #expect(right.side == .right && right.screen == "main" && abs(frame.maxY + 29600) < 0.001)
+        #expect(try drop(main.frame.midX - 1, top: -29600).0.side == .left)
+        let (other, place) = try drop(second.frame.minX + 40, top: -29600)
+        #expect(other.side == .left && other.screen == "second" && place.minX == second.visible.minX + 4 && abs(place.maxY + 29600) < 0.001)
+        for top in [-29990.0, -29110] { #expect(main.visible.contains(try drop(main.frame.midX, top: top).1), "Dock やメニューバーの上に落としても、画面の中に収まる") }
     }
 
-    /// 上下の端では、窓だけをずらす。しっぽは、つまみを指したまま
-    @Test func theWindowStaysOnScreenAndPointsAtTheTab() {
+    /// 端へ動く間は、少し行き過ぎて戻る。画面からは出ず、はみ出した所で離したときも跳ばない
+    @Test func settlingEndsAtTheEdgeWithoutLeavingTheScreen() {
+        for side in [EdgeSide.left, .right] {
+            let end = EdgePlacement.tab(tab, at: EdgePosition(side: side, height: 0, screen: ""), in: visible)
+            for from in [CGPoint(x: visible.midX, y: visible.midY), CGPoint(x: visible.maxX - 10, y: visible.minY - 30), CGPoint(x: visible.minX - 20, y: visible.maxY - 20)] {
+                let start = CGRect(origin: from, size: tab)
+                #expect(EdgePlacement.settling(from: start, to: end, after: 0, in: visible) == start)
+                #expect(EdgePlacement.settling(from: start, to: end, after: EdgePlacement.settleTime, in: visible) == end)
+                var last = start
+                for i in 1...50 {
+                    let frame = EdgePlacement.settling(from: start, to: end, after: EdgePlacement.settleTime * Double(i) / 50, in: visible)
+                    #expect(visible.union(start).contains(frame) && frame.size == tab)
+                    #expect(hypot(frame.minX - last.minX, frame.minY - last.minY) < 0.2 * hypot(end.minX - start.minX, end.minY - start.minY) + 1, "1 回で大きく跳ばない")
+                    last = frame
+                }
+                #expect(hypot(last.minX - end.minX, last.minY - end.minY) < 0.01)
+            }
+        }
+    }
+
+    /// 上下の端では、窓だけをずらす。窓は、つまみの横から離れない
+    @Test func theWindowStaysOnScreenBesideTheTab() {
         for side in [EdgeSide.left, .right] {
             for height in stride(from: 0.0, through: 1, by: 0.05) {
-                for size in [CGSize(width: 330, height: 60), CGSize(width: 330, height: 290), CGSize(width: 330, height: 560)] {
+                for size in [CGSize(width: 230, height: 58), CGSize(width: 340, height: 60), CGSize(width: 340, height: 310), CGSize(width: 340, height: 560)] {
                     let tab = EdgePlacement.tab(tab, at: EdgePosition(side: side, height: height, screen: ""), in: visible)
-                    let (frame, tail) = EdgePlacement.window(size, tab: tab, side: side, in: visible)
+                    let frame = EdgePlacement.window(size, tab: tab, side: side, in: visible)
                     #expect(visible.contains(frame), "\(side) \(height) \(size)")
-                    #expect(!frame.intersects(tab))
-                    let tip = frame.maxY - tail
-                    #expect(tab.minY < tip && tip < tab.maxY)
-                    #expect(tail >= 23.9 && tail <= size.height - 23.9, "しっぽが角の丸みに掛からない")
-                    #expect(side == .right ? tab.minX - frame.maxX == 14 : frame.minX - tab.maxX == 14)
+                    // 取っ手をしまったつまみ（上から 66pt）の真ん中が、窓の高さの中にある
+                    let middle = tab.maxY - 33
+                    #expect(frame.minY + 23.9 < middle && middle < frame.maxY - 23.9)
+                    #expect(side == .right ? tab.minX - frame.maxX == 8 : frame.minX - tab.maxX == 8)
                 }
             }
         }
@@ -113,22 +144,17 @@ extension EdgeDock {
     /// 答えが伸びても、読んでいる所の上の端は動かない。下に入らなくなった分だけ上がる
     @Test func theTopStaysWhileTheWindowGrows() {
         let tab = EdgePlacement.tab(tab, at: EdgePosition(side: .right, height: 0.4, screen: ""), in: visible)
-        let first = EdgePlacement.window(CGSize(width: 330, height: 280), tab: tab, side: .right, in: visible).frame
-        let grown = EdgePlacement.window(CGSize(width: 330, height: 360), tab: tab, side: .right, in: visible, top: first.maxY).frame
+        let first = EdgePlacement.window(CGSize(width: 340, height: 280), tab: tab, side: .right, in: visible)
+        let grown = EdgePlacement.window(CGSize(width: 340, height: 360), tab: tab, side: .right, in: visible, top: first.maxY)
         #expect(grown.maxY == first.maxY && grown.height == 360)
-        let tall = EdgePlacement.window(CGSize(width: 330, height: 700), tab: tab, side: .right, in: visible, top: first.maxY).frame
-        #expect(visible.contains(tall))
+        #expect(visible.contains(EdgePlacement.window(CGSize(width: 340, height: 700), tab: tab, side: .right, in: visible, top: first.maxY)))
     }
 
     @Test func theWindowAvoidsTheVoiceBarOnNarrowScreens() {
         let narrow = CGRect(x: 0, y: 0, width: 1100, height: 700), bar = CGRect(x: 290, y: 0, width: 520, height: 170)
         let tab = EdgePlacement.tab(tab, at: EdgePosition(side: .right, height: 0.75, screen: ""), in: narrow)
-        #expect(!EdgePlacement.window(CGSize(width: 330, height: 290), tab: tab, side: .right, in: narrow).frame.intersects(bar))
+        #expect(!EdgePlacement.window(CGSize(width: 340, height: 310), tab: tab, side: .right, in: narrow).intersects(bar))
     }
-}
-
-private extension EdgePosition {
-    func with(height: Double) -> EdgePosition { EdgePosition(side: side, height: height, screen: screen) }
 }
 
 @Suite struct EdgeHoverTests {
@@ -223,16 +249,25 @@ private extension EdgePosition {
         #expect(hover.stage == .closed, "読んだら、押して閉じられる")
     }
 
-    @Test func draggingHidesTheWindowAndDroppingOpensIt() {
+    @Test func draggingHidesTheWindowAndLandingOpensIt() {
         var hover = opened()
         hover.beginDrag()
         hover.pointer(inside: false, buttonDown: false, at: 1)
         hover.peek(true)
         #expect(hover.stage == .closed && hover.nextCheck == nil)
-        hover.endDrag()
-        #expect(hover.stage == .open)
+        // 着いた所にポインタがなくても、少しの間は出しておく
+        hover.endDrag(at: 2)
         hover.pointer(inside: false, buttonDown: false, at: 2)
-        #expect(hover.nextCheck == 2.45)
+        #expect(hover.stage == .open && hover.nextCheck == 4)
+        hover.pointer(inside: true, buttonDown: false, at: 3)
+        #expect(hover.nextCheck == nil)
+        hover.pointer(inside: false, buttonDown: false, at: 5)
+        #expect(hover.nextCheck == 5.45)
+        // 開いたままにしていたら、動かした後も開いたまま
+        hover.pin(true, at: 6)
+        hover.beginDrag()
+        hover.endDrag(at: 7)
+        #expect(hover.stage == .open && hover.isPinned && hover.nextCheck == nil)
     }
 
     @Test func anAnswerPeeksOnlyWhileClosed() {
@@ -266,13 +301,13 @@ private extension EdgePosition {
         #expect(await EdgeBench.wait { dock.windowPanel.frame.maxX < dock.tabFrame.minX })
         try? await Task.sleep(for: .milliseconds(300))
         let window = dock.windowPanel.frame
-        #expect(window.width == 339)
+        #expect(window.width == 340 && dock.tabFrame.minX - window.maxX == 8)
         // 窓の中と、つまみとの間では閉じない
         bench.point(dock, at: CGPoint(x: window.minX + 5, y: window.minY + 5), for: 2)
         #expect(dock.state.isPointerInWindow)
         bench.point(dock, at: CGPoint(x: dock.tabFrame.minX - 2, y: dock.tabFrame.maxY - 5), for: 2)
         #expect(dock.hover.stage == .open)
-        // しっぽの高さから外れたすき間は、離れたとみなす
+        // つまみの横から外れたすき間は、離れたとみなす
         bench.point(dock, at: CGPoint(x: dock.tabFrame.minX - 2, y: window.minY + 5), for: 0.4)
         #expect(dock.hover.stage == .open)
         bench.now += 0.06
@@ -291,15 +326,27 @@ private extension EdgePosition {
         #expect(dock.hover.isPinned && dock.tabFrame == before && bench.saved == nil, "3 pt までの手のぶれは、押したことにする")
         dock.setPinned(false)
 
+        // つかんでいる間は、縦にも横にも手についてくる
         dock.pressed()
-        bench.pointer = CGPoint(x: EdgeBench.main.frame.midX - 50, y: start.y - 200)
-        dock.dragged()
-        #expect(dock.hover.stage == .closed && dock.state.side == .left)
-        #expect(dock.tabFrame.minX == EdgeBench.main.visible.minX && abs(dock.tabFrame.maxY - (before.maxY - 202)) < 0.001)
+        #expect(dock.state.touch == .pressed)
+        for by in [CGVector(dx: -300, dy: -100), CGVector(dx: EdgeBench.main.frame.midX - 50 - start.x, dy: -200)] {
+            bench.pointer = CGPoint(x: start.x + by.dx, y: start.y + by.dy)
+            dock.dragged()
+            #expect(dock.hover.stage == .closed && dock.state.touch == .over)
+            #expect(abs(dock.tabFrame.minX - (before.minX + 2 + by.dx)) < 0.001 && abs(dock.tabFrame.maxY - (before.maxY - 2 + by.dy)) < 0.001, "つかんだ所が、ポインタの下に残る")
+        }
         #expect(bench.saved == nil, "離すまで覚えない")
+        // 離すと、近いほうの端へ動き、着いてから窓を開く
+        let dropped = dock.tabFrame
         dock.released()
-        #expect(dock.hover.stage == .open && bench.saved?.side == .left)
-        #expect(await EdgeBench.wait { dock.windowPanel.frame.minX > dock.tabFrame.maxX })
+        #expect(bench.saved?.side == .left && dock.tabFrame == dropped && dock.hover.stage == .closed)
+        bench.now += 0.1
+        dock.settle()
+        #expect(dock.tabFrame.minX < dropped.minX && dock.hover.stage == .closed)
+        bench.land(dock)
+        #expect(dock.tabFrame.minX == EdgeBench.main.visible.minX + 4 && abs(dock.tabFrame.maxY - dropped.maxY) < 0.001)
+        #expect(dock.hover.stage == .open && dock.state.side == .left)
+        #expect(await EdgeBench.wait { dock.windowPanel.frame.minX == dock.tabFrame.maxX + 8 })
 
         // 次の会議と、アプリを開き直した後も同じ所に出す
         let place = dock.tabFrame
@@ -310,6 +357,78 @@ private extension EdgePosition {
         defer { next.removeFromScreen() }
         next.show()
         #expect(next.tabFrame == place)
+    }
+
+    /// 端に着く前に、もう一度つかめる。着く前に録音が終わっても、画面の途中に残らない
+    @Test func aMovingTabCanBeCaughtOrHidden() async {
+        let bench = EdgeBench(), dock = bench.dock()
+        defer { dock.removeFromScreen() }
+        dock.show()
+        let home = dock.tabFrame, start = CGPoint(x: home.midX, y: home.maxY - 20), middle = CGPoint(x: EdgeBench.main.frame.midX - 100, y: start.y - 100)
+        bench.pointer = start
+        bench.drag(dock, to: middle)
+        bench.now += 0.1
+        dock.settle()
+        let caught = dock.tabFrame
+        bench.pointer = CGPoint(x: caught.midX, y: caught.maxY - 20)
+        dock.pressed()
+        bench.now += 5
+        dock.settle()
+        #expect(dock.tabFrame == caught && dock.hover.isDragging, "つかんだら止まる")
+        bench.pointer.x += 700
+        dock.dragged()
+        #expect(abs(dock.tabFrame.minX - caught.minX - 700) < 0.001)
+        dock.released()
+        bench.land(dock)
+        #expect(bench.saved?.side == .right && dock.tabFrame.maxX == EdgeBench.main.visible.maxX - 4)
+
+        // 動いている途中と、つかんでいる途中に、録音が終わる
+        for lets in [true, false] {
+            dock.close()
+            bench.pointer = CGPoint(x: dock.tabFrame.midX, y: dock.tabFrame.maxY - 20)
+            dock.pressed()
+            bench.pointer = middle
+            dock.dragged()
+            if lets { dock.released() }
+            dock.hide()
+            #expect(await EdgeBench.wait { !dock.tabPanel.isVisible })
+            // 遅れて届いた手の動きでは、動かない
+            dock.dragged()
+            dock.released()
+            dock.show()
+            let visible = EdgeBench.main.visible
+            #expect([visible.minX + 4, visible.maxX - 40].contains(dock.tabFrame.minX) && dock.hover.stage == .closed && !dock.hover.isDragging)
+        }
+    }
+
+    /// 動きを減らす設定では、離したらすぐ端に置く
+    @Test func reducedMotionPlacesTheTabAtOnce() {
+        let bench = EdgeBench(), dock = bench.dock()
+        defer { dock.removeFromScreen() }
+        bench.isMotionReduced = true
+        dock.show()
+        bench.pointer = CGPoint(x: dock.tabFrame.midX, y: dock.tabFrame.maxY - 20)
+        bench.drag(dock, to: CGPoint(x: EdgeBench.main.frame.minX + 300, y: -29500))
+        #expect(dock.tabFrame.minX == EdgeBench.main.visible.minX + 4 && dock.hover.stage == .open)
+    }
+
+    /// マウスを画面の端に当てたままでも、つまみに届く。しまっている取っ手の所では反応しない
+    @Test(arguments: [EdgeSide.left, .right]) func theTabIsReachableFromTheVeryEdge(_ side: EdgeSide) {
+        let bench = EdgeBench()
+        bench.saved = EdgePosition(side: side, height: 0.4, screen: "main")
+        let dock = bench.dock()
+        defer { dock.removeFromScreen() }
+        dock.show()
+        let visible = EdgeBench.main.visible, edge = side == .left ? visible.minX : visible.maxX - 0.01
+        #expect(side == .left ? dock.tabPanel.frame.minX == visible.minX : dock.tabPanel.frame.maxX == visible.maxX, "ウインドウも、画面の端まである")
+        #expect(abs(dock.tabPanel.frame.height - 74) < 0.01)
+        bench.point(dock, at: CGPoint(x: edge, y: dock.tabFrame.minY + 5), for: 0.2)
+        #expect(dock.hover.stage == .closed && dock.state.touch == .none)
+        bench.point(dock, at: CGPoint(x: edge, y: dock.tabFrame.maxY - 33))
+        #expect(dock.state.touch == .over && dock.state.isExpanded && abs(dock.tabPanel.frame.height - 88) < 0.01)
+        bench.now += 0.12
+        dock.tick()
+        #expect(dock.hover.stage == .open)
     }
 
     /// 外した画面の場所は消さない。つなぎ直したら戻る
@@ -342,9 +461,9 @@ private extension EdgePosition {
         #expect(EdgeDock.Environment.remembering("p", in: defaults).load() == position)
     }
 
-    /// 丸い角の外、しまっている取っ手、窓の角では、下のアプリがクリックを受ける。
+    /// つまみと画面の端とのすき間は、透明でもつまみが受ける。しまっている取っ手の所と、窓の角では、下のアプリがクリックを受ける。
     /// どの窓が受けるかを決めるウインドウサーバーは、画面の外を調べられない。壁紙より下の、誰にも見えずクリックも届かない層に置いて聞く
-    @Test func clicksPassThroughTheTransparentParts() async throws {
+    @Test func theWindowServerSendsEdgeClicksToTheTab() async throws {
         guard let real = NSScreen.main?.visibleFrame else { return }
         let bench = EdgeBench(), dock = bench.dock()
         defer { dock.removeFromScreen() }
@@ -370,18 +489,48 @@ private extension EdgePosition {
         #expect(hit(tab.midX, tab.midY) == dock.tabPanel.windowNumber)
         #expect(hit(window.midX, window.midY) == dock.windowPanel.windowNumber)
         let mine = dock.panels.map(\.windowNumber)
-        #expect(!mine.contains(hit(tab.minX + 2, tab.maxY + 6)), "外側の丸みの外")
-        #expect(!mine.contains(hit(tab.minX + 1, tab.maxY - 1)), "つまみの角")
+        #expect(hit(tab.maxX + 3.5, tab.midY) == dock.tabPanel.windowNumber, "画面の端とのすき間")
+        #expect(hit(tab.minX - 3, tab.midY) == dock.tabPanel.windowNumber && hit(tab.midX, tab.maxY + 3) == dock.tabPanel.windowNumber)
+        #expect(!mine.contains(hit(tab.midX, tab.maxY + 7)), "つまみの上")
         #expect(!mine.contains(hit(window.minX + 1, window.maxY - 1)), "窓の角")
-        #expect(!mine.contains(hit(window.maxX - 3, window.minY + 5)), "しっぽの横")
+        #expect(!mine.contains(hit(window.maxX + 2, window.minY + 5)), "窓とつまみのすき間")
         dock.close()
-        #expect(await EdgeBench.wait { !dock.windowPanel.isVisible })
-        dock.tabPanel.setFrameOrigin(NSPoint(x: tab.minX, y: tab.minY - EdgeTabMetrics.flare))
+        bench.point(dock, at: .zero)
+        #expect(await EdgeBench.wait { !dock.windowPanel.isVisible && abs(dock.tabPanel.frame.height - 74) < 0.01 })
+        dock.tabPanel.setFrameOrigin(NSPoint(x: tab.minX - 4, y: tab.minY + 14 - 4))
         try await Task.sleep(for: .milliseconds(400))
         #expect(hit(tab.midX, tab.midY + 10) == dock.tabPanel.windowNumber)
         #expect(!mine.contains(hit(tab.midX, tab.minY + 5)), "しまっている取っ手")
     }
 }
+
+/// つまみの、音の大きさの棒
+@MainActor
+@Suite struct EdgeBarsTests {
+    @Test func noiseStaysFlatAndVoicesRise() {
+        for level: Float in [0, 0.1, 0.18, 0.22] { #expect(EdgeBars.heights([level, level, level]) == [4, 4, 4]) }
+        // -34 dB から -18 dB の声
+        for level: Float in [0.36, 0.5, 0.62, 0.71] { #expect((8...14).contains(EdgeBars.height(level)), "\(level)") }
+        #expect(EdgeBars.height(1) == 14)
+        // 両わきは、まん中より遅れて、低い
+        #expect(EdgeBars.heights([0.7, 0, 0]) == [4, 14, 4])
+        #expect(EdgeBars.heights([0, 0.7, 0.7]) == [12, 4, 12])
+        #expect(Set(EdgeBars.calmHeights([0, 0, 0.6, 0, 0])) == [10] && Set(EdgeBars.calmHeights([0.2, 0, 0, 0, 0])) == [4])
+    }
+
+    @Test func theBarsFollowTheVoiceAndRestInSilence() {
+        let level = CurrentValueSubject<Float, Never>(0.1), bars = EdgeLevelBars.Bars(level.eraseToAnyPublisher())
+        #expect(!bars.isRunning, "部屋の雑音では動き出さない")
+        level.send(0.7)
+        #expect(bars.isRunning)
+        bars.step()
+        #expect(bars.heights == [4, 14, 4])
+        level.send(0.05)
+        for _ in 0..<5 { bars.step() }
+        #expect(bars.heights == [4, 4, 4] && !bars.isRunning)
+    }
+}
+
 
 // MARK: - 会議の窓
 
@@ -391,12 +540,12 @@ private extension EdgePosition {
 
     private final class Log { var stops = 0; var opens = 0; var asked: [String] = []; var isFront = false }
 
-    private func make(_ bench: EdgeBench, _ log: Log, controller: MeetingController? = nil, utterances: Int = 3) -> (MeetingIndicatorController, MeetingController) {
+    private func make(_ bench: EdgeBench, _ log: Log, controller: MeetingController? = nil, utterances: Int = 3, guide: MeetingIndicatorController.Guide? = nil) -> (MeetingIndicatorController, MeetingController) {
         let meeting = Meeting(start: Date().addingTimeInterval(-60), kind: .online, stage: .recording)
         let store = MeetingStore(preview: [(meeting, MeetingContent(utterances: EdgeDemo.utterances(utterances)))])
         let controller = controller ?? MeetingController(preview: .recording, meetingID: meeting.id, startedAt: meeting.start)
         let indicator = MeetingIndicatorController(controller: controller, settings: SettingsStore(preview: AppSettings()), navigation: Navigation(), store: { store },
-                                                   dock: EdgeDock(bench.environment()), isPageInFront: { log.isFront }, stop: { log.stops += 1 }, open: { log.opens += 1 })
+                                                   dock: EdgeDock(bench.environment()), guide: guide, isPageInFront: { log.isFront }, stop: { log.stops += 1 }, open: { log.opens += 1 })
         indicator.update()
         return (indicator, controller)
     }
@@ -445,7 +594,7 @@ private extension EdgePosition {
         // 確かめた後の「止める」で止まる
         try await click(window, side == .right ? 40 : window.frame.width - 40, top: 22)
         for offset in stride(from: 14.0, through: 60, by: 8) where log.stops == 0 {
-            try await click(window, side == .right ? window.frame.width - 9 - offset : 9 + offset, top: 22)
+            try await click(window, side == .right ? window.frame.width - 8 - offset : 8 + offset, top: 22)
         }
         #expect(log.stops == 1)
     }
@@ -459,7 +608,7 @@ private extension EdgePosition {
         /// 「止める」のある所を押しても止まらなければ、元に戻っている（元の所には「議事録の画面を開く」がある）
         func isBack() async throws -> Bool {
             let (stops, opens) = (log.stops, log.opens)
-            try await click(window, window.frame.width - 9 - 22, top: 22)
+            try await click(window, window.frame.width - 8 - 14, top: 22)
             return log.stops == stops && log.opens == opens + 1
         }
         let inside = CGPoint(x: window.frame.midX, y: window.frame.midY)
@@ -566,6 +715,95 @@ private extension EdgePosition {
         second.insertText("途中", replacementRange: NSRange(location: NSNotFound, length: 0))
         second.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
         #expect(!panel.isTyping && !panel.canBecomeKey && again.stringValue == "途中")
+    }
+
+    /// 送るボタンは、Enter と同じ。変換の途中で押しても、見えている字を 1 回だけ送る
+    @Test func theSendButtonActsLikeEnter() async throws {
+        let bench = EdgeBench(), log = Log(), (indicator, _) = make(bench, log)
+        let dock = indicator.dock, panel = dock.windowPanel
+        defer { dock.removeFromScreen() }
+        var accepts = false, answers = 0
+        indicator.answers.asking = .init(ask: { log.asked.append($0); return accepts }, answerNow: { answers += 1 })
+        try await open(indicator)
+        let field = try #require(views(dock).compactMap { $0 as? NSTextField }.first { $0.isEditable })
+        // 欄の右の端にある、送るボタンか「直前の話に答える」を押す
+        func press() async throws { try await click(panel, panel.frame.width - 8 - 18, top: panel.frame.height - 8 - 18) }
+        try await press()
+        #expect(answers == 1 && log.asked.isEmpty && !panel.isTyping)
+        panel.beginTyping()
+        panel.makeFirstResponder(field)
+        let editor = try #require(field.currentEditor() as? NSTextView)
+        editor.insertText("ブースは", replacementRange: NSRange(location: NSNotFound, length: 0))
+        editor.setMarkedText("どこ", selectedRange: NSRange(location: 2, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
+        try await Task.sleep(for: .milliseconds(60))
+        try await press()
+        #expect(log.asked == ["ブースはどこ"] && !editor.hasMarkedText())
+        #expect(field.stringValue == "ブースはどこ" && panel.isTyping, "受け取られなければ、文を残して打ち続けられる")
+        accepts = true
+        try await press()
+        #expect(log.asked == ["ブースはどこ", "ブースはどこ"] && field.stringValue.isEmpty && !panel.isTyping)
+        // 続けてもう一度押しても、別の質問を送らない
+        try await press()
+        #expect(log.asked.count == 2 && answers == 1)
+    }
+
+    /// 初めての案内は 1 回だけ出す。触れると、すぐ消す
+    @Test func theGuideAppearsOnce() async throws {
+        final class Memory { var isDone = false }
+        let memory = Memory()
+        func guide(_ duration: Double = 60) -> MeetingIndicatorController.Guide {
+            .init(isDone: { memory.isDone }, finish: { memory.isDone = true }, delay: 0.02, duration: duration)
+        }
+        let bench = EdgeBench(), log = Log(), (indicator, _) = make(bench, log, guide: guide())
+        let dock = indicator.dock
+        defer { dock.removeFromScreen() }
+        #expect(await EdgeBench.wait { dock.state.shown == .peek && dock.windowPanel.frame.width > 150 })
+        #expect(memory.isDone && dock.windowPanel.frame.width < 300 && dock.windowPanel.frame.height < 70)
+        bench.point(dock, at: CGPoint(x: dock.tabFrame.midX, y: dock.tabFrame.maxY - 20))
+        #expect(await EdgeBench.wait { dock.state.shown == .closed }, "開く 0.12 秒を待たずに消す")
+        bench.point(dock, at: .zero)
+        // 議事録の画面から戻っても、もう出さない
+        log.isFront = true
+        indicator.update()
+        #expect(await EdgeBench.wait { !dock.tabPanel.isVisible })
+        log.isFront = false
+        indicator.update()
+        try await Task.sleep(for: .milliseconds(150))
+        #expect(dock.state.shown == .closed)
+
+        // 時間が来たら、自分で消える
+        memory.isDone = false
+        let next = make(EdgeBench(), Log(), guide: guide(0.2)).0
+        defer { next.dock.removeFromScreen() }
+        #expect(await EdgeBench.wait { next.dock.state.shown == .peek })
+        #expect(await EdgeBench.wait { next.dock.state.shown == .closed })
+    }
+
+    /// 先に自分で窓を開いたら、案内は要らない。警告があるときは次に回し、答えが届いたら答えに替える
+    @Test func theGuideGivesWay() async throws {
+        final class Memory { var isDone = false }
+        func guide(_ memory: Memory, delay: Double = 0.02) -> MeetingIndicatorController.Guide {
+            .init(isDone: { memory.isDone }, finish: { memory.isDone = true }, delay: delay, duration: 60)
+        }
+        let opened = Memory(), first = make(EdgeBench(), Log(), guide: guide(opened, delay: 0.2)).0
+        defer { first.dock.removeFromScreen() }
+        first.dock.setPinned(true)
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(opened.isDone && first.dock.state.shown == .open)
+
+        let warned = Memory(), second = make(EdgeBench(), Log(), controller: MeetingController(preview: .recording, meetingID: UUID(), startedAt: Date(), warnings: [.lowDisk]), guide: guide(warned)).0
+        defer { second.dock.removeFromScreen() }
+        try await Task.sleep(for: .milliseconds(150))
+        #expect(!warned.isDone && second.dock.state.shown == .closed)
+
+        let third = make(EdgeBench(), Log(), guide: guide(Memory())).0
+        defer { third.dock.removeFromScreen() }
+        #expect(await EdgeBench.wait { third.dock.state.shown == .peek && third.dock.windowPanel.frame.width > 150 })
+        third.answers.show(Text("500 部の予定です。"))
+        #expect(await EdgeBench.wait { third.dock.windowPanel.frame.width == EdgeWindowMetrics.width })
+        #expect(third.dock.state.shown == .peek)
+        third.answers.lower()
+        #expect(await EdgeBench.wait { third.dock.state.shown == .closed })
     }
 
     /// ⌘A などは、前面のアプリのメニューに頼らずに効く。音声入力の貼り付け（⌘V）と同じ道を通る

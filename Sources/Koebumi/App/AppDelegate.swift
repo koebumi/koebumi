@@ -73,7 +73,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func setupMeetings() {
-        meetingIndicator = MeetingIndicatorController(controller: meetings, settings: settingsStore, navigation: .shared, isPageInFront: { [weak self] in
+        meetingIndicator = MeetingIndicatorController(controller: meetings, settings: settingsStore, navigation: .shared,
+                                                       guide: .remembering("MeetingEdgeGuideShown"), isPageInFront: { [weak self] in
             guard NSApp.isActive, let window = self?.window, window.isVisible, window.isMainWindow else { return false }
             return Navigation.shared.selection == .meetings
         }, open: { [weak self] in

@@ -32,31 +32,44 @@ struct EdgeScreen: Equatable, Sendable {
 
 /// つまみと窓を置く場所の計算。どれも AppKit の座標（上が大きい）
 enum EdgePlacement {
+    /// つまみと、画面の左右の端との間
+    static let edge: CGFloat = 4
     /// つまみと、画面の上下の端との間
     static let tabMargin: CGFloat = 20
     /// 窓と、画面の上下の端との間
     static let windowMargin: CGFloat = 10
-    /// つまみと窓の間。しっぽが入る
-    static let gap: CGFloat = 14
-    /// しっぽの長さと、付け根の高さ
-    static let tail = CGSize(width: 9, height: 18)
-    /// しっぽの真ん中と、窓の上下の端との間。角の丸みに掛からない
-    static let tailInset: CGFloat = 24
+    /// つまみと窓の間
+    static let gap: CGFloat = 8
+    /// 窓の上下の端は、つまみの真ん中からこれより近づけない。画面の隅でも、窓がつまみの横にある
+    static let overlap: CGFloat = 24
+    /// 離したつまみが、端に着くまでの時間
+    static let settleTime = 0.42
 
     /// つまみの場所。position が nil なら、右の端の、通知の下
     static func tab(_ size: CGSize, at position: EdgePosition?, in visible: CGRect) -> CGRect {
         let room = max(0, visible.height - size.height - tabMargin * 2)
         let top = position.map { room * min(1, max(0, $0.height)) } ?? min(room, MeetingNoticePlacement.top - tabMargin)
-        return CGRect(x: position?.side == .left ? visible.minX : visible.maxX - size.width, y: visible.maxY - tabMargin - top - size.height,
+        return CGRect(x: position?.side == .left ? visible.minX + edge : visible.maxX - edge - size.width, y: visible.maxY - tabMargin - top - size.height,
                       width: size.width, height: size.height)
     }
 
-    /// つかんで動かしている間の場所。grab は、つまみの上の端から、つかんだ所までの長さ
-    static func position(pointer: CGPoint, grab: CGFloat, size: CGSize, screens: [EdgeScreen]) -> EdgePosition? {
+    /// 離したつまみが付く所。ポインタのある画面の、つまみの真ん中から近いほうの端
+    static func position(dropping tab: CGRect, pointer: CGPoint, screens: [EdgeScreen]) -> EdgePosition? {
         guard let screen = screen(at: pointer, in: screens) else { return nil }
-        let room = screen.visible.height - size.height - tabMargin * 2
-        let top = screen.visible.maxY - tabMargin - (pointer.y + grab)
-        return EdgePosition(side: pointer.x < screen.frame.midX ? .left : .right, height: room > 0 ? min(1, max(0, top / room)) : 0, screen: screen.id)
+        let room = screen.visible.height - tab.height - tabMargin * 2
+        let top = screen.visible.maxY - tabMargin - tab.maxY
+        return EdgePosition(side: tab.midX < screen.frame.midX ? .left : .right, height: room > 0 ? min(1, max(0, top / room)) : 0, screen: screen.id)
+    }
+
+    /// 離してから time 秒後の場所。少し行き過ぎて戻るが、画面からは出さない
+    static func settling(from: CGRect, to: CGRect, after time: Double, in visible: CGRect) -> CGRect {
+        let t = time / settleTime
+        guard t < 1 else { return to }
+        let s = 1 - exp(-6.5 * t) * cos(7 * t), inner = visible.insetBy(dx: 2, dy: 2)
+        // はみ出した所で離したときは、そこから戻す
+        func between(_ a: CGFloat, _ b: CGFloat, _ low: CGFloat, _ high: CGFloat) -> CGFloat { min(max(a + (b - a) * s, min(low, a)), max(high, a)) }
+        return CGRect(x: between(from.minX, to.minX, inner.minX, inner.maxX - to.width), y: between(from.minY, to.minY, inner.minY, inner.maxY - to.height),
+                      width: to.width, height: to.height)
     }
 
     /// ポインタのある画面。どの画面にも入っていなければ、いちばん近い画面
@@ -67,24 +80,23 @@ enum EdgePlacement {
         return screens.first { NSMouseInRect(point, $0.frame, false) } ?? screens.min { distance($0.frame) < distance($1.frame) }
     }
 
-    /// 窓（しっぽを除く）の場所と、窓の上の端からしっぽの真ん中までの長さ。
-    /// 真ん中をつまみにそろえ、画面からはみ出す分は窓だけをずらす。top を渡すと、上の端をそこにそろえる（文が増えても、読んでいる所を動かさない）
-    static func window(_ size: CGSize, tab: CGRect, side: EdgeSide, in visible: CGRect, top: CGFloat? = nil) -> (frame: CGRect, tail: CGFloat) {
-        let anchor = tab.maxY - min(tab.height, 64) / 2
+    /// 窓の場所。真ん中をつまみにそろえ、画面からはみ出す分は窓だけをずらす。
+    /// top を渡すと、上の端をそこにそろえる（文が増えても、読んでいる所を動かさない）
+    static func window(_ size: CGSize, tab: CGRect, side: EdgeSide, in visible: CGRect, top: CGFloat? = nil) -> CGRect {
+        let anchor = tab.maxY - min(tab.height, EdgeTabMetrics.height) / 2
         let highest = visible.maxY - windowMargin, lowest = visible.minY + windowMargin + size.height
         // 画面より高い窓は、上をそろえる
         var maxY = min(highest, max(top ?? anchor + size.height / 2, lowest))
-        // しっぽがつまみに届く範囲から出さない
-        let inset = min(tailInset, size.height / 2)
+        // つまみの横から離さない
+        let inset = min(overlap, size.height / 2)
         maxY = min(max(maxY, anchor + inset), anchor + size.height - inset)
-        let x = side == .right ? tab.minX - gap - size.width : tab.maxX + gap
-        var frame = CGRect(x: x, y: maxY - size.height, width: size.width, height: size.height)
-        // 狭い画面では、下中央の音声バーと重なる。しっぽが届く範囲で、上へずらす
+        var frame = CGRect(x: side == .right ? tab.minX - gap - size.width : tab.maxX + gap, y: maxY - size.height, width: size.width, height: size.height)
+        // 狭い画面では、下中央の音声バーと重なる。つまみの横にいられる範囲で、上へずらす
         let bar = MeetingNoticePlacement.voiceBarArea(in: visible)
         if frame.intersects(bar) {
             frame.origin.y = max(frame.minY, min(bar.maxY, highest - size.height, anchor - inset))
         }
-        return (frame, frame.maxY - anchor)
+        return frame
     }
 }
 
@@ -94,6 +106,8 @@ struct EdgeHover: Equatable {
     static let openDelay = 0.12
     /// つまみと窓のすき間を通る間に閉じない
     static let closeDelay = 0.45
+    /// 動かした後に開いた窓は、ポインタが離れた所にあっても、これだけは出しておく。すぐ閉じると、ちらついて見える
+    static let landedDelay = 2.0
     /// これより動いたら、押したのではなく動かしたとみなす（pt）
     static let slop: CGFloat = 3
 
@@ -181,9 +195,11 @@ struct EdgeHover: Equatable {
         (isOpen, isPeeking) = (false, false)
     }
 
-    mutating func endDrag() {
+    /// 端に着いた
+    mutating func endDrag(at now: Double) {
         isDragging = false
         open()
+        if !isPinned, !isHeld { closeAt = now + Self.landedDelay }
     }
 
     /// 開いている窓は、そのままにする

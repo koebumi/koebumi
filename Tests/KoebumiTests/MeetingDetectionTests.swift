@@ -822,7 +822,7 @@ private final class FakeMonitor: AudioUseMonitoring, @unchecked Sendable {
         #expect(await bench.wait { notice.panel.isVisible && notice.panel.alphaValue == 1 })
         #expect(!notice.panel.isKeyWindow && !notice.panel.canBecomeKey && notice.panel.sharingType == .none)
         // 同じ場所に、録音中の小さな窓が後から出る
-        indicator.setFrame(EdgePlacement.tab(CGSize(width: 46, height: 66), at: nil, in: notice.panel.screen?.visibleFrame ?? screen), display: false)
+        indicator.setFrame(EdgePlacement.tab(CGSize(width: 36, height: 80), at: nil, in: notice.panel.screen?.visibleFrame ?? screen), display: false)
         indicator.orderFrontRegardless()
         #expect(await bench.wait { !notice.panel.frame.intersects(indicator.frame) })
         bench.detector.dismiss()
@@ -847,8 +847,8 @@ private final class FakeMonitor: AudioUseMonitoring, @unchecked Sendable {
         // 開いた窓とも重ならない。窓が高くて上下に入らなければ、横に置く
         for height in [290.0, 560, 780] {
             for position in stride(from: 0.0, through: 1, by: 0.1) {
-                let tab = EdgePlacement.tab(CGSize(width: 46, height: 66), at: EdgePosition(side: .right, height: position, screen: ""), in: screen)
-                let window = EdgePlacement.window(CGSize(width: 330, height: height), tab: tab, side: .right, in: screen).frame
+                let tab = EdgePlacement.tab(CGSize(width: 36, height: 80), at: EdgePosition(side: .right, height: position, screen: ""), in: screen)
+                let window = EdgePlacement.window(CGSize(width: 340, height: height), tab: tab, side: .right, in: screen)
                 let frame = MeetingNoticePlacement.frame(size: size, in: screen, moved: nil, avoiding: [tab, window])
                 #expect(screen.contains(frame) && !frame.intersects(tab) && !frame.intersects(window), "\(height) \(position) \(frame)")
             }
