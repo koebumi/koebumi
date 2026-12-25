@@ -59,6 +59,10 @@ struct ProbeEvent: Codable, Equatable, Sendable {
         case noAddress
         /// 会議の画面ではなくなった（ほかのタブに移った、通話が終わった）
         case notMeeting
+        /// 会議のページの位置が読めないか、ウインドウの中にない
+        case noArea
+        /// 撮っている間に、ページかウインドウの位置か大きさが変わった
+        case moved
         /// 木のウインドウから、撮るための番号を引けない
         case noWindowNumber
         /// 設定がないか、控えを書けないので、変えなかった
@@ -125,6 +129,8 @@ struct ProbeEvent: Codable, Equatable, Sendable {
     var file: String?
     var width: Int?
     var height: Int?
+    /// 画像に残した範囲の、ウインドウの中の位置。ウインドウ全体なら nil
+    var area: ProbeRect?
     var isOnScreen: Bool?
     var part: Part?
     var reason: Reason?

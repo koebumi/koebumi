@@ -49,6 +49,8 @@ private final class FakeTree: ProbeTreeSource, @unchecked Sendable {
 
     let state = Locked(State())
     let clock: Locked<TimeInterval>
+    /// 今は返事がない要素か。ウインドウの URL は document と聞く
+    let isQuiet = Locked<(@Sendable (String) -> Bool)?>(nil)
     /// 要素を読んだ直後に起こすこと
     let onRead = Locked<(@Sendable (String) -> Void)?>(nil)
 
@@ -68,6 +70,7 @@ private final class FakeTree: ProbeTreeSource, @unchecked Sendable {
     }
     func document(_ window: ProbeElement) -> ProbeAnswer<String> {
         state.withLock { $0.asks += 1 }
+        if isQuiet.value?("document") == true { return .busy }
         let name = window.raw.base as! String, answer = ask { $0.documents[name] }
         return answer != .busy && state.value.items[name] == nil ? .gone : answer
     }
@@ -92,6 +95,7 @@ private final class FakeTree: ProbeTreeSource, @unchecked Sendable {
 
     func read(_ element: ProbeElement) -> ProbeRead {
         let name = element.raw.base as! String, time = clock.value
+        if isQuiet.value?(name) == true { return .busy }
         let (result, cost): (ProbeRead, TimeInterval) = state.withLock { state in
             state.reads += 1
             if state.isBusy || time < state.busyUntil { return (.busy, state.cost) }
@@ -121,11 +125,18 @@ private final class FakeCamera: ProbeCamera, @unchecked Sendable {
     var shots: Int { captured.value.count }
     /// 撮っている間に起こすこと
     let onCapture = Locked<(@Sendable () -> Void)?>(nil)
-    /// 一覧を頼まれたまま、返さない間
-    let isListStuck = Locked(false)
+    /// 一覧を頼まれたら、これを呼んだ後、待たせているものを release() まで返さない
+    let onStuckList = Locked<(@Sendable () -> Void)?>(nil)
+    private let stuck = Locked<CheckedContinuation<Void, Never>?>(nil)
+    func release() { stuck.value?.resume() }
     var isAllowed: Bool { allowed.value }
     func windows() async throws -> [ProbeCameraWindow] {
-        while isListStuck.value { try await Task.sleep(for: .milliseconds(5)) }
+        if let onStuckList = onStuckList.value {
+            await withCheckedContinuation {
+                stuck.value = $0
+                onStuckList()
+            }
+        }
         return list.value
     }
     func capture(_ id: UInt32) async throws -> CGImage {
@@ -810,7 +821,7 @@ private final class Bench: @unchecked Sendable {
         case .silent:
             #expect(closed.isEmpty && !whileAway.contains { $0.k == .round || $0.k == .image } && bench.events.contains { $0.node?.value == "佐藤 次郎" })
             #expect(text.contains("分からない時間のうち: 返事がない 10."), "\(text)")
-        case .gone, .quit: #expect(closed.map(\.reason) == [nil] && !whileAway.contains { $0.w == 1 && $0.k != .closed } && text.contains("ウインドウが閉じた: 1 回"), "\(text)")
+        case .gone, .quit: #expect(closed.map(\.reason) == [nil] && !whileAway.contains { $0.w == 1 && $0.k != .closed } && text.contains("ウインドウが閉じた: 1 回") && text.contains("会議だと分かってからの 10."), "\(text)")
         case .otherTab: #expect(closed.map(\.reason) == [.notMeeting] && !whileAway.contains { $0.k == .round } && text.contains("会議の画面でない 20.0 秒"), "\(text)")
         }
     }
@@ -847,6 +858,239 @@ private final class Bench: @unchecked Sendable {
         bench.finish()
         let sections = try ProbeReport(bench.folder).text().components(separatedBy: "## ウインドウ ")
         #expect(sections[1].contains("読めた 10.0 秒（100%）、中身が出ない 0.0 秒") && sections[2].contains("読めた 0.0 秒（0%）、中身が出ない 10.0 秒（100%）"), "\(sections)")
+    }
+
+    /// タブの帯（ウインドウの上 80 ポイント）と右半分の銀行が赤い、会議の画面
+    private static func painted(split: Bool) -> CGImage {
+        let context = CGContext(data: nil, width: 1920, height: 1200, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+        context.setFillColor(CGColor(srgbRed: 1, green: 0, blue: 0, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: 1920, height: 1200))
+        context.setFillColor(CGColor(srgbRed: 0, green: 1, blue: 0, alpha: 1))
+        // CoreGraphics は左下が原点
+        context.fill(CGRect(x: 0, y: 0, width: split ? 960 : 1920, height: 1040))
+        return context.makeImage()!
+    }
+
+    /// 画像の四隅の画素に、赤があるか
+    private static func hasRed(_ url: URL) throws -> Bool {
+        let source = try #require(CGImageSourceCreateWithURL(url as CFURL, nil)), image = try #require(CGImageSourceCreateImageAtIndex(source, 0, nil))
+        var pixels = [UInt8](repeating: 0, count: image.width * image.height * 4)
+        let context = CGContext(data: &pixels, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: image.width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+        context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        return stride(from: 0, to: pixels.count, by: 4).contains { pixels[$0] > 128 }
+    }
+
+    private enum Layout: CaseIterable { case belowTabs, split, scrolled }
+
+    /// 画像には、会議のページのほかに、タブの帯も、並べた別のページも入れない
+    @Test(arguments: Layout.allCases) private func imagesShowOnlyTheMeetingPage(_ layout: Layout) async throws {
+        let bench = try Bench()
+        bench.camera.image.value = Self.painted(split: layout == .split)
+        bench.open(title: "Meet", url: Self.meet, content: [])
+        let visible = rect(100, 130, layout == .split ? 480 : 960, 520)
+        // Safari では、スクロールするとページの要素が、上のタブの帯の後ろまで伸びる
+        bench.tree.change("page") { $0.node.frame = layout == .scrolled ? rect(100, -400, 960, 3000) : visible }
+        if layout == .scrolled {
+            bench.tree.set("scroll", ProbeNode(role: "AXScrollArea", frame: visible), ["page"])
+            bench.tree.change("window") { $0.children = ["scroll"] }
+        }
+        #expect(bench.probe.open())
+        await bench.run(until: 1.5)
+        bench.finish()
+        let images = bench.events.filter { $0.k == .image }
+        #expect(images.count >= 2 && images.allSatisfy { $0.width == visible.width && $0.height == 520 })
+        for image in images { #expect(try !Self.hasRed(bench.window.appendingPathComponent(image.file!))) }
+        #expect(try log(bench).split(separator: "\n").filter { $0.contains("\"image\"") && $0.contains("\"y\":80") }.count == images.count)
+    }
+
+    /// 位置が読めないか、撮っている間に変わったら、捨てて理由を残す
+    @Test(arguments: ["none", "empty", "moved", "windowMoved"]) func anImageWithoutACertainPlaceIsNotKept(_ kind: String) async throws {
+        let bench = try Bench()
+        bench.camera.image.value = Scene().image(scale: 0.1)
+        bench.open(title: "Meet", url: Self.meet, content: [])
+        if kind == "none" { bench.tree.change("page") { $0.node.frame = nil } }
+        if kind == "empty" { bench.tree.change("page") { $0.node.frame = rect(5000, 5000, 100, 100) } }
+        bench.camera.onCapture.value = { [tree = bench.tree] in
+            tree.change(kind == "moved" ? "page" : "window") { $0.node.frame!.height -= kind.hasSuffix("oved") ? 10 : 0 }
+        }
+        #expect(bench.probe.open())
+        await bench.run(until: 3)
+        bench.finish()
+        #expect(!bench.events.contains { $0.k == .image } && bench.events.contains { $0.k == .round })
+        #expect(try log(bench).contains((kind.hasSuffix("oved") ? "\"moved\"" : "\"noArea\"")))
+    }
+
+    /// ほかのアプリが真にしていた設定が、読めた後か、読めないと決めた後に、偽になる
+    @Test(arguments: [true, false]) func aSettingTurnedOffByAnotherAppIsAskedAgain(_ wasReadable: Bool) async throws {
+        let bench = try Bench()
+        bench.camera.allowed.value = false
+        bench.tree.state.withLock {
+            ($0.missing, $0.flags) = (["AXManualAccessibility"], ["AXEnhancedUserInterface": true])
+            $0.needs = wasReadable ? "AXEnhancedUserInterface" : "x"
+        }
+        bench.open(title: "Meet", url: Self.meet, content: [])
+        #expect(bench.probe.open())
+        await bench.run(until: 40) { [tree = bench.tree] time in
+            if time == 20 { tree.state.withLock { ($0.flags["AXEnhancedUserInterface"], $0.needs) = (false, "AXEnhancedUserInterface") } }
+        }
+        #expect(bench.events.last { $0.k == .status }?.status?.state == .read)
+        bench.finish()
+        // 初めに見た値が真だったので、会議の後も真のまま
+        #expect(bench.tree.state.value.sets == ["AXEnhancedUserInterface=true"] && bench.remembered.isEmpty)
+    }
+
+    /// ほかのアプリと取り合いになっても、切り替え続けない。初めは偽だったので、終わったら偽に戻す
+    @Test func aContestedSettingIsNotAskedAllTheTime() async throws {
+        let bench = try Bench()
+        bench.camera.allowed.value = false
+        bench.tree.state.withLock { ($0.missing, $0.needs) = (["AXManualAccessibility"], "AXEnhancedUserInterface") }
+        bench.open(title: "Meet", url: Self.meet, content: [])
+        #expect(bench.probe.open())
+        await bench.run(until: 60) { [tree = bench.tree] _ in tree.state.withLock { $0.flags["AXEnhancedUserInterface"] = false } }
+        let asks = bench.tree.state.value.sets.count
+        #expect(asks >= 3 && asks <= 6, "\(asks)")
+        await bench.run(until: 75)
+        bench.finish()
+        #expect(bench.tree.state.value.flags["AXEnhancedUserInterface"] == false && bench.tree.state.value.sets.last == "AXEnhancedUserInterface=false")
+    }
+
+    private enum Unread: CaseIterable { case emptyTeams, laterCheck, window }
+
+    /// URL で会議だと分かるのに読めないウインドウも、理由と一緒に報告に出す
+    @Test(arguments: Unread.allCases) private func aMeetingThatCannotBeReadIsReported(_ kind: Unread) async throws {
+        let bench = try Bench(), asks = Locked(0)
+        bench.open(title: "ひみつの題名", url: kind == .emptyTeams ? "https://teams.microsoft.com/v2/" : Self.meet, content: [], isFilled: kind != .emptyTeams)
+        if kind == .laterCheck { bench.camera.allowed.value = false }
+        bench.tree.isQuiet.value = { name in
+            switch kind {
+            case .emptyTeams: false
+            case .window: name == "window"
+            case .laterCheck: name == "document" && asks.withLock { $0 += 1; return $0 > 1 && $0 % 2 == 1 }
+            }
+        }
+        #expect(bench.probe.open())
+        await bench.run(until: 10)
+        bench.finish()
+        let text = try ProbeReport(bench.folder).text()
+        #expect(text.contains("会議 1 個、不明 0 個") && text.contains("会議だが読めなかった"), "\(text)")
+        #expect(text.contains(kind == .emptyTeams ? "中身が出ない 10.0 秒" : "返事がない 10.0 秒"), "\(text)")
+        #expect(try !log(bench).contains("ひみつ") && bench.camera.shots == 0)
+    }
+
+    /// 通話のボタンのほかに、返事をしないボタンがある
+    @Test func aSilentButtonDoesNotHideTheCall() async throws {
+        // 確かめる順番は決まっていないので、名前を変えて何度か試す
+        for i in 0..<12 {
+            let bench = try Bench(), names = ["leave\(i)", "mic\(i)", "other\(i)"]
+            bench.camera.allowed.value = false
+            for (name, title) in zip(names, ["Leave", "Mute", "Mute"]) { bench.tree.set(name, ProbeNode(role: "AXButton", title: title)) }
+            bench.open(title: "Teams", url: "https://teams.microsoft.com/v2/", content: names)
+            bench.tree.isQuiet.value = { [time = bench.time] in $0 == names[2] && time.value > 5 }
+            #expect(bench.probe.open())
+            await bench.run(until: 15)
+            #expect(bench.events.contains { $0.k == .round && $0.t > 10 }, "\(i)")
+        }
+    }
+
+    /// 撮っている 2 秒の間に、銀行に移って戻る
+    @Test func anImageAcrossAVisitToAnotherTabIsNotKept() async throws {
+        let bench = try Bench()
+        bench.camera.image.value = Scene().image(scale: 0.1)
+        bench.open(title: "Meet", url: Self.meet, content: [])
+        bench.camera.onCapture.value = { [weak bench] in
+            guard let bench, bench.time.value == 5 else { return }
+            func round() {
+                bench.time.withLock { $0 += 0.5 }
+                bench.probe.treeRound()
+            }
+            bench.showBank()
+            round()
+            bench.back(to: "page", title: "Meet")
+            for _ in 0..<3 { round() }
+        }
+        #expect(bench.probe.open())
+        await bench.run(until: 10)
+        bench.finish()
+        #expect(!bench.events.contains { $0.k == .image && $0.t == 5 } && bench.events.contains { $0.k == .image && $0.t > 7 })
+        #expect(bench.events.contains { $0.part == .discardedImage && $0.reason == .notMeeting })
+    }
+
+    /// 大きい Teams の木で、通話のボタンが 10 秒ごとに 0.5 秒だけ消える
+    @Test func buttonsThatFlickerAreFoundAgainAtOnce() async throws {
+        let bench = try Bench(app: "com.microsoft.teams2"), many = (0..<5000).map { "x\($0)" }
+        bench.camera.allowed.value = false
+        for name in many { bench.tree.set(name, ProbeNode(role: "AXStaticText", value: name)) }
+        let groups = (0..<10).map { "g\($0)" }
+        for (i, group) in groups.enumerated() { bench.tree.set(group, ProbeNode(role: "AXGroup"), Array(many[i * 500..<(i + 1) * 500])) }
+        func buttons(_ isThere: Bool) {
+            for (name, id) in [("leave", "hangup-button"), ("mic", "microphone-button")] {
+                if isThere { bench.tree.set(name, ProbeNode(role: "AXButton", identifier: id)) } else { bench.tree.state.withLock { $0.items[name] = nil } }
+            }
+            bench.tree.set("bar", ProbeNode(role: "AXGroup"), isThere ? ["leave", "mic"] : [])
+        }
+        buttons(true)
+        bench.open(title: "定例 | Microsoft Teams", content: groups + ["bar"])
+        #expect(bench.probe.open())
+        await bench.run(until: 60) { buttons($0.truncatingRemainder(dividingBy: 10) != 9.5) }
+        bench.finish()
+        let text = try ProbeReport(bench.folder).text(), share = text.firstMatch(of: #/読めた [0-9.]+ 秒（([0-9]+)%）/#).flatMap { Int($0.output.1) }
+        #expect((share ?? 0) >= 85, "\(text.split(separator: "\n").first { $0.contains("分かってから") } ?? "")")
+    }
+
+    /// 前の確かめの後にタブを移り、題名を読んだ後に戻る
+    @Test func aTitleReadOnAnotherTabIsNotKept() async throws {
+        let bench = try Bench(), step = Locked(0)
+        bench.camera.allowed.value = false
+        bench.open(title: "Meet", url: Self.meet, content: [])
+        bench.tree.onRead.value = { [weak bench] name in
+            guard let bench, bench.time.value >= 3 else { return }
+            if step.value == 0, name == "page" {
+                step.value = 1
+                bench.showBank()
+            } else if step.value == 1, name == "window" {
+                step.value = 2
+                bench.back(to: "page", title: "Meet")
+            }
+        }
+        #expect(bench.probe.open())
+        await bench.run(until: 6)
+        bench.finish()
+        #expect(try step.value == 2 && !log(bench).contains("ひみつ") && bench.events.contains { $0.window?.title == "Meet" })
+    }
+
+    /// `--meeting-window-tree` を Ctrl-C で止めても、設定を戻し、伏せる前の文を消してから、報告を返す
+    @Test func interruptingTheTreeCommandCleansUp() throws {
+        let bench = try Bench(), interrupted = DispatchSemaphore(value: 0), folder = bench.folder.appendingPathComponent("tree", isDirectory: true)
+        bench.camera.allowed.value = false
+        bench.tree.state.withLock { ($0.missing, $0.needs) = (["AXEnhancedUserInterface"], "AXManualAccessibility") }
+        bench.open(title: "ひみつの会議", url: Self.meet, content: [])
+        // 本物の合図を送る。SIGINT は、テストを動かす側も使う
+        let source = CLI.onSignal(SIGUSR2, interrupted)
+        defer { source.cancel() }
+        var sources = bench.sources
+        sources.clock = { ProcessInfo.processInfo.systemUptime }
+        // 設定を変えたら、止める
+        sources.processes = { [tree = bench.tree, running = bench.running] in
+            if tree.state.value.flags["AXManualAccessibility"] == true { kill(getpid(), SIGUSR2) }
+            return running.value
+        }
+        let start = Date(), text = CLI.recordTree(in: folder, sources, for: 600, until: interrupted)
+        #expect(text?.contains("会議 1 個") == true && text?.contains("ひみつ") == false && Date().timeIntervalSince(start) < 300)
+        #expect(!FileManager.default.fileExists(atPath: folder.path))
+        #expect(bench.tree.state.value.sets == ["AXManualAccessibility=true", "AXManualAccessibility=false"] && bench.remembered.isEmpty)
+    }
+
+    /// ウインドウの URL は会議のままでも、読んでいるページが別のページになったら、読まない
+    @Test func aPageThatNavigatesAwayIsNotRead() async throws {
+        let bench = try Bench()
+        bench.open(title: "Meet", url: Self.meet, content: [])
+        #expect(bench.probe.open())
+        await bench.run(until: 3)
+        bench.tree.set("money", ProbeNode(role: "AXStaticText", value: "ひみつの残高"))
+        bench.tree.change("page") { ($0.node.url, $0.children) = ("https://example.com/secret", ["money"] + Bench.filler) }
+        await bench.run(until: 6)
+        bench.finish()
+        #expect(try !log(bench).contains("ひみつ") && !bench.events.contains { $0.k == .image && $0.t >= 3 })
     }
 
     /// ウインドウが URL を教えないアプリでも、タブの多いウインドウの中から、続きを探して見つける
@@ -1130,14 +1374,15 @@ private final class Bench: @unchecked Sendable {
     @Test func aStuckWindowListIsReported() async throws {
         let bench = try Bench()
         bench.open(title: "Meet - abc-defg-hij", url: Self.meet, content: [])
-        bench.camera.isListStuck.value = true
+        let (asked, ask) = AsyncStream.makeStream(of: Void.self)
+        bench.camera.onStuckList.value = { ask.yield() }
         #expect(bench.probe.open())
         bench.probe.treeRound()
         let round = Task { await bench.probe.imageRound() }
-        try await Task.sleep(for: .milliseconds(100))
+        for await _ in asked { break }
         bench.time.value = 10
         bench.finish()
-        bench.camera.isListStuck.value = false
+        bench.camera.release()
         await round.value
         #expect(bench.events.contains { $0.reason?.rawValue == "listStuck" })
     }
@@ -1305,6 +1550,8 @@ private final class Bench: @unchecked Sendable {
         bench.tree.set("input", ProbeNode(role: "AXTextArea", title: "Alice Smith にメッセージ", value: "alice@example.com", frame: rect(700, 560, 200, 40)))
         let content = ["tile0", "tile1", "chat", "input"] + Bench.filler
         bench.open(title: "Meet – ひみつの定例 - Google Chrome", url: "https://meet.google.com/abc-defg-hij", content: content, isFilled: false)
+        // 画像は、ウインドウの (12, 8) から始まる
+        bench.tree.change("page") { $0.node.frame = rect(112, 58, 940, 580) }
         bench.tree.set("banner", ProbeNode(role: "AXStaticText", classes: ["shareBar"], value: "Alice Smith is presenting", frame: rect(300, 60, 200, 20)))
         func isTalking(_ time: TimeInterval) -> Bool { time >= 0 && Int(time / 5) % 2 == 1 }
         #expect(bench.probe.open())
@@ -1342,7 +1589,7 @@ private final class Bench: @unchecked Sendable {
         let borders = try #require(text.components(separatedBy: "### 相手の音と一緒に現れる枠").last?.components(separatedBy: "###").first)
         // 名前の番号は、記録に出てきた順。タイルの説明と入力欄の題名の後に、Alice のタイルの名前が出てくる
         let place = try #require(borders.split(separator: "\n").first { $0.hasPrefix("- 横 ") })
-        #expect(borders.contains("- 色 #1") && place.hasPrefix("- 横 26・縦 26・大きさ 448×23") && place.contains("重なる名前 P3"), "\(borders)")
+        #expect(borders.contains("- 色 #") && place.hasPrefix("- 横 26・縦 26・大きさ 448×23") && place.contains("、色 #1") && place.contains("重なる名前 P3"), "\(borders)")
         let sharing = try #require(text.components(separatedBy: "### 画面の共有").last)
         #expect(sharing.contains("共有中の語が現れた: 1 回") && sharing.contains("クラス C") && sharing.contains("is presenting"), "\(sharing)")
         #expect(text.contains("Meet の Web 版、Chrome、理由: ウインドウの URL"))

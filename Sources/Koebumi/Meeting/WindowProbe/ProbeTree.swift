@@ -43,13 +43,13 @@ struct ProbeNode: Codable, Equatable, Sendable {
     var url: String?
     var frame: ProbeRect?
 
-    static let webArea = "AXWebArea"
+    static let webArea = "AXWebArea", scrollArea = "AXScrollArea"
     /// ブラウザのタブ。ほかのページの題名が入っている
     static let tabSubrole = "AXTabButton"
 
     /// 入れ物と、ウインドウの枠のボタンのほか。中身を出していないページにも、入れ物だけはあることがある
     var isContent: Bool {
-        !["AXWindow", "AXGroup", "AXScrollArea", "AXSplitGroup", "AXUnknown", Self.webArea].contains(role)
+        !["AXWindow", "AXGroup", Self.scrollArea, "AXSplitGroup", "AXUnknown", Self.webArea].contains(role)
             && !["AXCloseButton", "AXMinimizeButton", "AXZoomButton", "AXFullScreenButton"].contains(subrole)
     }
 }
@@ -138,6 +138,19 @@ struct ProbeTreeReader {
     /// 覚えている要素の数
     var count: Int { known.count }
     func contains(_ element: ProbeElement) -> Bool { known[element] != nil }
+    func parent(of element: ProbeElement) -> ProbeElement? { known[element]?.parent }
+
+    /// いちばん外側のページと、その外側のスクロールする領域
+    var page: (element: ProbeElement, scrolls: [ProbeElement])? {
+        // 番号は、上にある要素から順に付く
+        guard let page = known.filter({ $0.value.node.role == ProbeNode.webArea }).min(by: { $0.value.id < $1.value.id }) else { return nil }
+        var scrolls: [ProbeElement] = [], next = page.value.parent
+        while let element = next, let above = known[element] {
+            if above.node.role == ProbeNode.scrollArea { scrolls.append(element) }
+            next = above.parent
+        }
+        return (page.key, scrolls)
+    }
 
     /// 1 回分を読む。hasTime が false を返したら、続きを次の回に残す。
     /// hasTimeForRecent は、最近変わった要素の読み直しに使ってよい時間。全部を使うと、変化の多い画面では残りの要素にいつまでも進めない
@@ -259,7 +272,8 @@ struct ProbeTreeReader {
 /// ウインドウの中の、いちばん外側のページを、上から順に探す。1 回で見終わらなければ、続きを次に見る
 struct ProbePageSearch {
     enum Result {
-        case found(ProbeElement, ProbeNode)
+        /// scrolls は、ページの外側のスクロールする領域。ページの位置は、見えている範囲より大きいことがある
+        case found(ProbeElement, ProbeNode, scrolls: [ProbeElement])
         /// 最後まで見たが、なかった
         case none
         case more
@@ -267,22 +281,23 @@ struct ProbePageSearch {
 
     /// ページは、ふつう 40 個ほど見れば見つかる
     private static let limit = 2000
-    private var queue: [ProbeElement]
+    private var queue: [(element: ProbeElement, scrolls: [ProbeElement])]
     private var seen: Set<ProbeElement>
     private var next = 0
 
-    init(_ window: ProbeElement) { (queue, seen) = ([window], [window]) }
+    init(_ window: ProbeElement) { (queue, seen) = ([(window, [])], [window]) }
 
     mutating func step(hasTime: () -> Bool, read: (ProbeElement) -> ProbeRead, accept: (ProbeNode) -> Bool = { _ in true }) -> Result {
         while next < queue.count, next < Self.limit {
             guard hasTime() else { return .more }
-            let element = queue[next]
+            var (element, scrolls) = queue[next]
             next += 1
             guard case .node(let node, let children) = read(element) else { continue }
             if node.role == ProbeNode.webArea {
-                if accept(node) { return .found(element, node) }
+                if accept(node) { return .found(element, node, scrolls: scrolls) }
             } else if node.subrole != ProbeNode.tabSubrole {
-                for child in children where seen.insert(child).inserted { queue.append(child) }
+                if node.role == ProbeNode.scrollArea { scrolls.append(element) }
+                for child in children where seen.insert(child).inserted { queue.append((child, scrolls)) }
             }
         }
         return .none
@@ -313,7 +328,9 @@ struct ProbeAccess {
 
     /// 頼んだ後、木ができるのを待つ時間（秒）
     static let patience: TimeInterval = 3
-    private static let steps: [(level: Level, attribute: String)] = [(.manual, "AXManualAccessibility"), (.enhanced, "AXEnhancedUserInterface")]
+    /// 頼み直す間隔（秒）。ほかのアプリと設定を取り合って、切り替え続けないため
+    static let askAgainEvery: TimeInterval = 10
+    static let steps: [(level: Level, attribute: String)] = [(.manual, "AXManualAccessibility"), (.enhanced, "AXEnhancedUserInterface")]
 
     /// 最後に真にしたもの
     private(set) var level = Level.untouched
@@ -321,11 +338,19 @@ struct ProbeAccess {
     private(set) var isReadable = false
     private var next = 0
     private var waitsSince: TimeInterval?
+    /// 初めに見た値。真だったものは、頼み直しても、会議の後に偽へ戻さない
+    private var first: [String: Bool]
+    /// 1 度は真だったもの。偽に戻っていたら、頼み直す
+    private var wasOn: Set<String>
+    private var askedAt = -TimeInterval.infinity
 
-    /// 中身が読めたかを伝える。空のまま待ち終わっていれば、次の設定を頼む。伝えることができたら、それを返す
-    mutating func observe(hasContent: Bool, at now: TimeInterval, ask: (String) -> Outcome) -> (level: Level, isSettled: Bool)? {
-        guard !isReadable else { return nil }
+    init(first: [String: Bool]) { (self.first, wasOn) = (first, Set(first.filter(\.value).keys)) }
+
+    /// 中身が読めたかを伝える。空のまま待ち終わっていれば、偽に戻った設定を頼み直すか、次の設定を頼む。伝えることができたら、それを返す
+    mutating func observe(hasContent: Bool, at now: TimeInterval, ask: (_ attribute: String, _ wasOnAtFirst: Bool) -> Outcome) -> (level: Level, isSettled: Bool)? {
         if hasContent {
+            waitsSince = nil
+            guard !isReadable else { return nil }
             isReadable = true
             return (level, true)
         }
@@ -334,15 +359,33 @@ struct ProbeAccess {
             waitsSince = now
             return nil
         }
-        guard now - since >= Self.patience, next <= Self.steps.count else { return nil }
+        guard now - since >= Self.patience else { return nil }
+        waitsSince = now
+        if now - askedAt >= Self.askAgainEvery {
+            var isAsked = false
+            for step in Self.steps where wasOn.contains(step.attribute) {
+                let outcome = ask(step.attribute, first[step.attribute] == true)
+                if outcome == .asked || outcome == .unavailable { askedAt = now }
+                if outcome == .asked { (level, isAsked) = (step.level, true) }
+            }
+            if isAsked {
+                isReadable = false
+                return (level, false)
+            }
+        }
+        guard !isReadable, next <= Self.steps.count else { return nil }
         while next < Self.steps.count {
-            let step = Self.steps[next], outcome = ask(step.attribute)
-            if outcome == .noAnswer { return nil }
+            let step = Self.steps[next], outcome = ask(step.attribute, first[step.attribute] == true)
+            if outcome == .noAnswer {
+                waitsSince = since
+                return nil
+            }
             next += 1
             if outcome == .unavailable { continue }
-            waitsSince = now
+            first[step.attribute] = first[step.attribute] ?? (outcome == .alreadyOn)
+            wasOn.insert(step.attribute)
             guard outcome == .asked else { return nil }
-            level = step.level
+            (level, askedAt) = (step.level, now)
             return (level, false)
         }
         next += 1

@@ -77,6 +77,10 @@ struct ProbeReport {
         var time: TimeInterval
         /// 画像の 1 画素が何ポイントか
         var scale: Double
+        /// 画像の左上の、ウインドウの中の位置
+        var origin: CGPoint
+        /// 画像の中の位置（画素）を、木と同じ、ウインドウの中の位置（ポイント）にする
+        func place(_ rect: CGRect) -> CGRect { rect.applying(CGAffineTransform(a: scale, b: 0, c: 0, d: scale, tx: origin.x, ty: origin.y)) }
         var borders: [ProbePixels.Border]
         var cells: ProbePixels.Cells
         var isOnScreen: Bool
@@ -95,7 +99,9 @@ struct ProbeReport {
         var closed: [ProbeEvent] = []
         /// 会議だと分かってからの様子
         var statuses: [(start: TimeInterval, end: TimeInterval, status: ProbeEvent.Status)] = []
-        var isMeeting: Bool { infos.contains { $0.info.kind != nil } }
+        /// URL は会議でも、通話のボタンがないと分かった画面だけなら、会議ではない
+        var isMeeting: Bool { infos.contains { $0.info.kind != nil } && (statuses.isEmpty || statuses.contains { $0.status.state != .away }) }
+        var isUnread: Bool { rounds.isEmpty && images.isEmpty }
     }
 
     private static let otherBrowser = "ほかのブラウザ"
@@ -259,11 +265,17 @@ struct ProbeReport {
             last = line
         }
         func count(_ events: [ProbeEvent], _ part: ProbeEvent.Part?, _ reason: ProbeEvent.Reason) -> Int { events.filter { $0.part == part && $0.reason == reason }.count }
+        if window.isUnread {
+            let states = window.statuses.map(\.status), reasons = states.compactMap(\.reason) + window.skips.compactMap(\.reason)
+            let texts = (states.contains { $0.state == .empty } ? [Self.text(.empty)] : []) + reasons.map(Self.text)
+            out.append("- 会議だが読めなかった。理由: \(texts.isEmpty ? "分からない" : Self.unique(texts).joined(separator: "、"))")
+        }
         out += describeTime(window)
         out.append("- 会議の画面から移った: \(count(window.closed, nil, .notMeeting)) 回。ウインドウが閉じた: \(window.closed.filter { $0.reason == nil }.count) 回")
         out.append("- 確かめる間に返事がなかった: 木 \(count(window.skips, .tree, .noAnswer)) 回、画像 \(count(window.skips, .image, .noAnswer)) 回")
         for (name, part) in [("木", ProbeEvent.Part.discardedTree), ("画像", .discardedImage)] {
-            out.append("- 後で確かめられずに捨てた\(name): 返事がない \(count(window.skips, part, .noAnswer)) 回、URL がない \(count(window.skips, part, .noAddress)) 回、会議の画面でなくなった \(count(window.skips, part, .notMeeting)) 回")
+            out.append("- 後で確かめられずに捨てた\(name): 返事がない \(count(window.skips, part, .noAnswer)) 回、URL がない \(count(window.skips, part, .noAddress)) 回、会議の画面でなくなった \(count(window.skips, part, .notMeeting)) 回"
+                + (part == .discardedImage ? "、ページの位置が読めない \(count(window.skips, part, .noArea)) 回、位置か大きさが変わった \(count(window.skips, part, .moved)) 回" : ""))
         }
 
         let rounds = window.rounds, times = rounds.compactMap(\.ms)
@@ -425,7 +437,7 @@ struct ProbeReport {
                 // 記録を書き換えられても、フォルダの外は読まない
                 guard let file = image.file, !file.contains("/"), let width = image.width, width > 0,
                       let pixels = ProbePixels.load(window.appendingPathComponent(file), width: width) else { return }
-                let frame = Frame(time: image.t + (image.ms ?? 0) / 2000, scale: Double(width) / Double(pixels.width), borders: pixels.borders(),
+                let frame = Frame(time: image.t + (image.ms ?? 0) / 2000, scale: Double(width) / Double(pixels.width), origin: image.area?.cgRect.origin ?? .zero, borders: pixels.borders(),
                                   cells: pixels.cells(), isOnScreen: image.isOnScreen != false)
                 frames.withLock { $0[i] = frame }
             }
@@ -458,7 +470,7 @@ struct ProbeReport {
         var colors: [Group] = [], places: [Group] = []
         for (i, frame) in frames.enumerated() {
             for border in frame.borders {
-                let rect = CGRect(x: border.rect.minX * frame.scale, y: border.rect.minY * frame.scale, width: border.rect.width * frame.scale, height: border.rect.height * frame.scale)
+                let rect = frame.place(border.rect)
                 func add(_ groups: inout [Group], _ rect: CGRect?) {
                     let j = groups.firstIndex { group in
                         group.color.distance(border.color) <= 90 && (rect.map { ProbePixels.isSame($0, group.rect ?? .null, within: 8) } ?? true)
@@ -500,12 +512,12 @@ struct ProbeReport {
             var first = i
             while first > 0, frames[i].time - frames[first - 1].time <= 2.2 { first -= 1 }
             guard frames[i].time - frames[first].time >= 1.4, let found = ProbePixels.largestStill(frames[first...i].map(\.cells)) else { return nil }
-            let cells = frames[i].cells, size = Double(ProbePixels.cell) * frames[i].scale
+            let cells = frames[i].cells, size = Double(ProbePixels.cell)
             return (frames[i].time, Double(found.rect.width * found.rect.height) / Double(cells.columns * cells.rows),
-                    found.rect.applying(CGAffineTransform(scaleX: size, y: size)), found.detail)
+                    frames[i].place(found.rect.applying(CGAffineTransform(scaleX: size, y: size))), found.detail)
         }
         func text(_ still: (time: TimeInterval, share: Double, rect: CGRect, detail: Double)) -> String {
-            "\(Int(still.rect.width))×\(Int(still.rect.height))（横 \(Int(still.rect.minX))・縦 \(Int(still.rect.minY))、ウインドウの \(Self.percent(still.share))、模様のある所 \(Self.percent(still.detail))）"
+            "\(Int(still.rect.width))×\(Int(still.rect.height))（横 \(Int(still.rect.minX))・縦 \(Int(still.rect.minY))、撮った範囲の \(Self.percent(still.share))、模様のある所 \(Self.percent(still.detail))）"
         }
         if let largest = still.max(by: { $0.share < $1.share }) { out.append("- 2 秒以上動かない、いちばん大きい領域: \(text(largest))、\(Self.seconds(largest.time))") }
         let isRead = grid(window)
@@ -607,6 +619,8 @@ struct ProbeReport {
         case .noAnswer: "会議の画面だと確かめる間に返事がなかった"
         case .noAddress: "会議のウインドウの URL が読めなかった"
         case .notMeeting: "会議の画面ではなくなった"
+        case .noArea: "会議のページの位置が読めなかった"
+        case .moved: "撮る間に位置か大きさが変わった"
         case .noWindowNumber: "ウインドウの番号を引けない"
         case .settingUnreadable: "設定がないので、変えなかった"
         case .settingNotRemembered: "設定の控えを書けないので、変えなかった"
