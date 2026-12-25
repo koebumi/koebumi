@@ -33,6 +33,8 @@ private final class FakeTree: ProbeTreeSource, @unchecked Sendable {
         var reads = 0
         var isAllowed = true
         var isBusy = false
+        /// この要素を読んだら、続く読み取りに返事をしなくなる
+        var busyAfter: String?
         /// 1 要素を読むのにかかる時間
         var cost: TimeInterval = 0
     }
@@ -68,6 +70,7 @@ private final class FakeTree: ProbeTreeSource, @unchecked Sendable {
             state.reads += 1
             if state.isBusy { return (.busy, state.cost) }
             guard let item = state.items[element.raw.base as! String] else { return (.gone, state.cost) }
+            if state.busyAfter == element.raw.base as? String { (state.isBusy, state.busyAfter) = (true, nil) }
             let isHidden = item.node.role == ProbeNode.webArea && state.needs.map { state.flags[$0] != true } == true
             return (.node(item.node, children: isHidden ? [] : item.children.map(Self.element)), state.cost)
         }
@@ -85,6 +88,8 @@ private final class FakeCamera: ProbeCamera, @unchecked Sendable {
     let image = Locked<CGImage?>(nil)
     let allowed = Locked(true)
     let shots = Locked(0)
+    /// 撮っている間に起こすこと
+    let onCapture = Locked<(@Sendable () -> Void)?>(nil)
     /// 一覧を頼まれたまま、返さない間
     let isListStuck = Locked(false)
     var isAllowed: Bool { allowed.value }
@@ -94,6 +99,7 @@ private final class FakeCamera: ProbeCamera, @unchecked Sendable {
     }
     func capture(_ id: UInt32) async throws -> CGImage {
         shots.withLock { $0 += 1 }
+        onCapture.value?()
         guard let image = image.value else { throw Failure() }
         return image
     }
@@ -499,8 +505,8 @@ private final class Bench: @unchecked Sendable {
         // 位置は、ウインドウの左上から数える
         #expect(events.contains { $0.node?.value == "田中 花子" && $0.node?.frame == rect(30, 240, 80, 20) })
         let images = events.filter { $0.k == .image }
-        #expect(images.count == 6 && images.map(\.t) == [12, 12.5, 13, 13.5, 14, 14.5])
-        // 縮めずに残す
+        #expect(images.count == 5 && images.map(\.t) == [12, 12.5, 13, 13.5, 14])
+        // 最後の 1 枚は、撮った後に確かめる前に止まったので残さない。ほかは縮めずに残す
         let pixels = try #require(ProbePixels.load(bench.window.appendingPathComponent(images[0].file!), width: 5000))
         #expect(pixels.width == 960 && pixels.height == 600)
         #expect(bench.monitorStopped.value)
@@ -543,13 +549,13 @@ private final class Bench: @unchecked Sendable {
         bench.tree.state.withLock { $0.isAllowed = false }
         #expect(bench.probe.open())
         await bench.run(until: 2)
-        #expect(bench.tree.state.value.reads == 0 && bench.events.filter { $0.k == .image }.count == 4)
+        #expect(bench.tree.state.value.reads == 0 && bench.events.filter { $0.k == .image }.count == 3)
         #expect(bench.events.filter { $0.reason == .noAccessibility }.count == 1)
         #expect(bench.events.contains { $0.window?.reason == .title })
         bench.tree.state.withLock { $0.isAllowed = true }
         bench.camera.allowed.value = false
         await bench.run(until: 4)
-        #expect(bench.events.filter { $0.reason == .noScreenCapture }.count == 1 && bench.events.filter { $0.k == .image }.count == 4)
+        #expect(bench.events.filter { $0.reason == .noScreenCapture }.count == 1 && bench.events.filter { $0.k == .image }.count == 3)
         #expect(bench.events.contains { $0.k == .round })
     }
 
@@ -643,6 +649,49 @@ private final class Bench: @unchecked Sendable {
         let stopped = bench.camera.shots.value
         await bench.run(until: 33)
         #expect(bench.camera.shots.value > stopped)
+    }
+
+    /// 撮っている間にタブが変わった。木と、許可がないときは一覧の題名で、撮った後にも確かめる
+    @Test(arguments: [true, false]) func anImageTakenWhileThePageChangedIsNotKept(_ isAllowed: Bool) async throws {
+        let bench = try Bench()
+        bench.open(title: "Meet - abc-defg-hij", url: Self.meet, content: [])
+        bench.tree.state.withLock { $0.isAllowed = isAllowed }
+        #expect(bench.probe.open())
+        await bench.run(until: 2)
+        let shots = bench.camera.shots.value, time = bench.time.value
+        #expect(shots > 0)
+        bench.camera.onCapture.value = { [tree = bench.tree, camera = bench.camera] in
+            tree.change("window") { $0.node.title = "ひみつの銀行" }
+            tree.change("page") { $0.node.url = "https://example.com/" }
+            camera.list.withLock { $0[0].title = "ひみつの銀行" }
+        }
+        await bench.run(until: 8)
+        bench.finish()
+        #expect(bench.camera.shots.value == shots + 1 && !bench.events.contains { $0.k == .image && $0.t >= time })
+        let files = try FileManager.default.contentsOfDirectory(atPath: bench.window.path).filter { $0.hasSuffix(".heic") }
+        #expect(files.count == bench.events.filter { $0.k == .image }.count)
+    }
+
+    /// 読んでいる途中で返事がなくなったら、読んだ文は、まだ会議だと分かるまで書かない
+    @Test(arguments: [true, false]) func textReadBeforeTheAppStoppedAnsweringWaitsForConfirmation(_ isStillMeeting: Bool) async throws {
+        let bench = try Bench()
+        bench.tree.set("late", ProbeNode(role: "AXStaticText", value: "途中の文"))
+        bench.open(title: "Meet - abc-defg-hij", url: Self.meet, content: [])
+        #expect(bench.probe.open())
+        await bench.run(until: 2)
+        bench.tree.change("page") { $0.children = ["late"] }
+        bench.tree.state.withLock { $0.busyAfter = "late" }
+        await bench.run(until: 5)
+        #expect(bench.tree.state.value.isBusy)
+        #expect(try !log(bench).contains("途中の文"))
+        bench.tree.state.withLock { $0.isBusy = false }
+        if !isStillMeeting {
+            bench.tree.change("window") { $0.node.title = "別のページ" }
+            bench.tree.change("page") { $0.node.url = "https://example.com/" }
+        }
+        await bench.run(until: 8)
+        bench.finish()
+        #expect(try log(bench).contains("途中の文") == isStillMeeting)
     }
 
     @Test func aSettingThatChangedDespiteAnErrorIsRestored() async throws {

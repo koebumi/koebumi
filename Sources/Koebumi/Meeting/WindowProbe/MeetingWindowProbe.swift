@@ -115,9 +115,18 @@ final class MeetingWindowProbe: MeetingWindowProbing, @unchecked Sendable {
         var logged: ProbeEvent.Window?
         /// 会議のウインドウなら記録し、分からないアプリのウインドウなら通話のボタンを探す
         var reader: ProbeTreeReader?
+        /// 読んだ後に、まだ会議だとは確かめられていない違い。確かめられるまで書かない
+        var held: [ProbeEvent] = []
         /// reader が、木を最後まで読んだことがある
         var isWhole = false
         var isMeeting: Bool { logged?.kind != nil }
+    }
+
+    private struct Pending {
+        var image: CGImage
+        var window: UInt32
+        var event: ProbeEvent
+        var takenAt: TimeInterval
     }
 
     /// 会議だと言えるものが、まだあるか
@@ -159,6 +168,8 @@ final class MeetingWindowProbe: MeetingWindowProbing, @unchecked Sendable {
     /// アクセシビリティの許可がないときに、撮る側だけで見つけたウインドウ
     private var numbers: [UInt32: Int] = [:]
     private var images = 0
+    /// 撮ったが、撮り終わった後にまだ会議だとは確かめられていない画像
+    private var pending: [Pending] = []
 
     init(folder: URL, now: @escaping @Sendable () -> TimeInterval, sources: Sources = Sources()) {
         self.folder = folder
@@ -395,7 +406,6 @@ final class MeetingWindowProbe: MeetingWindowProbing, @unchecked Sendable {
         guard var window = tracked[element], var reader = window.reader else { return }
         guard !window.isMeeting || isConfirmed(window.confirmedAt) else { return }
         let origin = window.frame.origin, isMeeting = window.isMeeting, start = sources.clock(), time = now(), middle = start + (end - start) / 2
-        var events: [ProbeEvent] = []
         let round = reader.step(at: time) {
             !isStopped.value && sources.clock() < end
         } hasTimeForRecent: {
@@ -410,7 +420,7 @@ final class MeetingWindowProbe: MeetingWindowProbing, @unchecked Sendable {
             node.frame = node.frame?.moved(from: origin)
             return .node(node, children: children)
         } emit: { change in
-            if isMeeting { events.append(ProbeEvent(change, at: now(), window: window.number)) }
+            if isMeeting { window.held.append(ProbeEvent(change, at: now(), window: window.number)) }
         }
         window.isWhole = window.isWhole || round.isComplete
         // 木から外れたボタンは、要素が残っていても数えない
@@ -418,25 +428,32 @@ final class MeetingWindowProbe: MeetingWindowProbing, @unchecked Sendable {
         window.reader = reader
         tracked[element] = window
         if isMeeting {
-            // 読んでいる間に別の画面になっていたら、読んだものを捨て、会議だと分かったときに初めから読み直す
-            if !round.isGone, check(element) == .changed { return lose(element) }
             var event = ProbeEvent(.round, at: time, window: window.number)
             event.ms = (sources.clock() - start) * 1000
             event.count = round.count
             event.isComplete = round.isComplete
             event.isTruncated = round.isTruncated
             event.isBusy = round.isBusy
-            events.append(event)
+            log.value?.append([event])
         }
-        log.value?.append(events)
-        if round.isGone { forget(element) }
+        if round.isGone { return forget(element) }
+        guard isMeeting else { return }
+        switch check(element) {
+        case .same:
+            log.value?.append(tracked[element]?.held ?? [])
+            tracked[element]?.held = []
+        // 読んでいる間に別の画面になっていたら、読んだものを捨て、会議だと分かったときに初めから読み直す
+        case .changed: lose(element)
+        // 返事が戻ったときに、もう一度確かめる
+        case .busy: break
+        }
     }
 
     /// 会議のウインドウではなくなった。ウインドウは見張り続ける
     private func lose(_ element: ProbeElement) {
         guard var window = tracked[element] else { return }
         if window.isMeeting { log.value?.append([ProbeEvent(.closed, at: now(), window: window.number)]) }
-        (window.reader, window.logged, window.page, window.isWhole, window.confirmedAt) = (nil, nil, nil, false, -.infinity)
+        (window.reader, window.logged, window.page, window.held, window.isWhole, window.confirmedAt) = (nil, nil, nil, [], false, -.infinity)
         tracked[element] = window
         targets.withLock { $0.removeAll { $0.number == window.number } }
     }
@@ -471,6 +488,7 @@ final class MeetingWindowProbe: MeetingWindowProbing, @unchecked Sendable {
 
     /// 1 つのウインドウを見分け直す。会議かもしれないかと、ページの中身が読めたかを返す
     private func update(_ element: ProbeElement, _ process: ProbeProcess, _ app: MeetingWindowRules.App) -> (mayBeMeeting: Bool, hasPage: Bool) {
+        if tracked[element]?.held.isEmpty == false, check(element) == .changed { lose(element) }
         let start = sources.clock(), node: ProbeNode
         switch sources.tree.read(element) {
         case .node(let read, _): node = read
@@ -605,7 +623,10 @@ final class MeetingWindowProbe: MeetingWindowProbing, @unchecked Sendable {
 
     func imageRound() async {
         guard canGoOn, let log = log.value else { return }
-        guard sources.camera.isAllowed else { return pause(.image, .noScreenCapture) }
+        guard sources.camera.isAllowed else {
+            pending = []
+            return pause(.image, .noScreenCapture)
+        }
         pause(.image, nil)
         // 撮るたびに一覧を取り直し、題名が変わっていないかを見る
         waiting.value = (sources.clock(), .listStuck)
@@ -617,7 +638,9 @@ final class MeetingWindowProbe: MeetingWindowProbing, @unchecked Sendable {
         }
         let listedAt = sources.clock()
         for window in listed where titles[window.id]?.title != window.title { titles[window.id] = (window.title, listedAt) }
-        for target in sources.tree.isAllowed ? targets.value : targetsFromCamera() {
+        let targets = sources.tree.isAllowed ? targets.value : targetsFromCamera()
+        save(targets, log)
+        for target in targets {
             guard !isStopped.value else { return }
             guard let window = find(target) else {
                 log.append([skipped(.image, .notListed, at: now(), window: target.number)])
@@ -632,6 +655,27 @@ final class MeetingWindowProbe: MeetingWindowProbing, @unchecked Sendable {
         }
     }
 
+    /// 撮っている間に別の画面になったかもしれないので、撮り終わった後に、題名が同じで、木でも会議だと確かめられた画像だけを残す
+    private func save(_ targets: [Target], _ log: ProbeLog) {
+        var waiting: [Pending] = []
+        for shot in pending {
+            guard !isStopped.value else { break }
+            let number = shot.event.w ?? 0, target = targets.first { $0.number == number }
+            let isSameTitle = listed.contains { $0.id == shot.window } && (titles[shot.window]?.since ?? .infinity) <= shot.takenAt
+            if isSameTitle, let target, target.confirmedAt >= shot.takenAt {
+                images += 1
+                var event = shot.event
+                event.file = String(format: "%05d-w%d.heic", images, number)
+                log.append([log.write(shot.image, name: event.file ?? "") ? event : skipped(.image, .encodeFailed, at: event.t, window: number)])
+            } else if isSameTitle, target != nil, isConfirmed(shot.takenAt) {
+                waiting.append(shot)
+            } else {
+                log.append([skipped(.image, .notConfirmed, at: shot.event.t, window: number)])
+            }
+        }
+        pending = waiting
+    }
+
     private func capture(_ window: ProbeCameraWindow, _ number: Int, _ log: ProbeLog) async {
         let time = now(), start = sources.clock()
         waiting.value = (start, .captureStuck)
@@ -640,17 +684,10 @@ final class MeetingWindowProbe: MeetingWindowProbing, @unchecked Sendable {
             let ms = (sources.clock() - start) * 1000
             // 録音が止まった後に届いた画像は残さない
             guard !isStopped.value else { return }
-            // 撮っている間に会議でなくなっていたら、残さない
-            guard !sources.tree.isAllowed || targets.value.contains(where: { $0.number == number && isConfirmed($0.confirmedAt) }) else {
-                return log.append([skipped(.image, .notConfirmed, at: time, window: number)])
-            }
-            images += 1
             var event = ProbeEvent(.image, at: time, window: number)
-            event.file = String(format: "%05d-w%d.heic", images, number)
-            guard log.write(image, name: event.file ?? "") else { return log.append([skipped(.image, .encodeFailed, at: time, window: number)]) }
             (event.ms, event.isOnScreen) = (ms, window.isOnScreen)
             (event.width, event.height) = (Int(window.frame.width), Int(window.frame.height))
-            log.append([event])
+            pending.append(Pending(image: image, window: window.id, event: event, takenAt: sources.clock()))
         } catch {
             var event = skipped(.image, .captureFailed, at: time, window: number, code: (error as NSError).code)
             event.isOnScreen = window.isOnScreen
