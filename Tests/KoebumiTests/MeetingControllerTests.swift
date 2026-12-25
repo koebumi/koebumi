@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import Testing
 @testable import Koebumi
@@ -46,6 +47,37 @@ private func talk(_ seconds: Double, _ voices: [Double: Int]) -> [Float] {
 
 private struct Failure: LocalizedError { var errorDescription: String? { "つながりません" } }
 
+private struct StuckTree: ProbeTreeSource {
+    let release: DispatchSemaphore
+    var isAllowed: Bool { true }
+    func windows(_ pid: pid_t) -> [ProbeElement]? {
+        release.wait()
+        release.signal()
+        return nil
+    }
+    func read(_ element: ProbeElement) -> ProbeRead { .busy }
+    func document(_ window: ProbeElement) -> String? { nil }
+    func flag(_ pid: pid_t, _ attribute: String) -> Bool? { nil }
+    func setFlag(_ pid: pid_t, _ attribute: String, _ value: Bool) -> Bool { false }
+}
+
+private struct StuckCamera: ProbeCamera {
+    var isAllowed: Bool { true }
+    func windows() async throws -> [ProbeCameraWindow] {
+        try await Task.sleep(for: .seconds(3600))
+        return []
+    }
+    func capture(_ id: UInt32) async throws -> CGImage { throw Failure() }
+}
+
+private final class SilentMonitor: AudioUseMonitoring, @unchecked Sendable {
+    let onChange: @Sendable ([AppAudioUse]) -> Void
+    init(onChange: @escaping @Sendable ([AppAudioUse]) -> Void) { self.onChange = onChange }
+    func start() { onChange([AppAudioUse(app: MeetingApp(id: "us.zoom.xos"), input: true)]) }
+    func stop() {}
+    func check(_ done: @escaping @Sendable ([AppAudioUse]?) -> Void) { done(nil) }
+}
+
 @MainActor
 @Suite struct MeetingControllerTests {
     /// 会議を 1 つ動かすのに要るもの
@@ -67,6 +99,7 @@ private struct Failure: LocalizedError { var errorDescription: String? { "つな
         var obstacle: String?
         var isDictating = false
         var finished: [UUID] = []
+        var makeWindowProbe: (URL, @escaping @Sendable () -> TimeInterval) -> (any MeetingWindowProbing)? = { _, _ in nil }
         private(set) var controller: MeetingController!
 
         init(keepsAudio: Bool = true) {
@@ -105,6 +138,7 @@ private struct Failure: LocalizedError { var errorDescription: String? { "つな
             dependencies.requestMicrophone = { true }
             dependencies.freeSpace = { [free] _ in free.value }
             dependencies.onFinished = { [unowned self] id, _ in finished.append(id) }
+            dependencies.makeWindowProbe = { [unowned self] in makeWindowProbe($0, $1) }
             return MeetingController(dependencies)
         }
 
@@ -129,6 +163,54 @@ private struct Failure: LocalizedError { var errorDescription: String? { "つな
         func hasAudio(_ id: UUID) -> Bool {
             MeetingFiles.audio(in: store.folder(id)!).contains { FileManager.default.fileExists(atPath: $0.path) }
         }
+    }
+
+    private final class FakeProbe: MeetingWindowProbing, @unchecked Sendable {
+        let calls = Locked<[String]>([])
+        func start() { calls.withLock { $0.append("start") } }
+        func stop() { calls.withLock { $0.append("stop") } }
+    }
+
+    @Test func theWindowProbeRunsOnlyWhileRecordingOnline() async throws {
+        let bench = Bench(), probe = FakeProbe()
+        var made = 0
+        bench.makeWindowProbe = { _, _ in
+            made += 1
+            return probe
+        }
+        let id = try await bench.start()
+        #expect(probe.calls.value == ["start"])
+        bench.controller.stop()
+        #expect(probe.calls.value == ["start", "stop"])
+        await bench.controller.finishWork(id)
+        let other = try await bench.start(.inPerson)
+        bench.controller.stop()
+        await bench.controller.finishWork(other)
+        #expect(made == 1)
+    }
+
+    /// 記録する場所を作れない・読み取りと撮影が返ってこないとき
+    @Test(arguments: [true, false]) func aFailingWindowProbeDoesNotStopTheMeeting(_ isStuck: Bool) async throws {
+        let bench = Bench(keepsAudio: false), release = DispatchSemaphore(value: 0)
+        defer { release.signal() }
+        bench.makeWindowProbe = { folder, now in
+            if !isStuck { try? Data().write(to: MeetingFiles.window(in: folder)) }
+            var sources = MeetingWindowProbe.Sources()
+            sources.tree = StuckTree(release: release)
+            sources.camera = StuckCamera()
+            sources.processes = { [ProbeProcess(pid: 1, bundleID: "us.zoom.xos")] }
+            sources.makeMonitor = { SilentMonitor(onChange: $0) }
+            return MeetingWindowProbe(folder: folder, now: now, sources: sources)
+        }
+        let id = try await bench.start()
+        bench.capture.feed(talk(12, [1: 1]), talk(12, [5: 2]))
+        #expect(await bench.wait { bench.lines(id).count == 2 })
+        bench.controller.stop()
+        await bench.controller.finishWork(id)
+        #expect(bench.finished == [id] && bench.store.meeting(id)?.stage == .finished && !bench.hasAudio(id))
+        #expect(abs((bench.store.meeting(id)?.duration ?? 0) - 12) < 0.1)
+        // 録音を消しても、画面の記録と音の大きさは残る
+        #expect(!isStuck || FileManager.default.fileExists(atPath: MeetingFiles.window(in: bench.store.folder(id)!).appendingPathComponent(MeetingFiles.systemLevels).path))
     }
 
     @Test(arguments: [true, false]) func aMeetingIsRecordedAndTranscribed(_ keepsAudio: Bool) async throws {
