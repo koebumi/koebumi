@@ -32,7 +32,7 @@ final class StreamDraftTrack {
 
     /// 続けてこれだけ失敗したら、あきらめる
     static let maxFailures = 5
-    /// 準備の間にためておく音声の長さの上限（秒）
+    /// 準備の間に待つ長さと、必要になったときに戻って認識する長さの上限（秒）
     private static let maxWaiting: TimeInterval = 20
     /// 声を流しているのに、これだけ結果が届かなければ、止まったとみなす（秒）
     private static let stall: TimeInterval = 20
@@ -43,6 +43,8 @@ final class StreamDraftTrack {
     private static let quiet: TimeInterval = 3
     /// 作り直すまで空ける秒数。渡すのは、続けて失敗した回数（1 から）
     var retryDelay: (Int) -> TimeInterval = { min(60, 2 * pow(2, Double($0))) }
+    /// 部品を取れないとき、次に試すまで空ける秒数（10 秒から 5 分まで）。途中でネットワークが戻れば使えるように、回数では止めない
+    private static func missingDelay(_ count: Int) -> TimeInterval { min(300, 10 * pow(2, Double(count - 1))) }
 
     private enum State {
         /// 次の音声から準備を始める
@@ -56,17 +58,28 @@ final class StreamDraftTrack {
 
     private(set) var list = DraftList()
     var onChange: () -> Void = {}
+    /// ためた音声を、準備ができたらすぐに渡してよいか。だめなら、次の append で渡す
+    var canFeed: () -> Bool = { true }
+    /// 仮の文を必要とする所があるか。ない間は認識を止め、音声だけを覚えておく
+    var isNeeded = true {
+        didSet { if isNeeded != oldValue { if isNeeded { resume() } else { pause() } } }
+    }
     private let make: Make
     private let makeID: () -> Int
     private let isUnspaced: Bool
     private var state = State.idle
     /// 今の認識。前の認識から遅れて届いた結果を使わない
     private var token = UUID()
+    /// まだ認識に渡していない音声。position で終わる
     private var waiting: [Float] = []
-    /// 今の認識に流し始めた位置と、これまでに受け取った位置（秒）
-    private var offset: TimeInterval = 0
+    /// 最近の音声。position で終わる。認識を止めていても覚えておく
+    private var recent: [Float] = []
+    /// 今の認識に流し始めた位置と、準備を始めた位置、これまでに受け取った位置（秒）
+    private var offset: TimeInterval = 0, preparedAt: TimeInterval = 0
     private(set) var position: TimeInterval
-    private var failures = 0, stalls = 0
+    private var failures = 0, stalls = 0, missing = 0
+    /// 認識し直しているところの始まり。初めの結果が届いたら、ここから後の前の結果を捨てる
+    private var replaced: TimeInterval?
     private var voice: LiveVoice
     private var lastVoice: TimeInterval?
     /// まだ確定していない、声の続いた範囲（秒）
@@ -78,6 +91,12 @@ final class StreamDraftTrack {
     /// 確定の文が届いていない結果
     private var pieces: [LiveSpeechResult] = []
     private var confirmed: TimeInterval = 0
+    /// 上限を超えて捨てた行の終わり。ここより前は、もう出さない
+    private var dropped: TimeInterval = 0
+    /// 声の範囲を覚えておく長さ（秒）。これより前の結果は届かない
+    private static let memory: TimeInterval = 600
+    /// 持っている結果と、声の範囲の数（テスト用）
+    var kept: (pieces: Int, voices: Int) { (pieces.count, voices.count) }
 
     var isOff: Bool { if case .off = state { true } else { false } }
 
@@ -99,17 +118,20 @@ final class StreamDraftTrack {
             lastVoice = time
             if unanswered == nil { unanswered = time }
         }
+        if let first = voices.first, position - first.upperBound > Self.memory { voices.removeAll { position - $0.upperBound > Self.memory } }
+        if !isOff { keep(samples) }
+        guard isNeeded else { return }
         if case .waiting(let until) = state, start >= until { state = .idle }
         switch state {
         case .idle:
-            offset = start
-            waiting = samples
+            waiting += samples
             prepare()
         case .preparing:
             waiting += samples
-            if Double(waiting.count) / MeetingTimeline.rate > Self.maxWaiting { fail() }
+            if position - preparedAt > Self.maxWaiting { fail() }
         case .running(let stream):
-            stream.append(samples)
+            stream.append(waiting + samples)
+            waiting = []
             if let unanswered, position - unanswered > Self.stall {
                 // 声と取り違えた雑音かもしれないので、あきらめるまでの回数には数えない
                 stalls += 1
@@ -121,9 +143,41 @@ final class StreamDraftTrack {
         }
     }
 
+    private func keep(_ samples: [Float]) {
+        recent += samples
+        // 毎回詰めずに、1 秒分たまってから捨てる
+        let excess = recent.count - Int(Self.maxWaiting * MeetingTimeline.rate)
+        if excess > AudioFileReader.sampleRate { recent.removeFirst(excess) }
+    }
+
+    private func pause() {
+        switch state {
+        // 失敗した後の待ちは、必要になってからも続ける
+        case .waiting, .off: break
+        case .idle, .preparing, .running: end(.idle)
+        }
+    }
+
+    /// まだ確定していないところ（もう書き直されない仮の文があれば、その後）から、認識を始める
+    private func resume() {
+        switch state {
+        case .waiting(let until) where position < until: break
+        case .idle, .waiting:
+            let start = max(confirmed, pieces.last { $0.isFinal }?.end ?? 0)
+            waiting = recent.suffix(max(0, Int((position - start) * MeetingTimeline.rate)))
+            guard !waiting.isEmpty else { return state = .idle }
+            replaced = position - Double(waiting.count) / MeetingTimeline.rate
+            prepare()
+        case .preparing, .running, .off: break
+        }
+    }
+
+    /// waiting の始まりから認識する
     private func prepare() {
         let token = UUID()
         self.token = token
+        offset = position - Double(waiting.count) / MeetingTimeline.rate
+        preparedAt = position
         unanswered = nil
         state = .preparing
         Task { [weak self, make] in
@@ -139,11 +193,15 @@ final class StreamDraftTrack {
             switch made {
             case .success(let stream):
                 state = .running(stream)
+                missing = 0
+                guard canFeed() else { return }
                 stream.append(waiting)
                 waiting = []
             case .failure(LiveSpeechError.unsupported): end(.off)
             // 取ってきている間は、失敗に数えない
-            case .failure(LiveSpeechError.notInstalled): end(.waiting(position + 10))
+            case .failure(LiveSpeechError.notInstalled):
+                missing += 1
+                end(.waiting(position + Self.missingDelay(missing)))
             case .failure: fail()
             }
         }
@@ -160,6 +218,7 @@ final class StreamDraftTrack {
         if case .running(let stream) = state { stream.stop() }
         token = UUID()
         waiting = []
+        replaced = nil
         unanswered = nil
         state = next
     }
@@ -179,20 +238,42 @@ final class StreamDraftTrack {
             let start = word.start + offset, end = word.end + offset
             // 声のないところから、「あ」のような字を返すことがある。黙っている人の文にしない
             guard voices.contains(where: { $0.upperBound > start - Self.gap && $0.lowerBound < end + Self.gap }) else { return nil }
-            return TimedText(text: word.text, start: voiceStart(from: start, to: end), end: end)
+            return TimedText(text: word.text, start: voiceStart(of: word.text, from: start, to: end), end: end)
+        }
+        if let replaced {
+            self.replaced = nil
+            removeWords { $0 >= replaced }
         }
         // 同じところの前の結果を置き換える（ProgressiveTranscript と同じ決め方）
         pieces.removeAll { !$0.isFinal && ($0.end > result.start && (!result.isFinal || $0.start < result.end) || result.isFinal && $0.end <= result.end) }
-        // 確定の文が先に届いたところは、出さない
-        result.words.removeAll { ($0.start + $0.end) / 2 < confirmed }
+        // 確定の文が先に届いたところと、上限を超えて捨てたところは、出さない
+        let done = max(confirmed, dropped)
+        result.words.removeAll { ($0.start + $0.end) / 2 < done }
         if !result.words.isEmpty { pieces.append(result) }
         show()
     }
 
-    /// 黙った後の初めの語は、黙っていた時間も含めた時刻で届く。声が始まったところまで縮める
-    private func voiceStart(from start: TimeInterval, to end: TimeInterval) -> TimeInterval {
-        guard let voice = voices.first(where: { $0.upperBound >= start }), voice.lowerBound < end else { return start }
-        return max(start, voice.lowerBound)
+    /// 1 字を話すのにかかる長さの下限（秒）
+    private static let letter: TimeInterval = 0.08
+
+    /// 語の時刻には、その前に黙っていた時間も、聞き落とした前の文の時間も含まれることがある。終わる前に始まった最後の声まで縮める。
+    /// 初めの結果は、長い文が 1 語として届くこともある。短い間の前の声と、字の数に足りるまでの声は、同じ文とみなす
+    private func voiceStart(of text: String, from start: TimeInterval, to end: TimeInterval) -> TimeInterval {
+        guard let last = voices.lastIndex(where: { $0.lowerBound < end }), voices[last].upperBound >= start else { return start }
+        let needed = Double(DraftText.letterCount(text)) * Self.letter
+        var first = last, spoken = voices[last].upperBound - voices[last].lowerBound
+        while first > 0, voices[first - 1].upperBound >= start,
+              voices[first].lowerBound - voices[first - 1].upperBound < AudioSectioner.longPause || spoken < needed {
+            first -= 1
+            spoken += voices[first].upperBound - voices[first].lowerBound
+        }
+        return max(start, voices[first].lowerBound)
+    }
+
+    /// 真ん中の時刻で選んだ語を捨てる
+    private func removeWords(where isRemoved: (TimeInterval) -> Bool) {
+        for i in pieces.indices { pieces[i].words.removeAll { isRemoved(($0.start + $0.end) / 2) } }
+        pieces.removeAll { $0.words.isEmpty }
     }
 
     /// 届いている結果を、行に分ける。長い間か、長くなった文の切れ目で分ける
@@ -213,6 +294,14 @@ final class StreamDraftTrack {
                 rows.append([word])
             }
         }
+        // 確定の文が届かないまま上限を超えたら、行の元の結果も捨てる。残すと、結果が届くたびに並べ直す量が増え続ける
+        let excess = DraftList.excess(rows.map { $0.reduce(0) { $0 + $1.text.count } })
+        if excess > 0 {
+            rows.removeFirst(excess)
+            dropped = rows[0][0].start
+            removeWords { $0 < dropped }
+            voices.removeAll { $0.upperBound < dropped }
+        }
         // 書き直されて始まりの時刻が少し変わっても、同じ行とみなす
         var old = list.spans
         list.set(rows.map { words in
@@ -229,10 +318,7 @@ final class StreamDraftTrack {
         guard position > confirmed else { return }
         confirmed = position
         voices.removeAll { $0.upperBound < position }
-        for i in pieces.indices { pieces[i].words.removeAll { ($0.start + $0.end) / 2 < position } }
-        pieces.removeAll { $0.words.isEmpty }
-        // 上限を超えて行を捨てたら、元の結果も捨てる
-        if let first = list.spans.first { pieces.removeAll { $0.end < first.start } }
+        removeWords { $0 < position }
         show()
     }
 }
@@ -257,8 +343,8 @@ final class AppleLiveStream: LiveSpeechStream, @unchecked Sendable {
 
     deinit { stop() }
 
-    /// 裏で取ってきている言語。同じものを 2 回頼まない
-    private static let downloading = Locked<Set<String>>([])
+    /// 裏で取ってきている言語と、取れなかったと記録に書いた言語。同じものを 2 回頼まず、つながらない間に何度も書かない
+    private static let downloads = Locked<(running: Set<String>, failed: Set<String>)>(([], []))
 
     static func make(_ language: String, vocabulary: [String], onResult: @escaping @Sendable (LiveSpeechResult) -> Void,
                      onEnd: @escaping @Sendable () -> Void) async throws -> AppleLiveStream {
@@ -302,10 +388,15 @@ final class AppleLiveStream: LiveSpeechStream, @unchecked Sendable {
 
     /// 録音を始めるのを待たせずに、裏で取ってくる
     private static func download(_ transcriber: SpeechTranscriber, _ language: String) {
-        guard downloading.withLock({ $0.insert(language).inserted }) else { return }
+        guard downloads.withLock({ $0.running.insert(language).inserted }) else { return }
         Task.detached(priority: .utility) {
-            defer { _ = downloading.withLock { $0.remove(language) } }
-            do { try await AssetInventory.assetInstallationRequest(supporting: [transcriber])?.downloadAndInstall() } catch {
+            defer { _ = downloads.withLock { $0.running.remove(language) } }
+            do {
+                try await AssetInventory.assetInstallationRequest(supporting: [transcriber])?.downloadAndInstall()
+                _ = downloads.withLock { $0.failed.remove(language) }
+                NSLog("Koebumi: downloaded the speech model for live meeting text")
+            } catch {
+                guard downloads.withLock({ $0.failed.insert(language).inserted }) else { return }
                 NSLog("Koebumi: could not download the speech model for live meeting text: \((error as NSError).domain) \((error as NSError).code)")
             }
         }

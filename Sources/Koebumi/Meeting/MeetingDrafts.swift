@@ -22,35 +22,63 @@ final class MeetingDrafts: ObservableObject {
         static func == (a: Row, b: Row) -> Bool { a.id == b.id && a.start == b.start && a.speaker == b.speaker }
     }
 
+    /// 仮の文を使う所（CLI や、質問に答える部品）への知らせ。画面は rows を使う
+    enum Event: Equatable {
+        /// ある話し手の、今の仮の文の全体。話した順。同じ行は、書き直されても id が変わらない。
+        /// text は表記と辞書の語をそろえた文、words は認識したままの語と時刻（時刻を返さないエンジンでは空）
+        case drafts(Utterance.Speaker, [DraftSpan])
+        /// 確定の側が until 秒まで済ませた。final は確定の文とその範囲で、声がなかったところなら nil。
+        /// 消える仮の文があれば、この後に drafts が届く
+        case advanced(Utterance.Speaker, until: TimeInterval, final: TranscribedSection?)
+        /// 録音を止めて、全部消えた。その会議の知らせは、もう届かない
+        case cleared
+    }
+
     /// 話した順。行が増えるか減るか、始まりの時刻が変わったときだけ変わる
     @Published private(set) var rows: [Row] = []
-    /// 変わった行と、その文を受け取る（CLI 用）。消えたら空の文になる
-    var onChange: ((Row, String) -> Void)?
+    /// 何か所でも受け取れる。rows を変えた後に送る
+    let events = PassthroughSubject<Event, Never>()
+    /// 話し手ごとの、今の仮の文。途中から受け取り始めた所は、ここから読む
+    private(set) var spans: [Utterance.Speaker: [DraftSpan]] = [:]
+
+    /// 仮の文を必要としている所。なければ認識しない（電池を使わない）
+    private var places: Set<AnyHashable> = []
+    var isNeeded: Bool { !places.isEmpty }
+
+    /// place は、所ごとに決まった値。同じ所が 2 回伝えても、1 つと数える。会議が変わっても残る
+    func setNeeded(_ isNeeded: Bool, by place: AnyHashable) {
+        if isNeeded { places.insert(place) } else { places.remove(place) }
+    }
 
     /// ある話し手の仮の文を、まるごと入れ替える
     func show(_ spans: [DraftSpan], for speaker: Utterance.Speaker) {
         let spans = spans.filter { !$0.text.isEmpty }
         let old = Dictionary(uniqueKeysWithValues: rows.filter { $0.speaker == speaker }.map { ($0.id, $0.line) })
-        var new = rows.filter { $0.speaker != speaker }, changed: [(Row, String)] = []
+        var new = rows.filter { $0.speaker != speaker }
         for span in spans {
             let line = old[span.id] ?? Line("")
             let row = Row(id: span.id, speaker: speaker, start: span.start, line: line)
-            if line.text != span.text {
-                line.text = span.text
-                changed.append((row, span.text))
-            }
+            if line.text != span.text { line.text = span.text }
             // 同じ時刻なら、前からある行を先にする
             new.insert(row, at: new.lastIndex { $0.start <= span.start }.map { $0 + 1 } ?? 0)
         }
-        if let onChange {
-            let ids = Set(spans.map(\.id))
-            for row in rows where row.speaker == speaker && !ids.contains(row.id) { onChange(row, "") }
-            for (row, text) in changed { onChange(row, text) }
-        }
         if new != rows { rows = new }
+        guard spans != self.spans[speaker] ?? [] else { return }
+        self.spans[speaker] = spans
+        events.send(.drafts(speaker, spans))
     }
 
-    func clear() { if !rows.isEmpty { rows = [] } }
+    /// 確定の側が進んだ。仮の文を作れないときも届く
+    func advance(_ speaker: Utterance.Speaker, until position: TimeInterval, _ final: TranscribedSection?) {
+        events.send(.advanced(speaker, until: position, final: final))
+    }
+
+    /// 録音を止めた
+    func clear() {
+        spans = [:]
+        if !rows.isEmpty { rows = [] }
+        events.send(.cleared)
+    }
 }
 
 /// 仮の文の 1 まとまり
@@ -95,9 +123,16 @@ struct DraftList: Equatable {
 
     mutating func remove(_ id: Int) { spans.removeAll { $0.id == id } }
 
-    private mutating func trim() {
-        var letters = spans.reduce(0) { $0 + $1.text.count }
-        while letters > Self.maxLetters, spans.count > 1 { letters -= spans.removeFirst().text.count }
+    private mutating func trim() { spans.removeFirst(Self.excess(spans.map(\.text.count))) }
+
+    /// 上限に収めるために、古いほうから捨てる行の数。最後の 1 行は残す
+    static func excess(_ letters: [Int]) -> Int {
+        var total = letters.reduce(0, +), count = 0
+        while total > maxLetters, count < letters.count - 1 {
+            total -= letters[count]
+            count += 1
+        }
+        return count
     }
 
     /// position 秒までの書き起こしが済んだ。text は確定の文で、声ではなかったと分かったときは nil。

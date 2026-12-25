@@ -253,6 +253,8 @@ final class MeetingController: ObservableObject {
         }
         active.watch?.cancel()
         active.live?.stop()
+        // 止めたら、仮の文はすぐに消す。止めた後は会議の画面に移り、残りの確定の文は数秒で届く
+        drafts.clear()
         if let sleep = active.sleep { NSWorkspace.shared.notificationCenter.removeObserver(sleep) }
         let id = active.id, elapsed = active.capture.now
         self.active = nil
@@ -368,6 +370,7 @@ final class MeetingController: ObservableObject {
             if active?.id == id { updateWarnings() } else { store.update(id) { $0.problem = problem } }
         }, onAdvance: { [weak self] speaker, position, section in
             guard let active = self?.active, active.id == id else { return }
+            self?.drafts.advance(speaker, until: position, section)
             active.live?.confirm(speaker, until: position, section)
         })
         let task = Task {

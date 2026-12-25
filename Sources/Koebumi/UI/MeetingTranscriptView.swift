@@ -124,6 +124,8 @@ struct LiveTranscriptView: View {
     var missed: [Meeting.Missed] = []
     @State private var follow = TranscriptFollow()
     @State private var position = ScrollPosition(edge: .bottom)
+    /// 仮の文を必要としている所としての、この画面の番号
+    @State private var place = UUID()
 
     var body: some View {
         ScrollView {
@@ -167,6 +169,8 @@ struct LiveTranscriptView: View {
         .motion(.reveal, value: follow.isFollowing)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(t("書き起こし", "Transcript"))
+        // 見えない間は、仮の文を作らせない（電池を使わない）
+        .background(WindowVisibility { [drafts, place] in drafts.setNeeded($0, by: place) }.accessibilityHidden(true))
     }
 
     private func toLatest() { withMotion(.page) { position.scrollTo(edge: .bottom) } }

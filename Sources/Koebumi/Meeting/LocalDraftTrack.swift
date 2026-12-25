@@ -39,6 +39,8 @@ struct LocalDraftTrack {
 
     private(set) var list = DraftList()
     private var section: Section?
+    /// 話し終わったのに、終わりまで認識していない区間。音声入力の間や、仮の文が必要とされない間にたまる
+    private var waiting: [Section] = []
     private var voice: LiveVoice
     /// 声のある枠の始まり（section の中だけ）
     private var voiced: [Int] = []
@@ -48,8 +50,8 @@ struct LocalDraftTrack {
 
     private var end: Int { start + buffer.count }
 
-    /// 話しているのに、まだ字が出ていない
-    var isUnheard: Bool { section.map { $0.text.text.isEmpty } ?? false }
+    /// 話したのに、まだ字が出ていない
+    var isUnheard: Bool { section.map { $0.text.text.isEmpty } ?? false || !waiting.isEmpty }
 
     init(from position: Int, makeID: @escaping () -> Int) {
         start = position
@@ -62,7 +64,14 @@ struct LocalDraftTrack {
         buffer += samples
         for frame in voice.append(samples) {
             let span = frame..<frame + LiveVoice.frame
-            if let known = section, frame - known.voice.upperBound >= Self.longPause { close() }
+            if let known = section, frame - known.voice.upperBound >= Self.longPause {
+                if needsRecognition(known, silence: Self.longPause) {
+                    waiting.append(known)
+                    section = nil
+                } else {
+                    close()
+                }
+            }
             if let known = section {
                 section?.voice = known.voice.lowerBound..<span.upperBound
             } else {
@@ -73,7 +82,9 @@ struct LocalDraftTrack {
             voiced.append(frame)
         }
         if let section, end - section.from > Self.maxWaiting { restart(at: end - Self.maxSection, section) }
-        drop(before: section?.from ?? end - Self.padding)
+        let oldest = end - Self.maxWaiting
+        waiting.removeAll { $0.from < oldest }
+        drop(before: waiting.first?.from ?? section?.from ?? end - Self.padding)
     }
 
     private mutating func drop(before position: Int) {
@@ -96,44 +107,65 @@ struct LocalDraftTrack {
         section = Section(id: makeID(), from: position, voice: position..<old.voice.upperBound, heard: position)
     }
 
-    /// 今、認識したほうがよい区間。なければ nil
-    mutating func request() -> Request? {
-        guard let section else { return nil }
-        let new = voiced.reversed().prefix { $0 >= section.heard }.count * LiveVoice.frame, silence = end - section.voice.upperBound
+    /// 話している途中の区間（voiced がその声の枠）に、認識していない声がたまったか
+    private func needsRecognition(_ section: Section, silence: Int) -> Bool {
+        let new = voiced.reversed().prefix { $0 >= section.heard }.count * LiveVoice.frame
         let isFirst = section.heard == section.from, enough = isFirst ? Self.firstVoice : section.text.text.isEmpty ? Self.moreVoice : Self.newVoice
-        let isDue = section.isStale || new >= enough || (new >= (isFirst ? Self.shortVoice : 1) && silence >= Self.shortPause)
-        guard isDue else {
+        return section.isStale || new >= enough || (new >= (isFirst ? Self.shortVoice : 1) && silence >= Self.shortPause)
+    }
+
+    /// 今、認識したほうがよい区間。なければ nil。今話しているところを先にし、たまった区間は新しいほうから
+    mutating func request() -> Request? {
+        if let section {
+            let silence = end - section.voice.upperBound
+            // 話し終わってから長く認識できなかったときは、後ろの無音を渡さない
+            if needsRecognition(section, silence: silence) { return request(section, until: silence >= Self.longPause ? section.voice.upperBound + Self.padding : end) }
             if silence >= Self.longPause { close() }
-            return nil
         }
-        let samples = Array(buffer[(section.from - start)...])
+        return waiting.last.map { request($0, until: min($0.voice.upperBound + Self.padding, end)) }
+    }
+
+    private func request(_ section: Section, until end: Int) -> Request {
+        let samples = Array(buffer[(section.from - start)..<(end - start)])
         guard samples.count > Self.maxSection else { return Request(id: section.id, range: section.from..<end, samples: samples) }
         let head = RecordedAudio(samples: samples).split(maxDuration: AudioSectioner.defaultMaxDuration)[0].samples
         return Request(id: section.id, range: section.from..<section.from + head.count, samples: head, isHead: true)
     }
 
     mutating func receive(_ text: String, for request: Request) {
-        // 認識している間に、確定の文が届いて区間が縮んだか、話し終わって次の声になった
-        guard var known = section, known.id == request.id, known.from == request.range.lowerBound else { return }
+        // どちらにもなければ、認識している間に、確定の文が届いて区間が縮んだか、話し終わって次の声になった
+        if let known = section, known.id == request.id, known.from == request.range.lowerBound {
+            let next = receive(text, for: request, known)
+            if let next { section = next } else { close() }
+            if request.isHead { voiced.removeAll { $0 < request.range.upperBound } }
+        } else if let i = waiting.firstIndex(where: { $0.id == request.id && $0.from == request.range.lowerBound }) {
+            let next = receive(text, for: request, waiting[i])
+            // 認識している間に話し終わったときは、終わりの声がまだ残っている
+            if let next, request.isHead || next.heard < next.voice.upperBound { waiting[i] = next } else { waiting.remove(at: i) }
+        }
+    }
+
+    /// 結果を行に置き、続きの区間を返す。続きがなければ nil
+    private mutating func receive(_ text: String, for request: Request, _ section: Section) -> Section? {
+        var known = section
         let start = max(known.from, known.voice.lowerBound)
         if request.isHead {
             // 出している文を、区切りの前と後ろに分ける。字は変えない
             let cut = request.range.upperBound, shown = known.text.text, rest = DraftText.remainder(of: shown, after: text)
             let head = rest.map { String(shown.dropLast($0.count)) } ?? text
             show(DraftSpan(id: known.id, start: Self.seconds(start), end: Self.seconds(cut), text: head))
-            guard known.voice.upperBound > cut else { return close() }
-            section = Section(id: makeID(), from: cut, voice: cut..<known.voice.upperBound, heard: rest?.isEmpty == false ? max(cut, known.heard) : cut, text: DraftStabilizer(rest ?? ""))
-            voiced.removeAll { $0 < cut }
-            if let section { show(DraftSpan(id: section.id, start: Self.seconds(cut), end: Self.seconds(section.heard), text: section.text.text)) }
-            return
+            guard known.voice.upperBound > cut else { return nil }
+            let next = Section(id: makeID(), from: cut, voice: cut..<known.voice.upperBound, heard: rest?.isEmpty == false ? max(cut, known.heard) : cut, text: DraftStabilizer(rest ?? ""))
+            show(DraftSpan(id: next.id, start: Self.seconds(cut), end: Self.seconds(next.heard), text: next.text.text))
+            return next
         }
         known.heard = request.range.upperBound
         // 一度聞き取れた文は、次に何も聞き取れなくても消さない
         if !text.isEmpty { known.text.receive(text) }
         if known.isStale, text.isEmpty { list.remove(known.id) }
         known.isStale = false
-        section = known
         show(DraftSpan(id: known.id, start: Self.seconds(start), end: Self.seconds(min(known.voice.upperBound, known.heard)), text: known.text.text))
+        return known
     }
 
     private mutating func show(_ span: DraftSpan) { if !span.text.isEmpty { list.set(span) } }
@@ -142,15 +174,28 @@ struct LocalDraftTrack {
     mutating func confirm(until position: TimeInterval, text: String?) {
         let confirmed = list.confirm(until: position, text: text)
         let cut = Int(position * MeetingTimeline.rate)
-        guard var known = section, cut - known.from > Self.samples(DraftList.slack) else { return }
+        let old = waiting
+        waiting = old.compactMap { confirm($0, until: cut, confirmed) }
+        guard let known = section else { return }
+        if let rest = confirm(known, until: cut, confirmed) {
+            section = rest
+            if rest.from != known.from { voiced.removeAll { $0 < cut } }
+        } else {
+            close()
+        }
+    }
+
+    /// 区間のうち、まだ確定していない続き。なければ nil
+    private mutating func confirm(_ section: Section, until cut: Int, _ confirmed: DraftList.Confirmed) -> Section? {
+        var known = section
+        guard cut - known.from > Self.samples(DraftList.slack) else { return known }
         guard known.voice.upperBound > cut else {
             list.remove(known.id)
-            return close()
+            return nil
         }
         known.from = min(cut, end)
         known.voice = max(cut, known.voice.lowerBound)..<known.voice.upperBound
         known.isStale = false
-        voiced.removeAll { $0 < cut }
         if case .split(known.id, let rest) = confirmed {
             if let rest { known.text = DraftStabilizer(rest) } else { known.isStale = true }
             known.heard = rest?.isEmpty == false ? max(cut, known.heard) : cut
@@ -158,6 +203,6 @@ struct LocalDraftTrack {
             known.text = DraftStabilizer()
             known.heard = cut
         }
-        section = known
+        return known
     }
 }

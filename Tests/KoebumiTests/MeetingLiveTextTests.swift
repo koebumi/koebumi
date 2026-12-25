@@ -1,4 +1,7 @@
+import AppKit
+import Combine
 import Foundation
+import SwiftUI
 import Testing
 @testable import Koebumi
 
@@ -199,6 +202,60 @@ private func wait(_ condition: () -> Bool) async -> Bool {
     }
 }
 
+extension LiveAudioTests {
+    private func noise(_ level: Float, _ seconds: Double, seed: UInt64 = 1) -> [Float] {
+        // 一様な雑音の大きさは、幅 / √3。毎回同じ並びにする
+        var state = seed
+        let width = pow(10, level / 20) * Float(3).squareRoot()
+        return (0..<Int(seconds * Double(rate))).map { _ in
+            state = state &* 6364136223846793005 &+ 1442695040888963407
+            return (Float(state >> 40) / Float(1 << 24) * 2 - 1) * width
+        }
+    }
+
+    private func open(_ system: [Float]) -> Double {
+        var gate = LiveEchoGate()
+        gate.hear(system)
+        var microphone = [Float](repeating: 0.1, count: system.count)
+        gate.close(&microphone, at: 0)
+        return Double(microphone.count { $0 != 0 }) / Double(rate)
+    }
+
+    /// 相手の声が -50 dBFS より小さくても、声とみなしたところでは閉じる
+    @Test func aQuietVoiceClosesTheGate() {
+        let background = noise(-75, 5), quiet = noise(-53, 3)
+        #expect(open(background + quiet + background) < 5 + 5 - 0.4)
+    }
+
+    /// 相手の側に小さな雑音が続いても、閉じたままにしない
+    @Test func aSteadyNoiseLeavesTheGateOpen() {
+        #expect(open(noise(-52, 20)) > 19)
+    }
+}
+
+extension LiveAudioTests {
+    /// 相手の音が遅れて届いても、マイクを待つのは 0.5 秒まで。その間に届けば、門を通す
+    @Test func theMicrophoneWaitsHalfASecondForTheMac() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("koebumi-live-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let microphone = try MeetingTrackWriter(root.appendingPathComponent("mic.pcm")), system = try MeetingTrackWriter(root.appendingPathComponent("system.pcm"))
+        let reader = try LiveAudioReader(microphone: microphone.track, system: system.track)
+        func seconds(_ samples: [Float]) -> Double { Double(samples.count) / Double(rate) }
+        try system.append(silence(1), at: 0)
+        try microphone.append(voice(5, 1.3), at: 0)
+        // 相手の 1 秒目まで届いた。鳴り始める前の 0.1 秒を除いて読む
+        #expect(abs(seconds(try await reader.read().microphone) - 0.9) < 0.02)
+        try system.append(voice(3, 0.2), at: 1)
+        let closed = try await reader.read().microphone
+        #expect(abs(seconds(closed) - 0.2) < 0.02 && closed.allSatisfy { $0 == 0 }, "遅れて届いた相手の声で、閉じる")
+        // 相手の音が届かないまま。0.5 秒より前は、無音とみなして読む
+        try microphone.append(voice(5, 1.7), at: 1.3)
+        #expect(abs(seconds(try await reader.read().microphone) - (3 - 0.5 - 1.1)) < 0.02)
+        #expect(try await reader.read().microphone.isEmpty)
+    }
+}
+
 // MARK: - この Mac のモデル
 
 @Suite struct LocalDraftTrackTests {
@@ -252,6 +309,34 @@ private func wait(_ condition: () -> Bool) async -> Bool {
         #expect(next.range.lowerBound == 4 * rate)
         track.receive("次に", for: next)
         #expect(track.list.spans.map(\.text) == ["次に"])
+    }
+
+    /// 認識できない間に話し終わった文も、後で認識する。今話しているところが先
+    @Test func whatWasNotRecognizedInTimeIsRecognizedLater() throws {
+        var track = track()
+        track.append(voice(2, 1) + silence(2) + voice(3, 1) + silence(2) + voice(4, 1))
+        try answer(&track, "三つ目")
+        try answer(&track, "二つ目")
+        let first = try next(&track)
+        #expect(first.range.lowerBound == 0)
+        track.confirm(until: 1.5, text: "一つ目")
+        track.receive("一つ目", for: first)
+        let none = track.request()
+        #expect(none == nil && Set(track.list.spans.map(\.text)) == ["二つ目", "三つ目"])
+    }
+
+    /// 認識している間に話し終わり、次の声が始まっても、終わりまで認識する
+    @Test func theEndOfARowIsRecognizedAfterTheNextOneStarts() throws {
+        var track = track()
+        track.append(voice(2, 1))
+        let first = try next(&track)
+        track.append(voice(2, 1) + silence(2) + voice(3, 1))
+        track.receive("資料は", for: first)
+        try answer(&track, "次の文")
+        try answer(&track, "資料は私が作ります")
+        #expect(Set(track.list.spans.map(\.text)) == ["資料は私が作ります", "次の文"])
+        let none = track.request()
+        #expect(none == nil)
     }
 
     /// 確定の文が来ないまま話し続けても、認識する長さと、ためる音声が増え続けない
@@ -310,6 +395,60 @@ private func wait(_ condition: () -> Bool) async -> Bool {
         #expect(abs(track.list.spans[0].start - 4) < 0.1)
     }
 
+    /// 前の文を聞き落とすと、次の語の時刻に、聞き落とした長さまで含まれる
+    @Test func aWordAfterAMissedSentenceStartsAtItsOwnVoice() async throws {
+        let streams = FakeStreams(), track = track(streams)
+        track.append(silence(2) + voice(2, 3) + silence(10) + voice(2, 1))
+        #expect(await wait { !streams.made.value.isEmpty })
+        streams.made.value[0].say([("病院で", 1, 16)])
+        #expect(await wait { !track.list.spans.isEmpty })
+        #expect(abs(track.list.spans[0].start - 15) < 0.1)
+        // 次の語の声が、終わりの直前に始まっていても、そこまでは縮めない
+        track.append(silence(1) + voice(2, 1))
+        streams.made.value[0].say([("病院で", 1, 17.05), ("行きます", 17.05, 18)])
+        #expect(await wait { track.list.spans.first?.text == "病院で行きます" })
+        #expect(abs(track.list.spans[0].start - 15) < 0.1)
+        // 初めの結果の終わりは、声の始まりのすぐ後のことがある
+        streams.made.value[0].say([("病院", 1, 15.05)])
+        #expect(await wait { track.list.spans.first?.text == "病院" })
+        #expect(abs(track.list.spans[0].start - 15) < 0.1)
+        // 長い文が 1 語として届いたら、間の前から話している
+        track.append(silence(1) + voice(2, 1))
+        streams.made.value[0].say([("短い間を挟みながら話した長い文が一度に届いた", 14, 20)])
+        #expect(await wait { track.list.spans.first?.text.hasPrefix("短い") == true })
+        #expect(abs(track.list.spans[0].start - 15) < 0.1)
+    }
+
+    /// 確定の文が届かないまま会議が続いても、持っている結果が増え続けず、捨てた行に新しい番号を振らない
+    @Test func resultsDoNotPileUpWithoutTheFinalText() async throws {
+        let streams = FakeStreams(), track = track(streams)
+        track.append(silence(0.1))
+        #expect(await wait { !streams.made.value.isEmpty })
+        let stream = streams.made.value[0], minute = voice(2, 3) + silence(2)
+        var received = 0, most = (pieces: 0, voices: 0), times: [UInt64] = []
+        // ほかのテストで混んでいても変わらないように、このスレッドが使った時間で測る
+        func used() -> UInt64 { clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) / 1000 }
+        track.onChange = { received += 1 }
+        // 5 秒に 1 文（25 字）を 40 分
+        for i in 0..<480 {
+            track.append(minute)
+            let start = 0.1 + Double(i) * 5
+            stream.say((0..<5).map { ("五文字の語", start + Double($0) * 0.6, start + Double($0 + 1) * 0.6) }, isFinal: true)
+            let before = used()
+            for _ in 0..<100_000 where received == i { await Task.yield() }
+            times.append(used() - before)
+            #expect(received == i + 1)
+            most = (max(most.pieces, track.kept.pieces), max(most.voices, track.kept.voices))
+        }
+        // 1 文は 25 字なので、上限は 120 文。声の範囲は 1 文に 1 つ
+        #expect(most.pieces <= 122 && most.voices <= 122, "\(most)")
+        #expect(track.list.spans.reduce(0) { $0 + $1.text.count } <= DraftList.maxLetters)
+        #expect(track.list.spans.last!.id <= 480, "捨てた行に番号を振ると、文の数より大きくなる: \(track.list.spans.last!.id)")
+        let early = times[132..<180].sorted()[24], late = times[432...].sorted()[24]
+        print("40 分流したときの 1 結果: 11〜15 分 \(early) マイクロ秒、最後の 4 分 \(late) マイクロ秒")
+        #expect(late < early * 2)
+    }
+
     /// 無音のところから返ってきた字を、黙っている人の文にしない
     @Test func lettersWithoutAVoiceAreDropped() async throws {
         let streams = FakeStreams(), track = track(streams)
@@ -358,15 +497,66 @@ private func wait(_ condition: () -> Bool) async -> Bool {
         #expect(streams.attempts.value == 1)
     }
 
-    /// 部品を取ってきている間は、何度でも待つ
-    @Test func waitsForTheAssets() async throws {
+    /// 部品を取れない間は、間隔を 10 秒から 5 分まで延ばしながら、何度でも試す
+    @Test func waitsLongerAndLongerForTheAssets() async throws {
         let streams = FakeStreams(), track = track(streams)
         streams.failures.value = (0..<8).map { _ in LiveSpeechError.notInstalled }
-        for _ in 0..<400 where streams.made.value.isEmpty {
-            track.append(voice(2, 1))
-            try await Task.sleep(for: .milliseconds(2))
+        var tried: [Int] = []
+        for second in 0..<1600 where streams.made.value.isEmpty {
+            track.append(silence(1))
+            // 準備は別の Task で進む
+            for _ in 0..<20 { await Task.yield() }
+            if streams.attempts.value > tried.count {
+                tried.append(second)
+                try await Task.sleep(for: .milliseconds(20))
+            }
         }
         #expect(streams.made.value.count == 1)
+        let gaps = zip(tried.dropFirst(), tried).map { $0 - $1 }
+        #expect(zip(gaps, [10, 20, 40, 80, 160, 300, 300, 300]).allSatisfy { abs($0 - $1) <= 2 } && gaps.count == 8, "\(gaps)")
+    }
+
+    /// 声が続いているのに 20 秒結果が来なければ、止まったとみなして作り直す
+    @Test func aSilentRecognizerIsMadeAgainAfterTwentySeconds() async throws {
+        let streams = FakeStreams(), track = track(streams)
+        track.append(voice(2, 1))
+        #expect(await wait { streams.made.value.first?.samples.value.isEmpty == false })
+        streams.made.value[0].say([("初め", 0, 1)])
+        #expect(await wait { !track.list.spans.isEmpty })
+        // 黙っているだけなら、結果が来なくても作り直さない
+        for _ in 0..<30 { track.append(silence(1)) }
+        for _ in 0..<20 { track.append(voice(2, 1)) }
+        #expect(!streams.made.value[0].isStopped.value)
+        for _ in 0..<4 { track.append(voice(2, 1)) }
+        #expect(await wait { streams.made.value.count == 2 })
+        #expect(streams.made.value[0].isStopped.value && !track.isOff && track.list.spans.map(\.text) == ["初め"])
+    }
+
+    /// 必要とされない間は認識を止め、必要になったら、まだ確定していないところから始める
+    @Test func aPausedTrackStartsAgainFromTheUnconfirmedPart() async throws {
+        let streams = FakeStreams(), track = track(streams)
+        track.append(voice(2, 4))
+        #expect(await wait { streams.made.value.first?.samples.value.isEmpty == false })
+        streams.made.value[0].say([("一つ目", 0, 2), ("二つ", 2, 4)])
+        #expect(await wait { !track.list.spans.isEmpty })
+        track.isNeeded = false
+        #expect(streams.made.value[0].isStopped.value)
+        track.append(voice(2, 4))
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(streams.attempts.value == 1 && track.list.spans.map(\.text) == ["一つ目二つ"])
+        track.confirm(until: 2, text: "一つ目")
+        let id = track.list.spans[0].id
+        track.isNeeded = true
+        #expect(await wait { streams.made.value.count == 2 && streams.made.value[1].samples.value.count == 6 * rate })
+        streams.made.value[1].say([("二つ目", 0, 2), ("三つ目", 2, 6)])
+        #expect(await wait { track.list.spans.map(\.text) == ["二つ目三つ目"] })
+        #expect(track.list.spans[0].id == id && abs(track.list.spans[0].start - 2) < 0.1)
+        // 長く止めた後は、上限まで戻る
+        track.isNeeded = false
+        for _ in 0..<60 { track.append(voice(2, 1)) }
+        track.isNeeded = true
+        #expect(await wait { streams.made.value.count == 3 && !streams.made.value[2].samples.value.isEmpty })
+        #expect((20 * rate...22 * rate).contains(streams.made.value[2].samples.value.count))
     }
 
     /// 長く使ったら、黙っているところで作り直す
@@ -405,11 +595,18 @@ private func wait(_ condition: () -> Bool) async -> Bool {
         let running = Locked((now: 0, most: 0))
         var isDictating = false
         var engine: MeetingLiveText.Engine = .local(.haas15, languages: ["ja-JP"], removesFillers: false)
-        /// 出した行の変化
-        var changes: [String] = []
+        /// 仮の文を認識し始めた時刻と、その声の大きさの番号
+        let starts = Locked<[(time: ContinuousClock.Instant, number: Int)]>([])
+        /// 届いた知らせ
+        var events: [MeetingDrafts.Event] = []
+        /// 仮の文として出た行
+        var changes: [String] {
+            events.flatMap { event -> [String] in if case .drafts(let speaker, let spans) = event { spans.map { "\(speaker.rawValue) \($0.text)" } } else { [] } }
+        }
         private(set) var controller: MeetingController!
+        private var watch: AnyCancellable?
 
-        init(live: Bool = true) {
+        init(live: Bool = true, isNeeded: Bool = true, tick: Duration = .milliseconds(5), isLowPower: Bool = false) {
             store = MeetingStore(root: root)
             var dependencies = MeetingController.Dependencies()
             dependencies.store = { [store] in store }
@@ -434,19 +631,21 @@ private func wait(_ condition: () -> Bool) async -> Bool {
             dependencies.freeSpace = { _ in 10_000_000_000 }
             dependencies.onFinished = { _, _ in }
             if live {
-                dependencies.live = MeetingLiveText.Dependencies(engine: { [weak self] _ in self?.engine ?? .stream(language: "ja-JP") }, recognize: { [drafted, isHeld, failsDrafts, running] _ in
+                dependencies.live = MeetingLiveText.Dependencies(engine: { [weak self] _ in self?.engine ?? .stream(language: "ja-JP") }, recognize: { [drafted, isHeld, failsDrafts, running, starts] _ in
                     { audio in
                         running.withLock { $0 = ($0.now + 1, max($0.most, $0.now + 1)) }
                         defer { running.withLock { $0.now -= 1 } }
                         drafted.withLock { $0 += 1 }
+                        starts.withLock { $0.append((.now, Int((audio.peak * 10).rounded()))) }
                         while isHeld.value { try await Task.sleep(for: .milliseconds(5)) }
                         if failsDrafts.value { throw Failure() }
                         return "仮\(Int((audio.peak * 10).rounded()))"
                     }
-                }, stream: { [streams] _ in streams.make }, tidy: { $0 }, isLowPower: { false }, tick: .milliseconds(5))
+                }, stream: { [streams] _ in streams.make }, tidy: { $0 }, isLowPower: { isLowPower }, tick: tick)
             }
             controller = MeetingController(dependencies)
-            controller.drafts.onChange = { [weak self] row, text in self?.changes.append("\(row.speaker.rawValue) \(text)") }
+            controller.drafts.setNeeded(isNeeded, by: "test")
+            watch = controller.drafts.events.sink { [weak self] in self?.events.append($0) }
         }
 
         deinit { try? FileManager.default.removeItem(at: root) }
@@ -611,6 +810,136 @@ private func wait(_ condition: () -> Bool) async -> Bool {
         #expect(await wait { bench.streams.made.value.allSatisfy(\.isStopped.value) })
     }
 
+    /// 替えたことに気付くのは 10 回に 1 回なので、その間に、手放したモデルを読み直さない
+    @Test func aModelThatIsNoLongerChosenIsNotUsed() async throws {
+        let bench = Bench(tick: .milliseconds(100))
+        _ = try await bench.start()
+        bench.capture.feed(silence(1), silence(1))
+        try await Task.sleep(for: .milliseconds(150))
+        bench.engine = .stream(language: "ja-JP")
+        bench.capture.feed(silence(1), voice(2, 1))
+        #expect(await wait {
+            bench.capture.feed(silence(0.1), silence(0.1))
+            return bench.streams.made.value.count == 2
+        })
+        #expect(bench.drafted.value == 0)
+        bench.controller.stop()
+    }
+
+    // MARK: 認識する間隔と順番
+
+    /// 声が続く間、同じ人の文を認識し直す間隔
+    @Test(arguments: [(false, 0.5), (true, 1.5)]) func theIntervalDependsOnThePowerMode(_ isLowPower: Bool, _ interval: Double) async throws {
+        let bench = Bench(isLowPower: isLowPower)
+        _ = try await bench.start(.inPerson)
+        for _ in 0..<36 {
+            bench.capture.feed(voice(2, 0.4), silence(0.4))
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        bench.controller.stop()
+        let times = bench.starts.value.map(\.time)
+        #expect(times.count >= 2)
+        // 認識を始めた時刻は別の Task で記録するので、少し前後する
+        for (a, b) in zip(times, times.dropFirst()) { #expect(b - a >= .seconds(interval - 0.1)) }
+    }
+
+    /// 2 人とも認識を待っていれば、番を交互にする
+    @Test func theTwoSpeakersTakeTurns() async throws {
+        let bench = Bench()
+        bench.isHeld.value = true
+        _ = try await bench.start()
+        // 相手が話し、自分が返し、相手がまた話している。自分の番は、相手の 2 回目より先
+        bench.capture.feed(silence(3), silence(1) + voice(2, 2))
+        #expect(await wait { bench.drafted.value == 1 })
+        bench.capture.feed(silence(0.6) + voice(4, 1) + silence(1), silence(1.6) + voice(3, 1))
+        try await Task.sleep(for: .milliseconds(700))
+        #expect(bench.drafted.value == 1)
+        bench.isHeld.value = false
+        #expect(await wait { bench.drafted.value >= 3 })
+        #expect(bench.starts.value.prefix(3).map(\.number) == [2, 4, 3])
+        bench.controller.stop()
+    }
+
+    // MARK: 必要とする所
+
+    /// 必要とする所がない間は認識せず、必要になったら、まだ確定していないところを出す
+    @Test func nothingIsRecognizedUntilSomeoneNeedsIt() async throws {
+        let bench = Bench(isNeeded: false), id = try await bench.start()
+        // 確定の文を止めておき、2 つの文をためる
+        bench.holdsFinals.value = true
+        bench.capture.feed(silence(8), silence(1) + voice(2, 1.5) + silence(2) + voice(3, 1.5) + silence(2))
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(bench.drafted.value == 0 && bench.drafts.isEmpty)
+        // 確定の文が 1 つ届くと、残りだけを認識する
+        bench.holdsFinals.value = false
+        #expect(await wait { bench.finals(id).count >= 1 })
+        let drafts = bench.controller.drafts
+        drafts.setNeeded(true, by: "a")
+        drafts.setNeeded(true, by: "a")
+        drafts.setNeeded(true, by: "b")
+        bench.capture.feed(silence(1), voice(4, 1))
+        #expect(await wait { bench.drafts.contains("others 仮4") })
+        #expect(!bench.changes.contains("others 仮2"))
+        // 同じ所が 2 回伝えていても、1 回で要らなくなる。ほかに必要な所があれば続ける
+        drafts.setNeeded(false, by: "a")
+        #expect(drafts.isNeeded)
+        drafts.setNeeded(false, by: "b")
+        drafts.setNeeded(false, by: "b")
+        #expect(!drafts.isNeeded)
+        try await Task.sleep(for: .milliseconds(100))
+        let count = bench.drafted.value
+        bench.capture.feed(silence(1), voice(5, 1))
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(bench.drafted.value == count)
+        bench.controller.stop()
+        await bench.controller.finishWork(id)
+        #expect(bench.finals(id).count >= 2)
+    }
+
+    /// 流す認識も止め、必要になったら始める
+    @Test func theStreamRunsOnlyWhileNeeded() async throws {
+        let bench = Bench(isNeeded: false)
+        bench.engine = .stream(language: "ja-JP")
+        _ = try await bench.start(.inPerson)
+        bench.capture.feed(silence(1) + voice(2, 2), silence(3))
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(bench.streams.attempts.value == 0)
+        bench.controller.drafts.setNeeded(true, by: "test")
+        #expect(await wait { bench.streams.made.value.first?.samples.value.count == 3 * rate })
+        bench.controller.drafts.setNeeded(false, by: "test")
+        #expect(await wait { bench.streams.made.value[0].isStopped.value })
+        bench.controller.stop()
+    }
+
+    // MARK: 知らせ
+
+    /// 仮の文、確定、全部消えたことが、この順に、何か所にも届く
+    @Test func everyListenerHearsDraftsFinalsAndTheEnd() async throws {
+        let bench = Bench()
+        var other: [MeetingDrafts.Event] = []
+        let watch = bench.controller.drafts.events.sink { other.append($0) }
+        defer { watch.cancel() }
+        let id = try await bench.start()
+        bench.capture.feed(silence(3.5), silence(1) + voice(2, 1.5) + silence(1))
+        #expect(await wait { bench.controller.drafts.spans[.others]?.first.map { abs($0.end - 2.5) < 0.1 } == true })
+        guard case .drafts(.others, let spans) = bench.events.last, let span = spans.first else { Issue.record("\(bench.events)"); return }
+        #expect(abs(span.start - 1) < 0.1 && abs(span.end - 2.5) < 0.1 && span.id == bench.controller.drafts.rows[0].id)
+        #expect(bench.controller.drafts.spans[.others] == spans)
+        bench.capture.feed(silence(10), silence(10))
+        #expect(await wait { !bench.finals(id).isEmpty })
+        let i = try #require(bench.events.firstIndex { if case .advanced(.others, _, .some) = $0 { true } else { false } })
+        guard case .advanced(_, let position, let final?) = bench.events[i] else { return }
+        #expect(final.text == "確定2" && abs(final.start - 1) < 0.2 && position >= final.end)
+        #expect(bench.events[i + 1] == .drafts(.others, []))
+        // 話している途中で止めても、受け手に文が残らない
+        bench.capture.feed(silence(1), voice(3, 1))
+        #expect(await wait { bench.drafts == ["others 仮3"] })
+        bench.controller.stop()
+        #expect(bench.events.last == .cleared && bench.controller.drafts.spans.isEmpty)
+        await bench.controller.finishWork(id)
+        #expect(bench.events.last == .cleared && bench.events.filter { $0 == .cleared }.count == 1 && other == bench.events)
+    }
+
     // MARK: 設定から選ぶ認識
 
     @Test func theEngineFollowsTheSettings() {
@@ -676,5 +1005,40 @@ private func wait(_ condition: () -> Bool) async -> Bool {
         #expect(changes == 0 && line.text == "資料は" && drafts.rows[0].line === line)
         drafts.show([], for: .me)
         #expect(changes == 1 && drafts.rows.isEmpty)
+    }
+}
+
+// MARK: - 見えているか
+
+@MainActor
+@Suite struct WindowVisibilityTests {
+    /// 見えているかを、テストで決めるウインドウ。画面には出さない
+    private final class FakeWindow: NSWindow {
+        var isShown = false
+        override var occlusionState: NSWindow.OcclusionState { isShown ? .visible : [] }
+        func show(_ shown: Bool) {
+            isShown = shown
+            NotificationCenter.default.post(name: NSWindow.didChangeOcclusionStateNotification, object: self)
+        }
+    }
+
+    /// 録音中の画面は、見えている間だけ仮の文を必要とする
+    @Test func theTranscriptNeedsDraftsOnlyWhileVisible() async throws {
+        let meeting = Meeting(start: Date(), kind: .online, stage: .recording)
+        let document = MeetingDocument(meeting.id, store: MeetingStore(preview: [(meeting, MeetingContent())])), drafts = MeetingDrafts()
+        let window = FakeWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: .titled, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = NSHostingView(rootView: LiveTranscriptView(document: document, drafts: drafts))
+        window.contentView?.layoutSubtreeIfNeeded()
+        #expect(!drafts.isNeeded)
+        window.show(true)
+        #expect(await wait { drafts.isNeeded })
+        window.show(false)
+        #expect(await wait { !drafts.isNeeded })
+        window.show(true)
+        #expect(await wait { drafts.isNeeded })
+        // ほかの画面へ移った
+        window.contentView = NSView()
+        #expect(await wait { !drafts.isNeeded })
     }
 }

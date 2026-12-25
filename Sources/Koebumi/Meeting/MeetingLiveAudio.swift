@@ -1,3 +1,4 @@
+import Accelerate
 import Foundation
 
 /// 仮の文のために、届いたところまでの声を見分ける。確定の側の VoiceDetector は 3 秒先まで聞いてから決めるので、仮の文には使えない。
@@ -26,7 +27,8 @@ struct LiveVoice {
     private(set) var position = 0
 
     static func level(_ samples: ArraySlice<Float>) -> Float {
-        10 * log10(max(samples.reduce(0) { $0 + $1 * $1 } / Float(max(samples.count, 1)), 1e-12))
+        // 会議の間ずっと、2 人分を 10 ミリ秒ごとに計算する
+        10 * log10(max(samples.isEmpty ? 0 : vDSP.meanSquare(samples), 1e-12))
     }
 
     init(from position: Int = 0) { self.position = position }
@@ -55,7 +57,9 @@ struct LiveVoice {
     private mutating func estimate() {
         untilEstimate = Self.interval
         if levels.count > Self.history { levels.removeFirst(levels.count - Self.history) }
-        let noise = levels.sorted()[Int(Double(levels.count) * Self.quietest)]
+        var sorted = levels
+        vDSP.sort(&sorted, sortOrder: .ascending)
+        let noise = sorted[Int(Double(sorted.count) * Self.quietest)]
         threshold = max(min(noise, Self.loudestNoise) + Self.margin, Self.quietestVoice)
     }
 }
@@ -66,9 +70,13 @@ struct LiveVoice {
 ///
 /// 計算で作った 13 通りの録音（各 4〜5 分）を Haas で書き起こすと、相手だけが話している区間に出る字は 3,075 字から 0 字になった。
 /// 自分だけが話した発言の誤りは、回り込みのない録音とほぼ同じ。重なって話した発言は、9 割以上が出ない。
+/// 相手の声を平均 -46 と -51 dBFS まで小さくした 8 通りでは、threshold だけだと 65 字、声とみなしたところでも閉じると 23 字。
+/// 相手の側に -52 dBFS の雑音が続く 8 通りでは、どちらも 0 字で、自分だけの発言の誤りも変わらない
+/// （代わりに、間を空けずに交互に話す録音で、相手だけの区間に 3 字出るようになった）。
 /// 余韻は、0.2 秒では 0.3 秒遅れて届く回り込みが漏れ、0.6 秒ではすぐ返した返事がほとんど消えた
 struct LiveEchoGate {
-    /// この Mac の音がこれより大きければ、鳴っているとみなす（dBFS、10 ミリ秒ごと）
+    /// この Mac の音がこれより大きいか、声とみなせれば、鳴っているとみなす（dBFS、10 ミリ秒ごと）。
+    /// 線を下げるだけにすると、相手の側に小さな雑音が続く間、閉じたままになる
     var threshold: Float = -50
     /// 鳴り始める前と、鳴り終わった後に、無音にする長さ（秒）。2 本の録音の位置は最大 40 ミリ秒ずれる
     var before: TimeInterval = 0.1
@@ -79,17 +87,23 @@ struct LiveEchoGate {
     /// 鳴っているとみなした範囲（会議の始まりからの位置）
     private var loud: [Range<Int>] = []
     private var position: Int
+    /// 相手の声の見分け方。相手の仮の文が出るところでは、必ず閉じる
+    private var voice: LiveVoice
 
-    init(from position: Int = 0) { self.position = position }
+    init(from position: Int = 0) {
+        self.position = position
+        voice = LiveVoice(from: position)
+    }
 
     private var lead: Int { Int(before * MeetingTimeline.rate) }
     private var tail: Int { Int(after * MeetingTimeline.rate) }
 
     mutating func hear(_ system: [Float]) {
         rest += system
+        let voiced = Set(voice.append(system))
         var i = 0
         while rest.count - i >= Self.frame {
-            if LiveVoice.level(rest[i..<i + Self.frame]) > threshold {
+            if voiced.contains(position) || LiveVoice.level(rest[i..<i + Self.frame]) > threshold {
                 let span = max(0, position - lead)..<position + Self.frame + tail
                 if let last = loud.last, last.upperBound >= span.lowerBound { loud[loud.count - 1] = last.lowerBound..<span.upperBound } else { loud.append(span) }
             }

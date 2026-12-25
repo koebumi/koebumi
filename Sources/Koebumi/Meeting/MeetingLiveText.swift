@@ -92,6 +92,8 @@ final class MeetingLiveText {
     private let reader: LiveAudioReader
     private var sides: [Side]
     private var engine: Engine?
+    /// 仮の文を必要とする所があるか。ない間は、音声だけをためておく
+    private var isNeeded = false
     private var lastID = 0
     private var loop: Task<Void, Never>?
     private var isStopped = false
@@ -118,13 +120,14 @@ final class MeetingLiveText {
                 let chunk: LiveAudioReader.Chunk
                 do { chunk = try await reader.read() } catch {
                     NSLog("Koebumi: live meeting text cannot read the recording: \((error as NSError).domain) \((error as NSError).code)")
-                    self?.stop()
+                    self?.fail()
                     return
                 }
                 guard let self, !isStopped else { return }
                 // モデルのファイルがあるかも見るので、毎回は確かめない
                 if ticks % 10 == 0 { chooseEngine() }
                 ticks += 1
+                checkNeeds()
                 receive(chunk)
                 recognizeNext()
                 if !chunk.hasMore { try? await Task.sleep(for: tick) }
@@ -132,14 +135,21 @@ final class MeetingLiveText {
         }
     }
 
-    /// 録音を止めたら、仮の文はすぐに消す。止めた後は会議の画面に移り、残りの確定の文は数秒で届く
+    /// 録音は続いているのに、読めなくなった。出ている文は確定しても消せないので、今消す
+    private func fail() {
+        guard !isStopped else { return }
+        let speakers = sides.map(\.speaker)
+        stop()
+        for speaker in speakers { drafts.show([], for: speaker) }
+    }
+
+    /// 録音を止めた。出ている文は、呼んだ側が MeetingDrafts から消す
     func stop() {
         guard !isStopped else { return }
         isStopped = true
         loop?.cancel()
         for side in sides { side.stream?.stop() }
         sides = []
-        drafts.clear()
     }
 
     private func makeID() -> Int {
@@ -147,12 +157,14 @@ final class MeetingLiveText {
         return lastID
     }
 
-    /// 録音中にエンジンを変えたら、届いた文は残し、続きから新しいほうを使う
-    private func chooseEngine() {
+    /// 録音中にエンジンを変えたら、届いた文は残し、続きから新しいほうを使う。
+    /// 変えたら true を返す
+    @discardableResult
+    private func chooseEngine() -> Bool {
         let settings = settings(), new = dependencies.engine(settings)
-        guard new != engine else { return }
+        guard new != engine else { return false }
         engine = new
-        if case .local = new { dependencies.prepare(settings) }
+        if isNeeded, case .local = new { dependencies.prepare(settings) }
         failures = 0
         for i in sides.indices {
             sides[i].old.set(sides[i].spans)
@@ -165,15 +177,28 @@ final class MeetingLiveText {
                 let stream = StreamDraftTrack(from: Double(sides[i].position) / MeetingTimeline.rate, isUnspaced: Languages.isUnspaced(language), makeID: makeID,
                                               make: dependencies.stream(language))
                 stream.onChange = { [weak self] in self?.show(i) }
+                stream.canFeed = { [weak self] in self?.holdsStream == false }
+                stream.isNeeded = isNeeded
                 sides[i].stream = stream
             }
         }
+        return true
     }
 
+    private func checkNeeds() {
+        guard drafts.isNeeded != isNeeded else { return }
+        isNeeded = drafts.isNeeded
+        if isNeeded, case .local = engine { dependencies.prepare(settings()) }
+        // 再び始めるのは、receive で音声を渡すとき
+        if !isNeeded { for side in sides { side.stream?.isNeeded = false } }
+    }
+
+    /// Apple の音声認識は、同じ音声でも 1〜2 字違う結果を返すことがある。同時に 2 つ動かすと、1 つのときには出ない違いも出た。
+    /// 確定の文を Apple で認識している間は、仮の文の音声をためておき、終わってから渡す
+    private var holdsStream: Bool { turn.isBusy && settings().sttProvider == .apple }
+
     private func receive(_ chunk: LiveAudioReader.Chunk) {
-        // Apple の音声認識は、同じ音声でも 1〜2 字違う結果を返すことがある。同時に 2 つ動かすと、1 つのときには出ない違いも出た。
-        // 確定の文を Apple で認識している間は、仮の文の音声をためておき、終わってから渡す
-        let holds = turn.isBusy && settings().sttProvider == .apple
+        let holds = holdsStream
         for i in sides.indices {
             let samples = sides[i].speaker == .others ? chunk.system : chunk.microphone
             sides[i].position += samples.count
@@ -181,6 +206,7 @@ final class MeetingLiveText {
             guard let stream = sides[i].stream else { continue }
             sides[i].held += samples
             if holds, sides[i].held.count < Self.maxHeld { continue }
+            stream.isNeeded = isNeeded
             stream.append(sides[i].held)
             sides[i].held = []
         }
@@ -211,14 +237,15 @@ final class MeetingLiveText {
 
     /// 確定の文が認識を待っていないときだけ、次の人の区間を認識する
     private func recognizeNext() {
-        guard case .local = engine, !isRecognizing, failures < Self.maxFailures, .now >= nextAllowed, !isDictating() else { return }
+        guard isNeeded, case .local = engine, !isRecognizing, failures < Self.maxFailures, .now >= nextAllowed, !isDictating() else { return }
         let isLowPower = dependencies.isLowPower()
         for k in sides.indices {
             let i = (next + k) % sides.count
             let interval = isLowPower ? Self.lowPowerInterval : sides[i].local?.isUnheard == true ? Self.firstInterval : Self.interval
             if let last = sides[i].recognizedAt, .now - last < .seconds(interval) { continue }
             guard let request = sides[i].local?.request() else { continue }
-            guard turn.tryTake() else { return }
+            // 使うエンジンを替えた直後に、手放したモデルを読み直さない
+            guard !chooseEngine(), turn.tryTake() else { return }
             next = i + 1
             recognize(request, i, share: isLowPower ? Self.lowPowerShare : Self.share)
             return

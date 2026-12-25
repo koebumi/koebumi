@@ -125,10 +125,20 @@ extension CLI {
         dependencies.onFinished = { _, _ in }
         if args.contains("--live") { dependencies.live = .app { (words.vocabulary, words.dictionary, words.aliases) } }
         let controller = MeetingController(dependencies)
-        // 行の番号と声の始まりを付けて、変わるたびに出す。消えた行は、文が空になる
-        controller.drafts.onChange = { row, text in
-            log(String(format: "[%.2fs] 仮 %@ #%d %.1fs: ", capture.now, row.speaker.rawValue, row.id, row.start) + text)
+        controller.drafts.setNeeded(true, by: "--live")
+        // 行の番号と声の始まりを付けて、文か始まりが変わるたびに出す。消えた行は、文が空になる
+        var shown: [Utterance.Speaker: [DraftSpan]] = [:]
+        func show(_ event: MeetingDrafts.Event) {
+            guard case .drafts(let speaker, let spans) = event else { return }
+            func write(_ span: DraftSpan, _ text: String) {
+                log(String(format: "[%.2fs] 仮 %@ #%d %.1fs: ", capture.now, speaker.rawValue, span.id, span.start) + text)
+            }
+            let old = shown.updateValue(spans, forKey: speaker) ?? []
+            for span in old where !spans.contains(where: { $0.id == span.id }) { write(span, "") }
+            for span in spans where !old.contains(where: { $0.id == span.id && $0.text == span.text && abs($0.start - span.start) < 0.05 }) { write(span, span.text) }
         }
+        let events = controller.drafts.events.sink(receiveValue: show)
+        defer { events.cancel() }
         let started = Date()
         controller.start(system == nil ? .inPerson : .online)
         while controller.phase == .starting { try? await Task.sleep(for: .milliseconds(5)) }
