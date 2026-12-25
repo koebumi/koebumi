@@ -11,7 +11,8 @@ enum CommandLineTool {
     }
 
     private static let found = Locked<[String: URL]>([:])
-    /// 打ち切りの時刻を見る列。共有の列（global）は、パイプを読むスレッドでふさがることがあり、そこで待つと時間切れが効かない
+    /// 全体の上限の時刻を見る列。共有の列（global）は、パイプを読むスレッドでふさがることがあり、そこで待つと時間切れが効かない。
+    /// silence の時計は、出力を読む側と同じ共有の列に置く。読む側だけが遅れたときに、出力の途絶えと取り違えないため
     fileprivate static let clock = DispatchQueue(label: "koebumi.command.clock", qos: .userInitiated)
 
     /// よく入れられる場所（公式インストーラー・Homebrew・npm・bun・volta）
@@ -87,7 +88,7 @@ enum CommandLineTool {
                 // 出力が多くてもパイプが詰まらないよう、終わるのを待たずに読み続ける
                 let out = Locked(Data()), err = Locked(Data())
                 // 出力が届くたびに、その時点の silence で打ち切りの時刻を決め直す（書き始めて短くなった秒数も、そこから効く）
-                let silenceTimer = DispatchSource.makeTimerSource(queue: clock)
+                let silenceTimer = DispatchSource.makeTimerSource(queue: .global())
                 silenceTimer.setEventHandler { handle.stop(timedOut: true) }
                 let restartSilence = { @Sendable in
                     if let silence, onOutput != nil { silenceTimer.schedule(deadline: .now() + silence()) }

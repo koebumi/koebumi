@@ -96,19 +96,17 @@ import Testing
 
     /// 子プロセス 1 つが、共有の列のスレッドを 2 つ使う。上限の 64 を使い切ると、同じ列で待つ時間切れは動かない
     @Test func 共有の列がふさがっても時間切れで止める() async throws {
-        let start = ContinuousClock.now
         let timedOut = try await withThrowingTaskGroup(of: Bool.self) { group in
             for _ in 0..<40 { group.addTask { try await CommandLineTool.run(URL(fileURLWithPath: "/bin/sleep"), arguments: ["40"], environment: [:], timeout: 1).timedOut } }
             return try await group.reduce(into: 0) { $0 += $1 ? 1 : 0 }
         }
-        #expect(timedOut == 40 && start.elapsed < 30, "\(timedOut) \(start.elapsed)")
+        #expect(timedOut == 40, "効かなければ、40 秒で自分から終わる")
     }
 
     @Test func 止めても終わらなければ強制的に終わらせる() async throws {
-        let start = ContinuousClock.now
         let output = try await CommandLineTool.run(URL(fileURLWithPath: "/bin/sh"), arguments: ["-c", "trap '' TERM; for i in $(seq 300); do sleep 0.1; done"],
                                                    environment: ["PATH": "/usr/bin:/bin"], timeout: 0.5, killsAfter: 0.3)
-        #expect(output.timedOut && output.status == SIGKILL && start.elapsed < 20)
+        #expect(output.timedOut && output.status == SIGKILL, "効かなければ、30 秒で自分から終わる")
     }
 
     /// アプリが落ちたときに、読むだけのプロセスを残さない
