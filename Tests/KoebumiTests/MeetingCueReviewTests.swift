@@ -138,6 +138,7 @@ import Testing
     @Test func 答えが伸びたら見せる秒数も延ばす() async throws {
         let now = Locked(ContinuousClock.now)
         let glance = CueGlance(try await Stage().cues, now: { now.value })
+        glance.window = .peek
         func cue(_ id: Int, _ text: String) -> MeetingCue {
             MeetingCue(id: id, utterances: [id], question: "質問", request: CueRequest(context: [], utterance: "質問"), state: .finished, outcome: .answered(text))
         }

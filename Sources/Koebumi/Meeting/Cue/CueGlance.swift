@@ -3,25 +3,24 @@ import SwiftUI
 
 /// 会議のアプリを見ている間に出す、最新の答え 1 つ。
 /// 読んでいる途中で勝手に替えない。読み終わるまでの秒数（文の長さで 8〜20 秒）の間と、ポインタを載せている間は、次の答えがあることだけを知らせる。
-/// 端の窓にも右の列にも出せない間は、時間を止めて、次の答えも出さずに待つ
+/// 秒数は、答えが端の窓か右の列に見えている間だけ数える
 @MainActor
 final class CueGlance: ObservableObject {
     @Published private(set) var shown: MeetingCue?
     /// まだ出していない答えがある
     @Published private(set) var hasNext = false
-    /// 答えを出すたびに変わる番号。送り直した答えは札の番号が同じなので、それだけでは見分けられない
-    private(set) var turn = 0
+    /// 端の窓に、ポインタを載せているか
     var isHovering = false { didSet { if isHovering != oldValue { changed() } } }
-    /// 端の窓に出せるか。隠れている間と、つまみをつかんでいる間は出せない
-    var canShow = true { didSet { if canShow != oldValue { changed() } } }
-    /// 右の列で読める中で、いちばん新しい答え。端の窓に出せない間は、ここまでを読めているとみなす
+    /// 端の窓に、今出ているもの
+    var window = EdgeHover.Stage.closed { didSet { if window != oldValue { changed() } } }
+    /// 右の列で読める中で、いちばん新しい答え
     var listed: Int? { didSet { if listed != oldValue { changed() } } }
 
     private let now: () -> ContinuousClock.Instant
     private var answers: [MeetingCue] = []
     /// もう出した答えと、閉じたか、もっと新しい答えを出したので出さない答え
     private var seen: Set<Int> = []
-    /// 今の答えを読めた秒数。since は数え始めた時刻（止めている間は nil）
+    /// 今の答えが見えていた秒数。since は数え始めた時刻（止めている間は nil）
     private var used = 0.0, since: ContinuousClock.Instant?
     private var timer: Task<Void, Never>?
     private var cancellable: AnyCancellable?
@@ -42,8 +41,12 @@ final class CueGlance: ObservableObject {
     private var elapsed: Double { used + (since.map { (now() - $0) / .seconds(1) } ?? 0) }
     /// 今の答えを読み終わるまでの、残りの秒数。答えは出した後にも伸びるので、今の長さで決める
     var remaining: Double { shown.map { max(0, Self.holding($0.answer) - elapsed) } ?? 0 }
-    /// 端の窓か右の列に出せる中で、いちばん新しい番号
-    private var reach: Int { canShow ? .max : listed ?? -1 }
+    private var isVisible: Bool { shown.map { window != .closed || $0.id <= listed ?? -1 } ?? false }
+    /// まだ出していない中で、次に出す答え。自分で頼んだものを先にする
+    private var next: MeetingCue? {
+        let waiting = answers.filter { !seen.contains($0.id) }
+        return waiting.last { !$0.isAutomatic } ?? waiting.last
+    }
 
     func receive(_ cues: [MeetingCue]) {
         answers = cues.filter { $0.isShown && $0.answer != nil }
@@ -63,6 +66,12 @@ final class CueGlance: ObservableObject {
     /// × を押した。待たせている答えがあれば、それに替える
     func close() { if hasNext { showNext() } else { dismiss() } }
 
+    /// 窓を自分で閉じた。読み終わりとみなし、続きが届いても出し直さない
+    func finish() {
+        used = .infinity
+        changed()
+    }
+
     /// 全部閉じる。次の新しい答えが来たら、また出す
     func dismiss() {
         seen.formUnion(answers.map(\.id))
@@ -70,10 +79,12 @@ final class CueGlance: ObservableObject {
         changed()
     }
 
-    /// 待たせている、いちばん新しい答えに替える
-    func showNext() { if let next = next(within: .max) { show(next) } }
-
-    private func next(within reach: Int) -> MeetingCue? { answers.last { $0.id <= reach && !seen.contains($0.id) } }
+    /// 待たせている答えに替える
+    func showNext() {
+        guard let next else { return }
+        show(next)
+        refresh()
+    }
 
     /// 時間を進めるか止めるかを決め直してから、替えられるかを見る
     private func changed() {
@@ -82,7 +93,8 @@ final class CueGlance: ObservableObject {
     }
 
     private func tally() {
-        let runs = shown.map { !isHovering && $0.id <= reach } ?? false
+        // 答えだけの窓は、載せている間、窓の時間も止まる。開いた窓は、載せて読むのがふつうなので数える
+        let runs = isVisible && !(window == .peek && isHovering)
         guard runs != (since != nil) else { return }
         used = elapsed
         since = runs ? now() : nil
@@ -90,12 +102,13 @@ final class CueGlance: ObservableObject {
 
     func refresh() {
         timer?.cancel()
-        if let next = next(within: reach) {
-            // 右の列では、新しい答えは足したときから見えているので、待たせない。遅れて届いた古い答えは、今の答えを読み終わってから
-            let isReading = shown.map { (canShow || next.id < $0.id) && (isHovering || remaining > 0) } ?? false
-            if !isReading { return show(next) }
+        if let next, !mustWait(next) {
+            // 端の窓で頼んだ答えに譲った、読みかけの答えは、後でまた出す。右の列では、前の答えも見えたまま
+            let interrupted = window != .closed && remaining > 0 ? shown?.id : nil
+            show(next)
+            if let interrupted { seen.remove(interrupted) }
         }
-        let waits = shown != nil && next(within: .max) != nil
+        let waits = shown != nil && next != nil
         if hasNext != waits { hasNext = waits }
         guard waits, since != nil, remaining > 0 else { return }
         timer = Task { [weak self] in
@@ -104,12 +117,19 @@ final class CueGlance: ObservableObject {
         }
     }
 
+    private func mustWait(_ next: MeetingCue) -> Bool {
+        guard let shown else { return false }
+        let isNewer = next.id > shown.id
+        if !next.isAutomatic, isNewer || shown.isAutomatic { return false }
+        // 右の列に足した新しい答えは、もう見えている
+        if isNewer, window == .closed, next.id <= listed ?? -1 { return false }
+        // 見えていなければ、すぐ替える。ただし、遅れて届いた古い答えのために、新しい答えを読み残さない
+        return isVisible ? isHovering || remaining > 0 : !isNewer && remaining > 0
+    }
+
     private func show(_ cue: MeetingCue) {
-        timer?.cancel()
-        turn += 1
         shown = cue
         seen.formUnion(answers.map(\.id).filter { $0 <= cue.id })
-        if hasNext { hasNext = false }
         (used, since) = (0, nil)
         tally()
     }

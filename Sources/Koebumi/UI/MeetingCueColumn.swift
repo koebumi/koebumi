@@ -34,7 +34,12 @@ extension MeetingCues {
 extension MeetingCues {
     /// 答えられない理由か失敗があり、利用者に見てほしい
     var needsAttention: Bool {
-        isOn && (preparation.isBlocked || pause != nil || hearingProblem != nil || failure != nil || shown.first.map { $0.outcome.error != nil && $0.id != desk.dismissed } == true)
+        isOn && (preparation.isBlocked || pause != nil || hearingProblem != nil || failure != nil || shown.first.map { $0.outcome.error != nil && $0.id != dismissed } == true)
+    }
+
+    /// 失敗した札を見た
+    func dismissFailure() {
+        if let cue = shown.first, cue.outcome.error != nil { dismissed = cue.id }
     }
 }
 
@@ -106,7 +111,11 @@ private struct MeetingCueTabs<Notes: View>: View {
             .padding(.leading, 20)
             // 答えの文は、メモより広い所で読む。窓が狭いときは、書き起こしと半分ずつにする
             .frame(minWidth: 210, idealWidth: 340, maxWidth: 380)
-            .onChange(of: tab) { _, _ in lastSeen = latest?.id ?? lastSeen }
+            .onChange(of: tab) { _, _ in
+                lastSeen = latest?.id ?? lastSeen
+                // 開いたときと、開いている間に失敗して離れるとき。離れるまで待つのは、会議のアプリの後ろに開いたままのことがあるから
+                cues.dismissFailure()
+            }
         } else {
             MeetingNotesColumn { notes }
         }
@@ -284,11 +293,6 @@ struct CueNotices: View {
     var openPage: (@MainActor () -> Void)?
     var showMaterials: @MainActor () -> Void = {}
     @EnvironmentObject private var navigation: Navigation
-    @ObservedObject private var desk: CueDesk
-
-    init(cues: MeetingCues, materials: CueMaterialStore, openPage: (@MainActor () -> Void)? = nil, showMaterials: @escaping @MainActor () -> Void = {}) {
-        (self.cues, self.materials, self.openPage, self.showMaterials, desk) = (cues, materials, openPage, showMaterials, cues.desk)
-    }
 
     var body: some View {
         if cues.preparation == .noMaterials {
@@ -326,11 +330,11 @@ struct CueNotices: View {
                 Button(t("送り直す", "Send again")) { cues.retry(failure.cue) }.buttonStyle(.aside(compact: true))
                 Button(t("閉じる", "Dismiss")) { cues.failure = nil }.buttonStyle(.aside(.ghost, compact: true))
             }
-        } else if openPage != nil, let cue = cues.shown.first, let error = cue.outcome.error, cue.id != desk.dismissed {
+        } else if openPage != nil, let cue = cues.shown.first, let error = cue.outcome.error, cue.id != cues.dismissed {
             // 右の列では、失敗は札の中に出る
             CueNotice(text: t("「\(cue.question)」に答えられませんでした。", "Couldn’t answer “\(cue.question)”. ") + error, lines: 4) {
                 if cues.canAsk { Button(t("送り直す", "Send again")) { cues.retry(cue.id) }.buttonStyle(.aside(compact: true)) }
-                Button(t("閉じる", "Dismiss")) { desk.dismissed = cue.id }.buttonStyle(.aside(.ghost, compact: true))
+                Button(t("閉じる", "Dismiss")) { cues.dismissFailure() }.buttonStyle(.aside(.ghost, compact: true))
             }
         }
     }
@@ -613,7 +617,7 @@ struct CueGlanceView: View {
                     CueAnswerText(answer: answer, headline: .ui(15, .semibold), isBrief: true)
                     basis(cue, answer)
                     if glance.hasNext {
-                        Button { glance.showNext() } label: { Label(t("次の答えがあります", "There’s a newer answer"), systemImage: "arrow.right") }
+                        Button { glance.showNext() } label: { Label(t("次の答えがあります", "There’s another answer"), systemImage: "arrow.right") }
                             .buttonStyle(.aside(compact: true))
                             .padding(.top, 4)
                     }

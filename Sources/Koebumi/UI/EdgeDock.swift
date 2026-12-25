@@ -54,13 +54,14 @@ final class EdgeDock {
         /// 取っ手を見せるか
         @Published fileprivate(set) var isExpanded = false
         @Published fileprivate(set) var touch = Touch.none
-        @Published fileprivate(set) var isPointerInWindow = false
-        /// 窓を出せるか。隠れている間と、つまみをつかんでいる間は出せない
-        @Published fileprivate(set) var canShowWindow = false
+        /// 出ている窓か、そのつまみに載せているか。つまみを押して閉じるまでは、窓から離れたことにしない
+        @Published fileprivate(set) var isPointerInside = false
         /// つまみに触れているか
         enum Touch { case none, over, pressed }
         /// Esc が押された
         let escaped = PassthroughSubject<Void, Never>()
+        /// 自分で窓を閉じた
+        let closed = PassthroughSubject<Void, Never>()
 
         init() {}
         /// `--snapshot` で、決まった状態を描く
@@ -200,12 +201,12 @@ final class EdgeDock {
     func setHeld(_ on: Bool) { change { $0.hold(on, at: environment.now()) } }
     /// 閉じていれば、窓の一部だけを出す。何を出すかは、窓の中身が State.shown で決める
     func peek(for seconds: Double) { change { $0.peek(for: seconds, at: environment.now()) } }
-    /// 一部だけを出しているか、出すのを待っていれば、時間を数え直す
-    func extendPeek(for seconds: Double) { change { $0.extendPeek(for: seconds, at: environment.now()) } }
     func endPeek() { change { $0.endPeek() } }
     /// 窓を閉じる。固定も外す
     func close() {
+        guard hover.stage != .closed else { return }
         windowPanel.endTyping()
+        state.closed.send()
         change { if $0.isOpen { $0.pin(true, at: 0); $0.press() } else { $0.endPeek() } }
     }
 
@@ -249,14 +250,15 @@ final class EdgeDock {
     private func readPointer() {
         // 閉じかけの窓には、載らない
         let pointer = environment.pointer(), window = state.shown == .closed || isClosing ? .null : windowPanel.frame
-        let inWindow = window.contains(pointer), inTab = tabReach.contains(pointer)
-        var inside = inWindow || inTab
+        let inTab = tabReach.contains(pointer)
+        var inside = window.contains(pointer) || inTab
         // つまみと窓の間を、ゆっくり通る間も、離れたことにしない
         if !window.isNull {
             let between = tabBody.union(window)
             inside = inside || (between.contains(pointer) && (tabBody.minY...tabBody.maxY).contains(pointer.y))
         }
-        if state.isPointerInWindow != inWindow { state.isPointerInWindow = inWindow }
+        let isReading = inside && !window.isNull
+        if state.isPointerInside != isReading { state.isPointerInside = isReading }
         isOverTab = inTab
         hover.pointer(inside: inside, onTab: inTab, buttonDown: press == nil && environment.isButtonDown(), at: environment.now())
     }
@@ -293,6 +295,8 @@ final class EdgeDock {
         guard end.moved else {
             windowPanel.endTyping()
             hover.press()
+            // 窓が閉じ始めると次の答えに替わるので、その前に知らせる
+            if !hover.isOpen { state.closed.send() }
             apply()
             return pointerMoved()
         }
@@ -367,8 +371,6 @@ final class EdgeDock {
         if state.isPinned != hover.isPinned { state.isPinned = hover.isPinned }
         let stage = isShown ? hover.stage : .closed
         if stage == .closed { closeWindow() } else if stage != state.shown || isClosing { openWindow(stage) }
-        let canShow = isShown && !hover.isDragging
-        if state.canShowWindow != canShow { state.canShowWindow = canShow }
     }
 
     private var isClosing = false
@@ -400,7 +402,7 @@ final class EdgeDock {
         windowPanel.isLeaving = true
         watchEscape(false)
         windowPanel.endTyping()
-        if state.isPointerInWindow { state.isPointerInWindow = false }
+        if state.isPointerInside { state.isPointerInside = false }
         // 動かしている間は、つまみだけにする
         let end: @MainActor () -> Void = { [weak self] in
             guard let self, isClosing else { return }

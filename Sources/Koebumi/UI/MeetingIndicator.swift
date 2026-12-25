@@ -72,16 +72,14 @@ final class MeetingIndicatorController {
         }
         .store(in: &cancellables)
         answers.peek = { [weak self] in self?.peek(for: $0) }
-        answers.extend = { [weak self] seconds in
-            if let self, !model.isGuiding { self.dock.extendPeek(for: seconds) }
-        }
         answers.lowerPeek = { [weak self] in
             // 案内が出ている間に、前の答えを下げられても、案内は閉じない
             if let self, !model.isGuiding { self.dock.endPeek() }
         }
         // 窓を開くと、答えの場所にもポインタが載る。答えだけを出している間も同じ
-        dock.state.$isPointerInWindow.removeDuplicates().sink { [answers] in answers.isPointerInside = $0 }.store(in: &cancellables)
-        dock.state.$canShowWindow.removeDuplicates().sink { [answers] in answers.canShow = $0 }.store(in: &cancellables)
+        dock.state.$isPointerInside.removeDuplicates().sink { [answers] in answers.isPointerInside = $0 }.store(in: &cancellables)
+        dock.state.$shown.removeDuplicates().sink { [answers] in answers.window = $0 }.store(in: &cancellables)
+        dock.state.closed.sink { [weak self] in self?.link?.glance.finish() }.store(in: &cancellables)
         // つまみに触れるか、窓を開いたら、案内はもう要らない
         dock.state.$isExpanded.filter { $0 }.sink { [weak self] _ in self?.endGuide() }.store(in: &cancellables)
         dock.state.$shown.filter { $0 == .open }.sink { [weak self] _ in self?.learned() }.store(in: &cancellables)
@@ -131,7 +129,11 @@ final class MeetingIndicatorController {
         let isNew = !dock.isShown
         dock.show()
         if dock.hover.isHeld != hasNotice { dock.setHeld(hasNotice) }
-        if isNew { startGuide() }
+        if isNew {
+            // 隠れている間に届いた答えを出す
+            link?.update()
+            startGuide()
+        }
     }
 
     /// 答えだけの窓を出す。案内が出ていれば、答えに替える
@@ -196,30 +198,19 @@ final class MeetingWindowAnswers: ObservableObject {
         var answerNow: @MainActor () -> Void
     }
 
-    /// 最新の答え。nil なら、場所ごと出さない
-    @Published private(set) var answer: AnyView?
+    /// 最新の答え。nil なら、場所ごと出さない。閉じている窓は、peek で開く
+    @Published var answer: AnyView?
     /// 送れない理由や失敗の案内。答えと質問の欄の間に出す
     @Published var notice: AnyView?
     /// nil なら、質問の欄を出さない
     @Published var asking: Asking?
-    /// 答えを出している窓に、ポインタが載っているか。載っている間は、答えを替えない
+    /// 答えを出している窓かつまみに、ポインタが載っているか。載っている間は、答えを替えない
     @Published fileprivate(set) var isPointerInside = false
-    /// 窓を出せるか。出せない間は、答えを渡されても出さない
-    @Published fileprivate(set) var canShow = true
-    fileprivate var peek: @MainActor (Double) -> Void = { _ in }
-    fileprivate var extend: @MainActor (Double) -> Void = { _ in }
+    /// 端の窓に、今出ているもの
+    @Published fileprivate(set) var window = EdgeHover.Stage.closed
+    /// 答えだけの窓を、今から何秒出すか。開いていれば、窓が閉じるときに、残りの時間だけ出す。ポインタが載っている間は、時間を止める
+    fileprivate(set) var peek: @MainActor (Double) -> Void = { _ in }
     fileprivate var lowerPeek: @MainActor () -> Void = {}
-
-    /// 最新の答えを出す。閉じていれば、答えだけの窓を seconds の間開く。開いていれば、窓が閉じるときに、残りの時間だけ出す。
-    /// 中身だけが変わるとき（続きが届いたなど）は、opens を false にする。まだ出していれば時間を数え直し、もう閉じていれば出し直さない。
-    /// ポインタが載っている間は、時間を止める
-    func show(_ answer: some View, opens: Bool = true, for seconds: Double = 9) {
-        self.answer = AnyView(answer)
-        renew(opens: opens, for: seconds)
-    }
-
-    /// 自分で中身を替える答えの、時間だけを数え直す
-    func renew(opens: Bool, for seconds: Double) { if opens { peek(seconds) } else { extend(seconds) } }
 
     /// 答えだけの窓を、時間を待たずに閉じる。答えは、開いた窓には残る
     func lower() { lowerPeek() }
@@ -354,8 +345,8 @@ struct MeetingWindowView: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(t("会議の書き起こし", "Meeting transcript"))
-        // 窓から離れるか Esc で、止めるのをやめる
-        .onChange(of: dock.isPointerInWindow) { _, inside in if !inside { model.isConfirming = false } }
+        // 窓とつまみから離れるか Esc で、止めるのをやめる
+        .onChange(of: dock.isPointerInside) { _, inside in if !inside { model.isConfirming = false } }
         .onReceive(dock.escaped) { model.isConfirming = false }
         .onChange(of: model.isConfirming, initial: true) { _, confirming in model.actions.watchEscape(confirming) }
         .onDisappear {

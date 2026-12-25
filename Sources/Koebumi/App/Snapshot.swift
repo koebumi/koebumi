@@ -603,7 +603,10 @@ enum Snapshot {
                 model.isGuiding = guides
                 cues?.desk.question = question
                 let link = cues.map { MeetingCueLink($0, to: answers) {} }
-                if let later { link?.glance.receive([Cues.brochures, later]) }
+                if let later {
+                    link?.glance.window = .open
+                    link?.glance.receive([Cues.brochures, later])
+                }
                 let state = EdgeDock.State(side: side, shown: shown, isPinned: isPinned, isExpanded: shown == .open || touch != .none, touch: touch)
                 let store = MeetingStore(preview: [(live, content ?? plain)])
                 let tab = EdgeTab(state: state) { MeetingTabContent(controller: controller, model: model) }.padding(.top, shown == .open && reason == nil ? 60 : 18)

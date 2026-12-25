@@ -49,8 +49,6 @@ struct MeetingCue: Identifiable, Sendable {
 final class CueDesk: ObservableObject {
     /// 打ちかけの質問。次の会議には持ち越さない
     @Published var question = ""
-    /// 端の窓で案内を閉じた、失敗した札
-    @Published var dismissed: Int?
     /// 右の列で読める中で、いちばん新しい答え。列が見えていないか、古い答えを読んでいる間は nil
     @Published var listed: Int?
 }
@@ -183,6 +181,8 @@ final class MeetingCues: ObservableObject {
     let settings: SettingsStore
     let materials: CueMaterialStore
     let desk = CueDesk()
+    /// 失敗を見た札。端の窓で案内を閉じたか、「質問への答え」のタブを開いた
+    @Published var dismissed: Int?
     private let dependencies: Dependencies
     private var engine: (any CueAnswering)?
     /// engine に渡した資料と、一般的な知識を使うか
@@ -358,7 +358,7 @@ final class MeetingCues: ObservableObject {
         guard canAsk, let index = cues.firstIndex(where: { $0.id == id }), cues[index].state == .finished, cues[index].outcome.error != nil else { return }
         if failure?.cue == id { failure = nil }
         // また失敗したら、もう一度知らせる
-        if desk.dismissed == id { desk.dismissed = nil }
+        if dismissed == id { dismissed = nil }
         cues[index].isAskedAgain = true
         rewind(index)
         pump()

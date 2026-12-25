@@ -280,14 +280,12 @@ extension EdgeDock {
         var hover = EdgeHover()
         hover.peek(for: 9, at: 0)
         #expect(hover.stage == .peek && hover.nextCheck == 9)
-        hover.extendPeek(for: 9, at: 5)
+        hover.peek(for: 9, at: 5)
         hover.tick(buttonDown: false, at: 13.9)
         #expect(hover.stage == .peek, "続きが届いたら、時間を数え直す")
         hover.tick(buttonDown: false, at: 14)
         #expect(hover.stage == .closed && hover.nextCheck == nil)
-        hover.extendPeek(for: 9, at: 15)
-        #expect(hover.stage == .closed, "閉じた後に続きが届いても、出し直さない")
-        // つまみに載せて開いて読んだ答えは、閉じた後にもう一度出さない
+        // つまみに載せて開いたら、頼み直されなければ、閉じた後にもう一度出さない
         hover.peek(for: 9, at: 20)
         hover.pointer(inside: true, buttonDown: false, at: 21)
         hover.tick(buttonDown: false, at: 21.12)
@@ -364,7 +362,7 @@ extension EdgeDock {
         #expect(window.width == 340 && dock.tabFrame.minX - window.maxX == 8)
         // 窓の中と、つまみとの間では閉じない
         bench.point(dock, at: CGPoint(x: window.minX + 5, y: window.minY + 5), for: 2)
-        #expect(dock.state.isPointerInWindow)
+        #expect(dock.state.isPointerInside)
         bench.point(dock, at: CGPoint(x: dock.tabFrame.minX - 2, y: dock.tabFrame.maxY - 5), for: 2)
         #expect(dock.hover.stage == .open)
         // つまみの横から外れたすき間は、離れたとみなす
@@ -505,9 +503,9 @@ extension EdgeDock {
         // 閉じかけの窓に入った直後に消す
         bench.pointer = CGPoint(x: dock.windowPanel.frame.midX, y: dock.windowPanel.frame.midY)
         dock.pointerMoved()
-        #expect(!dock.state.isPointerInWindow)
+        #expect(!dock.state.isPointerInside)
         dock.hide()
-        #expect(!dock.state.isPointerInWindow)
+        #expect(!dock.state.isPointerInside)
         // 消えかけのつまみを押しても、次に固定で開かない
         bench.pointer = CGPoint(x: dock.tabFrame.midX, y: dock.tabFrame.maxY - 20)
         dock.pressed()
@@ -876,7 +874,7 @@ extension EdgeDock {
         bench.point(dock, at: .zero, for: 0.3)
         #expect(dock.state.shown == .open)
         answers.show(Text("考えています"))
-        answers.show(Text("500 部の予定です。"), opens: false)
+        answers.answer = AnyView(Text("500 部の予定です。"))
         bench.now += 0.2
         dock.tick()
         #expect(dock.state.shown == .peek)
@@ -884,14 +882,12 @@ extension EdgeDock {
         // 答えが伸びても、上の端は動かない
         try await Task.sleep(for: .milliseconds(300))
         let first = dock.windowPanel.frame
-        answers.show(Text("500 部の予定です。\n印刷に 5 日かかります。\n原稿は金曜までに要ります。\n部数は後から変えられます。"), opens: false)
+        answers.answer = AnyView(Text("500 部の予定です。\n印刷に 5 日かかります。\n原稿は金曜までに要ります。\n部数は後から変えられます。"))
         #expect(await EdgeBench.wait { dock.windowPanel.frame.height > first.height + 30 })
         #expect(dock.windowPanel.frame.maxY == first.maxY)
         bench.now += 9
         dock.tick()
         #expect(await EdgeBench.wait { !dock.windowPanel.isVisible })
-        answers.show(Text("続き"), opens: false)
-        #expect(dock.state.shown == .closed)
     }
 
     /// 閉じかけの「記録を止める」は押せず、Esc を待つものも残らない
@@ -1206,4 +1202,11 @@ private final class QuietCapture: MeetingCapture, @unchecked Sendable {
     func selectMicrophone(_ uid: String?) {}
     func start(_ kind: Meeting.Kind, deliver: @escaping @Sendable (MeetingChannel, [Float], TimeInterval) -> Void) async throws {}
     func stop() async {}
+}
+
+private extension MeetingWindowAnswers {
+    func show(_ view: some View) {
+        answer = AnyView(view)
+        peek(9)
+    }
 }

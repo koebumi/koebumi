@@ -620,6 +620,7 @@ extension CueOutcome {
     @Test func 読んでいる途中の答えは替えず次があることだけを知らせる() async throws {
         let now = Locked(ContinuousClock.now)
         let glance = CueGlance(try await Stage().cues, now: { now.value })
+        glance.window = .peek
         glance.receive([cue(0)])
         #expect(glance.shown?.id == 0 && !glance.hasNext)
         glance.receive([cue(0), cue(1)])
@@ -642,6 +643,7 @@ extension CueOutcome {
     @Test func 閉じた答えは二度出さず新しい答えで出る() async throws {
         let now = Locked(ContinuousClock.now)
         let glance = CueGlance(try await Stage().cues, now: { now.value })
+        glance.window = .peek
         glance.receive([cue(0)])
         glance.dismiss()
         now.value += .seconds(60)
@@ -656,6 +658,7 @@ extension CueOutcome {
     @Test func 秒数が過ぎたら自分で次に替える() async throws {
         let base = ContinuousClock.now, offset = Locked(Duration.zero)
         let glance = CueGlance(try await Stage().cues, now: { ContinuousClock.now + offset.value })
+        glance.window = .peek
         glance.receive([cue(0)])
         offset.value = .seconds(7.8)
         glance.receive([cue(0), cue(1)])
