@@ -30,7 +30,8 @@ struct LiveProbeTree: ProbeTreeSource {
         var value: CFTypeRef?
         switch AXUIElementCopyAttributeValue(element, name as CFString, &value) {
         case .success: return value.flatMap(convert).map { .value($0) } ?? .missing
-        case .attributeUnsupported, .noValue, .notImplemented, .invalidUIElement: return .missing
+        case .attributeUnsupported, .noValue, .notImplemented: return .missing
+        case .invalidUIElement: return .gone
         default: return .busy
         }
     }
@@ -40,7 +41,7 @@ struct LiveProbeTree: ProbeTreeSource {
     }
 
     func document(_ window: ProbeElement) -> ProbeAnswer<String> {
-        guard let element = Self.element(window) else { return .missing }
+        guard let element = Self.element(window) else { return .gone }
         AXUIElementSetMessagingTimeout(element, Self.timeout)
         return Self.ask(element, kAXDocumentAttribute) { Self.text($0, limit: 2000) }
     }

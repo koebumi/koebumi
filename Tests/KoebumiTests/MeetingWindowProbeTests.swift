@@ -27,6 +27,8 @@ private final class FakeTree: ProbeTreeSource, @unchecked Sendable {
         /// ウインドウが教える URL と番号。URL は、タブを移るとすぐ変わる
         var documents: [String: String] = [:]
         var windowIDs: [String: UInt32] = [:]
+        /// 別のデスクトップに移り、一覧が空になった
+        var isElsewhere = false
         /// 変わったのに、失敗が返る設定
         var failsAfterChanging: Set<String> = []
         /// 偽に戻すのにかかる、本物の時間（秒）
@@ -34,6 +36,8 @@ private final class FakeTree: ProbeTreeSource, @unchecked Sendable {
         /// 偽に戻す頼みを、この回数だけ失敗する
         var restoreFailures = 0
         var reads = 0
+        /// ウインドウの URL を聞かれた回数
+        var asks = 0
         var isAllowed = true
         var isBusy = false
         /// いつも返事がない要素。聞くと、その後 0.3 秒もほかの返事がない
@@ -58,10 +62,15 @@ private final class FakeTree: ProbeTreeSource, @unchecked Sendable {
         return state.withLock { $0.isBusy || time < $0.busyUntil ? .busy : body($0).map { .value($0) } ?? .missing }
     }
     func windows(_ pid: pid_t) -> [ProbeElement]? {
+        if state.value.isElsewhere { return [] }
         guard case .value(let windows) = ask({ ($0.windows[pid] ?? []).map(Self.element) }) else { return nil }
         return windows
     }
-    func document(_ window: ProbeElement) -> ProbeAnswer<String> { ask { $0.documents[window.raw.base as! String] } }
+    func document(_ window: ProbeElement) -> ProbeAnswer<String> {
+        state.withLock { $0.asks += 1 }
+        let name = window.raw.base as! String, answer = ask { $0.documents[name] }
+        return answer != .busy && state.value.items[name] == nil ? .gone : answer
+    }
     func windowID(_ window: ProbeElement) -> UInt32? { state.withLock { $0.windowIDs[window.raw.base as! String] } }
     func flag(_ pid: pid_t, _ attribute: String) -> ProbeAnswer<Bool> {
         state.value.silent.contains(attribute) ? .busy : ask { $0.missing.contains(attribute) ? nil : $0.flags[attribute] ?? false }
@@ -766,6 +775,80 @@ private final class Bench: @unchecked Sendable {
         #expect(try bench.camera.shots == shots && !log(bench).contains("ひみつ"))
     }
 
+    private enum Elsewhere: CaseIterable { case readable, silent, gone, otherTab, quit }
+
+    /// 会議のウインドウを別のデスクトップに 10 秒置いて、戻す
+    @Test(arguments: Elsewhere.allCases) private func aWindowOnAnotherDesktopIsNotClosed(_ kind: Elsewhere) async throws {
+        let bench = try Bench()
+        addTile(bench)
+        bench.camera.image.value = Scene().image(scale: 0.1)
+        bench.open(title: "Meet - abc-defg-hij", url: Self.meet, content: ["tile"])
+        #expect(bench.probe.open())
+        await bench.run(until: 10)
+        let asks = bench.tree.state.value.asks
+        bench.tree.state.withLock {
+            $0.isElsewhere = true
+            if kind == .silent { $0.isBusy = true }
+            if kind == .gone { $0.items["window"] = nil }
+        }
+        if kind == .otherTab { bench.showBank() }
+        if kind == .quit { bench.running.value = [] }
+        await bench.run(until: 14.9)
+        bench.tree.change("name") { $0.node.value = "佐藤 次郎" }
+        await bench.run(until: 20)
+        if kind == .silent { #expect(bench.tree.state.value.asks - asks <= 8) }
+        let whileAway = bench.events.filter { $0.t >= 12 }
+        bench.tree.state.withLock { ($0.isElsewhere, $0.isBusy) = (false, false) }
+        await bench.run(until: 30)
+        bench.finish()
+        let text = try ProbeReport(bench.folder).text(), closed = bench.events.filter { $0.k == .closed }
+        #expect(try !log(bench).contains("ひみつ") && !log(bench).contains("secret"))
+        switch kind {
+        case .readable:
+            #expect(closed.isEmpty && whileAway.contains { $0.node?.value == "佐藤 次郎" } && whileAway.contains { $0.k == .image })
+            #expect(text.contains("会議だと分かってからの 30.0 秒: 読めた 30.0 秒（100%）") && text.contains("など）: 10.0 秒（33%）。その間は 読めた 10.0 秒"), "\(text)")
+        case .silent:
+            #expect(closed.isEmpty && !whileAway.contains { $0.k == .round || $0.k == .image } && bench.events.contains { $0.node?.value == "佐藤 次郎" })
+            #expect(text.contains("分からない時間のうち: 返事がない 10."), "\(text)")
+        case .gone, .quit: #expect(closed.map(\.reason) == [nil] && !whileAway.contains { $0.w == 1 && $0.k != .closed } && text.contains("ウインドウが閉じた: 1 回"), "\(text)")
+        case .otherTab: #expect(closed.map(\.reason) == [.notMeeting] && !whileAway.contains { $0.k == .round } && text.contains("会議の画面でない 20.0 秒"), "\(text)")
+        }
+    }
+
+    /// ウインドウの URL が、少しの間か、ずっとなくなる。ずっとなら、ページの URL で確かめる
+    @Test(arguments: [0.5, 12, 13]) func aMissingAddressIsNotAnotherPage(_ length: TimeInterval) async throws {
+        let bench = try Bench(), movesToBank = length == 13
+        bench.camera.image.value = Scene().image(scale: 0.1)
+        addTile(bench)
+        bench.open(title: "Meet - abc-defg-hij", url: Self.meet, content: ["tile"])
+        #expect(bench.probe.open())
+        await bench.run(until: 5)
+        if movesToBank { bench.showBank() }
+        bench.tree.state.withLock { $0.documents = [:] }
+        await bench.run(until: 5 + length)
+        if !movesToBank { bench.tree.state.withLock { $0.documents["window"] = Self.meet } }
+        await bench.run(until: 20)
+        bench.finish()
+        let rounds = bench.events.filter { $0.k == .round }.map(\.t), closed = bench.events.filter { $0.k == .closed }
+        #expect(!rounds.contains { $0 >= 5 && $0 < 5 + min(length, 5) } && rounds.contains { $0 >= 11 } == !movesToBank)
+        #expect(closed.map(\.reason) == (movesToBank ? [.notMeeting] : []) && bench.events.contains { $0.status?.reason == .noAddress })
+        #expect(try !log(bench).contains("ひみつ"))
+    }
+
+    /// 片方のウインドウだけ、中身が出ないか、ページもない
+    @Test(arguments: [true, false]) func aWindowWithoutContentIsReportedByItself(_ hasPage: Bool) async throws {
+        let bench = try Bench()
+        bench.camera.image.value = Scene().image(scale: 0.1)
+        bench.open(title: "Meet", url: Self.meet, content: [])
+        bench.open("second", title: "Meet", url: "https://meet.google.com/xyz-defg-hij", content: [], isFilled: false)
+        if !hasPage { bench.tree.change("second") { $0.children = [] } }
+        #expect(bench.probe.open())
+        await bench.run(until: 10)
+        bench.finish()
+        let sections = try ProbeReport(bench.folder).text().components(separatedBy: "## ウインドウ ")
+        #expect(sections[1].contains("読めた 10.0 秒（100%）、中身が出ない 0.0 秒") && sections[2].contains("読めた 0.0 秒（0%）、中身が出ない 10.0 秒（100%）"), "\(sections)")
+    }
+
     /// ウインドウが URL を教えないアプリでも、タブの多いウインドウの中から、続きを探して見つける
     @Test func aPageIsFoundBehindManyTabs() async throws {
         let bench = try Bench(app: "com.example.browser")
@@ -1265,7 +1348,8 @@ private final class Bench: @unchecked Sendable {
         #expect(text.contains("Meet の Web 版、Chrome、理由: ウインドウの URL"))
     }
 
-    /// いつも 1 つあり、話すと 2 つになるクラス。途中で 3 秒、別のタブに移り、戻った後は 2 秒かけて木を読み直す
+    /// いつも 1 つあり、話すと 2 つになるクラス。途中で 3 秒、別のタブに移り、戻った後は 2 秒かけて木を読み直す。
+    /// 35 秒からの 2 秒は、ウインドウが隠れて中身が出ない
     @Test func leavingTheTabDoesNotHideTheMark() throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("koebumi-report-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -1278,6 +1362,11 @@ private final class Bench: @unchecked Sendable {
             let time = Double(half) / 2, isReading = (48..<52).contains(half), node = half / 10 % 2 == 1 ? tile : plain
             if half == 0 || half == 52 { events += [ProbeEvent(.add(id: half, parent: nil, tile), at: time, window: 1), ProbeEvent(.add(id: half + 1, parent: nil, node), at: time, window: 1)] }
             if half % 10 == 0, half > 0, !isReading { events.append(ProbeEvent(.change(id: half < 42 ? 1 : 53, node), at: time, window: 1)) }
+            if half == 70 || half == 74 {
+                var event = ProbeEvent(.status, at: time, window: 1)
+                event.status = .init(state: half == 70 ? .empty : .read)
+                events += [event] + (half == 70 ? [ProbeEvent(.remove([52, 53]), at: time, window: 1)] : [80, 81].map { ProbeEvent(.add(id: $0, parent: nil, tile), at: time, window: 1) })
+            }
             var round = ProbeEvent(.round, at: time, window: 1)
             (round.ms, round.count, round.isComplete) = (10, 2, !isReading)
             events.append(round)

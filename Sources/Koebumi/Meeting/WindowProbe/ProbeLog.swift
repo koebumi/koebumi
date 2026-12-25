@@ -38,6 +38,8 @@ struct ProbeEvent: Codable, Equatable, Sendable {
         /// 読めなかったか、撮れなかった
         case skip
         case stop
+        /// ウインドウの様子（status）が変わった
+        case status
     }
 
     /// 決まった語だけにする。文を入れると、報告に出せない
@@ -53,6 +55,8 @@ struct ProbeEvent: Codable, Equatable, Sendable {
         case listStuck
         /// 会議の画面だと確かめる間に、返事がなかった
         case noAnswer
+        /// 会議のウインドウの URL が、今は読めない
+        case noAddress
         /// 会議の画面ではなくなった（ほかのタブに移った、通話が終わった）
         case notMeeting
         /// 木のウインドウから、撮るための番号を引けない
@@ -67,6 +71,24 @@ struct ProbeEvent: Codable, Equatable, Sendable {
 
     /// discardedTree と discardedImage は、読んだ後や撮った後に会議だと確かめられず、捨てたもの
     enum Part: String, Codable, Sendable { case tree, image, discardedTree, discardedImage }
+
+    /// 会議だと 1 度分かったウインドウの、今の様子
+    struct Status: Codable, Equatable, Sendable {
+        enum State: String, Codable, CaseIterable, Sendable {
+            case read
+            /// 会議のウインドウだが、ページか、その中身が見つからない
+            case empty
+            /// 会議の画面かどうか、確かめられない
+            case unknown
+            /// 会議の画面ではない
+            case away
+        }
+        var state: State
+        /// 確かめられない理由
+        var reason: Reason?
+        /// アプリのウインドウの一覧にあるか。別のデスクトップにあるウインドウは、一覧に出ない
+        var isListed = true
+    }
 
     struct Window: Codable, Equatable, Sendable {
         var bundleID: String
@@ -84,6 +106,7 @@ struct ProbeEvent: Codable, Equatable, Sendable {
     /// ウインドウの番号
     var w: Int?
     var window: Window?
+    var status: Status?
     var apps: [String]?
     var bundleID: String?
     var level: ProbeAccess.Level?

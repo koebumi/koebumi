@@ -93,6 +93,8 @@ struct ProbeReport {
         var names: [String: [NameSpan]] = [:]
         var elements = 0
         var closed: [ProbeEvent] = []
+        /// 会議だと分かってからの様子
+        var statuses: [(start: TimeInterval, end: TimeInterval, status: ProbeEvent.Status)] = []
         var isMeeting: Bool { infos.contains { $0.info.kind != nil } }
     }
 
@@ -189,7 +191,12 @@ struct ProbeReport {
             case .window: if let info = event.window { windows[number]!.infos.append((event.t, info)) }
             case .add, .change: if let id = event.id, let node = event.node { set(id, node, number, event.t) }
             case .remove: for id in event.ids ?? [] { set(id, nil, number, event.t) }
+            case .status:
+                if let last = windows[number]!.statuses.indices.last { windows[number]!.statuses[last].end = event.t }
+                if let status = event.status { windows[number]!.statuses.append((event.t, .infinity, status)) }
             case .closed:
+                // 理由がなければ、ウインドウそのものがなくなった
+                if event.reason == nil, let last = windows[number]!.statuses.indices.last { windows[number]!.statuses[last].end = event.t }
                 for id in nodes[number].map({ $0.keys.sorted() }) ?? [] { set(id, nil, number, event.t) }
                 windows[number]!.closed.append(event)
                 windows[number]!.reading.append(event)
@@ -204,6 +211,7 @@ struct ProbeReport {
             }
         }
         let end = events.last?.t ?? 0
+        for number in windows.keys { if let last = windows[number]!.statuses.indices.last { windows[number]!.statuses[last].end = min(windows[number]!.statuses[last].end, end) } }
         for number in windows.keys { for id in nodes[number].map({ $0.keys.sorted() }) ?? [] { set(id, nil, number, end + 0.001) } }
         return windows
     }
@@ -251,10 +259,11 @@ struct ProbeReport {
             last = line
         }
         func count(_ events: [ProbeEvent], _ part: ProbeEvent.Part?, _ reason: ProbeEvent.Reason) -> Int { events.filter { $0.part == part && $0.reason == reason }.count }
+        out += describeTime(window)
         out.append("- 会議の画面から移った: \(count(window.closed, nil, .notMeeting)) 回。ウインドウが閉じた: \(window.closed.filter { $0.reason == nil }.count) 回")
         out.append("- 確かめる間に返事がなかった: 木 \(count(window.skips, .tree, .noAnswer)) 回、画像 \(count(window.skips, .image, .noAnswer)) 回")
         for (name, part) in [("木", ProbeEvent.Part.discardedTree), ("画像", .discardedImage)] {
-            out.append("- 後で確かめられずに捨てた\(name): 返事がない \(count(window.skips, part, .noAnswer)) 回、会議の画面でなくなった \(count(window.skips, part, .notMeeting)) 回")
+            out.append("- 後で確かめられずに捨てた\(name): 返事がない \(count(window.skips, part, .noAnswer)) 回、URL がない \(count(window.skips, part, .noAddress)) 回、会議の画面でなくなった \(count(window.skips, part, .notMeeting)) 回")
         }
 
         let rounds = window.rounds, times = rounds.compactMap(\.ms)
@@ -276,6 +285,20 @@ struct ProbeReport {
         out += ["", "### 相手の音と一緒に現れる枠", ""] + describeBorders(window, frames)
         out += ["", "### 画面の共有", ""] + describeSharing(window, frames)
         return out + [""]
+    }
+
+    /// 印が出なかったのか、見えていなかったのかを見分けるための、時間の内訳
+    private func describeTime(_ window: Window) -> [String] {
+        func total(_ matches: (ProbeEvent.Status) -> Bool) -> TimeInterval { window.statuses.filter { matches($0.status) }.reduce(0) { $0 + $1.end - $1.start } }
+        let all = total { _ in true }
+        guard all > 0 else { return [] }
+        func share(_ time: TimeInterval) -> String { "\(Self.seconds(time))（\(Self.percent(time / all))）" }
+        func states(_ matches: (ProbeEvent.Status) -> Bool) -> String {
+            ProbeEvent.Status.State.allCases.map { state in "\(Self.text(state)) \(share(total { $0.state == state && matches($0) }))" }.joined(separator: "、")
+        }
+        return ["- 会議だと分かってからの \(Self.seconds(all)): \(states { _ in true })",
+                "  分からない時間のうち: 返事がない \(share(total { $0.reason == .noAnswer }))、URL がない \(share(total { $0.reason == .noAddress }))",
+                "  一覧にない（別のデスクトップなど）: \(share(total { !$0.isListed }))。その間は \(states { !$0.isListed })"]
     }
 
     private func describeNames(_ window: Window) -> [String] {
@@ -321,6 +344,10 @@ struct ProbeReport {
                 for i in first..<max(first, Int(min(event.t + 1.5, next) / ProbeCorrelation.step)) where isRead.indices.contains(i) { isRead[i] = true }
             default: break
             }
+        }
+        // 中身が出ていない間に印がないのは、見えていないだけ
+        for (start, end, status) in window.statuses where status.state == .empty {
+            for i in Int(start / ProbeCorrelation.step)..<Int(end / ProbeCorrelation.step) + 1 where isRead.indices.contains(i) { isRead[i] = false }
         }
         return isRead
     }
@@ -550,6 +577,15 @@ struct ProbeReport {
         }
     }
 
+    private static func text(_ state: ProbeEvent.Status.State) -> String {
+        switch state {
+        case .read: "読めた"
+        case .empty: "中身が出ない"
+        case .unknown: "分からない"
+        case .away: "会議の画面でない"
+        }
+    }
+
     private static func text(_ level: ProbeAccess.Level, isSettled: Bool) -> String {
         switch level {
         case .untouched: "何も頼まずに読めた"
@@ -569,6 +605,7 @@ struct ProbeReport {
         case .captureStuck: "撮影が返ってこない"
         case .listStuck: "ウインドウの一覧が返ってこない"
         case .noAnswer: "会議の画面だと確かめる間に返事がなかった"
+        case .noAddress: "会議のウインドウの URL が読めなかった"
         case .notMeeting: "会議の画面ではなくなった"
         case .noWindowNumber: "ウインドウの番号を引けない"
         case .settingUnreadable: "設定がないので、変えなかった"
