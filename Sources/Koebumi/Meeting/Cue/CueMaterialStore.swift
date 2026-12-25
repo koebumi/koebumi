@@ -132,6 +132,11 @@ final class CueMaterialStore: ObservableObject {
         return .success(materials)
     }
 
+    /// 量を画面に出すために、まだ読んでいない資料があれば読む
+    func loadIfNeeded() async {
+        if file != nil, items.contains(where: { states[$0.id] == nil }) { await load() }
+    }
+
     private struct Reading: Sendable {
         var item: Item
         var blocks: Result<[MaterialDocument.Block], MaterialReader.Problem>
@@ -145,8 +150,9 @@ final class CueMaterialStore: ObservableObject {
             var isStale = false
             guard let bookmark = item.bookmark, let found = try? URL(resolvingBookmarkData: bookmark, options: [.withoutUI, .withoutMounting], bookmarkDataIsStale: &isStale),
                   FileManager.default.fileExists(atPath: found.path), !found.pathComponents.contains(".Trash") else { return Reading(item: item, blocks: .failure(.missing)) }
-            url = found
-            item.path = found.path
+            // 足したときと同じ形の場所にそろえる（見つかる場所は /private/var、足したときは /var のように食い違う）
+            url = found.resolvingSymlinksInPath()
+            item.path = url.path
         }
         do {
             let blocks = try autoreleasepool { try MaterialReader.blocks(url) }

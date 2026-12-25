@@ -852,6 +852,7 @@ struct EngineSettingsPage: View {
                              "API keys are stored in the macOS Keychain. Audio and text are sent only to the services you choose."),
                      symbol: "key")
             MeetingDetectionSettings()
+            MeetingCueSettings()
         }
     }
 

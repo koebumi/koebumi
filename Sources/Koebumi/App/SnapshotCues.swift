@@ -1,0 +1,60 @@
+import Foundation
+
+/// 質問への答えの見本。会話と資料は作り物
+@MainActor
+enum SnapshotCues {
+    /// lines: 質問、時刻（秒）、返事の文。質問の聞き取りは、言いよどみも含めて残る
+    private static func cue(_ id: Int, _ question: String, at time: TimeInterval?, _ text: String, _ citations: [CueCitation] = [], state: MeetingCue.State = .finished,
+                            change: (inout CueOutcome) -> Void = { _ in }) -> MeetingCue {
+        var cue = MeetingCue(id: id, utterances: [id], question: question, time: time, request: CueRequest(kind: time == nil ? .typed : .automatic, context: [], utterance: question))
+        cue.state = state
+        cue.outcome.isQuestion = true
+        cue.outcome.text = text
+        cue.outcome.citations = citations
+        cue.outcome.firstLine = text.isEmpty ? nil : 1.2
+        cue.outcome.completed = state == .finished ? 2.4 : nil
+        change(&cue.outcome)
+        return cue
+    }
+
+    static let invoice = cue(3, t("そういえばインボイス制度ってそもそも何でしたっけ", "By the way, what was the invoice system again?"), at: 755,
+                             t("消費税の控除に、登録番号の入った請求書が要る制度です。\n出典: 一般知識", "It requires invoices with a registration number to deduct consumption tax.\n出典: 一般知識"))
+    static let brochures = cue(2, t("えっとパンフレットって何部刷る予定でしたっけ", "Um, how many brochures were we going to print?"), at: 747,
+                               t("500 部の予定です。\n- 去年は 300 部で、昼に足りなくなりました\n出典: 1", "We plan to print 500.\n- Last year we had 300 and ran out by noon\n出典: 1"),
+                               [CueCitation(document: t("準備メモ.pdf", "Prep notes.pdf"), place: .page(2),
+                                            quote: t("パンフレットは 500 部を印刷する。去年は 300 部で、昼に足りなくなったため。印刷には 5 日かかる。",
+                                                     "Print 500 brochures. Last year we had 300 and they ran out by noon. Printing takes five days."), number: 1)])
+    static let booth = cue(1, t("ブースの場所はもう決まってますか", "Is the booth location set?"), at: 702,
+                           t("入り口から近い A の 12 に決まりました。\n出典: 会話", "Yes, A-12, close to the entrance.\n出典: 会話"))
+    static let answers = [booth, brochures, invoice]
+
+    static let thinking = cue(4, t("デモ機は何台持っていく予定ですか、それと電源は足りそうですか、会場にはもう確かめてもらえたんでしたっけ", "How many demo units are we bringing, do we have enough outlets, and did someone already check with the venue about that?"),
+                              at: 790, "", state: .running)
+    static let writing = cue(5, t("印刷の締め切りはいつですか", "When is the print deadline?"), at: 812, t("来週の金曜です。\n- 印刷に", "Next Friday.\n- Printing"), state: .running)
+    static let missing = cue(6, t("会場の Wi-Fi のパスワードは", "What’s the venue’s Wi-Fi password?"), at: 830, "資料にありません")
+    static let failed = cue(7, t("受付は何人でしたか", "How many people at reception?"), at: 899, "") {
+        $0.error = t("OpenAI から 10 秒返事がありませんでした。", "No response from OpenAI for 10 seconds.")
+        $0.completed = nil
+    }
+    static let cutOff = cue(8, t("予算はいくらですか", "What’s the budget?"), at: 866, t("40 万円です。\n- うち印刷が", "400,000 yen.\n- Of that, printing"), state: .finished) { $0.completed = nil }
+
+    static func materials() -> CueMaterialStore {
+        CueMaterialStore(preview: [(t("準備メモ.pdf", "Prep notes.pdf"), .ready(tokens: 2300)), (t("展示会の計画.pptx", "Exhibition plan.pptx"), .ready(tokens: 8100)),
+                                   (t("古い見積もり.docx", "Old quote.docx"), .problem(MaterialReader.Problem.missing.localizedDescription))])
+    }
+    static let noMaterials = CueMaterialStore(preview: [])
+
+    static func cues(_ meeting: Meeting, _ list: [MeetingCue] = [], isOn: Bool = true, isGeneral: Bool = false, materials: CueMaterialStore? = nil, isActive: Bool = true,
+                     preparation: MeetingCues.Preparation = .ready, pause: MeetingCues.Pause? = nil, failure: MeetingCues.Failure? = nil) -> MeetingCues {
+        MeetingCues(preview: list, settings: SettingsStore(preview: settings(isOn: isOn, isGeneral: isGeneral)), materials: materials ?? self.materials(),
+                    kind: meeting.kind, meeting: meeting.id, isActive: isActive, preparation: preparation, pause: pause, failure: failure)
+    }
+
+    static func settings(isOn: Bool, isGeneral: Bool = false) -> AppSettings {
+        var settings = AppSettings()
+        settings.minutesProvider = .claude
+        settings.meetingCueOn = isOn
+        settings.meetingCueGeneral = isGeneral
+        return settings
+    }
+}

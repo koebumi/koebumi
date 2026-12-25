@@ -54,6 +54,12 @@ if CommandLine.arguments.contains("--minutes") || CommandLine.arguments.contains
     dispatchMain()
 }
 
+// 開発用: `Koebumi --meeting-cue-eval --cases <json> --materials <ファイルかフォルダ>…` で、会議の質問への答えを採点する（App/MeetingCueCommand.swift）
+if CommandLine.arguments.contains("--meeting-cue-eval") {
+    Task { @MainActor in exit(await MeetingCueCommand.run(CommandLine.arguments)) }
+    dispatchMain()
+}
+
 if CommandLine.arguments.contains("--snapshot") {
     MainActor.assumeIsolated {
         NSApplication.shared.setActivationPolicy(.prohibited)

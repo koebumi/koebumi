@@ -18,16 +18,17 @@ final class MeetingIndicatorController {
     private var isShown = false
     /// 議事録の画面（一覧か、どれかの会議）が前にあるか
     private let isPageInFront: @MainActor () -> Bool
-    /// 動かした位置。アプリが動いている間は、次の会議でも同じところに出す
+    /// 動かした位置（右上の角）。下に答えが出ても、上の端が動かないようにする。アプリが動いている間は、次の会議でも同じところに出す
     private var moved: NSPoint?
     private var cancellables: Set<AnyCancellable> = []
 
-    init(controller: MeetingController, settings: SettingsStore, navigation: Navigation,
+    /// cues を渡すと、下に最新の答えを出す
+    init(controller: MeetingController, settings: SettingsStore, navigation: Navigation, cues: MeetingCues? = nil,
          isPageInFront: @escaping @MainActor () -> Bool, open: @escaping @MainActor () -> Void) {
         self.controller = controller
         self.navigation = navigation
         self.isPageInFront = isPageInFront
-        hosting = FirstMouseHostingView(rootView: MeetingIndicatorView(controller: controller, settings: settings, notice: notice))
+        hosting = FirstMouseHostingView(rootView: MeetingIndicatorView(controller: controller, settings: settings, notice: notice, glance: cues.map { CueGlance($0) }))
         panel.hasShadow = false
         panel.contentView = hosting
         // 画面共有に映りにくくする。macOS 15 以降は映ることがあるので、画面の文では約束しない
@@ -101,14 +102,15 @@ final class MeetingIndicatorController {
 
     /// 動かし終えたところで、画面の外と、音声バーの場所を避ける
     private func settle() {
-        moved = panel.frame.origin
+        moved = NSPoint(x: panel.frame.maxX, y: panel.frame.maxY)
         place()
-        moved = panel.frame.origin
+        moved = NSPoint(x: panel.frame.maxX, y: panel.frame.maxY)
     }
 
     private func place(on screen: NSScreen? = nil) {
         hosting.layoutSubtreeIfNeeded()
         let size = hosting.fittingSize
+        let moved = moved.map { NSPoint(x: $0.x - size.width, y: $0.y - size.height) }
         let visible: NSRect?
         if let moved {
             let center = NSPoint(x: moved.x + size.width / 2, y: moved.y + size.height / 2)
@@ -148,6 +150,7 @@ struct MeetingIndicatorView: View {
     @ObservedObject var controller: MeetingController
     @ObservedObject var settings: SettingsStore
     @ObservedObject var notice: MeetingIndicatorNotice
+    var glance: CueGlance? = nil
     var open: @MainActor () -> Void = {}
     var moved: @MainActor () -> Void = {}
     /// 経過時間の桁が増えて幅が変わったとき
@@ -156,10 +159,13 @@ struct MeetingIndicatorView: View {
     @State private var lastStart: Date?
 
     var body: some View {
-        Group {
-            if let reason = notice.reason { stopped(reason) } else { recording }
+        VStack(alignment: .trailing, spacing: 8) {
+            Group {
+                if let reason = notice.reason { stopped(reason) } else { recording }
+            }
+            .modifier(BarSurface(appearance: settings.settings.voiceBarAppearance))
+            if let glance, notice.reason == nil { MeetingCueGlanceCard(glance: glance, settings: settings, open: open, moved: moved) }
         }
-        .modifier(BarSurface(appearance: settings.settings.voiceBarAppearance))
         .fixedSize()
         .padding(VoiceBarView.margin)
         .onGeometryChange(for: CGSize.self, of: \.size) { _ in onResize() }
