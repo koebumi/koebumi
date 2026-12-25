@@ -78,9 +78,14 @@ struct LiveEchoGate {
     /// この Mac の音がこれより大きいか、声とみなせれば、鳴っているとみなす（dBFS、10 ミリ秒ごと）。
     /// 線を下げるだけにすると、相手の側に小さな雑音が続く間、閉じたままになる
     var threshold: Float = -50
-    /// この Mac の音が faint より小さいときは、キーの音や呼吸かもしれない。マイクの音が ownVoice より大きい間は、自分の声とみなして開けておく（dBFS）。
+    /// この Mac の音が faint より小さいときは、キーの音や呼吸かもしれない。マイクの音が ownVoice より大きいか、
+    /// 近くで鳴ったこの Mac の音より margin 以上大きい間は、自分の声とみなして開けておく（dBFS）。小さい声の人のため、線を音に合わせて下げる。
     /// ownVoice を -31 にすると、上の 23 字が 27 字に増えた。faint を -50 にすると、-54 dBFS 前後で揺れるざわめきで半分閉じる
-    private static let faint: Float = -47, ownVoice: Float = -30
+    /// 平均 -35 dBFS の声がキーの音で閉じる割合は、margin がなければ 56%、17 で 15%、18 で 20%、20 で 35%。
+    /// 相手の声が「自分」に出る字は、上の 23 字が、17 で 24 字、15 で 62 字、12 で 231 字になる
+    private static let faint: Float = -47, ownVoice: Float = -30, margin: Float = 17
+    /// 線は、これより下げない。この Mac が静かな間の、部屋の雑音を声とみなさない
+    private static let lowestVoice: Float = -45
     /// 自分の声とみなしたところの後ろも、開けておく長さ（秒）。語の間の小さい音で閉じない
     private static let hold: TimeInterval = 0.3
     /// 鳴り始める前と、鳴り終わった後に、無音にする長さ（秒）。2 本の録音の位置は最大 40 ミリ秒ずれる
@@ -93,6 +98,8 @@ struct LiveEchoGate {
     private var loud: [Range<Int>] = [], quiet: [Range<Int>] = []
     /// 自分の声とみなした範囲
     private var own: [Range<Int>] = []
+    /// この Mac の音の、最近の大きさ
+    private var levels: [(position: Int, level: Float)] = []
     private var position: Int
     /// 相手の声の見分け方。相手の仮の文が出るところでは、必ず閉じる
     private var voice: LiveVoice
@@ -111,6 +118,7 @@ struct LiveEchoGate {
         var i = 0
         while rest.count - i >= Self.frame {
             let level = LiveVoice.level(rest[i..<i + Self.frame])
+            levels.append((position, level))
             if level > Self.faint { extend(&loud, position, by: tail) } else if level > threshold || voiced.contains(position) { extend(&quiet, position, by: tail) }
             i += Self.frame
             position += Self.frame
@@ -127,7 +135,12 @@ struct LiveEchoGate {
     /// start の位置から始まるマイクの音の、鳴っている間を 0 にし、その範囲（会議の始まりからの位置）を返す
     @discardableResult
     mutating func close(_ microphone: inout [Float], at start: Int) -> IndexSet {
-        for i in stride(from: 0, to: microphone.count, by: Self.frame) where LiveVoice.level(microphone[i..<min(i + Self.frame, microphone.count)]) > Self.ownVoice {
+        let old = start - tail
+        levels.removeAll { $0.position <= old }
+        for i in stride(from: 0, to: microphone.count, by: Self.frame) {
+            let near = old + i + 1..<start + i + lead
+            let sound = levels.reduce(-.infinity) { near.contains($1.position) ? max($0, $1.level) : $0 }
+            guard LiveVoice.level(microphone[i..<min(i + Self.frame, microphone.count)]) > min(Self.ownVoice, max(Self.lowestVoice, sound + Self.margin)) else { continue }
             extend(&own, start + i, by: Int(Self.hold * MeetingTimeline.rate))
         }
         let all = start..<start + microphone.count

@@ -198,21 +198,23 @@ enum DraftText {
         let column = differences(a, b, skipsHead: true)
         // 違い 1 字は、合った 2.2 字で埋め合わせる（tolerance と同じ割合）。残りが 2 字に満たなければ、「〜きます」などが偶然合っただけかもしれない。
         // 別々の文 12,037 組で取り違えたのは 2 組（下限がなければ 58 組）。下限を 4 字にすると、本物の続きも見逃した
-        func score(_ j: Int) -> Double { Double(j) - Double(column[j]) / tolerance }
+        func score(_ j: Int) -> Double { Double(j) - Double(column[j].cost) / tolerance }
         let best = (1...b.count).max { score($0) < score($1) }!
-        return score(best) >= 2 ? best : nil
+        // その後ろは、聞き落とした字を次の文の字で埋めただけなので、次の文に残す
+        return score(best) >= 2 ? column[best].matched : nil
     }
 
-    /// head と、text の先頭の 0 字から全部までとの、違う字の数。skipsHead なら、head の始まりの余りは数えない
-    private static func differences(_ head: [Character], _ text: [Character], skipsHead: Bool = false) -> [Int] {
-        var column = Array(0...text.count)
+    /// head と、text の先頭の 0 字から全部までとの、違う字の数と、最後に合った字までの長さ。skipsHead なら、head の始まりの余りは数えない
+    private static func differences(_ head: [Character], _ text: [Character], skipsHead: Bool = false) -> [(cost: Int, matched: Int)] {
+        var column = (0...text.count).map { (cost: $0, matched: 0) }
         for (i, c) in head.enumerated() {
             var diagonal = column[0]
-            column[0] = skipsHead ? 0 : i + 1
+            column[0].cost = skipsHead ? 0 : i + 1
             for j in 1...text.count {
-                let cost = min(diagonal + (text[j - 1] == c ? 0 : 1), column[j] + 1, column[j - 1] + 1)
+                var best = text[j - 1] == c ? (diagonal.cost, j) : (diagonal.cost + 1, diagonal.matched)
+                for near in [column[j], column[j - 1]] where near.cost + 1 < best.0 { best = (near.cost + 1, near.matched) }
                 diagonal = column[j]
-                column[j] = cost
+                column[j] = best
             }
         }
         return column
@@ -227,10 +229,10 @@ enum DraftText {
         // 「私が」と「わたしが」を合わせると違いは 3 字で、「私が」がなかったことにする（2 字）より多い。後者を選ぶと、同じ言葉が 2 回出る
         var best = 0, least = Int.max
         for j in 0...text.count {
-            let cost = column[j] * 2 + (j > 0 && text[j - 1] == head[head.count - 1] ? 0 : 2)
+            let cost = column[j].cost * 2 + (j > 0 && text[j - 1] == head[head.count - 1] ? 0 : 2)
             if cost <= least { (best, least) = (j, cost) }
         }
-        return best > 0 && Double(column[best]) <= tolerance * Double(head.count) ? best : nil
+        return best > 0 && Double(column[best].cost) <= tolerance * Double(head.count) ? best : nil
     }
 
     /// a と b の始まりで、同じ字が続く数（句読点は数えない）
