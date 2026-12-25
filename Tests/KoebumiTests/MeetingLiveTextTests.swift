@@ -440,6 +440,88 @@ extension LiveAudioTests {
         #expect(abs(track.list.spans[0].start - 15) < 0.1)
     }
 
+    /// Apple が前の文をもう変わらない結果にし、続きが 1 語で届いているときに、続きの途中までの確定の文が届く
+    @Test func theFinalTextMayStartBeforeTheLongWord() async throws {
+        let streams = FakeStreams(), track = track(streams)
+        track.append(voice(2, 6) + silence(0.5) + voice(2, 5) + silence(0.5) + voice(2, 6))
+        #expect(await wait { !streams.made.value.isEmpty })
+        let a = "自爆テロ犯は首相に向けて発砲したが球はそれた。", b = "ノルマン人が英国を征服したことが影響した。", c = "魚と肉の値段が上がって困っている人が多い"
+        streams.made.value[0].say([(a, 0, 6)], isFinal: true)
+        streams.made.value[0].say([(b + c, 6, 18)])
+        #expect(await wait { track.list.spans.map(\.text).joined() == a + b + c })
+        track.confirm(until: 11.75, text: a + b)
+        #expect(track.list.spans.map(\.text) == [c] && abs(track.list.spans[0].start - 12) < 0.1)
+        // 語ごとに届き、確定した文の「。」が次の語の先頭に付いていても、残さない
+        streams.made.value[0].say([(String(b.dropLast()), 6, 11.5), ("。" + c, 11.5, 18)], isFinal: true)
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(track.list.spans.map(\.text) == [c])
+    }
+
+    /// 語の終わりが、声の始まりより 0.3 秒以内だけ早い
+    @Test func aWordMayEndJustBeforeItsVoice() async throws {
+        let streams = FakeStreams(), track = track(streams)
+        track.append(voice(2, 2) + silence(18) + voice(2, 1))
+        #expect(await wait { !streams.made.value.isEmpty })
+        track.confirm(until: 5, text: nil)
+        streams.made.value[0].say([("病院", 2, 19.85)])
+        #expect(await wait { !track.list.spans.isEmpty })
+        #expect(abs(track.list.spans[0].start - 20) < 0.1 && track.list.spans[0].end >= track.list.spans[0].start)
+        track.confirm(until: 19.9, text: nil)
+        #expect(track.list.spans.map(\.text) == ["病院"])
+        // 語ごとに届いても、初めの字を落とさない
+        streams.made.value[0].say([("病", 19, 19.88), ("院", 19.88, 20.5)])
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(track.list.spans.map(\.text) == ["病院"])
+        // 初めの字が、声よりもっと早くても落とさない。確定した「前」は付けない
+        streams.made.value[0].say([("前", 0, 2), ("病", 2, 19.4), ("院", 19.4, 19.6), ("で", 19.6, 20.5)], isFinal: true)
+        #expect(await wait { track.list.spans.map(\.text) == ["病院で"] })
+    }
+
+    /// 語の時刻が前の確定の文より前から始まっていても、終わりの「きます」が同じだけの文は、続きとして残す
+    @Test func aSimilarEndingIsNotTheSameSentence() async throws {
+        let streams = FakeStreams(), track = track(streams)
+        track.append(voice(2, 3) + silence(15) + voice(2, 2))
+        #expect(await wait { !streams.made.value.isEmpty })
+        track.confirm(until: 3.5, text: "田中さんはテニスができます。")
+        streams.made.value[0].say([("病院で行きます", 2, 19)])
+        #expect(await wait { track.list.spans.map(\.text) == ["病院で行きます"] })
+    }
+
+    /// 認識を作り直しても、前の認識の仮の文は、確定の文が届くまで残る
+    @Test func draftsOfTheStoppedRecognizerStay() async throws {
+        let streams = FakeStreams(), track = track(streams)
+        track.append(voice(2, 6))
+        #expect(await wait { !streams.made.value.isEmpty })
+        streams.made.value[0].say([("資料は私が明日までに作ります", 0, 5)])
+        #expect(await wait { !track.list.spans.isEmpty })
+        streams.made.value[0].end()
+        #expect(await wait { streams.made.value[0].isStopped.value })
+        for _ in 0..<5 { track.append(voice(2, 1)) }
+        #expect(await wait { streams.made.value.count == 2 })
+        streams.made.value[1].say([("次の議題", 0, 2)])
+        streams.made.value[1].say([("次の議題です", 0, 2)], isFinal: true)
+        #expect(await wait { track.list.spans.map(\.text).joined() == "資料は私が明日までに作ります次の議題です" })
+        track.confirm(until: 5.5, text: "資料は私が明日までに作ります。")
+        #expect(track.list.spans.map(\.text) == ["次の議題です"])
+    }
+
+    /// 20 秒より前から書き直されている結果は、隠して戻しても、認識し直さない部分を残す
+    @Test func aLongDraftSurvivesHiding() async throws {
+        let streams = FakeStreams(), track = track(streams)
+        track.append(voice(2, 26))
+        #expect(await wait { !streams.made.value.isEmpty })
+        streams.made.value[0].say((0..<25).map { ("\($0)、", Double($0), Double($0 + 1)) })
+        #expect(await wait { !track.list.spans.isEmpty })
+        track.isNeeded = false
+        track.append(voice(2, 1))
+        track.isNeeded = true
+        #expect(await wait { streams.made.value.count == 2 })
+        // 戻って認識し直すのは、約 6.5 秒から
+        streams.made.value[1].say([("七、", 0, 1)])
+        #expect(await wait { track.list.spans.last?.text.hasSuffix("七、") == true })
+        #expect(track.list.spans.map(\.text).joined().hasPrefix("0、1、2、3、4、5、"))
+    }
+
     /// 確定の文が届かないまま会議が続いても、持っている結果が増え続けず、捨てた行に新しい番号を振らない
     @Test func resultsDoNotPileUpWithoutTheFinalText() async throws {
         let streams = FakeStreams(), track = track(streams)
