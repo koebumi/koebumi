@@ -1,4 +1,4 @@
-import CoreGraphics
+import ApplicationServices
 import Foundation
 import Testing
 @testable import Koebumi
@@ -576,6 +576,15 @@ private final class Bench: @unchecked Sendable {
         #expect(MeetingWindowProbe.ifEnabled(folder: folder, now: { 0 }, defaults: defaults, sources: sources) != nil && made == 1)
     }
 
+    /// 本物の要素を、入れて取り出せるか。アプリには何も聞かないので、許可は要らない
+    @Test func realElementsCanBeKept() {
+        func make(_ pid: pid_t) -> ProbeElement { ProbeElement(AnyHashable(AXUIElementCreateApplication(pid))) }
+        #expect(Set([make(99_999_999), make(99_999_999), make(99_999_998)]).count == 2)
+        var pid: pid_t = 0
+        if let element = LiveProbeTree.element(make(99_999_999)) { AXUIElementGetPid(element, &pid) }
+        #expect(pid == 99_999_999 && LiveProbeTree.element(FakeTree.element("x")) == nil)
+    }
+
     @Test func aBrokenFolderStopsOnlyTheProbe() async throws {
         let bench = try Bench()
         // window という名前のファイルがあって、フォルダを作れない
@@ -661,8 +670,13 @@ private final class Bench: @unchecked Sendable {
         #expect(labels[0].token == labels[1].token && labels[1].words == ["is speaking"] && labels[2].words == ["話しています"] && labels[2].token == labels[3].token)
         #expect(labels[4].words.isEmpty && labels[5].token?.hasPrefix("T") == true && labels[6].token?.hasPrefix("T") == true)
         #expect(labels[3].shape == "5字・漢字")
-        for name in ["kssMZb", "fui-Flex", "vdi-frame-occlusion", "___1a2b"] { #expect(redactor.className(name) == name) }
+        for name in ["kssMZb", "oZRSLe", "fui-Flex", "vdi-frame-occlusion", "shareBar"] { #expect(redactor.className(name) == name) }
         for name in ["tile-AliceSmith", "tilealicesmithx", "a@b.co", "user-12345", "090-1234-567", "https___x", "田中", "x y", "w-[10px]"] { #expect(redactor.className(name) != name) }
+        // 記録の文に出てこない名前も出さない
+        for name in ["tile-TanakaTaro", "tanaka", "TanakaT", "AnnLee", "SatoKST", "satoKST", "Schmidt", "ASchmid", "McCoy", "user-suzuki", "f1tanaka", "tile-kssMZb", "acme-corp"] {
+            #expect(redactor.className(name) != name, "\(name)")
+        }
+        #expect(redactor.identifier("kssMZb") != "kssMZb")
         #expect(redactor.identifier("microphone-button") == "microphone-button")
         // 識別子は、記録の文に出てこないローマ字の名前も出さない
         #expect(redactor.identifier("participant-sato") != "participant-sato")

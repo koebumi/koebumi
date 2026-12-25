@@ -153,16 +153,18 @@ final class ProbeRedactor {
 
     // MARK: - クラス名・識別子・役割
 
-    func className(_ name: String) -> String { safe(name, isStrict: false) }
+    // どちらも、人の名前のローマ字や ID が入ることがあるので、画面の部品の語だけで出来ているときだけ出す
 
-    /// 識別子は、人ごとの値（ID や、名前のローマ字）が入りやすいので、画面の部品の語だけで出来ているときだけ出す
-    func identifier(_ name: String) -> String { safe(name, isStrict: true) }
+    /// クラス名は、Meet の kssMZb のように、ビルドで作られた読めない並びも出す。それが話者の印になっているため
+    func className(_ name: String) -> String { safe(name, allowsGenerated: true) }
 
-    private func safe(_ name: String, isStrict: Bool) -> String {
-        let key = (isStrict ? "i" : "c") + name
+    func identifier(_ name: String) -> String { safe(name, allowsGenerated: false) }
+
+    private func safe(_ name: String, allowsGenerated: Bool) -> String {
+        let key = (allowsGenerated ? "c" : "i") + name
         if let known = names[key] { return known }
         let result: String
-        if isSafe(name, isStrict: isStrict) {
+        if isSafe(name, allowsGenerated: allowsGenerated) {
             result = name
         } else {
             hiddenNames += 1
@@ -172,13 +174,14 @@ final class ProbeRedactor {
         return result
     }
 
-    private func isSafe(_ name: String, isStrict: Bool) -> Bool {
+    private func isSafe(_ name: String, allowsGenerated: Bool) -> Bool {
         guard name.count <= 40, name.range(of: "^[A-Za-z0-9_-]+$", options: .regularExpression) != nil,
               name.range(of: "[0-9]{5}", options: .regularExpression) == nil, name.filter(\.isNumber).count < 7 else { return false }
         let lower = name.lowercased()
         if lower.contains("http") || lower.contains("www") { return false }
         let parts = name.split { $0 == "-" || $0 == "_" }.flatMap(Self.components)
-        if isStrict, !parts.allSatisfy({ Self.common.contains($0) || Int($0).map { $0 < 1000 } == true }) { return false }
+        let isVocabulary = parts.allSatisfy { Self.common.contains($0) || Int($0).map { $0 < 1000 } == true }
+        guard isVocabulary || (allowsGenerated && Self.isGenerated(name)) else { return false }
         // 2 桁の数は時刻などにも出てくるので、それだけでは伏せない
         if parts.contains(where: { seen.contains($0) && Int($0) == nil }) { return false }
         // 語の切れ目が分からない名前（tilealicesmith など）でも、記録の文にある 4 字以上の語が入っていれば出さない
@@ -191,6 +194,13 @@ final class ProbeRedactor {
             }
         }
         return true
+    }
+
+    /// 名前としては読めない、短い 1 語か。途中に大文字が続き、どの部分も 1 字か、子音が 3 つ以上続く。
+    /// 読めそうな並び（TanakaT、AnnLee など）は、ビルドで作られたものでも伏せる
+    private static func isGenerated(_ name: String) -> Bool {
+        name.range(of: "^(?=.{5,7}$)[A-Za-z0-9]*[a-z0-9][A-Z]{2}[A-Za-z0-9]*[a-z][A-Za-z0-9]*$", options: .regularExpression) != nil
+            && components(name[...]).allSatisfy { $0.count == 1 || $0.range(of: "[^aeiouy0-9]{3}", options: .regularExpression) != nil }
     }
 
     /// 役割は macOS が決めた名前。それ以外の形なら出さない

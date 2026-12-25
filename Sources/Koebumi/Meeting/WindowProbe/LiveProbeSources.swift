@@ -20,7 +20,7 @@ struct LiveProbeTree: ProbeTreeSource {
         return AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success ? value : nil
     }
 
-    private static func element(_ element: ProbeElement) -> AXUIElement? {
+    static func element(_ element: ProbeElement) -> AXUIElement? {
         guard let value = element.raw.base as CFTypeRef?, CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
         return unsafeDowncast(value, to: AXUIElement.self)
     }
