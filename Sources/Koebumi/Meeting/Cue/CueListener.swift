@@ -71,6 +71,11 @@ final class CueListener {
     /// 続けてこれだけ失敗したら、理由を出す。その後も、次の発言で試し続ける
     static let maxFailures = 3
 
+    /// 相手の音が止まってから、自分の声を聞き始めるまで（秒）。仮の文（0.4）より短くできるのは、無音の端で始まる発言を丸ごと捨てるので、
+    /// 遅れて届いた相手の声が残っても使わないため。回り込みのある会話 6 通りで、相手が話し終えて 0〜0.6 秒で始めた 216 の返事のうち、
+    /// 0.4 では 48、0.3 では 80 が届いた。0.2 では 91 届くが、0.3 秒遅れて回り込むときに 8 から 4 に減る
+    private static let after: TimeInterval = 0.3
+
     /// ここから聞く（会議の始まりからの秒数）
     let start: TimeInterval
     private let speakers: [Utterance.Speaker]
@@ -117,7 +122,7 @@ final class CueListener {
         let position = microphone.count
         start = Double(position) / MeetingTimeline.rate
         speakers = system == nil ? [.room] : [.others, .me]
-        let reader = try LiveAudioReader(microphone: microphone, system: system, from: position, presence: presence)
+        let reader = try LiveAudioReader(microphone: microphone, system: system, from: position, presence: presence, after: Self.after)
         loop = Task { [weak self, start, speakers, makeGate = dependencies.makeGate, tick = dependencies.tick] in
             // モデルを読み込む間に話したことも、ファイルに残っているので、後から聞ける
             let detector = await withTaskGroup(of: (Utterance.Speaker, UncheckedBox<VoiceGate>).self) { group in

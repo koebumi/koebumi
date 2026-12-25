@@ -16,6 +16,26 @@ private func silence(_ seconds: Double) -> [Float] { [Float](repeating: 0.0001, 
 
 private struct Failure: Error {}
 
+/// 音は変えずに、回り込みの見立てだけを、テストが決めたとおりに 0.5 秒ごとに知らせる
+private final class JudgingReducer: EchoReducer {
+    final class Script: Sendable {
+        let weight = Locked<Float>(5000), isAbsent = Locked(true), judged = Locked(0)
+    }
+    private let script: Script
+    private var position = 0
+    var onJudge: ((EchoPresence.Judgement) -> Void)?
+    init(_ script: Script) { self.script = script }
+    func process(microphone: [Float], system: [Float]) -> [Float] {
+        for start in stride(from: position, to: position + microphone.count, by: rate / 2) {
+            onJudge?(.init(range: start..<min(start + rate / 2, position + microphone.count), weight: script.weight.value, isAbsent: script.isAbsent.value))
+        }
+        position += microphone.count
+        script.judged.value = position
+        return microphone
+    }
+    func finish() -> [Float] { [] }
+}
+
 /// 作った音声を、流した分だけ録れたことにする
 private final class LiveCapture: MeetingCapture, @unchecked Sendable {
     private let clock = Locked<TimeInterval>(0)
@@ -29,6 +49,9 @@ private final class LiveCapture: MeetingCapture, @unchecked Sendable {
         self.deliver.value = deliver
     }
     func stop() async { deliver.value = nil }
+    private let changed = Locked<(@Sendable () -> Void)?>(nil)
+    func watchOutput(_ changed: @escaping @Sendable () -> Void) { self.changed.value = changed }
+    func changeOutput() { changed.value?() }
 
     func feed(_ microphone: [Float], _ system: [Float]) {
         let start = clock.value
@@ -740,6 +763,7 @@ extension LiveAudioTests {
         let settings = SettingsStore(preview: AppSettings())
         let capture = LiveCapture()
         let streams = FakeStreams()
+        let echo = JudgingReducer.Script()
         /// 仮の文の認識が返す文。大きさの番号で決める
         let drafted = Locked(0)
         /// 仮の文の認識を、終わらせずに待たせる
@@ -762,13 +786,13 @@ extension LiveAudioTests {
         private(set) var controller: MeetingController!
         private var watch: AnyCancellable?
 
-        init(live: Bool = true, isNeeded: Bool = true, tick: Duration = .milliseconds(5), isLowPower: Bool = false) {
+        init(live: Bool = true, judges: Bool = false, isNeeded: Bool = true, tick: Duration = .milliseconds(5), isLowPower: Bool = false) {
             store = MeetingStore(root: root)
             var dependencies = MeetingController.Dependencies()
             dependencies.store = { [store] in store }
             dependencies.settings = { [settings] in settings }
             dependencies.makeCapture = { [capture] in capture }
-            dependencies.makeEchoReducer = { NoEchoReducer() }
+            dependencies.makeEchoReducer = { [echo] in judges ? JudgingReducer(echo) as EchoReducer : NoEchoReducer() }
             dependencies.transcriber = { [failsFinals, holdsFinals, running] _ in
                 FileTranscriber(recognize: { audio in
                     running.withLock { $0 = ($0.now + 1, max($0.most, $0.now + 1)) }
@@ -848,6 +872,24 @@ extension LiveAudioTests {
         bench.controller.stop()
         await bench.controller.finishWork(id)
         #expect(bench.finals(id).contains("me 確定3"), "確定の文は、門を通さない")
+    }
+
+    /// ヘッドホンの人の声は、相手と重なっていても「自分」の仮の文に出す。音の出口が替わったら、また無音にする
+    @Test func overlappedSpeechAppearsWhileThereIsNoEcho() async throws {
+        let bench = Bench(judges: true), id = try await bench.start()
+        bench.capture.feed(silence(4), voice(5, 4))
+        #expect(await wait { bench.echo.judged.value >= 4 * rate })
+        bench.capture.feed(silence(1) + voice(3, 3), voice(5, 4))
+        #expect(await wait { bench.changes.contains("me 仮3") })
+        #expect(await wait { bench.echo.judged.value >= 8 * rate })
+        // これからの分は、まだ十分に聞いていない
+        bench.echo.weight.value = 0
+        bench.capture.changeOutput()
+        bench.capture.feed(silence(1) + voice(4, 3) + silence(12), voice(5, 4) + silence(12))
+        #expect(await wait { bench.finals(id).contains { $0.hasPrefix("me 確定") && $0.contains("4") } })
+        #expect(!bench.changes.contains("me 仮4"))
+        bench.controller.stop()
+        await bench.controller.finishWork(id)
     }
 
     @Test func anInPersonMeetingHasOneSpeaker() async throws {

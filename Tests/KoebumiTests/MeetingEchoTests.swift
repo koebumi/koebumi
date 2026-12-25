@@ -118,6 +118,21 @@ import Testing
         #expect(Self.reduce(mic, system) == mic)
     }
 
+    /// 仮の文の側に渡す見立て。スピーカーに替わったら、次に相手が話した区切りで取り消す
+    @Test func tellsWhetherTheEchoIsAbsent() {
+        let system = Self.voice([1...18, 24...39], seconds: 40, pitch: 210, seed: 6)
+        let mic = Self.mix(Self.voice([5...12], seconds: 40, pitch: 120, seed: 7), Self.noise(system.count, level: 0.001, seed: 8),
+                           Self.echo(system, delay: 0.08, gain: 0.3, from: 24 * Self.rate))
+        let reducer = MeetingEchoReducer()
+        var judged: [EchoPresence.Judgement] = []
+        reducer.onJudge = { judged.append($0) }
+        _ = reducer.process(microphone: mic, system: system)
+        #expect(judged.count == 12 && judged.indices.allSatisfy { judged[$0].range == $0 * EchoCanceller.chunk..<($0 + 1) * EchoCanceller.chunk })
+        let absent = judged.map(\.isAbsent)
+        #expect(absent[2...6].allSatisfy { $0 }, "3 区切り目から、替わる手前まで: \(judged)")
+        #expect(absent[9...].allSatisfy { !$0 }, "替わった後: \(judged)")
+    }
+
     @Test func returnsTheMicrophoneUntouchedWhenNothingPlays() {
         let mic = Self.mix(Self.voice([1...7], seconds: 12, pitch: 120, seed: 9), Self.noise(12 * Self.rate, level: 0.001, seed: 10))
         #expect(Self.reduce(mic, [Float](repeating: 0, count: mic.count)) == mic)

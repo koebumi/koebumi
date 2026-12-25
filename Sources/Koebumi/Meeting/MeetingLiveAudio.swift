@@ -184,8 +184,9 @@ final class LiveAudioReader: @unchecked Sendable {
     private var microphonePosition: Int, systemPosition: Int
 
     /// position（サンプル数）より前は読まない。presence が、回り込みがないと分かっている間は、マイクを無音にしない
-    init(microphone: MeetingTrack, system: MeetingTrack?, from position: Int = 0, presence: EchoPresence? = nil) throws {
+    init(microphone: MeetingTrack, system: MeetingTrack?, from position: Int = 0, presence: EchoPresence? = nil, after: TimeInterval? = nil) throws {
         gate = LiveEchoGate(from: position)
+        if let after { gate.after = after }
         self.presence = presence
         (microphonePosition, systemPosition) = (position, position)
         self.microphone = (microphone, try FileHandle(forReadingFrom: microphone.url))
