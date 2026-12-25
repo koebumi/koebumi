@@ -185,7 +185,10 @@ final class MeetingStore: ObservableObject {
     func delete(_ id: UUID) {
         loaded[id] = nil
         recent.removeAll { $0 == id }
-        if meeting(id) != nil, let folder = folder(id) { try? FileManager.default.removeItem(at: folder) }
+        if meeting(id) != nil, let folder = folder(id) {
+            MeetingFiles.detachWindow(in: folder)
+            try? FileManager.default.removeItem(at: folder)
+        }
         meetings.removeAll { $0.id == id }
     }
 
@@ -193,6 +196,7 @@ final class MeetingStore: ObservableObject {
     func deleteAll() {
         loaded = [:]
         recent = []
+        for meeting in meetings { folder(meeting.id).map(MeetingFiles.detachWindow) }
         if let root { try? FileManager.default.removeItem(at: root) }
         meetings = []
     }
@@ -201,6 +205,8 @@ final class MeetingStore: ObservableObject {
     func deleteAudio(_ id: UUID) {
         if let folder = folder(id) {
             let files = MeetingFiles.audio(in: folder)
+            // 会議の画面を調べた会議では、音の大きさだけを残す。ふつうは録音を閉じた後に書いてあり、ここでは何もしない
+            ProbeLevels.save(in: folder)
             // 書き起こしがディスクに残ったことを確かめてから消す。電源が落ちたときに、両方を失わない
             if Self.flush(folder.appendingPathComponent(MeetingFiles.transcript)) {
                 for file in files { try? FileManager.default.removeItem(at: file) }

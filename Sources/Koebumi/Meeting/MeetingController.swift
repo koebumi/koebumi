@@ -64,6 +64,8 @@ final class MeetingController: ObservableObject {
             return await Permissions.requestMicrophone()
         }
         var freeSpace: @Sendable (URL) -> Int64? = { MeetingHealth.freeSpace($0) }
+        /// 会議の画面を調べる記録。隠し設定がオフ（既定）なら nil。渡すのは、会議のフォルダと、会議の始まりからの秒数
+        var makeWindowProbe: @MainActor (URL, @escaping @Sendable () -> TimeInterval) -> (any MeetingWindowProbing)? = { MeetingWindowProbe.ifEnabled(folder: $0, now: $1) }
         /// 書き起こしが終わった
         var onFinished: @MainActor (UUID, AppSettings) -> Void = { MinutesCoordinator.shared.writeAfterMeeting($0, settings: $1) }
     }
@@ -119,6 +121,7 @@ final class MeetingController: ObservableObject {
         var ticks = 0
         var sleep: NSObjectProtocol?
         var activity: NSObjectProtocol
+        var windowProbe: (any MeetingWindowProbing)?
     }
 
     /// 進んでいる書き起こし
@@ -220,6 +223,11 @@ final class MeetingController: ObservableObject {
         phase = .recording
         watchRecording()
         transcribe(meeting.id, kind: kind, microphone: recorder.microphone, system: recorder.system)
+        // 録音が始まった後に、録音とは別に動かす。失敗しても、ここには伝わらない
+        if kind == .online, let probe = dependencies.makeWindowProbe(folder, { capture.now }) {
+            active?.windowProbe = probe
+            probe.start()
+        }
     }
 
     private static var diskFull: String {
@@ -236,6 +244,7 @@ final class MeetingController: ObservableObject {
             return
         }
         active.watch?.cancel()
+        active.windowProbe?.stop()
         if let sleep = active.sleep { NSWorkspace.shared.notificationCenter.removeObserver(sleep) }
         let id = active.id, elapsed = active.capture.now
         self.active = nil
@@ -256,6 +265,8 @@ final class MeetingController: ObservableObject {
             store.update(id) { $0.duration = duration }
             ProcessInfo.processInfo.endActivity(active.activity)
             closing[id] = nil
+            // 書き起こしの続きを待たせない。先に録音が消されるときは、消す側（MeetingStore.deleteAudio）が書く
+            if active.windowProbe != nil { Task.detached(priority: .utility) { ProbeLevels.save(in: active.folder) } }
         }
     }
 
