@@ -46,6 +46,12 @@ struct ProbeNode: Codable, Equatable, Sendable {
     static let webArea = "AXWebArea"
     /// ブラウザのタブ。ほかのページの題名が入っている
     static let tabSubrole = "AXTabButton"
+
+    /// 入れ物と、ウインドウの枠のボタンのほか。中身を出していないページにも、入れ物だけはあることがある
+    var isContent: Bool {
+        !["AXWindow", "AXGroup", "AXScrollArea", "AXSplitGroup", "AXUnknown", Self.webArea].contains(role)
+            && !["AXCloseButton", "AXMinimizeButton", "AXZoomButton", "AXFullScreenButton"].contains(subrole)
+    }
 }
 
 enum ProbeRead {
@@ -54,6 +60,8 @@ enum ProbeRead {
     case gone
     /// 会議アプリが、決めた時間の中に返事をしない
     case busy
+    /// いつも返事がないので、聞かなかった
+    case skipped
 }
 
 /// アクセシビリティの木を、少しずつ読んで前との違いを出す。1 つのウインドウに 1 つ作る。
@@ -70,6 +78,8 @@ struct ProbeTreeReader {
         var recentFor: TimeInterval = 30
         /// 1 つの要素の子の数
         var children = 1000
+        /// 中身の要素がこれより少なければ、中身を出していないページとみなす
+        var content = 5
     }
 
     enum Change: Equatable {
@@ -96,15 +106,12 @@ struct ProbeTreeReader {
         var parent: ProbeElement?
         var node: ProbeNode
         var children: [ProbeElement]
-        var isInPage: Bool
         /// 最後に読んだ周
         var pass: Int
     }
 
     private let root: ProbeElement
     private let limits: Limits
-    /// ブラウザのタブの題名は、会議と関係がないので残さない
-    private let hidesTabs: Bool
     private var known: [ProbeElement: Known] = [:]
     private var nextID = 0
     private var changedAt: [ProbeElement: TimeInterval] = [:]
@@ -118,10 +125,13 @@ struct ProbeTreeReader {
     private var hasHoles = false
     /// 最初の 1 周では、見つけた要素をどれも「変わった」としない
     private var isFirst = true
+    /// 木を最後まで読んだことがある
+    var isWhole: Bool { !isFirst }
+    /// 中身が読めたか。読み終わるまで分からなければ nil
+    var hasContent: Bool? { known.values.lazy.filter(\.node.isContent).prefix(limits.content).count == limits.content ? true : isFirst ? nil : false }
 
-    init(root: ProbeElement, hidesTabs: Bool = false, limits: Limits = Limits()) {
+    init(root: ProbeElement, limits: Limits = Limits()) {
         self.root = root
-        self.hidesTabs = hidesTabs
         self.limits = limits
     }
 
@@ -199,16 +209,14 @@ struct ProbeTreeReader {
             round.isBusy = true
             hasHoles = true
             return []
+        case .skipped:
+            hasHoles = true
+            return []
         case .gone:
             remove(element, emit)
             if element == root { round.isGone = true }
             return []
-        case .node(var node, var children):
-            let isInPage = node.role == ProbeNode.webArea || parent.flatMap { known[$0]?.isInPage } == true
-            if hidesTabs, !isInPage, node.subrole == ProbeNode.tabSubrole {
-                node = ProbeNode(role: node.role, subrole: node.subrole, frame: node.frame)
-                children = []
-            }
+        case .node(let node, var children):
             if children.count > limits.children {
                 children = Array(children.prefix(limits.children))
                 isTruncated = true
@@ -218,7 +226,7 @@ struct ProbeTreeReader {
                     isTruncated = true
                     return []
                 }
-                known[element] = Known(id: nextID, parent: parent, node: node, children: children, isInPage: isInPage, pass: pass)
+                known[element] = Known(id: nextID, parent: parent, node: node, children: children, pass: pass)
                 emit(.add(id: nextID, parent: parent.flatMap { known[$0]?.id }, node))
                 nextID += 1
                 if !isFirst { changedAt[element] = now }
@@ -227,7 +235,7 @@ struct ProbeTreeReader {
             let removed = Set(old.children).subtracting(children), added = children.filter { known[$0] == nil }
             if old.node != node { emit(.change(id: old.id, node)) }
             if !isFirst, old.node != node || !removed.isEmpty || !added.isEmpty { changedAt[element] = now }
-            (old.node, old.children, old.isInPage, old.parent, old.pass) = (node, children, isInPage, parent, pass)
+            (old.node, old.children, old.parent, old.pass) = (node, children, parent, pass)
             known[element] = old
             // 別の親の下に移っただけの要素は、消さない
             for child in removed where known[child]?.parent == element { remove(child, emit) }
@@ -248,6 +256,39 @@ struct ProbeTreeReader {
     }
 }
 
+/// ウインドウの中の、いちばん外側のページを、上から順に探す。1 回で見終わらなければ、続きを次に見る
+struct ProbePageSearch {
+    enum Result {
+        case found(ProbeElement, ProbeNode)
+        /// 最後まで見たが、なかった
+        case none
+        case more
+    }
+
+    /// ページは、ふつう 40 個ほど見れば見つかる
+    private static let limit = 2000
+    private var queue: [ProbeElement]
+    private var seen: Set<ProbeElement>
+    private var next = 0
+
+    init(_ window: ProbeElement) { (queue, seen) = ([window], [window]) }
+
+    mutating func step(hasTime: () -> Bool, read: (ProbeElement) -> ProbeRead, accept: (ProbeNode) -> Bool = { _ in true }) -> Result {
+        while next < queue.count, next < Self.limit {
+            guard hasTime() else { return .more }
+            let element = queue[next]
+            next += 1
+            guard case .node(let node, let children) = read(element) else { continue }
+            if node.role == ProbeNode.webArea {
+                if accept(node) { return .found(element, node) }
+            } else if node.subrole != ProbeNode.tabSubrole {
+                for child in children where seen.insert(child).inserted { queue.append(child) }
+            }
+        }
+        return .none
+    }
+}
+
 /// ページの中身を出してもらう頼み方を、弱いものから順に試す。1 つのアプリに 1 つ作る
 struct ProbeAccess {
     /// 中身が読めたときの頼み方
@@ -255,52 +296,56 @@ struct ProbeAccess {
         /// 何もしなくても読めた
         case untouched
         case manual, enhanced
-        /// どれでも読めなかった
+        /// どれでも、まだ読めない
         case unreadable
+    }
 
-        var attribute: String? {
-            switch self {
-            case .manual: "AXManualAccessibility"
-            case .enhanced: "AXEnhancedUserInterface"
-            case .untouched, .unreadable: nil
-            }
-        }
+    enum Outcome: Equatable {
+        /// 真にした。変わったかを確かめられなかったときも入れる
+        case asked
+        /// もともと真だった。変えずに待つ
+        case alreadyOn
+        /// 設定がない、断られた、控えを書けない
+        case unavailable
+        /// 返事がなかった。後でやり直す
+        case noAnswer
     }
 
     /// 頼んだ後、木ができるのを待つ時間（秒）
     static let patience: TimeInterval = 3
+    private static let steps: [(level: Level, attribute: String)] = [(.manual, "AXManualAccessibility"), (.enhanced, "AXEnhancedUserInterface")]
 
+    /// 最後に真にしたもの
     private(set) var level = Level.untouched
-    /// 決まったら true。後でページを移って一瞬読めなくなっても、さらに強く頼まない
-    private(set) var isSettled = false
-    private var askedAt: TimeInterval?
+    /// 読めたら true。後でページを移って一瞬読めなくなっても、さらに強く頼まない
+    private(set) var isReadable = false
+    private var next = 0
+    private var waitsSince: TimeInterval?
 
-    /// 中身が読めたかを伝えると、次に試す頼み方を返す
-    mutating func observe(hasPage: Bool, at now: TimeInterval) -> Level? {
-        guard !isSettled else { return nil }
-        if hasPage {
-            isSettled = true
-            return nil
+    /// 中身が読めたかを伝える。空のまま待ち終わっていれば、次の設定を頼む。伝えることができたら、それを返す
+    mutating func observe(hasContent: Bool, at now: TimeInterval, ask: (String) -> Outcome) -> (level: Level, isSettled: Bool)? {
+        guard !isReadable else { return nil }
+        if hasContent {
+            isReadable = true
+            return (level, true)
         }
         // 聞かれたことで木を作り始めるアプリもあるので、最初も少し待つ
-        guard let askedAt else {
-            self.askedAt = now
+        guard let since = waitsSince else {
+            waitsSince = now
             return nil
         }
-        guard now - askedAt >= Self.patience else { return nil }
-        return advance(at: now)
-    }
-
-    /// 次の頼み方へ進む。頼みを受け付けなかったときは、待たずに呼ぶ
-    mutating func advance(at now: TimeInterval) -> Level? {
-        askedAt = now
-        switch level {
-        case .untouched: level = .manual
-        case .manual: level = .enhanced
-        case .enhanced, .unreadable:
-            level = .unreadable
-            isSettled = true
+        guard now - since >= Self.patience, next <= Self.steps.count else { return nil }
+        while next < Self.steps.count {
+            let step = Self.steps[next], outcome = ask(step.attribute)
+            if outcome == .noAnswer { return nil }
+            next += 1
+            if outcome == .unavailable { continue }
+            waitsSince = now
+            guard outcome == .asked else { return nil }
+            level = step.level
+            return (level, false)
         }
-        return level.attribute == nil ? nil : level
+        next += 1
+        return (.unreadable, false)
     }
 }

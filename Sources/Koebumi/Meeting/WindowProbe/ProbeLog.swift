@@ -5,6 +5,8 @@ import UniformTypeIdentifiers
 extension MeetingFiles {
     /// 会議の画面を調べた記録を置くフォルダ
     static let window = "window"
+    /// 報告の番号（C12 など）と、元の名前の表。Mac の中で見るためのもので、報告には出さない
+    static let names = "names.tsv"
     static let events = "events.jsonl", microphoneLevels = "mic.levels", systemLevels = "system.levels"
 
     static func window(in folder: URL) -> URL { folder.appendingPathComponent(window, isDirectory: true) }
@@ -49,9 +51,13 @@ struct ProbeEvent: Codable, Equatable, Sendable {
         case captureStuck
         /// ウインドウの一覧を頼んだまま、返ってこない
         case listStuck
-        /// 会議のウインドウだと、今は確かめられない
-        case notConfirmed
-        /// 設定の今の値が読めないか、控えを書けないので、変えなかった
+        /// 会議の画面だと確かめる間に、返事がなかった
+        case noAnswer
+        /// 会議の画面ではなくなった（ほかのタブに移った、通話が終わった）
+        case notMeeting
+        /// 木のウインドウから、撮るための番号を引けない
+        case noWindowNumber
+        /// 設定がないか、控えを書けないので、変えなかった
         case settingUnreadable, settingNotRemembered
         /// 変えた設定を戻せなかった。控えに残し、次の起動か録音で戻す
         case settingNotRestored
@@ -59,7 +65,8 @@ struct ProbeEvent: Codable, Equatable, Sendable {
         case timeLimit, recordingStopped
     }
 
-    enum Part: String, Codable, Sendable { case tree, image }
+    /// discardedTree と discardedImage は、読んだ後や撮った後に会議だと確かめられず、捨てたもの
+    enum Part: String, Codable, Sendable { case tree, image, discardedTree, discardedImage }
 
     struct Window: Codable, Equatable, Sendable {
         var bundleID: String
@@ -67,7 +74,6 @@ struct ProbeEvent: Codable, Equatable, Sendable {
         var kind: MeetingWindowKind?
         var reason: MeetingWindowRules.Reason?
         var title: String?
-        var url: String?
         var subrole: String?
         var width: Int
         var height: Int

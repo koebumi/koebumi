@@ -142,11 +142,14 @@ final class ProbeRedactor {
     kssMZb oZRSLe vdi-frame-occlusion vdi-occlusion hangup-button microphone-button
     """.split(whereSeparator: \.isWhitespace).map(String.init))
 
-    /// 一覧にある名前か、番号。同じ名前には、どこに出てきても同じ番号が付く。元の名前は、Mac の中の記録を見れば分かる
+    /// 一覧にある名前か、番号。同じ名前には、どこに出てきても同じ番号が付く。元の名前は、Mac の中の表（table）を見れば分かる
     func name(_ name: String) -> String {
         if Self.known.contains(name) { return name }
         let number = names[name] ?? names.count + 1
         names[name] = number
         return "C\(number)"
     }
+
+    /// 番号と元の名前の表。Mac の中のファイルに書くためのもので、報告には出さない
+    var table: String { names.sorted { $0.value < $1.value }.map { "C\($0.value)\t\($0.key)\n" }.joined() }
 }

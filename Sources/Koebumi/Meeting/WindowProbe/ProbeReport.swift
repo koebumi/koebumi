@@ -58,7 +58,7 @@ struct ProbeCorrelation {
     }
 }
 
-/// 会議の画面の記録（window/）を読んで、何が読めたかを数字と決まった語だけでまとめる。ファイルは書かない
+/// 会議の画面の記録（window/）を読んで、何が読めたかを数字と決まった語だけでまとめる
 struct ProbeReport {
     enum Failure: Error { case noRecord }
 
@@ -85,17 +85,18 @@ struct ProbeReport {
     private struct Window {
         var infos: [(time: TimeInterval, info: ProbeEvent.Window)] = []
         var rounds: [ProbeEvent] = []
+        /// 木を読んでいる間（ProbeEvent の round）と、読めなくなった所（closed と、返事がなかった skip）。時刻の順
+        var reading: [ProbeEvent] = []
         var images: [ProbeEvent] = []
         var skips: [ProbeEvent] = []
         var series: [String: Series] = [:]
         var names: [String: [NameSpan]] = [:]
         var elements = 0
-        var closed = 0
-        /// 最初に木を最後まで読み終えた時刻
-        var readyAt: TimeInterval?
+        var closed: [ProbeEvent] = []
         var isMeeting: Bool { infos.contains { $0.info.kind != nil } }
     }
 
+    private static let otherBrowser = "ほかのブラウザ"
     private static let sharingMark = "共有中の語がある要素"
 
     private let folder: URL
@@ -124,6 +125,11 @@ struct ProbeReport {
         // 会議と決められなかったウインドウは、数だけを出す
         for number in windows.keys.sorted() where windows[number]!.isMeeting { out += describe(number, windows[number]!) }
         return out.joined(separator: "\n") + "\n"
+    }
+
+    /// text() に出た番号と、元の名前の表を window/ に書く。元の名前を含むので、報告には出さない
+    func saveNames() {
+        try? Data(redactor.table.utf8).write(to: MeetingFiles.window(in: folder).appendingPathComponent(MeetingFiles.names), options: .atomic)
     }
 
     // MARK: - 記録をたどる
@@ -185,12 +191,15 @@ struct ProbeReport {
             case .remove: for id in event.ids ?? [] { set(id, nil, number, event.t) }
             case .closed:
                 for id in nodes[number].map({ $0.keys.sorted() }) ?? [] { set(id, nil, number, event.t) }
-                windows[number]!.closed += 1
+                windows[number]!.closed.append(event)
+                windows[number]!.reading.append(event)
             case .round:
                 windows[number]!.rounds.append(event)
-                if event.isComplete == true, windows[number]!.readyAt == nil { windows[number]!.readyAt = event.t + (event.ms ?? 0) / 1000 }
+                windows[number]!.reading.append(event)
             case .image: windows[number]!.images.append(event)
-            case .skip: windows[number]!.skips.append(event)
+            case .skip:
+                windows[number]!.skips.append(event)
+                if event.part == .tree { windows[number]!.reading.append(event) }
             case .start, .apps, .access, .stop: break
             }
         }
@@ -206,11 +215,11 @@ struct ProbeReport {
         let stop = events.last { $0.k == .stop }
         out.append("- 記録した時間: \(Self.seconds(events.first?.t ?? 0))〜\(Self.seconds(events.last?.t ?? 0))。終わった理由: \(stop?.reason.map(Self.text) ?? "分からない（途中で切れている）")")
         if brokenLines > 0 { out.append("- 読めなかった行: \(brokenLines)") }
-        let ids = events.flatMap { $0.apps ?? [] }, known = ids.compactMap { MeetingWindowRules.app($0)?.name }
-        out.append("- マイクを使ったアプリ: \(known.isEmpty ? "対象のアプリはなし" : Self.unique(known).joined(separator: "、"))。対象外のアプリ: \(ids.count - known.count) 個")
+        let ids = events.flatMap { $0.apps ?? [] }, known = ids.compactMap(MeetingWindowRules.name)
+        out.append("- マイクを使ったアプリ: \(known.isEmpty ? "表にあるアプリはなし" : Self.unique(known).joined(separator: "、"))。表にないアプリ: \(ids.count - known.count) 個")
         for event in events where event.k == .access {
-            guard let app = event.bundleID.flatMap(MeetingWindowRules.app), let level = event.level else { continue }
-            out.append("- \(app.name) のページの中身（\(Self.seconds(event.t))）: \(Self.text(level, isSettled: event.isSettled == true))")
+            guard let id = event.bundleID, let level = event.level else { continue }
+            out.append("- \(MeetingWindowRules.name(id) ?? Self.otherBrowser) のページの中身（\(Self.seconds(event.t))）: \(Self.text(level, isSettled: event.isSettled == true))")
         }
         for event in events where event.k == .skip && event.w == nil {
             let part = event.part == .image ? "画像" : "木"
@@ -225,7 +234,7 @@ struct ProbeReport {
             out.append("- \(name): 音がある所は \(Self.percent(Double(sound.filter { $0 }.count) / Double(sound.count)))、\(starts) 回")
         }
         let meetings = windows.values.filter(\.isMeeting).count
-        out.append("- 見つけたウインドウ: 会議 \(meetings) 個、不明 \(windows.count - meetings) 個")
+        out.append("- 見つけたウインドウ: 会議 \(meetings) 個、不明 \(windows.values.filter { !$0.isMeeting && !$0.infos.isEmpty }.count) 個")
         return out + [""]
     }
 
@@ -236,20 +245,26 @@ struct ProbeReport {
         var last = ""
         for (time, info) in window.infos {
             let kind = info.kind.map { "\(Self.text($0.service)) の\($0.form == .app ? "アプリ版" : " Web 版")" } ?? "不明"
-            let line = "\(kind)、\(MeetingWindowRules.app(info.bundleID)?.name ?? "対象外のアプリ")、理由: \(info.reason.map(Self.text) ?? "決められない")"
+            let line = "\(kind)、\(MeetingWindowRules.name(info.bundleID) ?? Self.otherBrowser)、理由: \(info.reason.map(Self.text) ?? "決められない")"
                 + "、大きさ \(info.width)×\(info.height)、副役割 \(info.subrole.map(redactor.name) ?? "なし")、題名 \(info.title.map { redactor.label($0).text } ?? "残していない")"
             if line != last { out.append("- \(Self.seconds(time)): \(line)") }
             last = line
         }
-        if window.closed > 0 { out.append("- 閉じたか、会議のページから移った: \(window.closed) 回") }
+        func count(_ events: [ProbeEvent], _ part: ProbeEvent.Part?, _ reason: ProbeEvent.Reason) -> Int { events.filter { $0.part == part && $0.reason == reason }.count }
+        out.append("- 会議の画面から移った: \(count(window.closed, nil, .notMeeting)) 回。ウインドウが閉じた: \(window.closed.filter { $0.reason == nil }.count) 回")
+        out.append("- 確かめる間に返事がなかった: 木 \(count(window.skips, .tree, .noAnswer)) 回、画像 \(count(window.skips, .image, .noAnswer)) 回")
+        for (name, part) in [("木", ProbeEvent.Part.discardedTree), ("画像", .discardedImage)] {
+            out.append("- 後で確かめられずに捨てた\(name): 返事がない \(count(window.skips, part, .noAnswer)) 回、会議の画面でなくなった \(count(window.skips, part, .notMeeting)) 回")
+        }
 
         let rounds = window.rounds, times = rounds.compactMap(\.ms)
         out.append("- 木: 要素は最大 \(window.elements) 個、\(rounds.count) 回読んだ。1 回の時間は\(Self.middle(times, "ミリ秒"))、1 回の要素は\(Self.middle(rounds.compactMap { $0.count.map(Double.init) }, "個"))")
         let complete = rounds.filter { $0.isComplete == true }
         let laps = zip(complete, complete.dropFirst()).map { $1.t - $0.t }
         out.append("  最後まで読めた回: \(complete.count)、1 周の時間は\(Self.middle(laps, "秒"))。多すぎて切った回: \(rounds.filter { $0.isTruncated == true }.count)、返事がなかった回: \(rounds.filter { $0.isBusy == true }.count)")
-        out.append("- 画像: \(window.images.count) 枚、1 枚の時間は\(Self.middle(window.images.compactMap(\.ms), "ミリ秒"))。撮れなかった回数: \(window.skips.count)")
-        for (reason, skips) in Dictionary(grouping: window.skips, by: \.reason).sorted(by: { ($0.value.count, $1.key?.rawValue ?? "") > ($1.value.count, $0.key?.rawValue ?? "") }) {
+        let shots = window.skips.filter { $0.part == .image }
+        out.append("- 画像: \(window.images.count) 枚、1 枚の時間は\(Self.middle(window.images.compactMap(\.ms), "ミリ秒"))。撮れなかった回数: \(shots.count)")
+        for (reason, skips) in Dictionary(grouping: shots, by: \.reason).sorted(by: { ($0.value.count, $1.key?.rawValue ?? "") > ($1.value.count, $0.key?.rawValue ?? "") }) {
             let codes = Self.unique(skips.compactMap { $0.code.map(String.init) })
             out.append("  \(reason.map(Self.text) ?? "理由が分からない"): \(skips.count) 回\(codes.isEmpty ? "" : "（番号 \(codes.prefix(5).joined(separator: "、"))）")、うちウインドウが隠れていた \(skips.filter { $0.isOnScreen == false }.count) 回")
         }
@@ -287,13 +302,25 @@ struct ProbeReport {
 
     /// 0.1 秒ごとの、印の数。木を読んでいない間は nil
     private func grid(_ window: Window) -> [Bool] {
-        guard let ready = window.readyAt, let last = window.rounds.last?.t else { return [] }
-        var isRead = [Bool](repeating: false, count: Int(last / ProbeCorrelation.step) + 1)
-        for round in window.rounds where round.t >= ready || round.isComplete == true {
-            // 次の回が来るまでは、同じ状態が続くとみなす
-            // 1 回が長引くと、読み終えた時刻のほうが後になる
-            let first = Int(max(ready, round.t) / ProbeCorrelation.step)
-            for i in first..<max(first, Int((round.t + 1.5) / ProbeCorrelation.step)) where isRead.indices.contains(i) { isRead[i] = true }
+        guard let last = window.rounds.last?.t else { return [] }
+        var isRead = [Bool](repeating: false, count: Int(last / ProbeCorrelation.step) + 1), isWhole = false
+        for (i, event) in window.reading.enumerated() {
+            switch event.k {
+            // 区切った後は、木を最後まで読み終えるまで、何があるか分からない
+            case .closed: isWhole = false
+            case .round:
+                var from = event.t
+                if !isWhole, event.isComplete == true {
+                    isWhole = true
+                    from += (event.ms ?? 0) / 1000
+                }
+                guard isWhole else { continue }
+                // 次の回か区切りが来るまでは、同じ状態が続くとみなす。返事がなければ、そこから分からない
+                let next = window.reading.indices.contains(i + 1) ? window.reading[i + 1].t : .infinity
+                let first = Int(from / ProbeCorrelation.step)
+                for i in first..<max(first, Int(min(event.t + 1.5, next) / ProbeCorrelation.step)) where isRead.indices.contains(i) { isRead[i] = true }
+            default: break
+            }
         }
         return isRead
     }
@@ -518,7 +545,7 @@ struct ProbeReport {
         switch reason {
         case .document: "ウインドウの URL"
         case .webArea: "ページの URL"
-        case .title: "題名だけ"
+        case .title: "アプリの決まった題名"
         case .controls: "通話のボタン"
         }
     }
@@ -528,7 +555,7 @@ struct ProbeReport {
         case .untouched: "何も頼まずに読めた"
         case .manual: "AXManualAccessibility \(isSettled ? "で読めた" : "を頼んだ")"
         case .enhanced: "AXEnhancedUserInterface \(isSettled ? "で読めた" : "を頼んだ")"
-        case .unreadable: "どの頼み方でも読めない"
+        case .unreadable: "どの頼み方でも、まだ読めない"
         }
     }
 
@@ -541,8 +568,10 @@ struct ProbeReport {
         case .encodeFailed: "画像を書けない"
         case .captureStuck: "撮影が返ってこない"
         case .listStuck: "ウインドウの一覧が返ってこない"
-        case .notConfirmed: "会議のウインドウだと確かめられない"
-        case .settingUnreadable: "設定の今の値が読めないので、変えなかった"
+        case .noAnswer: "会議の画面だと確かめる間に返事がなかった"
+        case .notMeeting: "会議の画面ではなくなった"
+        case .noWindowNumber: "ウインドウの番号を引けない"
+        case .settingUnreadable: "設定がないので、変えなかった"
         case .settingNotRemembered: "設定の控えを書けないので、変えなかった"
         case .settingNotRestored: "変えた設定を戻せなかった（次の起動か録音で、もう一度戻す）"
         case .lowDisk: "ディスクの空きが少ない"

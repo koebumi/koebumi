@@ -6,6 +6,11 @@ if CommandLine.arguments.contains("--meeting-window-report") {
     MainActor.assumeIsolated { exit(CLI.meetingWindowReport(CommandLine.arguments)) }
 }
 
+// 開発用: `Koebumi --meeting-window-tree <pid> <秒>` で、動いているアプリの木を読んでまとめる（同じファイル）
+if CommandLine.arguments.contains("--meeting-window-tree") {
+    MainActor.assumeIsolated { exit(CLI.meetingWindowTree(CommandLine.arguments)) }
+}
+
 // この Mac のモデルを Application Support に置く。古い版が Caches に置いたモデルは、ここで移す（Speech/LocalModelLocation.swift）。
 // CLI でも設定画面と同じモデルを使うよう、どのコマンドよりも先に呼ぶ
 LocalModelLocation.activate()

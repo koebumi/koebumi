@@ -8,126 +8,79 @@ struct MeetingWindowKind: Codable, Hashable, Sendable {
     var form: Form
 }
 
-/// ウインドウを見分ける材料。アクセシビリティと画面収録のどちらから読んでも、同じ形にする
-struct MeetingWindowFacts: Equatable, Sendable {
-    var bundleID: String
-    var title: String
-    /// ウインドウの AXDocument
-    var document: String?
-    /// いちばん外側の AXWebArea の AXURL。ページに埋め込まれた別のページは入れない
-    var pages: [String] = []
-    /// 通話を切るボタンとマイクのボタンの両方があるか
-    var hasCallControls = false
+/// 会議のページ。同じ会議の中では変わらない
+struct MeetingWebPage: Equatable, Sendable {
+    var service: MeetingWindowKind.Service
+    var path: String
 }
 
 /// 会議のウインドウと種類を決める。画面も装置も見ないので、テストで確かめられる
 enum MeetingWindowRules {
     /// 種類を決めた理由
     enum Reason: String, Codable, CaseIterable, Sendable {
-        case document, webArea
-        /// URL が読めず、題名だけで決めた
+        /// ウインドウの URL（AXDocument）
+        case document
+        /// ウインドウの URL が読めず、いちばん外側のページの URL で決めた
+        case webArea
+        /// Zoom と Teams のアプリの、決まった題名
         case title
-        /// 題名では分からず、通話のボタンがあることで決めた
+        /// Teams のアプリの、通話のボタン
         case controls
     }
 
-    enum Verdict: Equatable, Sendable {
-        case meeting(MeetingWindowKind, Reason)
-        case unknown
-        /// URL が読めて、会議のページではなかった
-        case other
-    }
+    // MARK: - アプリ
 
-    /// 対象のアプリ。名前は報告に出す
-    enum App: Equatable, Sendable {
-        case zoom, teams
-        case browser(String, isChromium: Bool, isWebApp: Bool)
+    static let zoomApp = "us.zoom.xos", teamsApp = "com.microsoft.teams2"
 
-        /// 頼まないとページの中身を出さないアプリ
-        var needsAsking: Bool {
-            switch self {
-            case .zoom: false
-            case .teams: true
-            case .browser(_, let isChromium, _): isChromium
-            }
-        }
-
-        var isBrowser: Bool { if case .browser = self { true } else { false } }
-
-        var name: String {
-            switch self {
-            case .zoom: "Zoom"
-            case .teams: "Teams"
-            case .browser(let name, _, let isWebApp): isWebApp ? "\(name) の Web アプリ" : name
-            }
-        }
-    }
-
-    private static let chromium = [
+    /// 報告に出す名前と、マイクを使うブラウザと Web アプリを結ぶためだけの表。ここにないブラウザの会議も、URL で見分けて記録する
+    private static let browsers = [
         "com.google.Chrome": "Chrome", "com.google.Chrome.beta": "Chrome", "com.google.Chrome.dev": "Chrome", "com.google.Chrome.canary": "Chrome",
         "com.microsoft.edgemac": "Edge", "com.microsoft.edgemac.Beta": "Edge", "com.microsoft.edgemac.Dev": "Edge", "com.microsoft.edgemac.Canary": "Edge",
         "com.brave.Browser": "Brave", "com.brave.Browser.beta": "Brave", "com.brave.Browser.nightly": "Brave",
-        "company.thebrowser.Browser": "Arc",
+        "company.thebrowser.Browser": "Arc", "company.thebrowser.dia": "Dia", "at.studio.AsideBrowser": "Aside", "net.imput.helium": "Helium",
+        "org.mozilla.firefox": "Firefox", "com.apple.Safari": "Safari",
     ]
     /// ブラウザから作った Web アプリの bundle ID は、「ブラウザの ID + これ + ページごとの文字」になる
-    private static let webAppMark = ".app."
-    private static let safari = "com.apple.Safari", safariWebApp = "com.apple.Safari.WebApp."
+    private static let webAppMarks = [".app.", ".WebApp."]
 
-    static func app(_ bundleID: String) -> App? {
-        switch bundleID {
-        case "us.zoom.xos": return .zoom
-        case "com.microsoft.teams2": return .teams
-        case safari: return .browser("Safari", isChromium: false, isWebApp: false)
-        case "org.mozilla.firefox": return .browser("Firefox", isChromium: false, isWebApp: false)
-        default: break
-        }
-        if let name = chromium[bundleID] { return .browser(name, isChromium: true, isWebApp: false) }
-        if bundleID.hasPrefix(safariWebApp) { return .browser("Safari", isChromium: false, isWebApp: true) }
-        return chromium.first { bundleID.hasPrefix($0.key + webAppMark) }.map { .browser($0.value, isChromium: true, isWebApp: true) }
+    /// 報告に出す名前。表になければ nil
+    static func name(_ bundleID: String) -> String? {
+        if bundleID == zoomApp { return "Zoom" }
+        if bundleID == teamsApp { return "Teams" }
+        return browsers[bundleID] ?? browsers.first { isWebApp(bundleID, of: $0.key) }.map { "\($0.value) の Web アプリ" }
     }
+
+    private static func isWebApp(_ bundleID: String, of browser: String) -> Bool { webAppMarks.contains { bundleID.hasPrefix(browser + $0) } }
 
     /// マイクを使っているアプリ（users）のウインドウを持つアプリか。
     /// Chrome などの Web アプリでは、マイクは元のブラウザが使い、ウインドウは別の bundle ID のアプリが持つ
     static func owns(_ bundleID: String, windowsOf users: Set<String>) -> Bool {
-        guard app(bundleID) != nil else { return false }
-        return users.contains(bundleID) || users.contains { chromium[$0] != nil && bundleID.hasPrefix($0 + webAppMark) }
-    }
-
-    static func verdict(_ facts: MeetingWindowFacts) -> Verdict {
-        guard let app = app(facts.bundleID) else { return .unknown }
-        guard app.isBrowser else {
-            // アプリの中のページの URL では決めない。Teams は、会議でないウインドウも同じホストのページで出来ている
-            let service: MeetingWindowKind.Service = app == .zoom ? .zoom : .teams
-            let kind = MeetingWindowKind(service: service, form: .app)
-            if service == .zoom ? isZoomTitle(facts.title) : isTeamsMeetingTitle(facts.title) { return .meeting(kind, .title) }
-            return facts.hasCallControls ? .meeting(kind, .controls) : .unknown
-        }
-        if let document = facts.document, let isPage = webService(document) {
-            return isPage.map { .meeting(.init(service: $0, form: .web), .document) } ?? .other
-        }
-        let pages = facts.pages.compactMap(webService)
-        if let service = pages.compactMap({ $0 }).first { return .meeting(.init(service: service, form: .web), .webArea) }
-        if !pages.isEmpty { return .other }
-        return webTitle(facts.title).map { .meeting(.init(service: $0, form: .web), .title) } ?? .unknown
+        users.contains(bundleID) || users.contains { browsers[$0] != nil && isWebApp(bundleID, of: $0) }
     }
 
     // MARK: - URL
 
-    /// ページのホストから会議を決める。Web のページでなければ nil、会議でなければ .some(nil)
-    static func webService(_ url: String) -> MeetingWindowKind.Service?? {
-        // 文字の一部を比べると、meet.google.com.example.com や、ほかのページの ?url=meet.google.com を通してしまう
-        guard let parts = URLComponents(string: url.trimmingCharacters(in: .whitespaces)), ["https", "http"].contains(parts.scheme?.lowercased()),
-              var host = parts.host?.lowercased(), !host.isEmpty else { return nil }
+    /// 会議のページか。ホストが同じでも、会議の始めの画面や設定のページは通さない。
+    /// Teams は通話の間も URL が変わらないので、通話のボタンも見る（呼ぶ側で確かめる）
+    static func meetingPage(_ url: String) -> MeetingWebPage? {
+        // 途中で切れた ? の後が、読み取りの邪魔をしないようにする
+        let address = url.trimmingCharacters(in: .whitespaces).prefix { $0 != "?" && $0 != "#" }
+        // 文字の一部を比べると、meet.google.com.example.com を通してしまう
+        guard let parts = URLComponents(string: String(address)), ["https", "http"].contains(parts.scheme?.lowercased()), var host = parts.host?.lowercased() else { return nil }
         if host.hasSuffix(".") { host.removeLast() }
+        let path = parts.path
+        func matches(_ pattern: String) -> Bool { path.range(of: pattern, options: .regularExpression) != nil }
         switch host {
-        case "meet.google.com": return .some(.meet)
-        case "teams.microsoft.com", "teams.live.com", "teams.cloud.microsoft": return .some(.teams)
-        case "zoom.us": return .some(.zoom)
-        default: return .some(host.hasSuffix(".zoom.us") ? .zoom : nil)
+        case "meet.google.com": return matches("^/[a-z]{3}-[a-z]{4}-[a-z]{3}/?$") ? MeetingWebPage(service: .meet, path: path) : nil
+        case "teams.microsoft.com", "teams.live.com", "teams.cloud.microsoft": return MeetingWebPage(service: .teams, path: path)
+        default:
+            // /wc/home などは、会議の外の画面。会議では番号が入る
+            guard host == "zoom.us" || host.hasSuffix(".zoom.us"), matches("^/wc/([^/]+/)*[0-9]{9,12}(/|$)") else { return nil }
+            return MeetingWebPage(service: .zoom, path: path)
         }
     }
 
-    // MARK: - 題名
+    // MARK: - アプリの題名
 
     /// Zoom の会議のウインドウ。後ろに残り時間などが付くことがある
     private static let zoomTitles = ["zoom meeting", "zoom webinar", "zoom ミーティング", "zoomミーティング", "zoom ウェビナー", "zoomウェビナー", "zoom 会議"]
@@ -144,29 +97,6 @@ enum MeetingWindowRules {
     static func isTeamsMeetingTitle(_ title: String) -> Bool {
         let parts = normalized(title).components(separatedBy: "|").map { $0.trimmingCharacters(in: .whitespaces) }
         return parts.count >= 2 && parts.last == "microsoft teams" && ["meeting compact view", "sharing control bar"].contains(parts[0])
-    }
-
-    /// 題名だけで会議と決めてよいもの。Meet は会議番号、Zoom は決まった題名だけ。
-    /// 名前のある Meet と Teams は、会議でないページと同じ形なので決めない
-    private static func webTitle(_ title: String) -> MeetingWindowKind.Service? {
-        let title = pageTitle(title)
-        if title.range(of: #"^meet\s*[-–]\s*[a-z]{3}-[a-z]{4}-[a-z]{3}(?=$|\s)"#, options: .regularExpression) != nil { return .meet }
-        return zoomTitles.contains(title) ? .zoom : nil
-    }
-
-    /// 会議のページかもしれない題名か。会議とは決めず、URL を読めるようにブラウザに頼むかどうかだけに使う
-    static func mayBeMeeting(_ title: String) -> Bool {
-        let title = pageTitle(title)
-        return webTitle(title) != nil || title.hasPrefix("meet – ") || title.hasSuffix("| microsoft teams")
-    }
-
-    /// ブラウザやアプリの名前を除いた、ページの題名
-    private static func pageTitle(_ title: String) -> String {
-        var title = normalized(title)
-        // Web アプリでは、アプリの名前が前に付く
-        for name in ["google meet - ", "google meet – "] where title.hasPrefix(name) { title.removeFirst(name.count) }
-        // 後ろに「 - Google Chrome」などと、プロファイルの名前が付く
-        return title.replacingOccurrences(of: #"\s[-–—]\s(google chrome|microsoft\u200B? edge|brave|mozilla firefox|chromium).*$"#, with: "", options: .regularExpression)
     }
 
     private static func normalized(_ title: String) -> String {

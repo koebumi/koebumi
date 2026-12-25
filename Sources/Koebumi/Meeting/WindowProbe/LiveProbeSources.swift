@@ -25,13 +25,37 @@ struct LiveProbeTree: ProbeTreeSource {
         return unsafeDowncast(value, to: AXUIElement.self)
     }
 
+    /// 値がないのか、返事がないのかを分ける
+    private static func ask<T>(_ element: AXUIElement, _ name: String, _ convert: (CFTypeRef) -> T?) -> ProbeAnswer<T> {
+        var value: CFTypeRef?
+        switch AXUIElementCopyAttributeValue(element, name as CFString, &value) {
+        case .success: return value.flatMap(convert).map { .value($0) } ?? .missing
+        case .attributeUnsupported, .noValue, .notImplemented, .invalidUIElement: return .missing
+        default: return .busy
+        }
+    }
+
     func windows(_ pid: pid_t) -> [ProbeElement]? {
         (Self.copy(Self.app(pid), kAXWindowsAttribute) as? [AXUIElement])?.map { ProbeElement(AnyHashable($0)) }
     }
 
-    func document(_ window: ProbeElement) -> String? { Self.element(window).flatMap { Self.text(Self.copy($0, kAXDocumentAttribute)) } }
+    func document(_ window: ProbeElement) -> ProbeAnswer<String> {
+        guard let element = Self.element(window) else { return .missing }
+        AXUIElementSetMessagingTimeout(element, Self.timeout)
+        return Self.ask(element, kAXDocumentAttribute) { Self.text($0, limit: 2000) }
+    }
 
-    func flag(_ pid: pid_t, _ attribute: String) -> Bool? { Self.copy(Self.app(pid), attribute) as? Bool }
+    /// 公開の方法がないので、macOS の中の関数を探して使う。なくなっていたら nil を返し、撮らない
+    private static let getWindow: (@convention(c) (AXUIElement, UnsafeMutablePointer<CGWindowID>) -> AXError)? =
+        dlsym(UnsafeMutableRawPointer(bitPattern: -2), "_AXUIElementGetWindow").map { unsafeBitCast($0, to: (@convention(c) (AXUIElement, UnsafeMutablePointer<CGWindowID>) -> AXError).self) }
+
+    func windowID(_ window: ProbeElement) -> UInt32? {
+        guard let getWindow = Self.getWindow, let element = Self.element(window) else { return nil }
+        var id = CGWindowID(0)
+        return getWindow(element, &id) == .success && id != 0 ? id : nil
+    }
+
+    func flag(_ pid: pid_t, _ attribute: String) -> ProbeAnswer<Bool> { Self.ask(Self.app(pid), attribute) { $0 as? Bool } }
 
     func setFlag(_ pid: pid_t, _ attribute: String, _ value: Bool) -> Bool {
         AXUIElementSetAttributeValue(Self.app(pid), attribute as CFString, value ? kCFBooleanTrue : kCFBooleanFalse) == .success
@@ -64,17 +88,17 @@ struct LiveProbeTree: ProbeTreeSource {
         if node.subrole != kAXSecureTextFieldSubrole { node.value = Self.text(values[7]) }
         var origin = CGPoint.zero, size = CGSize.zero
         if Self.value(values[8], .cgPoint, &origin), Self.value(values[9], .cgSize, &size) { node.frame = ProbeRect(CGRect(origin: origin, size: size)) }
-        if node.role == ProbeNode.webArea { node.url = Self.text(values[11]) }
+        if node.role == ProbeNode.webArea { node.url = Self.text(values[11], limit: 2000) }
         return .node(node, children: (values[10] as? [AXUIElement] ?? []).map { ProbeElement(AnyHashable($0)) })
     }
 
-    private static func value<T>(_ value: AnyObject, _ type: AXValueType, _ result: inout T) -> Bool {
+    private static func value<T: BitwiseCopyable>(_ value: AnyObject, _ type: AXValueType, _ result: inout T) -> Bool {
         guard CFGetTypeID(value) == AXValueGetTypeID() else { return false }
         return AXValueGetValue(unsafeDowncast(value, to: AXValue.self), type, &result)
     }
 
     /// 文か数。空なら nil
-    private static func text(_ value: Any?) -> String? {
+    private static func text(_ value: Any?, limit: Int = ProbeNode.maxText) -> String? {
         let text: String
         switch value {
         case let value as String: text = value
@@ -82,7 +106,7 @@ struct LiveProbeTree: ProbeTreeSource {
         case let value as NSNumber: text = value.stringValue
         default: return nil
         }
-        return text.isEmpty ? nil : String(text.prefix(ProbeNode.maxText))
+        return text.isEmpty ? nil : String(text.prefix(limit))
     }
 }
 
@@ -98,10 +122,8 @@ final class LiveProbeCamera: ProbeCamera, @unchecked Sendable {
     func windows() async throws -> [ProbeCameraWindow] {
         let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false)
         known.value = Dictionary(content.windows.map { ($0.windowID, $0) }) { a, _ in a }
-        return content.windows.compactMap { window in
-            guard let app = window.owningApplication else { return nil }
-            return ProbeCameraWindow(id: window.windowID, pid: app.processID, bundleID: app.bundleIdentifier, title: window.title ?? "",
-                                     frame: window.frame, isOnScreen: window.isOnScreen)
+        return content.windows.map { window in
+            ProbeCameraWindow(id: window.windowID, size: window.frame.size, isOnScreen: window.isOnScreen)
         }
     }
 

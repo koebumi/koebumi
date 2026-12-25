@@ -56,8 +56,9 @@ private struct StuckTree: ProbeTreeSource {
         return nil
     }
     func read(_ element: ProbeElement) -> ProbeRead { .busy }
-    func document(_ window: ProbeElement) -> String? { nil }
-    func flag(_ pid: pid_t, _ attribute: String) -> Bool? { nil }
+    func document(_ window: ProbeElement) -> ProbeAnswer<String> { .busy }
+    func windowID(_ window: ProbeElement) -> UInt32? { nil }
+    func flag(_ pid: pid_t, _ attribute: String) -> ProbeAnswer<Bool> { .busy }
     func setFlag(_ pid: pid_t, _ attribute: String, _ value: Bool) -> Bool { false }
 }
 

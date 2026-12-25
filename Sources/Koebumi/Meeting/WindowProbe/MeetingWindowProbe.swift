@@ -8,6 +8,17 @@ protocol MeetingWindowProbing: AnyObject, Sendable {
     func stop()
 }
 
+/// 聞いた結果。値がないのと、返事がないのを分ける
+enum ProbeAnswer<Value> {
+    case value(Value)
+    /// その属性がないか、値がない
+    case missing
+    /// 決めた時間の中に返事がない
+    case busy
+}
+
+extension ProbeAnswer: Equatable where Value: Equatable {}
+
 /// アクセシビリティの読み方。テストで差し替える
 protocol ProbeTreeSource: Sendable {
     /// 許可があるか。許可のダイアログは出さない
@@ -16,19 +27,19 @@ protocol ProbeTreeSource: Sendable {
     func windows(_ pid: pid_t) -> [ProbeElement]?
     /// frame は画面の中の位置で返す
     func read(_ element: ProbeElement) -> ProbeRead
-    func document(_ window: ProbeElement) -> String?
-    /// アプリの設定（AXManualAccessibility など）。読めなければ nil。偽とは限らない
-    func flag(_ pid: pid_t, _ attribute: String) -> Bool?
-    /// 失敗が返っても、変わっていることがある
+    /// ウインドウが今見せているページの URL
+    func document(_ window: ProbeElement) -> ProbeAnswer<String>
+    /// 撮る側の番号（CGWindowID）。引けなければ nil
+    func windowID(_ window: ProbeElement) -> UInt32?
+    /// アプリの設定（AXManualAccessibility など）
+    func flag(_ pid: pid_t, _ attribute: String) -> ProbeAnswer<Bool>
+    /// 失敗が返っても、変わっていることがある（Chrome はいつもそうなる）
     func setFlag(_ pid: pid_t, _ attribute: String, _ value: Bool) -> Bool
 }
 
 struct ProbeCameraWindow: Equatable, Sendable {
     var id: UInt32
-    var pid: pid_t
-    var bundleID: String
-    var title: String
-    var frame: CGRect
+    var size: CGSize
     var isOnScreen: Bool
 }
 
@@ -46,12 +57,10 @@ final class MeetingWindowProbe: MeetingWindowProbing, @unchecked Sendable {
     static let settingKey = "probeMeetingWindow"
     static let maxDuration: TimeInterval = 600
     static let interval: TimeInterval = 0.5
-    /// 1 回に木を読む時間の上限（秒）。会議アプリを止める時間を、全体の 2 割までにする
+    /// 1 回に木を読む時間と、1 回にウインドウを探す時間の上限（秒）。会議アプリを止める時間を、全体の 3 割ほどまでにする
     static let readTime: TimeInterval = 0.1
     /// ウインドウを探し直す間隔（秒）
     static let searchEvery: TimeInterval = 1
-    /// 会議だと最後に確かめてから、これだけたったら、撮るのも文を書くのも止める（秒）
-    static let confirmedFor: TimeInterval = 2
     /// 空きがこれより少なければ、記録を止める。録音の側が「空きが少ない」と知らせる値より、先に止める
     static let minimumSpace: Int64 = 2 * MeetingHealth.lowDisk
     /// 記録の大きさの上限（バイト）
@@ -69,7 +78,7 @@ final class MeetingWindowProbe: MeetingWindowProbing, @unchecked Sendable {
         var clock: @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
         var limits = ProbeTreeReader.Limits()
         var maxSize = MeetingWindowProbe.maxSize
-        var settings = ProbeSettings()
+        var settings = ProbeSettings.shared
         var queue = MeetingWindowProbe.sharedQueue
         var center = NotificationCenter.default
     }
@@ -89,48 +98,49 @@ final class MeetingWindowProbe: MeetingWindowProbing, @unchecked Sendable {
         defaults.bool(forKey: settingKey) ? MeetingWindowProbe(folder: folder, now: now, sources: sources()) : nil
     }
 
-    /// 木を読む側が見つけ、撮る側が使う
-    private struct Target {
-        var number: Int
-        var pid: pid_t
-        var title: String
-        var frame: CGRect
-        var confirmedAt: TimeInterval
+    /// 会議のウインドウか、通話のボタンが出れば会議になるウインドウだと、見分けた結果
+    private struct Place {
+        var kind: MeetingWindowKind
+        var reason: MeetingWindowRules.Reason
+        /// Web の会議のページ
+        var page: MeetingWebPage?
+        /// 通話のボタンが両方ある間だけ、会議とみなす
+        var needsControls = false
     }
 
-    /// 木を読む側が覚えておくウインドウ
+    /// queue の中で覚えておくウインドウ
     private struct Tracked {
-        var number: Int
-        var process: ProbeProcess
-        var title: String
-        var frame: CGRect
-        /// ページと、それを最後に探した時刻
-        var page: (element: ProbeElement, url: String?)?
+        let number: Int
+        let process: ProbeProcess
+        let window: ProbeElement
+        /// 見分けた結果。会議でないか、まだ分からなければ nil
+        var place: Place?
+        /// 最後に見分けようとした時刻と、ページを探している途中のもの
         var searchedAt: TimeInterval = -.infinity
-        /// 通話を切るボタンと、マイクのボタン。今もあるかを、そのつど読み直して確かめる
-        var controls: Set<ProbeElement> = []
-        /// 会議だと最後に確かめたとき、読み始めた時刻
-        var confirmedAt: TimeInterval = -.infinity
-        /// 最後に記録した見分けの結果。まだなら nil
-        var logged: ProbeEvent.Window?
-        /// 会議のウインドウなら記録し、分からないアプリのウインドウなら通話のボタンを探す
+        var search: ProbePageSearch?
+        /// 木を読む根。Web の会議では、ほかのタブに届かないように、確かめたページにする
+        var root: ProbeElement?
         var reader: ProbeTreeReader?
-        /// 読んだ後に、まだ会議だとは確かめられていない違い。確かめられるまで書かない
-        var held: [ProbeEvent] = []
-        /// reader が、木を最後まで読んだことがある
-        var isWhole = false
-        var isMeeting: Bool { logged?.kind != nil }
+        /// 通話を切るボタンと、マイクのボタン
+        var controls: Set<ProbeElement> = []
+        /// 返事がなかった要素の回数と、最後の時刻
+        var silent: [ProbeElement: (count: Int, at: TimeInterval)] = [:]
+        /// 最後に記録した見分けの結果。会議として記録している間だけ、kind が入る
+        var logged: ProbeEvent.Window?
+        var isOpen: Bool { logged?.kind != nil }
+
+        mutating func setRoot(_ element: ProbeElement?, _ limits: ProbeTreeReader.Limits) {
+            root = element
+            reader = element.map { ProbeTreeReader(root: $0, limits: limits) }
+        }
     }
 
-    private struct Pending {
-        var image: CGImage
-        var window: UInt32
-        var event: ProbeEvent
-        var takenAt: TimeInterval
+    private enum Check {
+        case meeting
+        /// 会議のページやアプリだが、通話のボタンがそろっていない
+        case waiting
+        case changed, busy
     }
-
-    /// 会議だと言えるものが、まだあるか
-    private enum Check { case same, changed, busy }
 
     private let folder: URL
     /// 会議の始まりからの秒数。録音のファイルは、装置が変わっても無音で埋めてこの時計に合わせてある（MeetingTimeline）ので、同じ時計を読めばずれない。
@@ -141,8 +151,6 @@ final class MeetingWindowProbe: MeetingWindowProbing, @unchecked Sendable {
     private let isStopped = Locked(false)
     private let log = Locked<ProbeLog?>(nil)
     private let users = Locked<Set<String>>([])
-    private let targets = Locked<[Target]>([])
-    private let lastNumber = Locked(0)
     /// 許可がないことなどを、同じ理由で何度も書かない
     private let paused = Locked<[ProbeEvent.Part: ProbeEvent.Reason]>([:])
     /// 撮る側が macOS に頼んだまま、返事を待っているもの
@@ -159,17 +167,10 @@ final class MeetingWindowProbe: MeetingWindowProbing, @unchecked Sendable {
     private var access: [ProbeProcess: ProbeAccess] = [:]
     private var searchedAt: TimeInterval = -.infinity
     private var turn = 0
+    private var lastNumber = 0
 
-    // ここから下は撮る側でだけ使う
-    private var listed: [ProbeCameraWindow] = []
-    /// 撮る側の一覧で見た題名と、それを初めて見た時刻
-    private var titles: [UInt32: (title: String, since: TimeInterval)] = [:]
-    private var cameraIDs: [Int: UInt32] = [:]
-    /// アクセシビリティの許可がないときに、撮る側だけで見つけたウインドウ
-    private var numbers: [UInt32: Int] = [:]
+    /// 撮る側でだけ使う
     private var images = 0
-    /// 撮ったが、撮り終わった後にまだ会議だとは確かめられていない画像
-    private var pending: [Pending] = []
 
     init(folder: URL, now: @escaping @Sendable () -> TimeInterval, sources: Sources = Sources()) {
         self.folder = folder
@@ -300,19 +301,11 @@ final class MeetingWindowProbe: MeetingWindowProbing, @unchecked Sendable {
         if isNew, let reason { log.value?.append([skipped(part, reason, at: now())]) }
     }
 
-    private func newNumber() -> Int {
-        lastNumber.withLock {
-            $0 += 1
-            return $0
-        }
-    }
-
     // MARK: - 木を読む（queue で動く）
 
     func treeRound() {
         guard canGoOn else { return }
         guard sources.tree.isAllowed else {
-            targets.value = []
             tracked = [:]
             return pause(.tree, .noAccessibility)
         }
@@ -321,291 +314,267 @@ final class MeetingWindowProbe: MeetingWindowProbing, @unchecked Sendable {
             searchedAt = sources.clock()
             search()
         }
-        let end = sources.clock() + Self.readTime
         // どのウインドウにも順番が回るように、始めるところをずらす
-        let windows = tracked.filter { $0.value.reader != nil }.sorted { $0.value.number < $1.value.number }.map(\.key)
+        let windows = tracked.values.filter { $0.place != nil }.sorted { $0.number < $1.number }.map(\.window)
         turn += 1
-        defer { refreshTargets() }
-        for i in windows.indices {
-            guard !isStopped.value, sources.clock() < end else { return }
-            read(windows[(i + turn) % windows.count], until: end)
-        }
+        var left = Self.readTime
+        for i in windows.indices where left > 0 && !isStopped.value { left -= read(windows[(i + turn) % windows.count], for: left) }
     }
 
-    private func isConfirmed(_ time: TimeInterval) -> Bool { sources.clock() - time <= Self.confirmedFor }
-
-    private func refreshTargets() {
-        targets.value = tracked.values.filter { $0.isMeeting && isConfirmed($0.confirmedAt) }.sorted { $0.number < $1.number }
-            .map { Target(number: $0.number, pid: $0.process.pid, title: $0.title, frame: $0.frame, confirmedAt: $0.confirmedAt) }
-    }
-
-    /// 会議だと決めたときと同じものが、今も読めるか。読めたら、確かめた時刻を進める
-    private func check(_ element: ProbeElement) -> Check {
-        guard var window = tracked[element], let logged = window.logged else { return .changed }
-        let start = sources.clock()
-        switch sources.tree.read(element) {
-        case .busy: return .busy
-        case .gone: return .changed
-        case .node(let node, _):
-            guard (node.title ?? "") == window.title else { return .changed }
-            // ウインドウを動かしただけで、すべての要素が動いたことにしない
-            if let frame = node.frame { window.frame = frame.cgRect }
-        }
-        switch logged.reason {
-        case .title: break
-        case .document: guard sources.tree.document(element) == logged.url else { return .changed }
-        case .webArea:
-            guard let page = window.page else { return .changed }
-            switch sources.tree.read(page.element) {
-            case .busy: return .busy
-            case .node(let node, _) where node.url == page.url: break
-            case .node, .gone: return .changed
-            }
-        case .controls:
-            guard let hasControls = findControls(&window) else { return .busy }
-            guard hasControls else {
-                tracked[element] = window
-                return .changed
-            }
-        case nil: return .changed
-        }
-        window.confirmedAt = start
-        tracked[element] = window
-        return .same
-    }
-
-    /// 通話を切るボタンとマイクのボタンの両方が、今あるか。返事がなければ nil
-    private func findControls(_ window: inout Tracked) -> Bool? {
-        var hangsUp = false, mutes = false
-        for element in window.controls {
-            switch sources.tree.read(element) {
-            case .busy: return nil
-            case .gone: window.controls.remove(element)
-            case .node(let node, _):
-                let control = MeetingWindowRules.callControl(node)
-                if !control.hangsUp, !control.mutes { window.controls.remove(element) }
-                (hangsUp, mutes) = (hangsUp || control.hangsUp, mutes || control.mutes)
-                if hangsUp, mutes { return true }
-            }
-        }
-        return false
-    }
-
-    private func read(_ element: ProbeElement, until end: TimeInterval) {
-        guard let old = tracked[element], let app = MeetingWindowRules.app(old.process.bundleID) else { return }
-        // 会議だと今確かめられたときだけ読む。題名やページが変わっていたら、見分け直す
-        if old.isMeeting {
-            switch check(element) {
-            case .same: break
-            case .busy: return
-            case .changed:
-                tracked[element]?.confirmedAt = -.infinity
-                _ = update(element, old.process, app)
-            }
-        }
-        guard var window = tracked[element], var reader = window.reader else { return }
-        guard !window.isMeeting || isConfirmed(window.confirmedAt) else { return }
-        let origin = window.frame.origin, isMeeting = window.isMeeting, start = sources.clock(), time = now(), middle = start + (end - start) / 2
-        let round = reader.step(at: time) {
-            !isStopped.value && sources.clock() < end
-        } hasTimeForRecent: {
-            sources.clock() < middle
-        } read: { element in
-            let read = sources.tree.read(element)
-            guard case .node(var node, let children) = read else { return read }
-            if !app.isBrowser {
-                let control = MeetingWindowRules.callControl(node)
-                if control.hangsUp || control.mutes { window.controls.insert(element) }
-            }
-            node.frame = node.frame?.moved(from: origin)
-            return .node(node, children: children)
-        } emit: { change in
-            if isMeeting { window.held.append(ProbeEvent(change, at: now(), window: window.number)) }
-        }
-        window.isWhole = window.isWhole || round.isComplete
-        // 木から外れたボタンは、要素が残っていても数えない
-        if window.isWhole { window.controls = window.controls.filter(reader.contains) }
-        window.reader = reader
-        tracked[element] = window
-        if isMeeting {
-            var event = ProbeEvent(.round, at: time, window: window.number)
-            event.ms = (sources.clock() - start) * 1000
-            event.count = round.count
-            event.isComplete = round.isComplete
-            event.isTruncated = round.isTruncated
-            event.isBusy = round.isBusy
-            log.value?.append([event])
-        }
-        if round.isGone { return forget(element) }
-        guard isMeeting else { return }
-        switch check(element) {
-        case .same:
-            log.value?.append(tracked[element]?.held ?? [])
-            tracked[element]?.held = []
-        // 読んでいる間に別の画面になっていたら、読んだものを捨て、会議だと分かったときに初めから読み直す
-        case .changed: lose(element)
-        // 返事が戻ったときに、もう一度確かめる
-        case .busy: break
-        }
-    }
-
-    /// 会議のウインドウではなくなった。ウインドウは見張り続ける
-    private func lose(_ element: ProbeElement) {
-        guard var window = tracked[element] else { return }
-        if window.isMeeting { log.value?.append([ProbeEvent(.closed, at: now(), window: window.number)]) }
-        (window.reader, window.logged, window.page, window.held, window.isWhole, window.confirmedAt) = (nil, nil, nil, [], false, -.infinity)
-        tracked[element] = window
-        targets.withLock { $0.removeAll { $0.number == window.number } }
-    }
-
-    private func forget(_ element: ProbeElement) {
-        guard let window = tracked.removeValue(forKey: element) else { return }
-        targets.withLock { $0.removeAll { $0.number == window.number } }
-        if window.logged != nil { log.value?.append([ProbeEvent(.closed, at: now(), window: window.number)]) }
-    }
-
-    /// マイクを使っているアプリのウインドウを見直す
+    /// マイクを使っているアプリのウインドウのうち、まだ会議だと分かっていないものを見分ける
     private func search() {
         let users = users.value
         guard !users.isEmpty else { return }
-        for process in sources.processes() where MeetingWindowRules.owns(process.bundleID, windowsOf: users) {
-            guard !isStopped.value, let app = MeetingWindowRules.app(process.bundleID) else { continue }
-            guard let windows = sources.tree.windows(process.pid) else { continue }
-            for gone in tracked.filter({ $0.value.process == process && !windows.contains($0.key) }).keys { forget(gone) }
-            var hasPage = false, asks = false
-            for window in windows {
-                guard !isStopped.value else { return }
-                let found = update(window, process, app)
-                // 会議と関係のないページしか開いていないブラウザには、何も頼まない
-                guard found.mayBeMeeting || !app.isBrowser else { continue }
-                asks = true
-                hasPage = hasPage || found.hasPage
+        for process in sources.processes() where process.pid != getpid() && MeetingWindowRules.owns(process.bundleID, windowsOf: users) {
+            guard !isStopped.value, let windows = sources.tree.windows(process.pid) else { continue }
+            for gone in tracked.values where gone.process == process && !windows.contains(gone.window) {
+                close(gone.window, nil)
+                tracked[gone.window] = nil
             }
-            if asks, app.needsAsking || hasPage { ask(process, hasPage: hasPage) }
+            for window in windows where tracked[window] == nil {
+                lastNumber += 1
+                tracked[window] = Tracked(number: lastNumber, process: process, window: window)
+            }
         }
-        refreshTargets()
+        // 時間が切れたら、残りは次に見る
+        let end = sources.clock() + Self.readTime
+        for window in tracked.values.filter({ $0.place == nil }).sorted(by: { ($0.searchedAt, $0.number) < ($1.searchedAt, $1.number) }) {
+            guard !isStopped.value, sources.clock() < end else { return }
+            identify(window.window, until: end)
+        }
     }
 
-    /// 1 つのウインドウを見分け直す。会議かもしれないかと、ページの中身が読めたかを返す
-    private func update(_ element: ProbeElement, _ process: ProbeProcess, _ app: MeetingWindowRules.App) -> (mayBeMeeting: Bool, hasPage: Bool) {
-        if tracked[element]?.held.isEmpty == false, check(element) == .changed { lose(element) }
-        let start = sources.clock(), node: ProbeNode
-        switch sources.tree.read(element) {
-        case .node(let read, _): node = read
-        case .gone:
-            forget(element)
-            return (false, false)
-        case .busy: return (tracked[element]?.isMeeting == true, tracked[element]?.page != nil)
-        }
-        let title = node.title ?? "", frame = node.frame?.cgRect ?? .zero
-        var window = tracked[element] ?? Tracked(number: newNumber(), process: process, title: title, frame: frame)
-        let isSameTitle = window.title == title
-        (window.title, window.frame) = (title, frame)
-        var hasPage = false
-        if app != .zoom {
-            // タブを切り替えると、題名が変わる
-            if !isSameTitle || start - window.searchedAt >= 5 { window.page = nil }
-            if let page = window.page, case .node(let node, let children) = sources.tree.read(page.element) {
-                window.page?.url = node.url
-                hasPage = !children.isEmpty
-            } else {
-                window.page = nil
-                window.searchedAt = start
-                if let found = findPage(element) {
-                    window.page = (found.element, found.url)
-                    hasPage = found.hasContent
+    private func identify(_ element: ProbeElement, until end: TimeInterval) {
+        guard var window = tracked[element] else { return }
+        let start = sources.clock()
+        defer { tracked[element] = window }
+        switch window.process.bundleID {
+        case MeetingWindowRules.zoomApp, MeetingWindowRules.teamsApp:
+            guard case .node(let node, _) = sources.tree.read(element) else { break }
+            window.place = place(app: window.process.bundleID, title: node.title ?? "")
+            if window.place != nil { window.setRoot(element, sources.limits) }
+            if window.place?.reason != .title { logUnknown(&window) }
+        default:
+            switch sources.tree.document(element) {
+            case .value(let url): window.place = MeetingWindowRules.meetingPage(url).map { place($0, .document) }
+            case .busy: break
+            case .missing:
+                // ウインドウが URL を教えないアプリ。ページを探すのは重いので、なかったら 5 秒休む
+                guard window.search != nil || start - window.searchedAt >= 5 else { return }
+                var search = window.search ?? ProbePageSearch(element)
+                let result = search.step(hasTime: { sources.clock() < end && !isStopped.value }, read: sources.tree.read)
+                window.search = nil
+                switch result {
+                case .found(let page, let node):
+                    guard let url = node.url else { logUnknown(&window); break }
+                    window.place = MeetingWindowRules.meetingPage(url).map { place($0, .webArea) }
+                    if window.place != nil { window.setRoot(page, sources.limits) }
+                case .none: logUnknown(&window)
+                case .more: window.search = search
                 }
             }
         }
-        let document = sources.tree.document(element), hasControls = app.isBrowser ? false : findControls(&window)
-        let facts = MeetingWindowFacts(bundleID: process.bundleID, title: title, document: document, pages: [window.page?.url].compactMap { $0 }, hasCallControls: hasControls == true)
-        var kind: MeetingWindowKind?, reason: MeetingWindowRules.Reason?
-        let verdict = MeetingWindowRules.verdict(facts)
-        switch verdict {
-        case .meeting(let found, let why):
-            (kind, reason) = (found, why)
-            window.confirmedAt = start
-        case .unknown:
-            // ページを読み込み直している間や、返事がない間。会議ではなくなったとも言えないので、確かめられるまで撮らずに待つ
-            if isSameTitle, window.isMeeting, window.logged?.reason != .controls || hasControls == nil {
-                window.confirmedAt = -.infinity
-                tracked[element] = window
-                return (true, hasPage)
-            }
-        case .other: break
-        }
-        tracked[element] = window
-        if kind == nil, window.isMeeting {
-            lose(element)
-            window = tracked[element] ?? window
-        }
-        // 会議と分からないウインドウの題名は、会議と関係のないページやチャットのものなので残さない。会議ではないと分かったものは、あったことも残さない
-        let new = ProbeEvent.Window(bundleID: process.bundleID, kind: kind, reason: reason, title: kind == nil ? nil : title,
-                                    url: kind == nil ? nil : document ?? window.page?.url, subrole: node.subrole, width: Int(frame.width), height: Int(frame.height))
-        let wasMeeting = window.isMeeting
-        if window.logged != new, verdict != .other {
-            window.logged = new
-            var event = ProbeEvent(.window, at: now(), window: window.number)
-            event.window = new
-            log.value?.append([event])
-        }
-        if kind != nil, !wasMeeting {
-            window.reader = ProbeTreeReader(root: element, hidesTabs: app.isBrowser, limits: sources.limits)
-            window.isWhole = false
-        } else if kind == nil, !app.isBrowser, window.reader == nil {
-            window.reader = ProbeTreeReader(root: element, limits: sources.limits)
-            window.isWhole = false
-        }
-        tracked[element] = window
-        return (kind != nil || verdict == .unknown && MeetingWindowRules.mayBeMeeting(title), hasPage)
+        window.searchedAt = start
     }
 
-    /// いちばん外側のページを探す。ブラウザの部品は数百個なので、上から順に見れば、ページの中に入る前に見つかる
-    private func findPage(_ window: ProbeElement) -> (element: ProbeElement, url: String?, hasContent: Bool)? {
-        let end = sources.clock() + Self.readTime / 2
-        var queue = [window], seen: Set<ProbeElement> = [window], i = 0
-        while i < queue.count, i < 400, sources.clock() < end, !isStopped.value {
-            defer { i += 1 }
-            switch sources.tree.read(queue[i]) {
-            case .busy: return nil
-            case .gone: continue
-            case .node(let node, let children):
-                if node.role == ProbeNode.webArea { return (queue[i], node.url, !children.isEmpty) }
-                if node.subrole == ProbeNode.tabSubrole || node.role == "AXToolbar" { continue }
-                for child in children where seen.insert(child).inserted { queue.append(child) }
-            }
-        }
-        return nil
+    private func place(app: String, title: String) -> Place? {
+        let isZoom = app == MeetingWindowRules.zoomApp, kind = MeetingWindowKind(service: isZoom ? .zoom : .teams, form: .app)
+        if isZoom ? MeetingWindowRules.isZoomTitle(title) : MeetingWindowRules.isTeamsMeetingTitle(title) { return Place(kind: kind, reason: .title) }
+        return isZoom ? nil : Place(kind: kind, reason: .controls, needsControls: true)
     }
 
-    /// ページの中身を出してもらう。どの頼み方で読めたかを残す
-    private func ask(_ process: ProbeProcess, hasPage: Bool) {
-        var state = access[process] ?? ProbeAccess()
-        guard !state.isSettled else { return }
-        let old = state.level
-        var next = state.observe(hasPage: hasPage, at: sources.clock())
-        while let level = next, let attribute = level.attribute {
-            guard let value = sources.tree.flag(process.pid, attribute) else {
-                // 読めない値を偽とみなすと、ほかの人（VoiceOver など）が真にした設定を、最後に切ってしまう
+    private func place(_ page: MeetingWebPage, _ reason: MeetingWindowRules.Reason) -> Place {
+        Place(kind: MeetingWindowKind(service: page.service, form: .web), reason: reason, page: page, needsControls: page.service == .teams)
+    }
+
+    /// 会議かどうか決められないウインドウ。題名は、会議と関係のないものかもしれないので残さない
+    private func logUnknown(_ window: inout Tracked) {
+        guard window.logged == nil else { return }
+        window.logged = ProbeEvent.Window(bundleID: window.process.bundleID, width: 0, height: 0)
+        var event = ProbeEvent(.window, at: now(), window: window.number)
+        event.window = window.logged
+        log.value?.append([event])
+    }
+
+    /// 会議の画面だと、今言えるか。文を読む前と後、撮る前と後のどれも、ここで確かめる
+    private func check(_ element: ProbeElement) -> Check {
+        guard let window = tracked[element], let place = window.place else { return .changed }
+        func isSame(_ url: String?) -> Bool { url.flatMap(MeetingWindowRules.meetingPage) == place.page }
+        switch place.reason {
+        case .title, .controls:
+            switch sources.tree.read(element) {
+            case .node(let node, _): if place.reason == .title, self.place(app: window.process.bundleID, title: node.title ?? "")?.reason != .title { return .changed }
+            case .gone: return .changed
+            case .busy, .skipped: return .busy
+            }
+        case .document:
+            switch sources.tree.document(element) {
+            case .value(let url): guard isSame(url) else { return .changed }
+            case .missing: return .changed
+            case .busy: return .busy
+            }
+            // ページの要素は、裏のタブに移っても、別のページに移っても読める
+            guard let root = window.root else { break }
+            switch sources.tree.read(root) {
+            case .node(let node, _): guard isSame(node.url) else { return .changed }
+            case .gone: return .changed
+            case .busy, .skipped: return .busy
+            }
+        case .webArea:
+            var search = ProbePageSearch(element)
+            let end = sources.clock() + Self.readTime
+            switch search.step(hasTime: { sources.clock() < end }, read: sources.tree.read) {
+            case .found(let page, let node): guard page == window.root, isSame(node.url) else { return .changed }
+            case .none: return .changed
+            case .more: return .busy
+            }
+        }
+        guard place.needsControls else { return .meeting }
+        var hangsUp = false, mutes = false
+        for control in window.controls {
+            switch sources.tree.read(control) {
+            case .busy, .skipped: return .busy
+            case .gone: tracked[element]?.controls.remove(control)
+            case .node(let node, _):
+                let found = MeetingWindowRules.callControl(node)
+                if !found.hangsUp, !found.mutes { tracked[element]?.controls.remove(control) }
+                (hangsUp, mutes) = (hangsUp || found.hangsUp, mutes || found.mutes)
+                if hangsUp, mutes { return .meeting }
+            }
+        }
+        return .waiting
+    }
+
+    /// 会議としての記録を区切る。次に会議だと分かったら、木を初めから読み直す
+    private func close(_ element: ProbeElement, _ reason: ProbeEvent.Reason?) {
+        guard let window = tracked[element] else { return }
+        tracked[element]?.setRoot(window.root, sources.limits)
+        guard window.isOpen else { return }
+        tracked[element]?.logged = nil
+        var event = ProbeEvent(.closed, at: now(), window: window.number)
+        event.reason = reason
+        log.value?.append([event])
+    }
+
+    /// 会議でなくなったウインドウを、見分けるところからやり直す
+    private func reset(_ element: ProbeElement) {
+        close(element, .notMeeting)
+        tracked[element]?.place = nil
+        tracked[element]?.controls = []
+        tracked[element]?.setRoot(nil, sources.limits)
+        searchedAt = -.infinity
+    }
+
+    /// 確かめる → 読む → 確かめる → 書く。読むのに使った時間を返す
+    private func read(_ element: ProbeElement, for limit: TimeInterval) -> TimeInterval {
+        let before = check(element)
+        switch before {
+        case .meeting: break
+        // 開いていなければ、ボタンを探している途中の木を、続きから読む
+        case .waiting: if tracked[element]?.isOpen == true { close(element, .notMeeting) }
+        case .changed:
+            reset(element)
+            return 0
+        case .busy:
+            if let window = tracked[element], window.isOpen { log.value?.append([skipped(.tree, .noAnswer, at: now(), window: window.number)]) }
+            return 0
+        }
+        guard var window = tracked[element], let place = window.place else { return 0 }
+        // 会議だと分かる前にボタンを探して読んだ分は書いていないので、初めから読み直す
+        if before == .meeting, !window.isOpen { window.setRoot(window.root, sources.limits) }
+        let start = sources.clock(), end = start + limit, time = now()
+        var events: [ProbeEvent] = [], origin = CGPoint.zero, info = window.logged
+        if before == .meeting, case .node(let node, _) = sources.tree.read(element) {
+            let frame = node.frame?.cgRect ?? .zero
+            origin = frame.origin
+            info = ProbeEvent.Window(bundleID: window.process.bundleID, kind: place.kind, reason: place.reason, title: node.title, subrole: node.subrole,
+                                     width: Int(frame.width), height: Int(frame.height))
+            if info != window.logged {
+                var event = ProbeEvent(.window, at: time, window: window.number)
+                event.window = info
+                events.append(event)
+            }
+        }
+        var hasContent: Bool?
+        if window.root == nil {
+            var search = window.search ?? ProbePageSearch(element)
+            let result = search.step(hasTime: { sources.clock() < end && !isStopped.value }, read: sources.tree.read) { $0.url.flatMap(MeetingWindowRules.meetingPage) == place.page }
+            window.search = nil
+            switch result {
+            case .found(let page, _): window.setRoot(page, sources.limits)
+            case .none: hasContent = false
+            case .more: window.search = search
+            }
+        }
+        if var reader = window.reader {
+            let from = sources.clock()
+            let round = reader.step(at: time) {
+                !isStopped.value && sources.clock() < end
+            } hasTimeForRecent: {
+                sources.clock() < from + (end - from) / 2
+            } read: { element in
+                // いつも返事がない要素が 1 つあると、その後の確かめまで返事がなくなり、読んだものをいつも捨てることになる
+                if let silent = window.silent[element], silent.count >= 2, sources.clock() - silent.at < 60 { return .skipped }
+                switch sources.tree.read(element) {
+                case .node(var node, let children):
+                    if place.needsControls {
+                        let control = MeetingWindowRules.callControl(node)
+                        if control.hangsUp || control.mutes { window.controls.insert(element) }
+                    }
+                    node.frame = node.frame?.moved(from: origin)
+                    return .node(node, children: children)
+                case .busy where element != window.root:
+                    window.silent[element] = ((window.silent[element]?.count ?? 0) + 1, sources.clock())
+                    return .busy
+                case let other: return other
+                }
+            } emit: { events.append(ProbeEvent($0, at: now(), window: window.number)) }
+            // 木から外れたボタンは、要素が残っていても数えない
+            if reader.isWhole { window.controls = window.controls.filter(reader.contains) }
+            if access[window.process]?.isReadable != true { hasContent = reader.hasContent }
+            window.reader = reader
+            var event = ProbeEvent(.round, at: time, window: window.number)
+            (event.ms, event.count) = ((sources.clock() - from) * 1000, round.count)
+            (event.isComplete, event.isTruncated, event.isBusy) = (round.isComplete, round.isTruncated, round.isBusy)
+            events.append(event)
+        }
+        let spent = sources.clock() - start
+        tracked[element] = window
+        if before == .meeting {
+            let after = check(element)
+            guard after == .meeting else {
+                log.value?.append([skipped(.discardedTree, after == .busy ? .noAnswer : .notMeeting, at: time, window: window.number)])
+                if after == .changed { reset(element) } else { close(element, after == .busy ? .noAnswer : .notMeeting) }
+                return spent
+            }
+            tracked[element]?.logged = info
+            log.value?.append(events)
+        }
+        if let hasContent, place.kind != MeetingWindowKind(service: .zoom, form: .app) { ask(window.process, hasContent) }
+        return spent
+    }
+
+    /// 会議のページの中身が空なら、出してもらう。どの頼み方で読めたかを残す
+    private func ask(_ process: ProbeProcess, _ hasContent: Bool) {
+        let result = access[process, default: ProbeAccess()].observe(hasContent: hasContent, at: sources.clock()) { attribute in
+            switch sources.tree.flag(process.pid, attribute) {
+            case .value(true): return .alreadyOn
+            case .busy: return .noAnswer
+            case .missing:
                 log.value?.append([skipped(.tree, .settingUnreadable, at: now())])
-                next = state.advance(at: sources.clock())
-                continue
+                return .unavailable
+            case .value(false): break
             }
-            // もともと真なら、変えていないので戻さない
-            if !value {
-                if sources.settings.remember(process, attribute) {
-                    // 失敗が返っても、変わっていないと確かめられなければ、効くのを待つ
-                    if sources.tree.setFlag(process.pid, attribute, true) || sources.tree.flag(process.pid, attribute) != false { break }
-                } else {
-                    log.value?.append([skipped(.tree, .settingNotRemembered, at: now())])
-                }
+            guard sources.settings.remember(process, attribute) else {
+                log.value?.append([skipped(.tree, .settingNotRemembered, at: now())])
+                return .unavailable
             }
-            next = state.advance(at: sources.clock())
+            // 失敗が返っても、変わっていないと確かめられなければ、効くのを待つ
+            return sources.tree.setFlag(process.pid, attribute, true) || sources.tree.flag(process.pid, attribute) != .value(false) ? .asked : .unavailable
         }
-        access[process] = state
-        guard state.isSettled || state.level != old else { return }
+        guard let result else { return }
         var event = ProbeEvent(.access, at: now())
-        (event.bundleID, event.level, event.isSettled) = (process.bundleID, state.level, state.isSettled)
+        (event.bundleID, event.level, event.isSettled) = (process.bundleID, result.level, result.isSettled)
         log.value?.append([event])
     }
 
@@ -621,109 +590,53 @@ final class MeetingWindowProbe: MeetingWindowProbing, @unchecked Sendable {
         return Self.interval - spent
     }
 
+    private func onQueue<T: Sendable>(_ body: @escaping @Sendable () -> T) async -> T {
+        await withCheckedContinuation { done in queue.async { done.resume(returning: body()) } }
+    }
+
     func imageRound() async {
         guard canGoOn, let log = log.value else { return }
-        guard sources.camera.isAllowed else {
-            pending = []
-            return pause(.image, .noScreenCapture)
-        }
+        guard sources.camera.isAllowed else { return pause(.image, .noScreenCapture) }
         pause(.image, nil)
-        // 撮るたびに一覧を取り直し、題名が変わっていないかを見る
+        let meetings = await onQueue { [self] in tracked.values.filter(\.isOpen).sorted { $0.number < $1.number }.map { (window: $0.window, number: $0.number) } }
+        guard !meetings.isEmpty else { return }
         waiting.value = (sources.clock(), .listStuck)
         defer { waiting.value = nil }
+        let listed: [ProbeCameraWindow]
         do {
             listed = try await sources.camera.windows()
         } catch {
             return log.append([skipped(.image, .captureFailed, at: now(), code: (error as NSError).code)])
         }
-        let listedAt = sources.clock()
-        for window in listed where titles[window.id]?.title != window.title { titles[window.id] = (window.title, listedAt) }
-        let targets = sources.tree.isAllowed ? targets.value : targetsFromCamera()
-        save(targets, log)
-        for target in targets {
-            guard !isStopped.value else { return }
-            guard let window = find(target) else {
-                log.append([skipped(.image, .notListed, at: now(), window: target.number)])
-                continue
-            }
-            // 木の返事がない間に題名が変わったら、別のページかもしれない。題名が変わったのを見た後に、木でも確かめられるまで撮らない
-            guard isConfirmed(target.confirmedAt), target.confirmedAt >= titles[window.id]?.since ?? .infinity else {
-                log.append([skipped(.image, .notConfirmed, at: now(), window: target.number)])
-                continue
-            }
-            await capture(window, target.number, log)
-        }
+        for (window, number) in meetings where !isStopped.value { await capture(window, number, listed, log) }
     }
 
-    /// 撮っている間に別の画面になったかもしれないので、撮り終わった後に、題名が同じで、木でも会議だと確かめられた画像だけを残す
-    private func save(_ targets: [Target], _ log: ProbeLog) {
-        var waiting: [Pending] = []
-        for shot in pending {
-            guard !isStopped.value else { break }
-            let number = shot.event.w ?? 0, target = targets.first { $0.number == number }
-            let isSameTitle = listed.contains { $0.id == shot.window } && (titles[shot.window]?.since ?? .infinity) <= shot.takenAt
-            if isSameTitle, let target, target.confirmedAt >= shot.takenAt {
-                images += 1
-                var event = shot.event
-                event.file = String(format: "%05d-w%d.heic", images, number)
-                log.append([log.write(shot.image, name: event.file ?? "") ? event : skipped(.image, .encodeFailed, at: event.t, window: number)])
-            } else if isSameTitle, target != nil, isConfirmed(shot.takenAt) {
-                waiting.append(shot)
-            } else {
-                log.append([skipped(.image, .notConfirmed, at: shot.event.t, window: number)])
-            }
-        }
-        pending = waiting
-    }
-
-    private func capture(_ window: ProbeCameraWindow, _ number: Int, _ log: ProbeLog) async {
+    /// 確かめる → 撮る → 確かめる → 書く
+    private func capture(_ window: ProbeElement, _ number: Int, _ listed: [ProbeCameraWindow], _ log: ProbeLog) async {
+        func reason(_ check: Check) -> ProbeEvent.Reason? { check == .meeting ? nil : check == .busy ? .noAnswer : .notMeeting }
+        let (before, id) = await onQueue { [self] in (check(window), sources.tree.windowID(window)) }
         let time = now(), start = sources.clock()
+        if let reason = reason(before) { return log.append([skipped(.image, reason, at: time, window: number)]) }
+        guard let id else { return log.append([skipped(.image, .noWindowNumber, at: time, window: number)]) }
+        guard let found = listed.first(where: { $0.id == id }) else { return log.append([skipped(.image, .notListed, at: time, window: number)]) }
         waiting.value = (start, .captureStuck)
         do {
-            let image = try await sources.camera.capture(window.id)
-            let ms = (sources.clock() - start) * 1000
+            let image = try await sources.camera.capture(id), ms = (sources.clock() - start) * 1000
+            let after = await onQueue { [self] in check(window) }
             // 録音が止まった後に届いた画像は残さない
             guard !isStopped.value else { return }
+            if let reason = reason(after) { return log.append([skipped(.discardedImage, reason, at: time, window: number)]) }
+            images += 1
             var event = ProbeEvent(.image, at: time, window: number)
-            (event.ms, event.isOnScreen) = (ms, window.isOnScreen)
-            (event.width, event.height) = (Int(window.frame.width), Int(window.frame.height))
-            pending.append(Pending(image: image, window: window.id, event: event, takenAt: sources.clock()))
+            event.file = String(format: "%05d-w%d.heic", images, number)
+            guard log.write(image, name: event.file ?? "") else { return log.append([skipped(.image, .encodeFailed, at: time, window: number)]) }
+            (event.ms, event.isOnScreen) = (ms, found.isOnScreen)
+            (event.width, event.height) = (Int(found.size.width), Int(found.size.height))
+            log.append([event])
         } catch {
             var event = skipped(.image, .captureFailed, at: time, window: number, code: (error as NSError).code)
-            event.isOnScreen = window.isOnScreen
+            event.isOnScreen = found.isOnScreen
             log.append([event])
-        }
-    }
-
-    /// 木で見つけたウインドウを、撮る側の一覧から探す。番号を結ぶ公開の方法がないので、位置と大きさで決める
-    private func find(_ target: Target) -> ProbeCameraWindow? {
-        if let id = cameraIDs[target.number], let window = listed.first(where: { $0.id == id && $0.pid == target.pid }) { return window }
-        let near = listed.filter { window in
-            let a = window.frame, b = target.frame
-            return window.pid == target.pid && abs(a.minX - b.minX) < 3 && abs(a.minY - b.minY) < 3 && abs(a.width - b.width) < 3 && abs(a.height - b.height) < 3
-        }
-        // 同じ位置に重なっていれば、題名の同じもの
-        let found = near.count > 1 ? near.first { $0.title == target.title } : near.first
-        cameraIDs[target.number] = found?.id
-        return found
-    }
-
-    /// アクセシビリティの許可がないとき。題名だけで見分ける
-    private func targetsFromCamera() -> [Target] {
-        let users = users.value
-        return listed.compactMap { window in
-            guard MeetingWindowRules.owns(window.bundleID, windowsOf: users),
-                  case .meeting(let kind, let reason) = MeetingWindowRules.verdict(MeetingWindowFacts(bundleID: window.bundleID, title: window.title)) else { return nil }
-            let number = numbers[window.id] ?? newNumber()
-            if numbers[window.id] == nil {
-                numbers[window.id] = number
-                cameraIDs[number] = window.id
-                var event = ProbeEvent(.window, at: now(), window: number)
-                event.window = ProbeEvent.Window(bundleID: window.bundleID, kind: kind, reason: reason, title: window.title,
-                                                 width: Int(window.frame.width), height: Int(window.frame.height))
-                log.value?.append([event])
-            }
-            return Target(number: number, pid: window.pid, title: window.title, frame: window.frame, confirmedAt: .infinity)
         }
     }
 }
