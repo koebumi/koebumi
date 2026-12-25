@@ -34,6 +34,8 @@ final class FileMeetingCapture: MeetingCapture, @unchecked Sendable {
 
     var isOtherAppPlaying: Bool { false }
     func selectMicrophone(_ uid: String?) {}
+    /// 何から鳴った音かは分からない。回り込みがあるかを測った結果だけで決める
+    func watchDevices(_ changed: @escaping @Sendable (Bool?) -> Void) { changed(true) }
 
     func start(_ kind: Meeting.Kind, deliver: @escaping @Sendable (MeetingChannel, [Float], TimeInterval) -> Void) async throws {
         var inputs = [Input(channel: .microphone, source: try await AudioFileReader(microphone))]

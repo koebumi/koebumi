@@ -1,4 +1,5 @@
 import AVFoundation
+import AudioToolbox
 import CoreAudio
 
 // この Mac で鳴っている音を録る（Core Audio の tap）。会議にボットは入れない。
@@ -31,11 +32,14 @@ enum AudioProcess {
     static func all() -> [AudioObjectID] { list() ?? [] }
 
     /// 読めなければ nil
-    static func list() -> [AudioObjectID]? {
-        var address = address(kAudioHardwarePropertyProcessObjectList), size: UInt32 = 0
-        guard AudioObjectGetPropertyDataSize(system, &address, 0, nil, &size) == noErr, size > 0 else { return nil }
+    static func list() -> [AudioObjectID]? { objects(system, kAudioHardwarePropertyProcessObjectList) }
+
+    /// 読めないか、空なら nil
+    private static func objects(_ object: AudioObjectID, _ selector: AudioObjectPropertySelector, _ scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal) -> [AudioObjectID]? {
+        var address = address(selector, scope), size: UInt32 = 0
+        guard AudioObjectGetPropertyDataSize(object, &address, 0, nil, &size) == noErr, size > 0 else { return nil }
         var ids = [AudioObjectID](repeating: 0, count: Int(size) / MemoryLayout<AudioObjectID>.size)
-        guard AudioObjectGetPropertyData(system, &address, 0, nil, &size, &ids) == noErr else { return nil }
+        guard AudioObjectGetPropertyData(object, &address, 0, nil, &size, &ids) == noErr else { return nil }
         return Array(ids.prefix(Int(size) / MemoryLayout<AudioObjectID>.size))
     }
 
@@ -60,7 +64,33 @@ enum AudioProcess {
     static func own() -> [AudioObjectID] { objects(pids: [getpid()]) }
 
     /// Koebumi のほかに、音の出力を動かしているアプリがあるか。鳴らしているのが無音でも true になる
-    static func isAnyOtherPlaying() -> Bool { all().contains { isPlaying($0) && pid($0) != getpid() } }
+    static func isAnyOtherPlaying() -> Bool { all().contains(where: isOtherPlaying) }
+    private static func isOtherPlaying(_ object: AudioObjectID) -> Bool { isPlaying(object) && pid(object) != getpid() }
+
+    /// Koebumi のほかのアプリが音を出している装置と、出しているアプリがあるか。会議アプリは、既定と違う装置を選べる。
+    /// どのアプリも出していないか、アプリの装置を読めなければ、既定の出力装置 output を入れる
+    static func outlets(output: AudioObjectID?) -> (outlets: [AudioOutlet], isPlaying: Bool) {
+        let players = all().filter(isOtherPlaying)
+        let used = players.map { objects($0, kAudioProcessPropertyDevices, kAudioObjectPropertyScopeOutput) }
+        var devices = Set(used.flatMap { $0 ?? [] })
+        if let output, used.isEmpty || used.contains(nil) { devices.insert(output) }
+        return (devices.sorted().map(outlet), !players.isEmpty)
+    }
+
+    private static func outlet(_ device: AudioObjectID) -> AudioOutlet {
+        let scope = kAudioObjectPropertyScopeOutput
+        func value(_ selector: AudioObjectPropertySelector) -> UInt32? { read(device, selector, UInt32(0), scope) }
+        var latency: TimeInterval?
+        if let rate = read(device, kAudioDevicePropertyNominalSampleRate, 0.0), rate > 0, let base = value(kAudioDevicePropertyLatency) {
+            let streams = objects(device, kAudioDevicePropertyStreams, scope) ?? []
+            let slowest = streams.compactMap { read($0, kAudioStreamPropertyLatency, UInt32(0)) }.max() ?? 0
+            latency = [base, value(kAudioDevicePropertySafetyOffset) ?? 0, value(kAudioDevicePropertyBufferFrameSize) ?? 0, slowest].reduce(0) { $0 + Double($1) } / rate
+        }
+        let uid = read(device, kAudioDevicePropertyDeviceUID, nil as Unmanaged<CFString>?)??.takeRetainedValue() as String?
+        return AudioOutlet(device: device, transport: read(device, kAudioDevicePropertyTransportType, UInt32(0)), source: value(kAudioDevicePropertyDataSource),
+                           isHeadphoneDevice: uid == "BuiltInHeadphoneOutputDevice", latency: latency,
+                           volume: read(device, kAudioHardwareServiceDeviceProperty_VirtualMainVolume, Float(0), scope), isMuted: value(kAudioDevicePropertyMute) == 1)
+    }
 }
 
 /// 録り方を変えるかを決める。Core Audio を呼ばないので、テストで確かめられる
@@ -120,8 +150,8 @@ final class SystemAudioTap: @unchecked Sendable {
 
     /// 録音用のキューから呼ばれる。2 つ目は、最初のサンプルが鳴った時刻（mach_absolute_time）。分からなければ nil
     var onSamples: (([Float], UInt64?) -> Void)?
-    /// 音の出口（既定の出力装置か、その端子）が替わったか、録り直す。start の前に入れる
-    var onChange: (() -> Void)?
+    /// 音の出口が替わったか、鳴る音が大きくなったか、録り直す。渡すのは、イヤホンかもしれない出口だけで鳴っているか。start の前に入れる
+    var onChange: ((Bool) -> Void)?
 
     /// ヘッドセットをつなぐと、出力装置と音の形式が変わる。Koebumi 自身は、音を使い始めたときに一覧に現れる
     private static let changes = [address(kAudioHardwarePropertyDefaultOutputDevice), AudioProcess.listChange]
@@ -131,8 +161,7 @@ final class SystemAudioTap: @unchecked Sendable {
     private let control = DispatchQueue(label: "Koebumi.SystemAudioTap.control")
     // ここから下は control でだけ使う
     private var plan = TapPlan()
-    /// 出力装置の端子。イヤホンを挿しても、装置は同じままで、これだけが替わる Mac がある
-    private var outlet: UInt32?
+    private var outlets: [AudioOutlet] = []
     private var lastError: String?
     private var description: CATapDescription?
     private var tap = AudioObjectID(kAudioObjectUnknown)
@@ -196,14 +225,13 @@ final class SystemAudioTap: @unchecked Sendable {
         let now = processes
         // 録る相手がまだいない
         if case .silenced = target, now.isEmpty { return }
-        let source = source(now), outlet = source.output.flatMap { read($0, kAudioDevicePropertyDataSource, UInt32(0), kAudioObjectPropertyScopeOutput) }
-        if outlet != self.outlet {
-            self.outlet = outlet
-            onChange?()
-        }
+        let source = source(now), (outlets, isPlaying) = AudioProcess.outlets(output: source.output), hasChanged = AudioOutlet.hasChanged(from: self.outlets, to: outlets)
+        // 音量は、上がったときに比べられるように、下がった値も覚える
+        self.outlets = outlets
+        if hasChanged { tell() }
         switch plan.action(for: source) {
         case .none:
-            if plan.isStalled(arrived: lastArrival.value, isPlaying: AudioProcess.isAnyOtherPlaying(), now: ProcessInfo.processInfo.systemUptime) {
+            if plan.isStalled(arrived: lastArrival.value, isPlaying: isPlaying, now: ProcessInfo.processInfo.systemUptime) {
                 NSLog("Koebumi: system audio stopped arriving; reopening")
                 reopen(now)
             }
@@ -223,9 +251,11 @@ final class SystemAudioTap: @unchecked Sendable {
         }
     }
 
+    private func tell() { onChange?(!outlets.isEmpty && outlets.allSatisfy(\.mayBeEarphones)) }
+
     /// 失敗したら、1 秒ごとの見直しでやり直す
     private func reopen(_ now: [AudioObjectID]) {
-        onChange?()
+        tell()
         close()
         var failure: String?
         do { try open(now) } catch { failure = error.localizedDescription }

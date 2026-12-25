@@ -13,7 +13,8 @@ private let rate = AudioFileReader.sampleRate
         let presence = EchoPresence()
         private(set) var position = 0
 
-        init() throws {
+        init(mayBeEarphones: Bool? = true) throws {
+            presence.devicesChanged(at: 0, mayBeEarphones: mayBeEarphones)
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             (microphone, system) = (try MeetingTrackWriter(folder.appendingPathComponent("mic")), try MeetingTrackWriter(folder.appendingPathComponent("system")))
             reader = try LiveAudioReader(microphone: microphone.track, system: system.track, presence: presence)
@@ -65,6 +66,32 @@ private let rate = AudioFileReader.sampleRate
         #expect(try await bench.talk(), "替わった後の音で、ないと分かった")
     }
 
+    /// スピーカーでは、消音していて回り込みがないと測れても、開けない。出口がまだ分からないときも同じ
+    @Test(arguments: [false, nil]) func speakersNeverOpenIt(mayBeEarphones: Bool?) async throws {
+        let bench = try Bench(mayBeEarphones: mayBeEarphones), tell = bench.presence.begin(from: 0)
+        for _ in 0..<8 {
+            #expect(try await !bench.talk())
+            bench.judge(tell, true)
+        }
+        bench.presence.devicesChanged(at: Double(bench.position) / Double(rate), mayBeEarphones: true)
+        // マイクが替わっても、出口は覚えている
+        bench.presence.devicesChanged(at: Double(bench.position) / Double(rate))
+        for _ in 0..<4 {
+            #expect(try await !bench.talk(), "前に測った分は使わない")
+            bench.judge(tell, true)
+        }
+        #expect(try await bench.talk())
+        // 読み直しを始めても、出口は覚えている
+        let again = bench.presence.begin(from: 0)
+        for _ in 0..<4 { bench.judge(again, true) }
+        #expect(try await bench.talk())
+        bench.presence.devicesChanged(at: Double(bench.position) / Double(rate), mayBeEarphones: false)
+        for _ in 0..<8 {
+            #expect(try await !bench.talk(), "スピーカーに替わった")
+            bench.judge(again, true)
+        }
+    }
+
     @Test func soundsWithoutVoicesAreNotEnough() async throws {
         let bench = try Bench(), tell = bench.presence.begin(from: 0)
         for _ in 0..<10 {
@@ -99,6 +126,7 @@ private let rate = AudioFileReader.sampleRate
         try Data(count: 60 * rate * 2).write(to: url)
         defer { try? FileManager.default.removeItem(at: url) }
         let track = MeetingTrack(recorded: url), presence = EchoPresence(), main = Reducer(), probe = Reducer()
+        presence.devicesChanged(at: 0, mayBeEarphones: true)
         _ = try MeetingAudioSource(track, from: 30, system: track, reducer: main, presence: presence)
         _ = try MeetingAudioSource(track, from: 0, system: track, reducer: probe)
         #expect(probe.onJudge == nil)
