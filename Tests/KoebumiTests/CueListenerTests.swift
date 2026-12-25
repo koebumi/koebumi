@@ -398,6 +398,37 @@ private final class FakeEars: @unchecked Sendable {
         if !isStopped { try await until { bench.texts == ["発言12"] && bench.problems.last == .some(nil) } }
     }
 
+    /// オフとオンを繰り返すか次の会議に移ると、CueListener は作り直される
+    @Test func 返ってこない認識があれば作り直しても重ねず返ったら聞き取れない印を消す() async throws {
+        let bench = try Bench(), stage = try await MeetingCuesTests.Stage()
+        bench.recognizesWithin = 0.1
+        bench.ears.isHeld.value = true
+        await bench.begin(stage)
+        try bench.others(11)
+        try await until { bench.ears.heard.value == [11] }
+        for number in 12...14 {
+            if number == 14 { await bench.begin(stage) } else {
+                stage.cues.setOn(false)
+                stage.cues.setOn(true)
+                await MeetingCuesTests.wait { stage.cues.preparation == .ready }
+            }
+            try bench.others(number)
+            try await until { !bench.turn.isBusy && stage.cues.hearingProblem != nil }
+            await settle()
+        }
+        #expect(bench.ears.heard.value == [11] && stage.cues.hearingProblem != nil, "作り直しても、理由は出したままにする")
+        bench.recognizesWithin = 30
+        // 待っている発言を文にする前に、印が消える
+        bench.isDictating = true
+        bench.ears.isHeld.value = false
+        try await until { stage.cues.hearingProblem == nil }
+        #expect(bench.ears.heard.value == [11] && bench.heard.isEmpty)
+        bench.isDictating = false
+        try await until { bench.texts == ["発言14"] }
+        #expect(bench.ears.running.value.most == 1)
+        stage.cues.end()
+    }
+
     /// 話し終わりを決めている最中に押す。どちらが先に戻っても、その発言に答える
     @Test func 話し終わる瞬間に押しても最後の発言に答える() async throws {
         for _ in 0..<30 {

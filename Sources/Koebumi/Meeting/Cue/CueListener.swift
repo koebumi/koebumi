@@ -100,7 +100,10 @@ final class CueListener {
     private var isWaitingForTurn = false
     private var engine: MeetingLiveText.Engine?
     private var failures = 0
-    private var hasProblem = false
+    /// 続けて失敗している理由
+    private var failure: String?
+    /// 画面に出している理由
+    private var problem: String?
     /// 「今の話から答える」が待っている。spoken は、待っている発言
     private var asked: (token: UUID, spoken: Int?, done: CheckedContinuation<Void, Never>)?
 
@@ -129,6 +132,7 @@ final class CueListener {
             while !Task.isCancelled {
                 do {
                     if ticks % 10 == 0 { self?.chooseEngine() }
+                    self?.report()
                     ticks += 1
                     let chunk = try await reader.read()
                     let isSpeaking = await detector.append(chunk)
@@ -213,15 +217,17 @@ final class CueListener {
         guard new != engine else { return false }
         engine = new
         if case .local = new { dependencies.prepare(settings) }
-        recovered()
+        (failures, failure) = (0, nil)
+        report()
         return true
     }
 
-    private func recovered() {
-        failures = 0
-        guard hasProblem else { return }
-        hasProblem = false
-        onProblem(nil)
+    /// 文にできない理由が替わっていたら知らせる。返事のない認識が残っていれば、それが前の CueListener のものでも、返るまで出しておく
+    private func report() {
+        let new = turn.cueRecognition == .overdue ? t("音声認識から返事がありません", "Speech recognition isn’t responding") : failure
+        guard !isStopped, new != problem else { return }
+        problem = new
+        onProblem(new)
     }
 
     /// 確定の文と同じ認識を使うなら、順番を待つ。確定の文がクラウドの返事を待っている間は、待たない
@@ -234,7 +240,7 @@ final class CueListener {
     }
 
     private func recognizeNext() {
-        guard !isStopped, recognizing == nil, !waiting.isEmpty, !isDictating() else { return }
+        guard !isStopped, recognizing == nil, turn.cueRecognition == nil, !waiting.isEmpty, !isDictating() else { return }
         recognizing = Task {
             await recognizeFirst()
             recognizing = nil
@@ -260,32 +266,34 @@ final class CueListener {
         let section = AudioSection(samples: spoken.samples, offset: voice.lowerBound, voice: voice, resume: voice.upperBound)
         spoken.samples = []
         current = spoken
+        turn.cueRecognition = .running
         // 返ってこない認識が、確定の文の順番をふさぎ続けないようにする。次の認識は、これが本当に返るまで始めない
         let limit = Task { [spoken] in
             try await Task.sleep(for: .seconds(dependencies.recognizesWithin))
-            finish(spoken, .failure(NoReply()), holdsTurn: holdsTurn)
+            finish(spoken, nil, holdsTurn: holdsTurn)
         }
         let result: Result<String, Error>
         do { result = .success(try await dependencies.transcriber(settings(), engine).transcribe(section)?.text ?? "") } catch { result = .failure(error) }
         limit.cancel()
+        turn.cueRecognition = nil
+        report()
         finish(spoken, result, holdsTurn: holdsTurn)
     }
 
-    private struct NoReply: LocalizedError {
-        var errorDescription: String? { t("音声認識から返事がありません", "Speech recognition isn’t responding") }
-    }
-
-    /// 1 つの発言で、返事か時間切れの、先に来たほうだけを使う
-    private func finish(_ spoken: Spoken, _ result: Result<String, Error>, holdsTurn: Bool) {
+    /// 1 つの発言で、返事か時間切れ（result が nil）の、先に来たほうだけを使う
+    private func finish(_ spoken: Spoken, _ result: Result<String, Error>?, holdsTurn: Bool) {
         guard current?.id == spoken.id else { return }
         current = nil
+        if result == nil { turn.cueRecognition = .overdue }
         if holdsTurn { turn.give() }
         guard !isStopped else { return }
         let isAsked = asked?.spoken == spoken.id
         defer { if isAsked { stopAsking() } }
         switch result {
+        case nil: report()
         case .success(let text):
-            recovered()
+            (failures, failure) = (0, nil)
+            report()
             dependencies.onRecognized(spoken, text)
             guard !text.isEmpty else { return }
             onHeard(CueHeard(speaker: spoken.speaker, text: text, start: spoken.start, end: spoken.end, isAnswerable: !isAsked && now() - spoken.end <= Self.answersWithin))
@@ -293,11 +301,9 @@ final class CueListener {
             NSLog("Koebumi: a meeting utterance could not be recognized: \((error as NSError).domain) \((error as NSError).code)")
             // 替える前のエンジンの失敗は数えない
             guard !chooseEngine() else { return }
-            // 返事がない間は次を試せないので、すぐに理由を出す
-            failures += error is NoReply ? Self.maxFailures : 1
-            guard failures >= Self.maxFailures, !hasProblem else { return }
-            hasProblem = true
-            onProblem(error.localizedDescription)
+            failures += 1
+            if failures >= Self.maxFailures { failure = failure ?? error.localizedDescription }
+            report()
         }
     }
 }

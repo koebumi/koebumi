@@ -24,6 +24,10 @@ final class SectionTurn {
         }
     }
 
+    /// 質問に答える部品の、まだ返っていない認識。オフとオンや次の会議で CueListener を作り直しても、認識を重ねないように、ここに置く
+    enum CueRecognition { case running, overdue }
+    var cueRecognition: CueRecognition?
+
     /// 確定の文を認識している
     var isBusy: Bool { isTaken }
 

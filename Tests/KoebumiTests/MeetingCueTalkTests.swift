@@ -63,6 +63,34 @@ import Testing
         stage.cues.end()
     }
 
+    /// 聞き取れなかった質問も、確定の文には入っている
+    @Test func 聞いた発言の後の話が入った確定の文に答える() async throws {
+        let stage = try await Stage()
+        await begin(stage) { [said("はい。それで上限はいくらですか", .others, 100, 112), said("ええと", .me, 113, 114)] }
+        stage.say("はい", at: 100, for: 1)
+        stage.cues.answerNow()
+        #expect(stage.cues.cues.last?.request.utterance == "はい。それで上限はいくらですか" && stage.cues.cues.last?.request.context.map(\.text) == ["ええと"])
+        stage.cues.end()
+    }
+
+    /// 話し続けると、確定の文は 20 秒までの所で、発言の途中でも区切れる
+    @Test(arguments: [2.0, 5, 7, 10]) func 発言の途中で区切れた確定の文は続きだけを足す(cut: Double) async throws {
+        let stage = try await Stage()
+        let words = ["来月から", "料金の", "表示を", "変えて", "まず", "試しに", "二つの", "店舗で", "使って", "もらい", "その後で", "広げます"]
+        let head = words.prefix(Int(cut)).joined(), tail = words.dropFirst(Int(cut)).joined()
+        // 認識は 2 回とも少し違う
+        var recorded = [said("先週の件です。" + head.replacingOccurrences(of: "まず", with: "先ず") + "。", .me, -8, cut)]
+        await begin(stage) { recorded }
+        stage.say(words.joined() + "。", .me, at: 0, for: 12)
+        stage.say("分かりました", at: 13)
+        #expect(stage.cues.cues.last?.request.context.map(\.text) == [recorded[0].text, tail + "。"])
+        // 前の区切りは認識に失敗し、後ろだけが届いた
+        recorded = [said(tail + "。それで終わりです。", .me, cut, 16)]
+        stage.cues.ask("質問")
+        #expect(stage.cues.cues.last?.request.context.map(\.text) == [head, "分かりました", recorded[0].text])
+        stage.cues.end()
+    }
+
     /// 答えない発言をまたいでつなぐと、その発言が質問にも会話にも入らない
     @Test func 自動で答えなかった発言は次の質問の会話に入る() async throws {
         let stage = try await Stage()
@@ -74,75 +102,84 @@ import Testing
         stage.cues.end()
     }
 
-    /// 1 息で話した分。ボタンで区切ると、1 つの話が 2 つになる
-    private struct Piece {
+    /// 0.25 秒の声。1 つを 1 字で表す（本物の会話は、0.25 秒に約 2 字）
+    private struct Voice {
+        static let length = 0.25
         var number: Int
         var speaker: Utterance.Speaker
         var start: Double
-        var end: Double
+        var end: Double { start + Self.length }
         var isHeard = false
         /// 入っている確定の文。まだ届いていなければ nil
         var final: Range<Double>?
+        static func text(_ numbers: some Sequence<Int>) -> String { String(String.UnicodeScalarView(numbers.map { Unicode.Scalar(0x4E00 + $0)! })) }
+        static func numbers(_ text: String) -> [Int] { text.unicodeScalars.filter { $0 != " " }.map { Int($0.value) - 0x4E00 } }
     }
 
-    /// 確定の文が届く時刻と区切り、話し手、オンとオフを混ぜ、送った会話を、話した通りの並びと比べる
+    /// 確定の文が届く時刻と区切り（発言の途中も）、話し手、オンとオフを混ぜ、送った会話を、話した通りの並びと比べる
     @Test(arguments: 1...20) func でたらめな並びでも話が抜けず重ならず順番が変わらない(seed: UInt64) async throws {
-        var dice = SplitMix(state: seed), pieces: [Piece] = [], recorded: [Utterance] = [], due: [(at: Double, said: Utterance, numbers: [Int])] = []
+        var dice = SplitMix(state: seed), voices: [Voice] = [], recorded: [Utterance] = [], due: [(at: Double, said: Utterance, numbers: [Int])] = []
         let stage = try await Stage(isOn: seed % 3 != 0, automaticLimit: 1_000_000, totalLimit: 1_000_000, hasMaterials: true)
         await begin(stage) { recorded }
         func roll(_ range: ClosedRange<Double>) -> Double { .random(in: range, using: &dice) }
-        func numbers(_ text: String) -> [Int] { text.split(separator: " ").compactMap { Int($0) } }
-        var clock = 0.0, checked = 0, fromFinal = 0, lastCue = -1, isOn = seed % 3 != 0
-        /// まだ確定の文にしていない話。話し手ごと
-        var open: [Utterance.Speaker: [Int]] = [:]
+        var clock = 0.0, checked = 0, splits = 0, lastCue = -1, isOn = seed % 3 != 0, mostLost = 0.0, mostDoubled = 0.0
+        /// まだ確定の文にしていない声と、話し手ごとの話の終わり
+        var open: [Utterance.Speaker: [Int]] = [:], ends: [Utterance.Speaker: Double] = [:]
 
         func close(_ speaker: Utterance.Speaker) {
             guard let group = open.removeValue(forKey: speaker), let first = group.first, let last = group.last else { return }
             // 区切りの時刻は、聞いた発言と少しずれる
-            let range = max(0, pieces[first].start + roll(-0.1...0.1))..<(pieces[last].end + roll(-0.1...0.1))
-            due.append((clock + roll(2...25), Utterance(id: 0, speaker: speaker, start: range.lowerBound, end: range.upperBound, text: group.map(String.init).joined(separator: " ")), group))
+            let range = max(0, voices[first].start + roll(-0.1...0.1))..<(voices[last].end + roll(-0.1...0.1))
+            due.append((clock + roll(2...25), Utterance(id: 0, speaker: speaker, start: range.lowerBound, end: range.upperBound, text: Voice.text(group)), group))
         }
         func check(_ what: String) {
             for cue in stage.cues.cues where cue.id > lastCue {
                 lastCue = cue.id
-                let request = cue.request, asked = request.kind == .typed ? [] : numbers(request.utterance), context = request.context.map { numbers($0.text) }
-                let all = asked + context.flatMap { $0 }, ends = context.map { pieces[$0.last!].end }
+                let request = cue.request, asked = request.kind == .typed ? [] : Voice.numbers(request.utterance), context = request.context.map { Voice.numbers($0.text) }
+                let all = asked + context.flatMap { $0 }, ends = context.map { voices[$0.last!].end }, known = Set(all)
                 checked += 1
-                fromFinal += context.count { $0.count > 1 }
-                #expect(Set(all).count == all.count, "種 \(seed) \(what): 同じ話が 2 回 \(all)")
-                #expect(zip(ends, ends.dropFirst()).allSatisfy { $0 < $1 + 0.25 }, "種 \(seed) \(what): 順番が違う \(context)")
-                let oldest = context.count == 12 ? ends[0] : -1, answer = asked.first.map { pieces[$0] }
-                let missing = pieces.filter { piece in
-                    guard piece.isHeard || piece.final != nil, !all.contains(piece.number), piece.end > oldest + 0.25 else { return false }
-                    // 答える発言を含む確定の文にしかない話だけは、入らない
-                    if !piece.isHeard, let answer, answer.speaker == piece.speaker, let final = piece.final, final.upperBound > answer.start { return false }
-                    return true
+                mostDoubled = max(mostDoubled, Double(all.count - known.count) * Voice.length)
+                // 確定の文の頭は、0.5 秒までなら、前の発言の終わりを含んでいても切らない
+                #expect(zip(ends, ends.dropFirst()).allSatisfy { $0 < $1 + 0.75 } && context.allSatisfy { $0 == $0.sorted() }, "種 \(seed) \(what): 順番が違う \(context)")
+                let oldest = context.count == 12 ? ends[0] : -1, answer = asked.first.map { voices[$0] }
+                for speaker in [Utterance.Speaker.me, .others] {
+                    var lost = 0.0
+                    for voice in voices where voice.speaker == speaker {
+                        // 答える発言を含む確定の文にしかない話だけは、入らない
+                        let isExcused = !voice.isHeard && answer?.speaker == speaker && (voice.final?.upperBound ?? 0) > answer?.start ?? 0
+                        let isLost = voice.isHeard || voice.final != nil, isOld = voice.end <= oldest + 0.25
+                        lost = isLost && !isExcused && !isOld && !known.contains(voice.number) ? lost + Voice.length : 0
+                        mostLost = max(mostLost, lost)
+                    }
                 }
-                #expect(missing.isEmpty, "種 \(seed) \(what): 抜けた \(missing)、送った \(asked) \(context)")
             }
         }
 
         for _ in 0..<300 {
-            // 2 つに切っても 0.45 秒はある長さ。0.3 秒ほどの一言は、時刻のずれだけで半分以上が確定の文から外れ、2 回入ることがある
-            let speaker: Utterance.Speaker = Bool.random(using: &dice) ? .me : .others, length = roll(0.9...6)
+            let speaker: Utterance.Speaker = Bool.random(using: &dice) ? .me : .others, count = Int.random(in: 4...40, using: &dice)
             // ときどき、2 人の話が重なる
-            let start = max(pieces.last { $0.speaker == speaker }.map { $0.end + 0.55 } ?? 0, clock + (roll(0...1) < 0.2 ? -0.5 : roll(0.55...3))), isCut = roll(0...1) < 0.15
-            for part in isCut ? [0..<0.5, 0.5..<1] : [0..<1.0] {
-                pieces.append(Piece(number: pieces.count, speaker: speaker, start: start + length * part.lowerBound, end: start + length * part.upperBound))
+            let start = max(ends[speaker].map { $0 + 0.55 } ?? 0, clock + (roll(0...1) < 0.2 ? -0.5 : roll(0.55...3)))
+            // ボタンで区切ると、1 つの話が 2 つになる
+            let first = voices.count, cut = roll(0...1) < 0.15 ? count / 2 : 0
+            if let earliest = open[speaker]?.first, start + Double(count) * Voice.length - voices[earliest].start > 20 || roll(0...1) < 0.3 { close(speaker) }
+            let split = roll(0...1) < 0.3 ? Int.random(in: 1..<count, using: &dice) : nil
+            for i in 0..<count {
+                if i == split { close(speaker); splits += 1 }
+                open[speaker, default: []].append(voices.count)
+                voices.append(Voice(number: voices.count, speaker: speaker, start: start + Double(i) * Voice.length))
             }
-            clock = max(clock, start + length)
+            ends[speaker] = voices.last!.end
+            clock = max(clock, voices.last!.end)
             for said in due.filter({ $0.at <= clock }) {
                 recorded.insert(said.said, at: recorded.lastIndex { $0.start <= said.said.start }.map { $0 + 1 } ?? 0)
-                for number in said.numbers { pieces[number].final = said.said.start..<said.said.end }
+                for number in said.numbers { voices[number].final = said.said.start..<said.said.end }
             }
             due.removeAll { $0.at <= clock }
-            for piece in pieces.suffix(isCut ? 2 : 1) {
-                if let first = open[speaker]?.first, piece.end - pieces[first].start > 20 || roll(0...1) < 0.3 { close(speaker) }
-                open[speaker, default: []].append(piece.number)
+            for part in cut > 0 ? [first..<first + cut, first + cut..<voices.count] : [first..<voices.count] {
                 // 無音にした発言や、認識できなかった発言は、届かない
                 if isOn, roll(0...1) > 0.25 {
-                    pieces[piece.number].isHeard = true
-                    stage.cues.hear(CueHeard(speaker: speaker, text: "\(piece.number)", start: piece.start, end: piece.end, isAnswerable: roll(0...1) > 0.2))
+                    for number in part { voices[number].isHeard = true }
+                    stage.cues.hear(CueHeard(speaker: speaker, text: Voice.text(part), start: voices[part.lowerBound].start, end: voices[part.upperBound - 1].end, isAnswerable: roll(0...1) > 0.2))
                 }
                 check("自動")
             }
@@ -158,7 +195,10 @@ import Testing
             await Task.yield()
             for (index, call) in stage.answers.calls.value.enumerated() where call.reply != nil && roll(0...1) < 0.7 { stage.answers.answer(index, .none) }
         }
-        #expect(checked > 30 && fromFinal > 10, "確かめたことにならない: \(checked) 件、確定の文 \(fromFinal)")
+        print("TALK \(seed) \(checked) 件 抜け \(mostLost) 秒 重なり \(mostDoubled) 秒")
+        // 確定の文に入っていない所が 0.5 秒以下なら捨てる（区切りの時刻は 0.1 秒ずれるので、0.25 秒ごとの声では 0.75 秒まで）。字の合わない短い所は重なる
+        #expect(mostLost <= 0.75 && mostDoubled <= 1, "種 \(seed): 抜け \(mostLost) 秒、重なり \(mostDoubled) 秒")
+        #expect(checked > 30 && splits > 30, "確かめたことにならない: \(checked) 件、発言の途中の区切り \(splits)")
         stage.cues.end()
     }
 }

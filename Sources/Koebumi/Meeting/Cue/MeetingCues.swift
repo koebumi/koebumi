@@ -335,11 +335,11 @@ final class MeetingCues: ObservableObject {
 
     private func answerLast() {
         let said = said
-        /// 聞いた発言を先に選ぶ。途中でオンにしたか、オフの間に話が進んでいれば、確定の文のほうが新しい
+        /// 聞いた発言を先に選ぶ。途中でオンにしたか、オフの間に話が進んだか、最後の話を聞き取れなければ、確定の文のほうが新しい
         func latest(mine: Bool) -> Turn? {
             let heard = turns.last { ($0.speaker == .me) == mine }, final = said.last { ($0.speaker == .me) == mine }
             guard let heard, let final else { return heard ?? final }
-            return final.start >= heard.end ? final : heard
+            return final.start >= heard.end || final.end >= heard.end + 1 ? final : heard
         }
         guard canAsk, let last = latest(mine: false) ?? latest(mine: true) else { return }
         // 相手の最後の発言より後に自分が話したことも渡す
@@ -659,14 +659,32 @@ final class MeetingCues: ObservableObject {
 
     /// 一緒に送る直近の会話。話し終わった順。確定の文が届いている所は確定の文、まだの所だけ聞いた発言を使う。
     /// answering は、聞いたまま質問として送る発言。確定の文の区切りは最長 20 秒で、質問とその前の話が 1 つに入っていることがあるので、同じ話し手の確定の文は、質問の前に終わったものだけを使う
-    /// 確定の文（id が -1）に答えるときは、その文だけを除く。前の文は、時刻が少し重なっていても別の話
+    /// 確定の文（id が -1）に答えるときは、その文と、そこに入っている発言だけを除く。前の文は、時刻が少し重なっていても別の話
     private func context(answering: [Turn] = []) -> [CueTurn] {
         let said = said.filter { said in !answering.contains { $0.speaker == said.speaker && ($0.id < 0 ? $0.start == said.start : $0.start < said.end) } }
-        let heard = turns.filter { turn in
-            let covered = said.filter { $0.speaker == turn.speaker }.reduce(0) { $0 + max(0, min($1.end, turn.end) - max($1.start, turn.start)) }
-            return covered < (turn.end - turn.start) / 2 && !answering.contains { $0.id == turn.id }
-        }
+        let known = said + answering.filter { $0.id < 0 }
+        let heard = turns.filter { turn in !answering.contains { $0.id == turn.id } }.compactMap { Self.rest(of: $0, after: known) }
         return (said + heard).sorted { $0.end < $1.end }.suffix(Self.contextTurns).map { CueTurn(speaker: Self.name($0.speaker), text: $0.text) }
+    }
+
+    /// 聞いた発言のうち、確定の文にまだない所。話し続けると、確定の文は発言の途中でも区切れるので、入っている所は字で合わせて切る。
+    /// 残りが 0.5 秒か、発言の半分より短ければ、時刻のずれとみなして捨てる。字が合わなければ、抜けるより重なるほうを選んで残す
+    private static func rest(of turn: Turn, after said: [Turn]) -> Turn? {
+        let length = turn.end - turn.start, least = min(0.5, length / 2)
+        var rest = turn
+        for said in said where said.speaker == turn.speaker && min(said.end, rest.end) - max(said.start, rest.start) > min(0.3, length / 2) {
+            let coversStart = said.start < rest.start + 0.5
+            // 発言の中ほどだけの確定の文では、前と後ろのどちらも捨てられない
+            guard coversStart || said.end > rest.end - 0.5 else { continue }
+            if coversStart { rest.start = said.end } else { rest.end = said.start }
+            guard rest.end - rest.start > least else { return nil }
+            func cut(_ text: String, _ said: String) -> String {
+                guard let count = DraftText.reach(of: said, in: text) else { return text }
+                return String(DraftText.split(text, after: count).rest.drop { !$0.isLetter && !$0.isNumber })
+            }
+            rest.text = coversStart ? cut(rest.text, said.text) : String(cut(String(rest.text.reversed()), String(said.text.reversed())).reversed())
+        }
+        return rest.text.isEmpty ? nil : rest
     }
 
     /// モデルに伝える話し手の名前。指示文に合わせて、いつも日本語にする
