@@ -69,8 +69,8 @@ final class MeetingCueLink {
         if !cues.settings.settings.meetingCueGlance {
             answers.lower()
         } else if glance.remaining > 0 {
-            // 窓が先に閉じて、わずかな残りをまた出すことがないように、少し長くする
-            answers.peek(max(EdgeHover.peekLeast, glance.remaining + 0.1))
+            // 答えだけの窓が先に閉じて、わずかな残りをまた出すことがないように、少し長くする。開いた窓が閉じるときは、残っている分だけを出す
+            answers.peek(glance.window == .open ? glance.remaining : max(EdgeHover.peekLeast, glance.remaining + 0.1))
         }
     }
 }

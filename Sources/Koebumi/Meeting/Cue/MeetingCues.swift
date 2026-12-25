@@ -182,7 +182,7 @@ final class MeetingCues: ObservableObject {
     let materials: CueMaterialStore
     let desk = CueDesk()
     /// 失敗を見た札。端の窓で案内を閉じたか、「質問への答え」のタブを開いた
-    @Published var dismissed: Int?
+    @Published private(set) var dismissed: Set<Int> = []
     private let dependencies: Dependencies
     private var engine: (any CueAnswering)?
     /// engine に渡した資料と、一般的な知識を使うか
@@ -236,6 +236,13 @@ final class MeetingCues: ObservableObject {
 
     /// 列に出す質問と答え。新しい順
     var shown: [MeetingCue] { cues.reversed().filter(\.isShown) }
+    /// まだ見ていない失敗。自分で頼んだ質問は、後の質問に答えた後も知らせる
+    var unseenFailure: MeetingCue? {
+        let shown = shown
+        return shown.first { $0.outcome.error != nil && !dismissed.contains($0.id) && (!$0.isAutomatic || $0.id == shown[0].id) }
+    }
+    /// 失敗を見た
+    func dismissFailures() { dismissed = Set(shown.filter { $0.outcome.error != nil }.map(\.id)) }
     /// 相手の発言が、質問かを確かめている
     var isChecking: Bool { cues.contains { !$0.isShown && $0.state != .finished } }
     /// 自動で答えるか。対面の会議では、誰の声かを分けられないので、自分で頼んだときだけ答える
@@ -358,7 +365,7 @@ final class MeetingCues: ObservableObject {
         guard canAsk, let index = cues.firstIndex(where: { $0.id == id }), cues[index].state == .finished, cues[index].outcome.error != nil else { return }
         if failure?.cue == id { failure = nil }
         // また失敗したら、もう一度知らせる
-        if dismissed == id { dismissed = nil }
+        dismissed.remove(id)
         cues[index].isAskedAgain = true
         rewind(index)
         pump()
@@ -671,22 +678,25 @@ final class MeetingCues: ObservableObject {
     /// 残りが 0.5 秒か、発言の半分より短ければ、時刻のずれとみなして捨てる。字が合わなければ、抜けるより重なるほうを選んで残す
     private static func rest(of turn: Turn, after said: [Turn]) -> Turn? {
         let length = turn.end - turn.start, least = min(0.5, length / 2)
-        var rest = turn, overlaps: [(text: String, coversStart: Bool)] = []
+        /// share は、その時点の残りのうち、確定の文と重なっている割合
+        var rest = turn, overlaps: [(text: String, coversStart: Bool, share: Double)] = []
         for said in said where said.speaker == turn.speaker && min(said.end, rest.end) - max(said.start, rest.start) > min(0.3, length / 2) {
             let coversStart = said.start < rest.start + 0.5
             // 発言の中ほどだけの確定の文では、前と後ろのどちらも捨てられない
             guard coversStart || said.end > rest.end - 0.5 else { continue }
+            let before = rest.end - rest.start
             if coversStart { rest.start = said.end } else { rest.end = said.start }
             guard rest.end - rest.start > least else { return nil }
-            overlaps.append((said.text, coversStart))
+            overlaps.append((said.text, coversStart, 1 - (rest.end - rest.start) / before))
         }
-        // 字を合わせるのは重いので、時刻で捨てる発言を除いた後にする
-        func cut(_ text: String, _ said: String) -> String {
-            guard let count = DraftText.reach(of: said, in: text) else { return text }
+        // 字を合わせるのは重いので、時刻で捨てる発言を除いた後にする。「A は 1200 円で、B は 1500 円です」のように似た言い回しが続くと、
+        // 1 つ先まで合ってしまうので、時刻の割合より 2 割先までしか切らない（話す速さは、所によって変わる）
+        func cut(_ text: String, _ said: String, _ share: Double) -> String {
+            guard let count = DraftText.reach(of: said, in: text, limit: share + 0.2) else { return text }
             return String(DraftText.split(text, after: count).rest.drop { !$0.isLetter && !$0.isNumber })
         }
-        for (said, coversStart) in overlaps {
-            rest.text = coversStart ? cut(rest.text, said) : String(cut(String(rest.text.reversed()), String(said.reversed())).reversed())
+        for (said, coversStart, share) in overlaps {
+            rest.text = coversStart ? cut(rest.text, said, share) : String(cut(String(rest.text.reversed()), String(said.reversed()), share).reversed())
         }
         return rest.text.isEmpty ? nil : rest
     }

@@ -34,12 +34,7 @@ extension MeetingCues {
 extension MeetingCues {
     /// 答えられない理由か失敗があり、利用者に見てほしい
     var needsAttention: Bool {
-        isOn && (preparation.isBlocked || pause != nil || hearingProblem != nil || failure != nil || shown.first.map { $0.outcome.error != nil && $0.id != dismissed } == true)
-    }
-
-    /// 失敗した札を見た
-    func dismissFailure() {
-        if let cue = shown.first, cue.outcome.error != nil { dismissed = cue.id }
+        isOn && (preparation.isBlocked || pause != nil || hearingProblem != nil || failure != nil || unseenFailure != nil)
     }
 }
 
@@ -114,7 +109,7 @@ private struct MeetingCueTabs<Notes: View>: View {
             .onChange(of: tab) { _, _ in
                 lastSeen = latest?.id ?? lastSeen
                 // 開いたときと、開いている間に失敗して離れるとき。離れるまで待つのは、会議のアプリの後ろに開いたままのことがあるから
-                cues.dismissFailure()
+                cues.dismissFailures()
             }
         } else {
             MeetingNotesColumn { notes }
@@ -330,11 +325,11 @@ struct CueNotices: View {
                 Button(t("送り直す", "Send again")) { cues.retry(failure.cue) }.buttonStyle(.aside(compact: true))
                 Button(t("閉じる", "Dismiss")) { cues.failure = nil }.buttonStyle(.aside(.ghost, compact: true))
             }
-        } else if openPage != nil, let cue = cues.shown.first, let error = cue.outcome.error, cue.id != cues.dismissed {
+        } else if openPage != nil, let cue = cues.unseenFailure, let error = cue.outcome.error {
             // 右の列では、失敗は札の中に出る
             CueNotice(text: t("「\(cue.question)」に答えられませんでした。", "Couldn’t answer “\(cue.question)”. ") + error, lines: 4) {
                 if cues.canAsk { Button(t("送り直す", "Send again")) { cues.retry(cue.id) }.buttonStyle(.aside(compact: true)) }
-                Button(t("閉じる", "Dismiss")) { cues.dismissFailure() }.buttonStyle(.aside(.ghost, compact: true))
+                Button(t("閉じる", "Dismiss")) { cues.dismissFailures() }.buttonStyle(.aside(.ghost, compact: true))
             }
         }
     }

@@ -91,6 +91,26 @@ import Testing
         stage.cues.end()
     }
 
+    /// 確定の文には前の発言も入っているので、字だけで合わせると、「基本・A」が「A・B」に合って、まだない所まで切ってしまう
+    @Test func 似た言い回しが続いてもまだ確定の文にない所を切らない() async throws {
+        let stage = try await Stage(), basic = "基本プランは月1000円です。", a = "Aプランは月1200円で、", b = "Bプランは月1500円です。"
+        var recorded = [said(basic + a, .me, 0, 4.5)]
+        await begin(stage) { recorded }
+        stage.say(basic, .me, at: 0, for: 1.9)
+        stage.say(a + b, .me, at: 2.7, for: 3.7)
+        stage.cues.ask("質問")
+        #expect(stage.cues.cues.last?.request.context.map(\.text) == [basic + a, b])
+        // 後ろだけが確定した
+        recorded = [said(a + b, .me, 1.9, 6.4)]
+        stage.cues.end()
+        await begin(stage) { recorded }
+        stage.say(basic + a, .me, at: 0, for: 3.7)
+        stage.say(b, .me, at: 4.5, for: 1.9)
+        stage.cues.ask("質問")
+        #expect(stage.cues.cues.last?.request.context.first?.text.hasPrefix("基本プランは月1000円") == true)
+        stage.cues.end()
+    }
+
     /// 答えない発言をまたいでつなぐと、その発言が質問にも会話にも入らない
     @Test func 自動で答えなかった発言は次の質問の会話に入る() async throws {
         let stage = try await Stage()

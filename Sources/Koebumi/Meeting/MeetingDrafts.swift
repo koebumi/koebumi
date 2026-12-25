@@ -191,15 +191,17 @@ enum DraftText {
         return String(rest[next...])
     }
 
-    /// head の終わりが、text の何字目まで来ているか。head の始まりは、text より前の話でもよい。合うところがなければ nil
-    static func reach(of head: String, in text: String) -> Int? {
+    /// head の終わりが、text の何字目まで来ているか。head の始まりは、text より前の話でもよい。合うところがなければ nil。
+    /// limit は、text のうち、調べる割合
+    static func reach(of head: String, in text: String, limit: Double = 1) -> Int? {
         let a = Letters(head).values, b = Letters(text).values
         guard !a.isEmpty, !b.isEmpty else { return nil }
         let column = differences(a, b, skipsHead: true)
         // 違い 1 字は、合った 2.2 字で埋め合わせる（tolerance と同じ割合）。残りが 2 字に満たなければ、「〜きます」などが偶然合っただけかもしれない。
         // 別々の文 12,037 組で取り違えたのは 2 組（下限がなければ 58 組）。下限を 4 字にすると、本物の続きも見逃した
         func score(_ j: Int) -> Double { Double(j) - Double(column[j].cost) / tolerance }
-        let best = (1...b.count).max { score($0) < score($1) }!
+        let last = min(b.count, max(1, Int((Double(b.count) * limit).rounded(.up))))
+        let best = (1...last).max { score($0) < score($1) }!
         // その後ろは、聞き落とした字を次の文の字で埋めただけなので、次の文に残す
         return score(best) >= 2 ? column[best].matched : nil
     }
