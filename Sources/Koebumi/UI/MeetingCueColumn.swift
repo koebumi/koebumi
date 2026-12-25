@@ -672,12 +672,13 @@ private struct CueNotice<Buttons: View>: View {
     @ViewBuilder var buttons: Buttons
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 9) {
+        VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 EdgeAlertBadge(size: 16).alignmentGuide(.firstTextBaseline) { $0[.bottom] - 3.5 }.accessibilityHidden(true)
                 Text(text).font(.ui(12.5)).foregroundStyle(Palette.text).lineSpacing(2).lineLimit(lines).fixedSize(horizontal: false, vertical: true)
             }
-            FlowLayout(spacing: 6) { buttons }
+            // ボタンがないときに、間を空けない
+            FlowLayout(spacing: 6) { buttons.padding(.top, 9) }
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)

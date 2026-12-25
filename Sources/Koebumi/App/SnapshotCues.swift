@@ -24,15 +24,15 @@ enum SnapshotCues {
                            t("入り口から近い A の 12 に決まりました。\n出典: 会話", "Yes, A-12, close to the entrance.\n出典: 会話"))
     static let answers = [booth, brochures, invoice]
 
-    static let thinking = cue(4, t("デモ機は何台持っていく予定ですか、それと電源は足りそうですか、会場にはもう確かめてもらえたんでしたっけ", "How many demo units are we bringing, do we have enough outlets, and did someone already check with the venue about that?"),
-                              at: 790, "", state: .running)
-    static let writing = cue(5, t("印刷の締め切りはいつですか", "When is the print deadline?"), at: 812, t("来週の金曜です。\n- 印刷に", "Next Friday.\n- Printing"), state: .running)
+    static let thinking = cue(5, t("デモ機は何台持っていく予定ですか、それと電源は足りそうですか、会場にはもう確かめてもらえたんでしたっけ", "How many demo units are we bringing, do we have enough outlets, and did someone already check with the venue about that?"),
+                              at: 812, "", state: .running)
+    static let writing = cue(4, t("印刷の締め切りはいつですか", "When is the print deadline?"), at: 790, t("来週の金曜です。\n- 印刷に", "Next Friday.\n- Printing"), state: .running)
     static let missing = cue(6, t("会場の Wi-Fi のパスワードは", "What’s the venue’s Wi-Fi password?"), at: 830, "資料にありません")
-    static let failed = cue(7, t("受付は何人でしたか", "How many people at reception?"), at: 899, "") {
+    static let failed = cue(8, t("受付は何人でしたか", "How many people at reception?"), at: 899, "") {
         $0.error = t("OpenAI から 10 秒返事がありませんでした。", "No response from OpenAI for 10 seconds.")
         $0.completed = nil
     }
-    static let cutOff = cue(8, t("予算はいくらですか", "What’s the budget?"), at: 866, t("40 万円です。\n- うち印刷が", "400,000 yen.\n- Of that, printing"), state: .finished) { $0.completed = nil }
+    static let cutOff = cue(7, t("予算はいくらですか", "What’s the budget?"), at: 866, t("40 万円です。\n- うち印刷が", "400,000 yen.\n- Of that, printing"), state: .finished) { $0.completed = nil }
 
     /// 画面で見せる、送れない理由と失敗
     static let budget = MeetingCues.Pause(reason: t("この会議で約 $1 使ったので、自動で答えるのを止めました", "Stopped answering automatically: this meeting has used about $1"), canResume: false, isSpending: true)

@@ -733,8 +733,9 @@ enum Snapshot {
             Navigation.shared.open(meeting: ended.id)
             await renderMain("cue-ended", meetings: MeetingsPreview(store: MeetingStore(preview: [(ended, SnapshotSamples.Meetings.content(minutes: true))]), controller: MeetingController(preview: .idle), minutes: MinutesCoordinator(preview: [:])),
                              cues: Samples.cues(live, Samples.answers, isActive: false))
-            for (name, materials) in [("cue-settings", Samples.materials()), ("cue-settings-empty", Samples.noMaterials)] {
-                Navigation.shared.go(.engines, to: .setting(t("会議で出た質問に答える", "Answer questions asked in meetings")))
+            let top = t("会議で出た質問に答える", "Answer questions asked in meetings"), bottom = t("つまみの横に、最新の答えを出す", "Show the latest answer beside the edge tab")
+            for (name, materials, row) in [("cue-settings", Samples.materials(), top), ("cue-settings-more", Samples.materials(), bottom), ("cue-settings-empty", Samples.noMaterials, top)] {
+                Navigation.shared.go(.engines, to: .setting(row))
                 await renderMain(name, settings: Samples.settings(isOn: true), cues: Samples.cues(live, materials: materials))
             }
             await render(CueMaterialsSheet(materials: Samples.materials(), isGeneral: false).background(Palette.panel), "cue-materials", size: NSSize(width: 480, height: 420))
