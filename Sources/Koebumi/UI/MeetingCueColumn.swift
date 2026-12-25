@@ -27,7 +27,14 @@ extension MeetingCues {
         if preparation != .ready { return t("資料を読んでいます…", "Reading your documents…") }
         if pause != nil { return t("自動で答えるのを止めています", "Automatic answers are paused") }
         if kind == .inPerson { return t("頼んだときだけ送ります", "Sends only when you ask") }
-        return isChecking ? t("質問かを確かめています…", "Checking for a question…") : t("相手の質問を待っています", "Waiting for a question")
+        return isChecking ? t("質問かを確かめています…", "Checking for a question…") : t("相手の発言を送っています", "Sending what they say")
+    }
+}
+
+extension MeetingCues {
+    /// 答えられない理由か失敗があり、利用者に見てほしい
+    var needsAttention: Bool {
+        isOn && (preparation.isBlocked || pause != nil || hearingProblem != nil || failure != nil || shown.first.map { $0.outcome.error != nil && $0.id != desk.dismissed } == true)
     }
 }
 
@@ -67,13 +74,18 @@ private struct MeetingCueTabs<Notes: View>: View {
     @State private var tab: MeetingCueTab
     /// 答えの列で最後に見た答え
     @State private var lastSeen: Int
-    /// 打ちかけの質問。メモに切り替えても残す
-    @State private var question = ""
 
     init(meeting: UUID, cues: MeetingCues, tab: MeetingCueTab?, @ViewBuilder notes: () -> Notes) {
         (self.meeting, self.cues, self.notes) = (meeting, cues, notes())
         _tab = State(initialValue: tab ?? (cues.isOn ? .answers : .notes))
         _lastSeen = State(initialValue: cues.isOn ? -1 : cues.shown.first?.id ?? -1)
+    }
+
+    /// メモを開いている間も、見てほしいことがあるのが分かるようにする
+    private func mark(hasNew: Bool) -> SegmentMark? {
+        guard tab == .notes else { return nil }
+        if cues.needsAttention { return SegmentMark(color: Palette.warning, label: t("答えられない理由があります", "Something needs your attention")) }
+        return hasNew ? SegmentMark(color: Palette.text, label: t("新しい答えがあります", "New answer")) : nil
     }
 
     private var latest: MeetingCue? { cues.shown.first { $0.answer != nil } }
@@ -83,9 +95,9 @@ private struct MeetingCueTabs<Notes: View>: View {
             let arrived = tab == .notes ? latest.flatMap { $0.id > lastSeen ? $0 : nil } : nil
             VStack(alignment: .leading, spacing: 10) {
                 SegmentedControl(selection: $tab, options: [.notes, .answers], title: { $0 == .answers ? t("質問への答え", "Answers") : t("メモ", "Notes") },
-                                 isMarked: { $0 == .answers && arrived != nil })
+                                 mark: { $0 == .answers ? mark(hasNew: arrived != nil) : nil })
                 if tab == .answers {
-                    MeetingCueColumn(cues: cues, materials: cues.materials, question: $question)
+                    MeetingCueColumn(cues: cues, materials: cues.materials)
                 } else {
                     if let arrived { arrival(arrived) }
                     notes.frame(maxHeight: .infinity)
@@ -123,7 +135,6 @@ private struct MeetingCueTabs<Notes: View>: View {
 struct MeetingCueColumn: View {
     @ObservedObject var cues: MeetingCues
     @ObservedObject var materials: CueMaterialStore
-    @Binding var question: String
     @State private var showsMaterials = false
     @State private var width: CGFloat = 320
 
@@ -135,7 +146,7 @@ struct MeetingCueColumn: View {
                 if cues.isOn {
                     // 案内は下に置く。出ても消えても、上の答えの位置が変わらない
                     CueNotices(cues: cues, materials: materials) { showsMaterials = true }
-                    MeetingAskBox(asking: MeetingWindowAnswers.Asking(cues, note: cues.askingProblem), question: $question,
+                    MeetingAskBox(asking: MeetingWindowAnswers.Asking(cues, note: cues.askingProblem),
                                   // 狭い列では、欄の中の案内とボタンが 1 行に入らない
                                   isNarrow: width < (L10n.current == .en ? 325 : 265))
                 }
@@ -227,13 +238,16 @@ struct CueFacts: View {
     var isStacked = false
 
     private var facts: [(title: String, text: String)] {
-        let cost = CueEstimate(tokens: materials.tokens, instructions: isGeneral ? .general : .materialsOnly).label, limit = "$\(Int(MeetingCues.spendLimit))"
+        let label = CueEstimate(tokens: materials.tokens, instructions: isGeneral ? .general : .materialsOnly).label
+        // 読み終わるまでは資料の分が入らず、安く見える
+        let cost = materials.isMeasured ? t("\(label)。", label.prefix(1).uppercased() + label.dropFirst() + ".") : t("資料を読んでいます… ", "Reading your documents…")
+        let limit = "$\(Int(MeetingCues.spendLimit))"
         return [
             (t("送るもの", "What’s sent"), t("相手の発言、直近の会話、資料の文字を OpenAI に送ります。音は送りません。",
                                          "What the other side says, the recent conversation and the text of your documents go to OpenAI. Audio is never sent.")),
             (t("送るとき", "When"), t("最初の声が聞こえたときと、相手が話し終わるたび。対面の会議では、頼んだときだけ。",
                                   "When the first voice is heard, and each time the other side finishes speaking. In person, only when you ask.")),
-            (t("料金", "Cost"), t("\(cost)。1 回の会議で \(limit) に達すると、自動で答えるのを止めます。", "\(cost.prefix(1).uppercased() + cost.dropFirst()). Automatic answers stop once a meeting reaches \(limit).")),
+            (t("料金", "Cost"), t("\(cost)1 回の会議で \(limit) に達すると、自動で答えるのを止めます。", "\(cost) Automatic answers stop once a meeting reaches \(limit).")),
             (t("画面の共有", "Screen sharing"), t("答えが相手に見えることがあります。", "Others may see the answers.")),
         ]
     }
@@ -270,17 +284,22 @@ struct CueNotices: View {
     var openPage: (@MainActor () -> Void)?
     var showMaterials: @MainActor () -> Void = {}
     @EnvironmentObject private var navigation: Navigation
-    /// 閉じた失敗の札
-    @State private var dismissed = -1
+    @ObservedObject private var desk: CueDesk
 
     init(cues: MeetingCues, materials: CueMaterialStore, openPage: (@MainActor () -> Void)? = nil, showMaterials: @escaping @MainActor () -> Void = {}) {
-        (self.cues, self.materials, self.openPage, self.showMaterials) = (cues, materials, openPage, showMaterials)
+        (self.cues, self.materials, self.openPage, self.showMaterials, desk) = (cues, materials, openPage, showMaterials, cues.desk)
     }
 
     var body: some View {
         if cues.preparation == .noMaterials {
             CueNotice(text: (openPage == nil ? materials.unreadable.map { $0 + "\n" } ?? "" : "") + CueMaterialStore.needed) {
                 page ?? AnyView(Button(t("資料を足す", "Add documents")) { CueMaterialsList.choose(materials) }.buttonStyle(.aside(compact: true)))
+                if openPage == nil {
+                    Button(t("設定を開く", "Open Settings")) {
+                        navigation.go(.engines, to: .setting(t("資料にないことは、一般的な知識で答える", "Use general knowledge when documents don’t have it")))
+                    }
+                    .buttonStyle(.aside(compact: true))
+                }
                 if !materials.items.isEmpty { again }
             }
         } else if case .blocked(let reason) = cues.preparation {
@@ -307,11 +326,11 @@ struct CueNotices: View {
                 Button(t("送り直す", "Send again")) { cues.retry(failure.cue) }.buttonStyle(.aside(compact: true))
                 Button(t("閉じる", "Dismiss")) { cues.failure = nil }.buttonStyle(.aside(.ghost, compact: true))
             }
-        } else if openPage != nil, let cue = cues.shown.first, let error = cue.outcome.error, cue.id != dismissed {
+        } else if openPage != nil, let cue = cues.shown.first, let error = cue.outcome.error, cue.id != desk.dismissed {
             // 右の列では、失敗は札の中に出る
             CueNotice(text: t("「\(cue.question)」に答えられませんでした。", "Couldn’t answer “\(cue.question)”. ") + error, lines: 4) {
                 if cues.canAsk { Button(t("送り直す", "Send again")) { cues.retry(cue.id) }.buttonStyle(.aside(compact: true)) }
-                Button(t("閉じる", "Dismiss")) { dismissed = cue.id }.buttonStyle(.aside(.ghost, compact: true))
+                Button(t("閉じる", "Dismiss")) { desk.dismissed = cue.id }.buttonStyle(.aside(.ghost, compact: true))
             }
         }
     }
@@ -335,6 +354,8 @@ struct CueList<Empty: View>: View {
     @State private var reading = Reading()
     /// 列の上の端を見ているか
     @State private var isAtTop = true
+    /// 列のある窓が見えているか
+    @State private var isOnScreen = false
     /// 上を見ていない間に来た答えがある
     @State private var hasNew = false
     /// 列に出した中で、いちばん新しい札の番号。これより新しい札は、まだ足していない
@@ -343,6 +364,9 @@ struct CueList<Empty: View>: View {
     @State private var emphasized: Int?
     /// 上の端で読んでいる答えと、それを出した時刻
     @State private var read: (id: Int, since: ContinuousClock.Instant)?
+
+    /// 下の端で薄くなる長さ
+    private static var fade: CGFloat { 18 }
 
     /// 描き直しに使わない、今の位置
     private final class Reading {
@@ -356,6 +380,8 @@ struct CueList<Empty: View>: View {
     /// 足した札だけ。新しい順
     private var visible: [MeetingCue] { cues.shown.filter { $0.id <= revealed } }
     private var newestAnswer: Int? { visible.first { $0.answer != nil }?.id }
+    /// ここで読める中で、いちばん新しい答え。端の窓は、ここまでを読めたとみなして出し直さない
+    private var listed: Int? { isOnScreen && isAtTop ? newestAnswer : nil }
     /// 読み終わるまでの残り。答えが伸びたら、その分だけ延びる
     private var remaining: Double {
         guard isAtTop, let read, let cue = visible.first(where: { $0.id == read.id }) else { return 0 }
@@ -376,12 +402,18 @@ struct CueList<Empty: View>: View {
                 }
             }
             .coordinateSpace(.named("cues"))
+            .padding(.bottom, Self.fade)
             .frame(maxWidth: .infinity, alignment: .leading)
             // 読んでいる所を保つ間は、動きを付けない（動いている途中の位置に合わせてしまう）
             .transaction { if !isAtTop { $0.animation = nil } }
         }
         .scrollIndicators(.never)
         .scrollPosition($position)
+        // 字の途中で切らない。上の端では、いちばん新しい札をそのまま見せる
+        .mask(EdgeFade(top: isAtTop ? 0 : 14, bottom: Self.fade))
+        .background(WindowVisibility { isOnScreen = $0 }.accessibilityHidden(true))
+        .onChange(of: listed, initial: true) { cues.desk.listed = listed }
+        .onDisappear { cues.desk.listed = nil }
         .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y + $0.contentInsets.top } action: { _, offset in
             reading.offset = offset
             if isAtTop != (offset < 12) { isAtTop = offset < 12 }
@@ -587,7 +619,7 @@ struct CueGlanceView: View {
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                EdgeIconButton(symbol: "xmark", help: t("この答えを閉じる", "Close this answer"), size: 24) { glance.dismiss() }.padding(.top, -5).padding(.trailing, -7)
+                EdgeIconButton(symbol: "xmark", help: glance.hasNext ? t("次の答えに替える", "Show the next answer") : t("この答えを閉じる", "Close this answer"), size: 24) { glance.close() }.padding(.top, -5).padding(.trailing, -7)
             }
         }
     }

@@ -44,6 +44,7 @@ enum SnapshotCues {
         CueMaterialStore(preview: [(t("準備メモ.pdf", "Prep notes.pdf"), .ready(tokens: 2300)), (t("展示会の計画.pptx", "Exhibition plan.pptx"), .ready(tokens: 8100)),
                                    (t("古い見積もり.docx", "Old quote.docx"), .problem(MaterialReader.Problem.missing.localizedDescription))])
     }
+    static let unread = CueMaterialStore(preview: [(t("準備メモ.pdf", "Prep notes.pdf"), .reading)])
     static let noMaterials = CueMaterialStore(preview: [])
     static let unreadable = CueMaterialStore(preview: [(t("古い見積もり.docx", "Old quote.docx"), .problem(MaterialReader.Problem.missing.localizedDescription))])
     /// 自分で打った質問が、順番を待っている

@@ -982,16 +982,19 @@ extension EdgeDock {
         dependencies.freeSpace = { _ in 10_000_000_000 }
         dependencies.onFinished = { _, _ in }
         let controller = MeetingController(dependencies)
+        // 文は質問に答える部品が持ち、次の会議を始めるときに消す
+        let cues = MeetingCues(preview: [], settings: SettingsStore(preview: AppSettings()), materials: CueMaterialStore(preview: []))
         func record() async throws {
             controller.start(.online)
             #expect(await EdgeBench.wait { controller.phase == .recording })
+            cues.begin(meeting: UUID(), kind: .online)
             try await Task.sleep(for: .milliseconds(100))
         }
         let bench = EdgeBench(), indicator = MeetingIndicatorController(controller: controller, settings: SettingsStore(preview: AppSettings()), navigation: Navigation(), store: { store },
                                                                         dock: EdgeDock(bench.environment()), isPageInFront: { false }, open: {})
         let dock = indicator.dock
         defer { dock.removeFromScreen() }
-        indicator.answers.asking = .init(ask: { _ in true }, answerNow: {})
+        indicator.answers.asking = .init(desk: cues.desk, ask: { _ in true }, answerNow: {})
         func field() throws -> NSTextField { try #require(views(dock).compactMap { $0 as? NSTextField }.first { $0.isEditable }) }
         try await record()
         try await open(indicator)

@@ -24,7 +24,7 @@ private struct MeetingCueSettingRows: View {
                 ToggleRow(title: t("会議で出た質問に答える", "Answer questions asked in meetings"),
                           subtitle: t("相手が質問すると、資料と会話から答えを探して画面に出します。", "When someone asks a question, finds the answer in your documents and the conversation."),
                           isOn: $settingsStore.settings.meetingCueOn)
-                CueFacts(materials: materials, isGeneral: s.meetingCueGeneral).padding(.horizontal, 16).padding(.bottom, 14)
+                CueFacts(materials: materials, isGeneral: s.meetingCueGeneral).padding(.horizontal, 16).padding(.top, 6).padding(.bottom, 14)
             }
             RowContent {
                 Text(t("答えに使う資料", "Documents for answers")).font(.ui(13.5, .medium)).foregroundStyle(Palette.text)

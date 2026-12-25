@@ -4,7 +4,7 @@ import SwiftUI
 extension MeetingWindowAnswers.Asking {
     @MainActor
     init(_ cues: MeetingCues, note: String?) {
-        self.init(problem: cues.canAsk ? nil : cues.askingProblem ?? cues.status, note: note, canAnswerNow: cues.hasTalk && !cues.isCatchingUp, isCatchingUp: cues.isCatchingUp,
+        self.init(desk: cues.desk, problem: cues.canAsk ? nil : cues.askingProblem ?? cues.status, note: note, canAnswerNow: cues.hasTalk && !cues.isCatchingUp, isCatchingUp: cues.isCatchingUp,
                   ask: { [weak cues] question in
                       guard let cues, cues.canAsk else { return false }
                       cues.ask(question)
@@ -26,16 +26,22 @@ final class MeetingCueLink {
     let glance: CueGlance
     private weak var answers: MeetingWindowAnswers?
     private let openPage: @MainActor () -> Void
-    /// 最後に出した答え
-    private var last: (id: Int, answer: CueAnswer?, isComplete: Bool)?
+    /// 最後に出した答え。turn は CueGlance のもの
+    private var last: (turn: Int, answer: CueAnswer?, isComplete: Bool)?
     private var cancellables: Set<AnyCancellable> = []
 
-    init(_ cues: MeetingCues, to answers: MeetingWindowAnswers, openPage: @escaping @MainActor () -> Void) {
+    init(_ cues: MeetingCues, to answers: MeetingWindowAnswers, now: @escaping () -> ContinuousClock.Instant = { .now }, openPage: @escaping @MainActor () -> Void) {
         (self.cues, self.answers, self.openPage) = (cues, answers, openPage)
-        glance = CueGlance(cues)
+        glance = CueGlance(cues, now: now)
         answers.$isPointerInside.removeDuplicates().sink { [glance] in if glance.isHovering != $0 { glance.isHovering = $0 } }.store(in: &cancellables)
+        cues.desk.$listed.sink { [glance] in glance.listed = $0 }.store(in: &cancellables)
+        answers.$canShow.sink { [weak self, glance] in
+            glance.canShow = $0
+            // 出せるようになったら、読み終わっていない答えを、残りの秒数だけ出し直す
+            if $0 { self?.last = nil }
+        }.store(in: &cancellables)
         // 知らせは変わる直前に届くので、次の回で読む
-        cues.objectWillChange.merge(with: glance.objectWillChange, cues.settings.objectWillChange).receive(on: DispatchQueue.main)
+        cues.objectWillChange.merge(with: glance.objectWillChange, cues.settings.objectWillChange, answers.$canShow.map { _ in () }).receive(on: DispatchQueue.main)
             .sink { [weak self] in MainActor.assumeIsolated { self?.update() } }.store(in: &cancellables)
         update()
     }
@@ -62,18 +68,22 @@ final class MeetingCueLink {
 
     private func show(in answers: MeetingWindowAnswers) {
         guard let cue = glance.shown else {
-            if last != nil { answers.clear() }
+            if answers.answer != nil { answers.clear() }
             last = nil
             return
         }
         let opens = cues.settings.settings.meetingCueGlance
-        let isNew = cue.id != last?.id
+        let isNew = glance.turn != last?.turn
         guard isNew || cue.answer != last?.answer || cue.isComplete != last?.isComplete else {
             // 出している間に、設定で消した
             if !opens { answers.lower() }
             return
         }
-        last = (cue.id, cue.answer, cue.isComplete)
-        answers.show(CueGlanceView(glance: glance), opens: isNew && opens, for: max(EdgeHover.peekLeast, glance.remaining))
+        last = (glance.turn, cue.answer, cue.isComplete)
+        let seconds = max(EdgeHover.peekLeast, glance.remaining)
+        // 右の列か窓で読み終わった答えは、開いた窓でだけ見せる
+        let isUnread = isNew && opens && glance.remaining > 0
+        // CueGlanceView は自分で中身を替える。入れ直すと、答えの続きが届くたびに窓全体を描き直す
+        if answers.answer == nil { answers.show(CueGlanceView(glance: glance), opens: isUnread, for: seconds) } else { answers.renew(opens: isUnread, for: seconds) }
     }
 }

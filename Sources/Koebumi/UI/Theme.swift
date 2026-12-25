@@ -762,14 +762,20 @@ struct SearchField: View {
 }
 
 /// スライドする選択インジケータ付きのセグメント
+/// タブに付ける、小さな丸の印
+struct SegmentMark {
+    var color: Color
+    /// VoiceOver で読む文
+    var label: String
+}
+
 struct SegmentedControl<Value: Hashable>: View {
     @Binding var selection: Value
     var options: [Value]
     var title: (Value) -> String
     var symbol: ((Value) -> String)? = nil
     var iconOnly = false
-    /// まだ見ていないものがある印を付けるか
-    var isMarked: (Value) -> Bool = { _ in false }
+    var mark: (Value) -> SegmentMark? = { _ in nil }
     @Namespace private var namespace
 
     var body: some View {
@@ -782,7 +788,7 @@ struct SegmentedControl<Value: Hashable>: View {
                     HStack(spacing: 5) {
                         if let symbol { Image(systemName: symbol(option)).font(.system(size: 11.5, weight: .medium)) }
                         if !iconOnly { Text(title(option)) }
-                        if isMarked(option) { Circle().fill(Palette.text).frame(width: 6, height: 6).accessibilityLabel(t("新着あり", "New")) }
+                        if let mark = mark(option) { Circle().fill(mark.color).frame(width: 6, height: 6).accessibilityLabel(mark.label) }
                     }
                     .font(.ui(12.5, selected ? .medium : .regular))
                     .foregroundStyle(selected ? Palette.text : Palette.textSecondary)

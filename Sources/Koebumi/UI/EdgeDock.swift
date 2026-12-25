@@ -55,6 +55,8 @@ final class EdgeDock {
         @Published fileprivate(set) var isExpanded = false
         @Published fileprivate(set) var touch = Touch.none
         @Published fileprivate(set) var isPointerInWindow = false
+        /// 窓を出せるか。隠れている間と、つまみをつかんでいる間は出せない
+        @Published fileprivate(set) var canShowWindow = false
         /// つまみに触れているか
         enum Touch { case none, over, pressed }
         /// Esc が押された
@@ -365,6 +367,8 @@ final class EdgeDock {
         if state.isPinned != hover.isPinned { state.isPinned = hover.isPinned }
         let stage = isShown ? hover.stage : .closed
         if stage == .closed { closeWindow() } else if stage != state.shown || isClosing { openWindow(stage) }
+        let canShow = isShown && !hover.isDragging
+        if state.canShowWindow != canShow { state.canShowWindow = canShow }
     }
 
     private var isClosing = false

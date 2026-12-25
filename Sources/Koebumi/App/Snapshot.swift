@@ -601,7 +601,7 @@ enum Snapshot {
                 if let reason { model.stop(because: reason) }
                 model.isConfirming = confirms
                 model.isGuiding = guides
-                model.question = question
+                cues?.desk.question = question
                 let link = cues.map { MeetingCueLink($0, to: answers) {} }
                 if let later { link?.glance.receive([Cues.brochures, later]) }
                 let state = EdgeDock.State(side: side, shown: shown, isPinned: isPinned, isExpanded: shown == .open || touch != .none, touch: touch)
@@ -711,6 +711,8 @@ enum Snapshot {
                 ("cue-room", room, Samples.cues(room), answers),
                 ("cue-off", live, Samples.cues(live, Samples.answers, isOn: false), answers),
                 ("cue-notes", live, Samples.cues(live, Samples.answers), CuePreview(tab: .notes)),
+                ("cue-notes-stopped", live, Samples.cues(live, [Samples.booth], pause: Samples.budget), CuePreview(tab: .notes)),
+                ("cue-first-measuring", live, Samples.cues(live, isOn: false, materials: Samples.unread), answers),
             ]
             for (name, meeting, cues, preview) in states {
                 Navigation.shared.open(meeting: meeting.id)
