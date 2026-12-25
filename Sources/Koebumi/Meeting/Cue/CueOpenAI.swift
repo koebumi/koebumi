@@ -160,7 +160,7 @@ struct OpenAIFailure: LocalizedError, Equatable, Sendable {
     var detail: String? { message.isEmpty ? nil : String(Self.redacted(message).prefix(300)) }
 
     static func redacted(_ text: String) -> String {
-        text.replacingOccurrences(of: #"\b(sk|org|proj|user)-[^\s"',)]+"#, with: "$1-…", options: .regularExpression)
+        text.replacingOccurrences(of: #"\b(sk|org|proj|user|req)[-_][^\s"',)]+"#, with: "$1-…", options: .regularExpression)
     }
 
     static func readable(_ seconds: Double) -> String {

@@ -86,9 +86,11 @@ struct CueAnswer: Equatable, Sendable {
     /// 「出典: 会話」「出典: 12, 一般知識」と、文の終わりの「（出典: 一般知識）」。それ以外は nil
     private static func splitMark(_ line: String) -> (rest: String, numbers: [Int], mark: Mark)? {
         let label = #"[（(【\[]?出典[】\]]?\s*[:：]\s*"#, numbers = #"[0-9０-９,、，・と\s\[\]［］]*"#, names = #"(この会議の会話|直近の会話|会話|一般的な知識|一般知識)"#
+        // 「会話、一般知識」のように、2 つ並ぶこともある
+        let marks = "\(names)(\\s*[,、，・と]\\s*\(names))*"
         guard line.contains("出典"),
-              let range = line.range(of: "^\(label)\(numbers)\(names)", options: .regularExpression)
-                ?? line.range(of: "\\s*\(label)\(numbers)\(names)[）)】\\]]?\\s*$", options: .regularExpression) else { return nil }
+              let range = line.range(of: "^\(label)\(numbers)\(marks)", options: .regularExpression)
+                ?? line.range(of: "\\s*\(label)\(numbers)\(marks)[）)】\\]]?\\s*$", options: .regularExpression) else { return nil }
         let found = line[range].precomposedStringWithCompatibilityMapping.split { !$0.isASCII || !$0.isNumber }.compactMap { Int($0) }
         let mark: Mark = line[range].contains("一般") ? .general : .conversation
         let after = line[range.upperBound...].replacingOccurrences(of: #"^[\s、。，．・:：）)\]］】]+"#, with: "", options: .regularExpression)
@@ -100,6 +102,11 @@ struct CueAnswer: Equatable, Sendable {
     /// isWriting は書いている途中の行。「出」「出典」だけでも、出典の行の始まりとみなす
     private static func splitSources(_ line: String, isWriting: Bool) -> (rest: String, numbers: [Int]) {
         if isWriting, line.range(of: #"^[（(【]?出?$"#, options: .regularExpression) != nil { return ("", []) }
+        // 「出典: 12, 一般」まで届いた行。書きかけの根拠を、答えの続きとして出さない
+        let partial = #"\s*[（(【\[]?出典[】\]]?\s*[:：][\s\d,、，・と\[\]［］]*((この会議の|直近の)?会話|一般知識|一般的な知識)?[\s,、，・と]*(こ(の(会(議の?)?)?)?|直(近の?)?|会|一(般(的(な知?)?|知)?)?)$"#
+        if isWriting, let range = line.range(of: partial, options: .regularExpression) {
+            return (String(line[..<range.lowerBound]), line[range].split { !$0.isASCII || !$0.isNumber }.compactMap { Int($0) })
+        }
         if let found = leadingSources(line) { return found }
         let whole = #"^[（(【\[]?出典[】\]]?\s*([:：].*|[\s\d,、，.\[\]［］（）()]+)?$"#
         let trailing = #"\s*[（(【\[]?出典[】\]]?\s*[:：][\s\d,、，.\[\]［］（）()]*$"#

@@ -70,14 +70,38 @@ private final class OfficeXML: NSObject, XMLParserDelegate {
     private var skipping = 0
 
     static func read(_ data: Data) throws -> OfficeXML {
-        // Office の文書に DTD はない。実体の宣言で中身を膨らませるファイルを、読む前に断る
-        guard data.range(of: Data("<!DOCTYPE".utf8)) == nil, data.range(of: Data("<!ENTITY".utf8)) == nil else { throw ZipArchive.Failure.broken }
+        guard isPlainUTF8(data) else { throw ZipArchive.Failure.broken }
         let reader = OfficeXML(), parser = XMLParser(data: data)
         parser.shouldResolveExternalEntities = false
         parser.delegate = reader
-        guard parser.parse() else { throw ZipArchive.Failure.broken }
+        let isParsed = parser.parse()
+        guard !reader.isTooLong else { throw ZipArchive.Failure.tooLarge }
+        guard isParsed, !reader.hasDTD else { throw ZipArchive.Failure.broken }
         return reader
     }
+
+    /// Office の文書に DTD はない。実体の宣言で中身を膨らませるファイルを、読む前に断る。
+    /// 別の文字コードで書いて検査をすり抜けられないよう、Office が書き出す UTF-8 だけを読む
+    private static func isPlainUTF8(_ data: Data) -> Bool {
+        guard !data.contains(0), let text = String(data: data, encoding: .utf8) else { return false }
+        guard !text.contains("<!DOCTYPE"), !text.contains("<!ENTITY") else { return false }
+        guard let declared = text.prefix(200).firstMatch(of: #/<\?xml[^>]*?encoding\s*=\s*["']([^"']*)["']/#) else { return true }
+        return declared.1.lowercased() == "utf-8"
+    }
+
+    /// 検査をすり抜けた宣言があっても、膨らむ前に止める
+    private var hasDTD = false
+    private var length = 0
+    private var isTooLong = false
+
+    private func refuse(_ parser: XMLParser) {
+        hasDTD = true
+        parser.abortParsing()
+    }
+
+    func parser(_ parser: XMLParser, foundInternalEntityDeclarationWithName name: String, value: String?) { refuse(parser) }
+    func parser(_ parser: XMLParser, foundExternalEntityDeclarationWithName name: String, publicID: String?, systemID: String?) { refuse(parser) }
+    func parser(_ parser: XMLParser, foundElementDeclarationWithName elementName: String, model: String) { refuse(parser) }
 
     func parser(_ parser: XMLParser, didStartElement name: String, namespaceURI: String?, qualifiedName: String?, attributes: [String: String]) {
         // mc:Fallback には、同じ文が古い形でもう一度入っている。a:fld の slidenum はスライドの番号
@@ -108,7 +132,13 @@ private final class OfficeXML: NSObject, XMLParserDelegate {
     }
 
     func parser(_ parser: XMLParser, foundCharacters string: String) {
-        if isText, skipping == 0 { append(string) }
+        guard isText, skipping == 0 else { return }
+        length += string.utf16.count
+        guard length <= MaterialReader.maxCharacters else {
+            isTooLong = true
+            return parser.abortParsing()
+        }
+        append(string)
     }
 
     func parser(_ parser: XMLParser, didEndElement name: String, namespaceURI: String?, qualifiedName: String?) {
