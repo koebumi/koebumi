@@ -310,6 +310,18 @@ private func wait(_ condition: () -> Bool) async -> Bool {
         #expect(abs(track.list.spans[0].start - 4) < 0.1)
     }
 
+    /// 無音のところから返ってきた字を、黙っている人の文にしない
+    @Test func lettersWithoutAVoiceAreDropped() async throws {
+        let streams = FakeStreams(), track = track(streams)
+        track.append(silence(9))
+        #expect(await wait { streams.made.value.first?.samples.value.isEmpty == false })
+        streams.made.value[0].say([("あ", 0, 8.5)])
+        track.append(voice(2, 1))
+        streams.made.value[0].say([("はい", 8.5, 10)])
+        #expect(await wait { !track.list.spans.isEmpty })
+        #expect(track.list.spans.map(\.text) == ["はい"])
+    }
+
     @Test func aStoppedRecognizerIsMadeAgainFromTheCurrentPosition() async throws {
         let streams = FakeStreams(), track = track(streams)
         track.append(voice(2, 2))

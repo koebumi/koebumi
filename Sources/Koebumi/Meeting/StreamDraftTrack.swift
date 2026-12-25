@@ -175,7 +175,12 @@ final class StreamDraftTrack {
         var result = result
         result.start += offset
         result.end += offset
-        result.words = result.words.map { TimedText(text: $0.text, start: voiceStart(from: $0.start + offset, to: $0.end + offset), end: $0.end + offset) }
+        result.words = result.words.compactMap { word in
+            let start = word.start + offset, end = word.end + offset
+            // 声のないところから、「あ」のような字を返すことがある。黙っている人の文にしない
+            guard voices.contains(where: { $0.upperBound > start - Self.gap && $0.lowerBound < end + Self.gap }) else { return nil }
+            return TimedText(text: word.text, start: voiceStart(from: start, to: end), end: end)
+        }
         // 同じところの前の結果を置き換える（ProgressiveTranscript と同じ決め方）
         pieces.removeAll { !$0.isFinal && ($0.end > result.start && (!result.isFinal || $0.start < result.end) || result.isFinal && $0.end <= result.end) }
         // 確定の文が先に届いたところは、出さない

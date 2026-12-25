@@ -60,6 +60,8 @@ final class MeetingLiveText {
     private static let share = 0.3, lowPowerShare = 0.12
     /// 同じ人の文を認識し直す間隔の下限（秒）
     private static let interval: TimeInterval = 0.5, lowPowerInterval: TimeInterval = 1.5
+    /// まだ字が出ていない人は、早めに認識し直す（秒）
+    private static let firstInterval: TimeInterval = 0.25
     /// 認識に続けて失敗したら、あきらめる回数。エンジンを変えるか、確定の文が届いたら、また始める
     private static let maxFailures = 5
     /// これより小さい音しかない区間は、認識に渡す前に大きくする（FileTranscriber と同じ）
@@ -96,8 +98,6 @@ final class MeetingLiveText {
     private var failures = 0
     /// 次に認識する人。2 人の番を交互にする
     private var next = 0
-    /// 認識に使った時間の合計（秒）。測定用
-    private(set) var recognitionTime: TimeInterval = 0
 
     init(microphone: MeetingTrack, system: MeetingTrack?, drafts: MeetingDrafts, dependencies: Dependencies, settings: @escaping () -> AppSettings,
          turn: SectionTurn, isDictating: @escaping () -> Bool) throws {
@@ -202,9 +202,9 @@ final class MeetingLiveText {
     private func recognizeNext() {
         guard case .local = engine, !isRecognizing, failures < Self.maxFailures, .now >= nextAllowed, !isDictating() else { return }
         let isLowPower = dependencies.isLowPower()
-        let interval = isLowPower ? Self.lowPowerInterval : Self.interval
         for k in sides.indices {
             let i = (next + k) % sides.count
+            let interval = isLowPower ? Self.lowPowerInterval : sides[i].local?.isUnheard == true ? Self.firstInterval : Self.interval
             if let last = sides[i].recognizedAt, .now - last < .seconds(interval) { continue }
             guard let request = sides[i].local?.request() else { continue }
             guard turn.tryTake() else { return }
@@ -227,7 +227,6 @@ final class MeetingLiveText {
             turn.give()
             isRecognizing = false
             let took = (ContinuousClock.now - started) / .seconds(1)
-            recognitionTime += took
             // 初めの 1 回はモデルの読み込みを含むので、長くは空けない
             nextAllowed = .now + .seconds(min(took * (1 / share - 1), 5))
             guard !isStopped, engine == self.engine else { return }

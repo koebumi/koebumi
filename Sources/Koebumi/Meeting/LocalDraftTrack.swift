@@ -19,8 +19,8 @@ struct LocalDraftTrack {
     private static let maxSection = samples(AudioSectioner.defaultMaxDuration)
     /// 認識できないまま（音声入力の間など）これだけたまったら、古い音声を捨てる。確定の文で埋まる
     private static let maxWaiting = samples(40)
-    /// 初めて認識するのに要る声の長さと、認識し直すのに要る新しい声の長さ。短い返事は、少し黙ったら認識する
-    private static let firstVoice = samples(0.4), newVoice = samples(0.3), shortVoice = samples(0.1), shortPause = samples(0.35)
+    /// 初めて認識するのに要る声の長さと、認識し直すのに要る新しい声の長さ（moreVoice は、まだ字が出ていないとき）。短い返事は、少し黙ったら認識する
+    private static let firstVoice = samples(0.4), moreVoice = samples(0.15), newVoice = samples(0.3), shortVoice = samples(0.1), shortPause = samples(0.35)
 
     private static func samples(_ seconds: TimeInterval) -> Int { Int(seconds * MeetingTimeline.rate) }
     private static func seconds(_ samples: Int) -> TimeInterval { Double(samples) / MeetingTimeline.rate }
@@ -48,8 +48,8 @@ struct LocalDraftTrack {
 
     private var end: Int { start + buffer.count }
 
-    /// 声が続いているか
-    var isTalking: Bool { section != nil }
+    /// 話しているのに、まだ字が出ていない
+    var isUnheard: Bool { section.map { $0.text.text.isEmpty } ?? false }
 
     init(from position: Int, makeID: @escaping () -> Int) {
         start = position
@@ -100,8 +100,8 @@ struct LocalDraftTrack {
     mutating func request() -> Request? {
         guard let section else { return nil }
         let new = voiced.reversed().prefix { $0 >= section.heard }.count * LiveVoice.frame, silence = end - section.voice.upperBound
-        let isFirst = section.heard == section.from
-        let isDue = section.isStale || new >= (isFirst ? Self.firstVoice : Self.newVoice) || (new >= (isFirst ? Self.shortVoice : 1) && silence >= Self.shortPause)
+        let isFirst = section.heard == section.from, enough = isFirst ? Self.firstVoice : section.text.text.isEmpty ? Self.moreVoice : Self.newVoice
+        let isDue = section.isStale || new >= enough || (new >= (isFirst ? Self.shortVoice : 1) && silence >= Self.shortPause)
         guard isDue else {
             if silence >= Self.longPause { close() }
             return nil

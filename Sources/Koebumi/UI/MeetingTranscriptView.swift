@@ -174,8 +174,8 @@ struct LiveTranscriptView: View {
     private var waiting: some View {
         VStack(spacing: 6) {
             Text(t("声を待っています", "Waiting for speech")).font(.ui(13.5, .medium)).foregroundStyle(Palette.textSecondary)
-            Text(t("話した言葉がここに出ます。薄い字は途中の文で、話し終わってから数秒〜20 秒ほどで確定します。",
-                   "What people say appears here. Lighter text is a draft. It becomes final a few to about 20 seconds after someone finishes speaking."))
+            Text(t("話した言葉がここに出ます。\n薄い字は途中の文で、話し終わってから数秒〜20 秒ほどで確定します。",
+                   "What people say appears here.\nLighter text is a draft. It becomes final a few to about 20 seconds after someone finishes speaking."))
                 .font(.ui(12.5))
                 .foregroundStyle(Palette.textTertiary)
                 .multilineTextAlignment(.center)
