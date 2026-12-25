@@ -114,7 +114,7 @@ struct TranscriptItemView: View {
         if isCompact {
             CompactTranscriptLine(isMine: voice.isMine, starts: place.starts, ends: place.ends, content: content)
         } else {
-            PageTranscriptLine(id: id, voice: voice, start: start, starts: place.starts, ends: place.ends, copies: text, content: content)
+            PageTranscriptLine(id: id, voice: voice, start: start, starts: place.starts, ends: place.ends, isCurrent: mark?.current != nil, copies: text, content: content)
         }
     }
 }
@@ -126,6 +126,8 @@ private struct PageTranscriptLine<Content: View>: View {
     var start: TimeInterval
     var starts: Bool
     var ends: Bool
+    /// 検索で、今いる発言
+    var isCurrent: Bool
     /// コピーする文。仮の文では nil
     var copies: String?
     @ViewBuilder var content: Content
@@ -153,7 +155,7 @@ private struct PageTranscriptLine<Content: View>: View {
                 .foregroundStyle(Palette.textSecondary)
                 .fixedSize()
                 .frame(width: TranscriptStyle.time, alignment: .trailing)
-                .opacity(starts || isHovered ? 1 : 0)
+                .opacity(starts || isHovered || isCurrent ? 1 : 0)
             content
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.leading, TranscriptStyle.inset)
@@ -162,9 +164,7 @@ private struct PageTranscriptLine<Content: View>: View {
                 // 発言の間は、1 つの発言の中の行の間より広くする
                 .padding(.top, voice.isMine && starts ? 10 : 7)
                 .padding(.bottom, voice.isMine && ends ? 10 : 7)
-                .background {
-                    RoundedRectangle(cornerRadius: TranscriptStyle.radius, style: .continuous).fill(isHovered ? Palette.hover : .clear)
-                }
+                // 乗せても地は変えない。自分の発言の地と、見分けられなくなる
                 .background { if voice.isMine { ground } }
                 .overlay(alignment: .topTrailing) {
                     if let copies { TranscriptCopyButton(text: copies, isShown: isHovered).padding(.top, 4).padding(.trailing, 6) }
@@ -193,18 +193,20 @@ private struct CompactTranscriptLine<Content: View>: View {
     private static var width: CGFloat { EdgeWindowMetrics.width - TranscriptStyle.compactInset * 2 }
 
     var body: some View {
-        HStack(spacing: 0) {
+        // HStack と Spacer で寄せると、余り方を調べるために同じ文を何通りもの幅で折り返し、仮の文が伸びるたびに前の行まで測り直す
+        // （日本語の折り返しは重く、開いた窓の CPU が 3 割増えた）。余白と寄せなら、1 つの幅で済む
+        Group {
             if isMine {
-                Spacer(minLength: Self.width * 0.18)
                 content
                     .padding(.horizontal, 11)
                     .padding(.vertical, 6)
                     .background(shape.fill(TranscriptStyle.mine))
+                    .padding(.leading, Self.width * 0.18)
             } else {
-                content
-                Spacer(minLength: Self.width * 0.08)
+                content.padding(.trailing, Self.width * 0.08)
             }
         }
+        .frame(maxWidth: .infinity, alignment: isMine ? .trailing : .leading)
         // 地のない文は、続きの発言と行の折り返しを見分けられるだけ空ける
         .padding(.top, starts ? 11 : isMine ? 3 : 9)
     }

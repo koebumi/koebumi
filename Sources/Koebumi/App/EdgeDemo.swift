@@ -138,7 +138,6 @@ enum EdgeDemo {
 @MainActor
 private final class DemoAnswers {
     private weak var window: MeetingWindowAnswers?
-    private var lowering: Task<Void, Never>?
 
     init(_ window: MeetingWindowAnswers) { self.window = window }
 
@@ -151,13 +150,6 @@ private final class DemoAnswers {
         window?.show(DemoAnswer(question: question, answer: found?.answer ?? t("資料にありません", "Not in your documents"),
                                 source: found?.source ?? t("見本なので、パンフレットと電源のことだけに答えます", "This demo only knows about brochures and outlets"),
                                 close: { [weak self] in self?.window?.clear() }))
-        lowering?.cancel()
-        lowering = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(9))
-            // 読んでいる間は閉じない
-            while !Task.isCancelled, self?.window?.isPointerInside == true { try? await Task.sleep(for: .milliseconds(200)) }
-            if !Task.isCancelled { self?.window?.lower() }
-        }
     }
 }
 

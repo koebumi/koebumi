@@ -226,7 +226,6 @@ struct TranscriptSearchField: View {
         .padding(.trailing, search.found.hits.isEmpty ? 9 : 3)
         .frame(minWidth: 120, idealWidth: 250, maxWidth: 250)
         .frame(height: 30)
-        .layoutPriority(1)
         .background(shape.fill(Palette.control))
         .overlay(shape.strokeBorder(focused ? Palette.textSecondary : Palette.controlBorder, lineWidth: focused ? 1.5 : 1))
         .contentShape(shape)

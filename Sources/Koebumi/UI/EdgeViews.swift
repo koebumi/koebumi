@@ -344,12 +344,15 @@ struct EdgeTextField<Accessory: View>: View {
     @State private var focused = false
     @State private var link = EdgeFieldLink()
 
+    private var isBlank: Bool { text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: EdgeWindowMetrics.innerRadius, style: .continuous)
         HStack(spacing: 4) {
             EdgeField(placeholder: placeholder, text: $text, focused: $focused, link: link, submit: submit)
-            if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                accessory
+            // 入れ替わりを動かすと、消えていく途中のボタンが 0.1 秒ほど押せて、送るつもりの 1 回がそちらに渡る
+            if isBlank {
+                accessory.transition(.identity)
             } else {
                 Button { link.send() } label: {
                     Image(systemName: "arrow.up")
@@ -365,8 +368,10 @@ struct EdgeTextField<Accessory: View>: View {
                 .help(sendTitle)
                 .accessibilityLabel(sendTitle)
                 .padding(.trailing, 1)
+                .transition(.identity)
             }
         }
+        .animation(nil, value: isBlank)
         .padding(.leading, 9)
         .padding(.trailing, 4)
         .frame(height: 36)
@@ -486,6 +491,25 @@ final class EdgeFieldInput: NSTextField {
     override func mouseDown(with event: NSEvent) {
         panel?.beginTyping()
         super.mouseDown(with: event)
+    }
+
+    /// 欄を載せている窓。解放中の窓には弱参照を作れず、作ると落ちるので、載せたときに作っておく
+    private weak var home: EdgeWindowPanel?
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if let panel { home = panel }
+    }
+
+    /// 打っている間に欄がなくなったら、キー入力を元のアプリへ返す
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        super.viewWillMove(toWindow: newWindow)
+        // 窓ごと解放されるときは home が空になっていて、返すものもない
+        guard newWindow == nil, let home, home.isTyping else { return }
+        // 画面を作り替えている途中なので、次の回で返す
+        DispatchQueue.main.async { [weak self, weak home] in
+            if self?.window == nil { home?.endTyping() }
+        }
     }
 
     func begin() {

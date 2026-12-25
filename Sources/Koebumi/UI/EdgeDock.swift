@@ -18,6 +18,8 @@ final class EdgeDock {
         var isMotionReduced: @MainActor () -> Bool = { Motion.isReduced }
         /// 質問の欄などでキー入力を受けるか。テストでは、使っている人のキー入力を取らない
         var takesKeyboard = true
+        /// Esc を待つ。押されたら escaped を呼ぶ。返すものを呼ぶと、待つのをやめる
+        var monitorEscape: @MainActor (_ escaped: @escaping @MainActor () -> Void) -> @MainActor () -> Void = Environment.monitorEscape
         var load: @MainActor () -> EdgePosition? = { nil }
         var save: @MainActor (EdgePosition) -> Void = { _ in }
 
@@ -27,6 +29,17 @@ final class EdgeDock {
             environment.load = { defaults.data(forKey: key).flatMap { try? JSONDecoder().decode(EdgePosition.self, from: $0) } }
             environment.save = { defaults.set(try? JSONEncoder().encode($0), forKey: key) }
             return environment
+        }
+
+        /// ほかのアプリがキー入力を受けている間も気付けるようにする（キーは、そのアプリにもそのまま届く）。
+        /// 全体の監視は自分のアプリのキーを受け取らないので、Koebumi で別の会議を読んでいる間のために、アプリの中の監視も付ける
+        static func monitorEscape(_ escaped: @escaping @MainActor () -> Void) -> @MainActor () -> Void {
+            let check: (NSEvent) -> Void = { event in
+                if event.keyCode == KeyNames.escape { MainActor.assumeIsolated { escaped() } }
+            }
+            var monitors = [NSEvent.addLocalMonitorForEvents(matching: .keyDown) { check($0); return $0 }]
+            if AXIsProcessTrusted() { monitors.append(NSEvent.addGlobalMonitorForEvents(matching: .keyDown, handler: check)) }
+            return { for monitor in monitors.compactMap({ $0 }) { NSEvent.removeMonitor(monitor) } }
         }
     }
 
@@ -76,6 +89,8 @@ final class EdgeDock {
     private var isFolding = false
     /// 窓を開いたときの、上の端
     private var windowTop: CGFloat?
+    /// 開いたまま中身を替えたときの、前の中身の大きさ。新しい中身が並ぶまでは前の大きさが返るので、変わってから上の端を決め直す
+    private var staleSize: CGSize?
     /// 押したときの、ポインタの位置と、つまみの左上の角までの長さ
     private var press: (pointer: CGPoint, grab: CGVector, moved: Bool)?
     /// 窓が出てくる動きで、つまみの側へずらす長さ
@@ -85,7 +100,7 @@ final class EdgeDock {
     private var slideTimer: Timer?
     private var settleTimer: Timer?
     private var shadowTimer: Timer?
-    private var escapeMonitor: Any?
+    private var endEscape: (@MainActor () -> Void)?
     private var cancellables: Set<AnyCancellable> = []
 
     init(_ environment: Environment = Environment()) {
@@ -99,6 +114,8 @@ final class EdgeDock {
             panel.animationBehavior = .none
             // 画面共有に映りにくくする。macOS 15 以降は映ることがあるので、画面の文では約束しない
             panel.sharingType = .none
+            // 「Koebumi を隠す」（⌘H）でも、録音中の印は隠さない
+            panel.canHide = false
         }
         // 透明な所のクリックは、ふつうは下のアプリへ通る。はっきり false にすると、ウインドウの四角の全部で受ける。
         // つまみと画面の端とのすき間でも、乗せる・押す・つかむができる
@@ -161,7 +178,8 @@ final class EdgeDock {
     func hide() {
         guard isShown else { return }
         isShown = false
-        // つかんでいる途中や、端へ動いている途中なら、その場で消す。次は端に出す
+        // つかんでいる途中や、端へ動いている途中なら、その場で消す。次は、動かした先の端に出す
+        if press?.moved == true { remember() }
         press = nil
         stopSettling()
         windowPanel.endTyping()
@@ -179,22 +197,20 @@ final class EdgeDock {
     /// 読んでほしいことがある間、窓を閉じずに出す
     func setHeld(_ on: Bool) { change { $0.hold(on, at: environment.now()) } }
     /// 閉じていれば、窓の一部だけを出す。何を出すかは、窓の中身が State.shown で決める
-    func setPeeking(_ on: Bool) { change { $0.peek(on) } }
+    func peek(for seconds: Double) { change { $0.peek(for: seconds, at: environment.now()) } }
+    /// 一部だけを出しているか、出すのを待っていれば、時間を数え直す
+    func extendPeek(for seconds: Double) { change { $0.extendPeek(for: seconds, at: environment.now()) } }
+    func endPeek() { change { $0.endPeek() } }
     /// 窓を閉じる。固定も外す
     func close() {
         windowPanel.endTyping()
-        change { if $0.isOpen { $0.pin(true, at: 0); $0.press() } else { $0.peek(false) } }
+        change { if $0.isOpen { $0.pin(true, at: 0); $0.press() } else { $0.endPeek() } }
     }
 
-    /// Esc を待つ。ほかのアプリがキー入力を受けている間も気付けるようにする（キーは、そのアプリにもそのまま届く）
+    /// Esc を待つ。押されたら State.escaped で知らせる
     func watchEscape(_ on: Bool) {
-        if let escapeMonitor { NSEvent.removeMonitor(escapeMonitor) }
-        escapeMonitor = nil
-        guard on, environment.takesKeyboard, AXIsProcessTrusted() else { return }
-        escapeMonitor = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            guard event.keyCode == KeyNames.escape else { return }
-            MainActor.assumeIsolated { self?.state.escaped.send() }
-        }
+        endEscape?()
+        endEscape = on ? environment.monitorEscape { [weak self] in self?.state.escaped.send() } : nil
     }
 
     private func change(_ body: (inout EdgeHover) -> Void) {
@@ -221,7 +237,13 @@ final class EdgeDock {
     /// 出入りの知らせは届かないことがあるので、知らせはきっかけにだけ使い、今の位置から決める
     func pointerMoved() {
         guard isShown else { return }
-        let pointer = environment.pointer(), window = state.shown == .closed ? .null : windowPanel.frame
+        readPointer()
+        apply()
+    }
+
+    private func readPointer() {
+        // 閉じかけの窓には、載らない
+        let pointer = environment.pointer(), window = state.shown == .closed || isClosing ? .null : windowPanel.frame
         let inWindow = window.contains(pointer), inTab = tabReach.contains(pointer)
         var inside = inWindow || inTab
         // つまみと窓の間を、ゆっくり通る間も、離れたことにしない
@@ -231,13 +253,14 @@ final class EdgeDock {
         }
         if state.isPointerInWindow != inWindow { state.isPointerInWindow = inWindow }
         isOverTab = inTab
-        hover.pointer(inside: inside, buttonDown: press == nil && environment.isButtonDown(), at: environment.now())
-        apply()
+        hover.pointer(inside: inside, onTab: inTab, buttonDown: press == nil && environment.isButtonDown(), at: environment.now())
     }
 
     private var isOverTab = false
 
     func pressed() {
+        // 消えかけのつまみ
+        guard isShown else { return }
         let pointer = environment.pointer()
         // 端へ動いている途中でつかんだら、そこから続ける
         press = (pointer, CGVector(dx: pointer.x - tabFrame.minX, dy: tabFrame.maxY - pointer.y), settling != nil)
@@ -268,13 +291,17 @@ final class EdgeDock {
             apply()
             return pointerMoved()
         }
-        if let new = EdgePlacement.position(dropping: tabFrame, pointer: environment.pointer(), screens: environment.screens()) {
-            position = new
-            environment.save(new)
-        }
+        remember()
         guard !environment.isMotionReduced() else { return land() }
         settling = (tabFrame, environment.now())
         settleTimer = schedule(after: 1 / 120, repeats: true) { $0.settle() }
+    }
+
+    /// つまみを離した場所を覚える
+    private func remember() {
+        guard let new = EdgePlacement.position(dropping: tabFrame, pointer: environment.pointer(), screens: environment.screens()) else { return }
+        position = new
+        environment.save(new)
     }
 
     /// 離したつまみを、端へ進める。着いたら窓を開く
@@ -302,6 +329,9 @@ final class EdgeDock {
 
     /// 決めた時刻が来たか
     func tick() {
+        guard isShown else { return }
+        // 離れた知らせが届いていないことがある
+        readPointer()
         hover.tick(buttonDown: press == nil && environment.isButtonDown(), at: environment.now())
         apply()
     }
@@ -334,7 +364,9 @@ final class EdgeDock {
     private func openWindow(_ stage: EdgeHover.Stage) {
         let isNew = state.shown == .closed
         isClosing = false
+        windowPanel.isLeaving = false
         if state.shown != stage {
+            staleSize = isNew ? nil : windowHosting.fittingSize
             state.shown = stage
             windowTop = nil
         }
@@ -353,6 +385,7 @@ final class EdgeDock {
     private func closeWindow() {
         guard state.shown != .closed, !isClosing else { return }
         isClosing = true
+        windowPanel.isLeaving = true
         watch?.invalidate()
         watch = nil
         watchEscape(false)
@@ -454,8 +487,13 @@ final class EdgeDock {
         windowHosting.layoutSubtreeIfNeeded()
         let size = windowHosting.fittingSize
         guard size.width > 0, size.height > 0 else { return }
+        if let stale = staleSize {
+            windowTop = nil
+            if size != stale { staleSize = nil }
+        }
         var frame = EdgePlacement.window(size, tab: tabFrame, side: side, in: screen.visible, top: windowTop)
-        if windowTop == nil { windowTop = frame.maxY }
+        // 小さい中身では、つまみから離れないように端が動くことがある。計算した高さではなく、置いた高さを保つ
+        windowTop = frame.maxY
         frame.origin.x += side == .right ? slide : -slide
         let grew = windowPanel.frame.size != frame.size
         move(windowPanel, frame)
@@ -480,7 +518,15 @@ final class EdgeWindowPanel: FloatingPanel {
     var onTyping: @MainActor (Bool) -> Void = { _ in }
     var onEscape: @MainActor () -> Void = {}
 
+    /// 消えていく間。ignoresMouseEvents は、一度変えると、透明な角を下のアプリへ通す元の状態に戻せない
+    var isLeaving = false
+
     override var canBecomeKey: Bool { isTyping && takesKeyboard }
+
+    override func sendEvent(_ event: NSEvent) {
+        if isLeaving, [.leftMouseDown, .rightMouseDown, .otherMouseDown].contains(event.type) { return }
+        super.sendEvent(event)
+    }
 
     func beginTyping() {
         guard !isTyping else { return }

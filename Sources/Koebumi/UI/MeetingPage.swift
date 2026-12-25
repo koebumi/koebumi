@@ -207,7 +207,7 @@ private struct FinishedMeetingView: View {
             HStack(spacing: 8) {
                 SegmentedControl(selection: Binding(get: { tab }, set: { target = nil; chosenTab = $0 }), options: MeetingTab.allCases, title: \.title)
                 Spacer(minLength: 4)
-                if tab == .transcript, !document.rows.isEmpty { TranscriptSearchField(search: search) }
+                if tab == .transcript, !document.rows.isEmpty { TranscriptSearchField(search: search).layoutPriority(1) }
                 MenuButton(trailing: true, entries: exportEntries) {
                     Label(copied ? t("コピーしました", "Copied") : t("書き出す", "Export"), systemImage: copied ? "checkmark" : "square.and.arrow.up")
                 }

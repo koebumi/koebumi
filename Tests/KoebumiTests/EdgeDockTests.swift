@@ -15,6 +15,8 @@ final class EdgeBench {
     var now = 0.0
     var isMotionReduced = false
     var saved: EdgePosition?
+    /// Esc を待っている数
+    var escapes = 0
 
     func environment() -> EdgeDock.Environment {
         var e = EdgeDock.Environment()
@@ -25,6 +27,10 @@ final class EdgeBench {
         e.now = { self.now }
         e.isMotionReduced = { self.isMotionReduced }
         e.takesKeyboard = false
+        e.monitorEscape = { _ in
+            self.escapes += 1
+            return { self.escapes -= 1 }
+        }
         e.load = { self.saved }
         e.save = { self.saved = $0 }
         return e
@@ -253,7 +259,7 @@ extension EdgeDock {
         var hover = opened()
         hover.beginDrag()
         hover.pointer(inside: false, buttonDown: false, at: 1)
-        hover.peek(true)
+        hover.peek(for: 9, at: 1)
         #expect(hover.stage == .closed && hover.nextCheck == nil)
         // 着いた所にポインタがなくても、少しの間は出しておく
         hover.endDrag(at: 2)
@@ -270,19 +276,73 @@ extension EdgeDock {
         #expect(hover.stage == .open && hover.isPinned && hover.nextCheck == nil)
     }
 
-    @Test func anAnswerPeeksOnlyWhileClosed() {
+    @Test func anAnswerPeeksForAWhile() {
         var hover = EdgeHover()
-        hover.peek(true)
-        #expect(hover.stage == .peek)
-        hover.pointer(inside: true, buttonDown: false, at: 0)
-        hover.tick(buttonDown: false, at: 0.12)
+        hover.peek(for: 9, at: 0)
+        #expect(hover.stage == .peek && hover.nextCheck == 9)
+        hover.extendPeek(for: 9, at: 5)
+        hover.tick(buttonDown: false, at: 13.9)
+        #expect(hover.stage == .peek, "続きが届いたら、時間を数え直す")
+        hover.tick(buttonDown: false, at: 14)
+        #expect(hover.stage == .closed && hover.nextCheck == nil)
+        hover.extendPeek(for: 9, at: 15)
+        #expect(hover.stage == .closed, "閉じた後に続きが届いても、出し直さない")
+        // つまみに載せて開いて読んだ答えは、閉じた後にもう一度出さない
+        hover.peek(for: 9, at: 20)
+        hover.pointer(inside: true, buttonDown: false, at: 21)
+        hover.tick(buttonDown: false, at: 21.12)
         #expect(hover.stage == .open)
-        hover.peek(true)
-        hover.peek(false)
-        #expect(hover.stage == .open)
+        hover.pointer(inside: false, buttonDown: false, at: 22)
+        hover.tick(buttonDown: false, at: 22.45)
+        #expect(hover.stage == .closed)
+    }
+
+    /// 窓が閉じるのを待つ間に届いた答えは、閉じる代わりに出す
+    @Test func anAnswerArrivingBeforeTheWindowClosesIsShown() {
+        var hover = opened()
         hover.pointer(inside: false, buttonDown: false, at: 1)
-        hover.tick(buttonDown: false, at: 2)
-        #expect(hover.stage == .closed, "開いて読んだ答えを、閉じた後にもう一度出さない")
+        hover.peek(for: 9, at: 1.3)
+        #expect(hover.stage == .open)
+        hover.tick(buttonDown: false, at: 1.45)
+        #expect(hover.stage == .peek && hover.nextCheck == 10.3)
+        hover.tick(buttonDown: false, at: 10.3)
+        #expect(hover.stage == .closed)
+        // 残りがわずかなら、読める長さにする
+        hover = opened()
+        hover.peek(for: 9, at: 1)
+        hover.pointer(inside: false, buttonDown: false, at: 9)
+        hover.tick(buttonDown: false, at: 9.45)
+        #expect(hover.stage == .peek && hover.nextCheck == 11.45)
+        // 時間が過ぎていれば、そのまま閉じる。押して閉じたときも出さない
+        hover = opened()
+        hover.peek(for: 9, at: 1)
+        hover.pointer(inside: false, buttonDown: false, at: 20)
+        hover.tick(buttonDown: false, at: 20.45)
+        #expect(hover.stage == .closed)
+        hover = opened()
+        hover.press()
+        hover.peek(for: 9, at: 1)
+        hover.press()
+        #expect(hover.stage == .closed)
+    }
+
+    /// 答えだけの窓に載せても、全体は開かない。載せている間は時間を止める
+    @Test func readingAnAnswerStopsItsTime() {
+        var hover = EdgeHover()
+        hover.peek(for: 9, at: 0)
+        hover.pointer(inside: true, onTab: false, buttonDown: false, at: 3)
+        #expect(hover.nextCheck == nil)
+        hover.tick(buttonDown: false, at: 60)
+        #expect(hover.stage == .peek)
+        hover.pointer(inside: false, buttonDown: false, at: 60)
+        #expect(hover.nextCheck == 66, "離れたら、残りの 6 秒を続ける")
+        hover.pointer(inside: true, onTab: false, buttonDown: false, at: 65.5)
+        hover.pointer(inside: false, buttonDown: false, at: 70)
+        #expect(hover.nextCheck == 72, "残りが短ければ 2 秒")
+        // つまみに載せると、全体を開く
+        hover.pointer(inside: true, onTab: true, buttonDown: false, at: 71)
+        hover.tick(buttonDown: false, at: 71.12)
+        #expect(hover.stage == .open)
     }
 }
 
@@ -429,6 +489,76 @@ extension EdgeDock {
         bench.now += 0.12
         dock.tick()
         #expect(dock.hover.stage == .open)
+    }
+
+    /// 閉じるときと、消えかけのとき
+    @Test func aLeavingDockIgnoresTheHand() async {
+        let bench = EdgeBench(), dock = bench.dock()
+        defer { dock.removeFromScreen() }
+        #expect(dock.panels.allSatisfy { !$0.canHide }, "⌘H で隠れない")
+        dock.show()
+        dock.setPinned(true)
+        dock.watchEscape(true)
+        #expect(bench.escapes == 1)
+        dock.close()
+        #expect(bench.escapes == 0, "閉じるときに、Esc を待つのをやめる")
+        // 閉じかけの窓に入った直後に消す
+        bench.pointer = CGPoint(x: dock.windowPanel.frame.midX, y: dock.windowPanel.frame.midY)
+        dock.pointerMoved()
+        #expect(!dock.state.isPointerInWindow)
+        dock.hide()
+        #expect(!dock.state.isPointerInWindow)
+        // 消えかけのつまみを押しても、次に固定で開かない
+        bench.pointer = CGPoint(x: dock.tabFrame.midX, y: dock.tabFrame.maxY - 20)
+        dock.pressed()
+        dock.released()
+        bench.pointer = .zero
+        dock.show()
+        dock.released()
+        #expect(!dock.hover.isPinned && dock.hover.stage == .closed)
+    }
+
+    /// 離れた知らせが届かなくても、ポインタのない所では開かない
+    @Test func aMissedExitDoesNotOpenTheWindow() {
+        let bench = EdgeBench(), dock = bench.dock()
+        defer { dock.removeFromScreen() }
+        dock.show()
+        bench.point(dock, at: CGPoint(x: dock.tabFrame.midX, y: dock.tabFrame.maxY - 20))
+        bench.pointer = .zero
+        bench.now += 0.2
+        dock.tick()
+        #expect(dock.hover.stage == .closed && dock.hover.nextCheck == nil)
+    }
+
+    /// つかんで動かしている途中で録音が終わっても、動かした先を覚える
+    @Test func hidingWhileDraggingRemembersThePlace() {
+        let bench = EdgeBench(), dock = bench.dock()
+        defer { dock.removeFromScreen() }
+        dock.show()
+        bench.pointer = CGPoint(x: dock.tabFrame.midX, y: dock.tabFrame.maxY - 20)
+        dock.pressed()
+        bench.pointer = CGPoint(x: EdgeBench.main.frame.minX + 200, y: -29500)
+        dock.dragged()
+        dock.hide()
+        #expect(bench.saved?.side == .left)
+        dock.show()
+        #expect(dock.state.side == .left && dock.tabFrame.minX == EdgeBench.main.visible.minX + 4)
+    }
+
+    /// Koebumi が前面のときも、Esc に気付く。キーは、そのまま届く
+    @Test func escapeIsNoticedInsideTheApp() throws {
+        var count = 0
+        let end = EdgeDock.Environment.monitorEscape { count += 1 }
+        func press(_ code: UInt16) throws {
+            NSApplication.shared.sendEvent(try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil,
+                                                                        characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: code)))
+        }
+        try press(53)
+        try press(0)
+        #expect(count == 1)
+        end()
+        try press(53)
+        #expect(count == 1)
     }
 
     /// 外した画面の場所は消さない。つなぎ直したら戻る
@@ -662,12 +792,164 @@ extension EdgeDock {
         bench.pointer = CGPoint(x: dock.windowPanel.frame.midX, y: dock.windowPanel.frame.midY)
         dock.pointerMoved()
         #expect(answers.isPointerInside)
+        // 読んでいる間は、全体を開かず、消えもしない
+        try await Task.sleep(for: .milliseconds(300))
+        let reading = dock.windowPanel.frame
+        bench.now += 60
+        dock.tick()
+        try await Task.sleep(for: .milliseconds(60))
+        #expect(dock.state.shown == .peek && dock.hover.stage == .peek && dock.windowPanel.frame == reading)
         bench.pointer = .zero
         dock.pointerMoved()
         #expect(!answers.isPointerInside)
         answers.lower()
         #expect(await EdgeBench.wait { !dock.windowPanel.isVisible })
         #expect(answers.answer != nil, "開いた窓には残る")
+    }
+
+    /// 質問を送った後、窓が閉じるのを待つ間に「考えています」が出て、続きが後から届く
+    @Test func theAnswerToAQuestionIsShownAfterTheWindowCloses() async throws {
+        let bench = EdgeBench(), (indicator, _) = make(bench, Log())
+        let dock = indicator.dock, answers = indicator.answers
+        defer { dock.removeFromScreen() }
+        try await open(indicator)
+        dock.setPinned(false)
+        bench.point(dock, at: .zero, for: 0.3)
+        #expect(dock.state.shown == .open)
+        answers.show(Text("考えています"))
+        answers.show(Text("500 部の予定です。"), opens: false)
+        bench.now += 0.2
+        dock.tick()
+        #expect(dock.state.shown == .peek)
+        #expect(await EdgeBench.wait { dock.windowPanel.frame.height < 80 })
+        // 答えが伸びても、上の端は動かない
+        try await Task.sleep(for: .milliseconds(300))
+        let first = dock.windowPanel.frame
+        answers.show(Text("500 部の予定です。\n印刷に 5 日かかります。\n原稿は金曜までに要ります。\n部数は後から変えられます。"), opens: false)
+        #expect(await EdgeBench.wait { dock.windowPanel.frame.height > first.height + 30 })
+        #expect(dock.windowPanel.frame.maxY == first.maxY)
+        bench.now += 9
+        dock.tick()
+        #expect(await EdgeBench.wait { !dock.windowPanel.isVisible })
+        answers.show(Text("続き"), opens: false)
+        #expect(dock.state.shown == .closed)
+    }
+
+    /// 閉じかけの「記録を止める」は押せず、Esc を待つものも残らない
+    @Test func aClosingWindowCannotBePressed() async throws {
+        let bench = EdgeBench(), (indicator, _) = make(bench, Log())
+        let dock = indicator.dock, window = dock.windowPanel
+        defer { dock.removeFromScreen() }
+        try await open(indicator)
+        try await click(window, 40, top: 22)
+        #expect(bench.escapes == 1)
+        dock.state.escaped.send()
+        try await Task.sleep(for: .milliseconds(60))
+        #expect(bench.escapes == 0)
+        dock.close()
+        try await click(window, 40, top: 22)
+        #expect(bench.escapes == 0)
+        #expect(await EdgeBench.wait { !window.isVisible })
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(bench.escapes == 0)
+    }
+
+    /// 打っている間に、質問の欄がなくなる
+    @Test func losingTheFieldEndsTyping() async throws {
+        let bench = EdgeBench(), (indicator, _) = make(bench, Log())
+        let dock = indicator.dock, panel = dock.windowPanel
+        defer { dock.removeFromScreen() }
+        indicator.answers.asking = .init(ask: { _ in true }, answerNow: {})
+        try await open(indicator)
+        dock.setPinned(false)
+        panel.beginTyping()
+        panel.makeFirstResponder(try #require(views(dock).compactMap { $0 as? NSTextField }.first { $0.isEditable }))
+        bench.point(dock, at: .zero, for: 60)
+        #expect(panel.isTyping && dock.hover.stage == .open)
+        indicator.answers.asking = nil
+        #expect(await EdgeBench.wait { !panel.isTyping })
+        bench.now += 0.5
+        dock.tick()
+        #expect(dock.hover.stage == .closed)
+    }
+
+    /// 打っている途中で、窓が欄ごと解放されても落ちない（解放中の窓に弱参照を作ると、実行時に止まる）
+    @Test func aWindowReleasedWhileTypingDoesNotCrash() async throws {
+        weak var gone: EdgeWindowPanel?
+        autoreleasepool {
+            let panel = EdgeWindowPanel()
+            panel.takesKeyboard = false
+            panel.contentView = EdgeFieldInput()
+            panel.beginTyping()
+            #expect(panel.isTyping)
+            gone = panel
+        }
+        #expect(await EdgeBench.wait { gone == nil })
+    }
+
+    /// 変換している途中で、質問の欄の状態が変わっても、変換は決まらない
+    @Test func composingSurvivesAnUpdate() async throws {
+        let bench = EdgeBench(), (indicator, _) = make(bench, Log())
+        let dock = indicator.dock, panel = dock.windowPanel
+        defer { dock.removeFromScreen() }
+        indicator.answers.asking = .init(ask: { _ in true }, answerNow: {})
+        try await open(indicator)
+        let field = try #require(views(dock).compactMap { $0 as? NSTextField }.first { $0.isEditable })
+        panel.beginTyping()
+        panel.makeFirstResponder(field)
+        let editor = try #require(field.currentEditor() as? NSTextView)
+        editor.insertText("ブースは", replacementRange: NSRange(location: NSNotFound, length: 0))
+        editor.setMarkedText("どこ", selectedRange: NSRange(location: 2, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
+        for (problem, can) in [(nil, false), ("資料を読んでいます", false), (nil, true)] as [(String?, Bool)] {
+            indicator.answers.asking = .init(problem: problem, canAnswerNow: can, ask: { _ in true }, answerNow: {})
+            try await Task.sleep(for: .milliseconds(60))
+            panel.contentView?.layoutSubtreeIfNeeded()
+            #expect(editor.hasMarkedText() && editor.string == "ブースはどこ")
+        }
+    }
+
+    /// 打ちかけの質問は、同じ会議の間は残し、次の会議には持ち越さない
+    @Test func theDraftQuestionEndsWithTheMeeting() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("koebumi-ask-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = MeetingStore(root: root)
+        var dependencies = MeetingController.Dependencies()
+        dependencies.store = { store }
+        dependencies.settings = { SettingsStore(preview: AppSettings()) }
+        dependencies.makeCapture = { QuietCapture() }
+        dependencies.obstacle = { _ in "まだ" }
+        dependencies.isDictating = { false }
+        dependencies.requestMicrophone = { true }
+        dependencies.freeSpace = { _ in 10_000_000_000 }
+        dependencies.onFinished = { _, _ in }
+        let controller = MeetingController(dependencies)
+        func record() async throws {
+            controller.start(.online)
+            #expect(await EdgeBench.wait { controller.phase == .recording })
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        let bench = EdgeBench(), indicator = MeetingIndicatorController(controller: controller, settings: SettingsStore(preview: AppSettings()), navigation: Navigation(), store: { store },
+                                                                        dock: EdgeDock(bench.environment()), isPageInFront: { false }, open: {})
+        let dock = indicator.dock
+        defer { dock.removeFromScreen() }
+        indicator.answers.asking = .init(ask: { _ in true }, answerNow: {})
+        func field() throws -> NSTextField { try #require(views(dock).compactMap { $0 as? NSTextField }.first { $0.isEditable }) }
+        try await record()
+        try await open(indicator)
+        dock.windowPanel.beginTyping()
+        dock.windowPanel.makeFirstResponder(try field())
+        try #require(try field().currentEditor() as? NSTextView).insertText("途中", replacementRange: NSRange(location: NSNotFound, length: 0))
+        dock.close()
+        #expect(await EdgeBench.wait { !dock.windowPanel.isVisible })
+        try await open(indicator)
+        #expect(try field().stringValue == "途中")
+        controller.stop()
+        #expect(await EdgeBench.wait { !dock.tabPanel.isVisible })
+        try await record()
+        try await open(indicator)
+        #expect(try field().stringValue.isEmpty)
+        controller.stop()
+        #expect(await EdgeBench.wait { !dock.isShown })
     }
 
     /// キー入力を受けるのは、質問の欄を押したときだけ。送るか Esc で返す
@@ -733,9 +1015,11 @@ extension EdgeDock {
         panel.beginTyping()
         panel.makeFirstResponder(field)
         let editor = try #require(field.currentEditor() as? NSTextView)
+        let narrow = field.frame.width
         editor.insertText("ブースは", replacementRange: NSRange(location: NSNotFound, length: 0))
         editor.setMarkedText("どこ", selectedRange: NSRange(location: 2, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
-        try await Task.sleep(for: .milliseconds(60))
+        // 幅の狭い送るボタンに替わると、欄が広がる
+        #expect(await EdgeBench.wait { panel.contentView?.layoutSubtreeIfNeeded(); return field.frame.width > narrow + 20 })
         try await press()
         #expect(log.asked == ["ブースはどこ"] && !editor.hasMarkedText())
         #expect(field.stringValue == "ブースはどこ" && panel.isTyping, "受け取られなければ、文を残して打ち続けられる")
@@ -851,4 +1135,13 @@ extension EdgeDock {
         print("1,000 発言の窓を開く: \(Int(seconds * 1000)) ミリ秒")
         #expect(seconds < 0.5)
     }
+}
+
+/// 音を出さない装置
+private final class QuietCapture: MeetingCapture, @unchecked Sendable {
+    var now: TimeInterval { 5 }
+    var isOtherAppPlaying: Bool { false }
+    func selectMicrophone(_ uid: String?) {}
+    func start(_ kind: Meeting.Kind, deliver: @escaping @Sendable (MeetingChannel, [Float], TimeInterval) -> Void) async throws {}
+    func stop() async {}
 }

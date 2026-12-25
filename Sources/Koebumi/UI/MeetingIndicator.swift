@@ -69,7 +69,14 @@ final class MeetingIndicatorController {
             }
         }
         .store(in: &cancellables)
-        answers.peek = { [weak self] in self?.peek($0) }
+        answers.peek = { [weak self] in self?.peek(for: $0) }
+        answers.extend = { [weak self] seconds in
+            if let self, !model.isGuiding { self.dock.extendPeek(for: seconds) }
+        }
+        answers.lowerPeek = { [weak self] in
+            // 案内が出ている間に、前の答えを下げられても、案内は閉じない
+            if let self, !model.isGuiding { self.dock.endPeek() }
+        }
         // 窓を開くと、答えの場所にもポインタが載る。答えだけを出している間も同じ
         dock.state.$isPointerInWindow.removeDuplicates().sink { [answers] in answers.isPointerInside = $0 }.store(in: &cancellables)
         // つまみに触れるか、窓を開いたら、案内はもう要らない
@@ -88,6 +95,8 @@ final class MeetingIndicatorController {
             .receive(on: RunLoop.main)
             .sink { [weak self] in self?.update() }
             .store(in: &cancellables)
+        // 打ちかけの質問を、次の会議に持ち越さない。欄が打つのをやめるとき（上の update）に文を書き戻すので、その後で消す
+        controller.$phase.removeDuplicates().filter { $0 != .recording }.receive(on: RunLoop.main).sink { [model] _ in model.question = "" }.store(in: &cancellables)
     }
 
     /// 録音中の会議か一覧を開いていれば、経過時間も止めるボタンもそこにある。別の会議を読んでいるときは出す
@@ -119,14 +128,11 @@ final class MeetingIndicatorController {
         if isNew { startGuide() }
     }
 
-    /// 答えだけの窓を出すか、しまう。案内が出ていれば、答えに替える
-    private func peek(_ on: Bool) {
-        if on {
-            guiding?.cancel()
-            model.isGuiding = false
-        }
-        // 案内が出ている間に、前の答えの時間が来ても、案内は閉じない
-        if on || !model.isGuiding { dock.setPeeking(on) }
+    /// 答えだけの窓を出す。案内が出ていれば、答えに替える
+    private func peek(for seconds: Double) {
+        guiding?.cancel()
+        model.isGuiding = false
+        dock.peek(for: seconds)
     }
 
     // MARK: 初めての案内
@@ -141,7 +147,7 @@ final class MeetingIndicatorController {
             guard !Task.isCancelled, let self, dock.hover.stage == .closed, !dock.hover.isInside, !dock.hover.isDragging, controller.warnings.isEmpty, !guide.isDone() else { return }
             model.isGuiding = true
             guide.finish()
-            dock.setPeeking(true)
+            dock.peek(for: .infinity)
             try? await Task.sleep(for: .seconds(guide.duration))
             if !Task.isCancelled { endGuide() }
         }
@@ -153,7 +159,7 @@ final class MeetingIndicatorController {
         guard model.isGuiding, dock.hover.stage == .peek else { return }
         // 状態を変えている途中で呼ばれるので、次の回で閉じる
         DispatchQueue.main.async { [weak self] in
-            if let self, model.isGuiding { dock.setPeeking(false) }
+            if let self, model.isGuiding { dock.endPeek() }
         }
     }
 
@@ -184,16 +190,20 @@ final class MeetingWindowAnswers: ObservableObject {
     @Published var asking: Asking?
     /// 答えを出している窓に、ポインタが載っているか。載っている間は、答えを替えない
     @Published fileprivate(set) var isPointerInside = false
-    fileprivate var peek: @MainActor (Bool) -> Void = { _ in }
+    fileprivate var peek: @MainActor (Double) -> Void = { _ in }
+    fileprivate var extend: @MainActor (Double) -> Void = { _ in }
+    fileprivate var lowerPeek: @MainActor () -> Void = {}
 
-    /// 最新の答えを出す。閉じていれば、答えだけの窓を開く。中身だけが変わるとき（続きが届いたなど）は、opens を false にする
-    func show(_ answer: some View, opens: Bool = true) {
+    /// 最新の答えを出す。閉じていれば、答えだけの窓を seconds の間開く。開いていれば、窓が閉じるときに、残りの時間だけ出す。
+    /// 中身だけが変わるとき（続きが届いたなど）は、opens を false にする。まだ出していれば時間を数え直し、もう閉じていれば出し直さない。
+    /// ポインタが載っている間は、時間を止める
+    func show(_ answer: some View, opens: Bool = true, for seconds: Double = 9) {
         self.answer = AnyView(answer)
-        if opens { peek(true) }
+        if opens { peek(seconds) } else { extend(seconds) }
     }
 
-    /// 答えだけの窓を閉じる。答えは、開いた窓には残る
-    func lower() { peek(false) }
+    /// 答えだけの窓を、時間を待たずに閉じる。答えは、開いた窓には残る
+    func lower() { lowerPeek() }
 
     /// 答えをなくす
     func clear() {
@@ -333,7 +343,11 @@ struct MeetingWindowView: View {
         .onChange(of: dock.isPointerInWindow) { _, inside in if !inside { model.isConfirming = false } }
         .onReceive(dock.escaped) { model.isConfirming = false }
         .onChange(of: model.isConfirming, initial: true) { _, confirming in model.actions.watchEscape(confirming) }
-        .onDisappear { model.isConfirming = false }
+        .onDisappear {
+            model.isConfirming = false
+            // 消えた後の変更は、onChange に届かない
+            model.actions.watchEscape(false)
+        }
     }
 
     private var recording: some View {
@@ -379,6 +393,8 @@ struct MeetingWindowView: View {
                 Button(t("直前の話に答える", "Answer the last remark")) {
                     // 送ると、送るボタンのあった所にこのボタンが出る。続けて 2 回押しても、別の質問を送らない
                     guard sentAt.map({ .now - $0 > .seconds(max(0.6, NSEvent.doubleClickInterval)) }) ?? true else { return }
+                    // 打った直後、送るボタンに替わる前に押された 1 回も、別の質問にしない
+                    guard model.question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
                     asking.answerNow()
                 }
                 .buttonStyle(EdgeButtonStyle(kind: .strong))
