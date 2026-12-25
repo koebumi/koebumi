@@ -37,7 +37,7 @@ struct SettingsScreenState {
     @MainActor static func current(_ settings: AppSettings) -> SettingsScreenState {
         SettingsScreenState(settings: settings, updaterAvailable: Updater.shared.isAvailable,
                             usesClaudeCode: DictionarySkill.claudeCodeUsed, presentModels: LocalModelStore.shared.present,
-                            meetingPhase: MeetingController.shared.phase)
+                            meetingPhase: MeetingController.shared.phase, answersInMeetings: true)
     }
 
     var engines: SpeechEngineSections {
@@ -164,7 +164,7 @@ struct SettingEntry {
                   keywords: ["会議", "資料", "カンペ", "回答", "OpenAI", "meeting", "documents", "cue"], isShown: state.answersInMeetings),
             .init(page: .engines, ja: "資料にないことは、一般的な知識で答える", en: "Use general knowledge when documents don’t have it",
                   keywords: ["会議", "質問", "meeting", "question"], isShown: state.answersInMeetings),
-            .init(page: .engines, ja: "ほかのアプリの上に、最新の答えを出す", en: "Show the latest answer over other apps",
+            .init(page: .engines, ja: "つまみの横に、最新の答えを出す", en: "Show the latest answer beside the edge tab",
                   keywords: ["会議", "質問", "小さな窓", "meeting", "question"], isShown: state.answersInMeetings),
         ]
     }

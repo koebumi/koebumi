@@ -311,6 +311,7 @@ struct TestHomeTests {
             .environmentObject(Navigation.shared)
             .environmentObject(Self.controller)
             .environmentObject(SystemStatus(controller: Self.controller))
+            .environment(\.meetingCues, MeetingCues(preview: [], settings: SettingsStore(preview: settings), materials: CueMaterialStore(preview: [])))
             .environment(\.isSnapshot, true)
             .frame(width: 860, height: 2400)
         let hosting = NSHostingView(rootView: view)

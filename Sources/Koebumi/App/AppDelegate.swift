@@ -83,6 +83,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if let id = MeetingController.shared.meetingID { Navigation.shared.open(meeting: id) } else { Navigation.shared.go(.meetings) }
             self?.showMainWindow()
         })
+        meetingIndicator.connect(.shared)
         meetings.$phase.removeDuplicates().dropFirst().receive(on: RunLoop.main)
             .sink { [weak self] _ in self?.rebuildMenu() }
             .store(in: &cancellables)
@@ -211,6 +212,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             .environmentObject(Navigation.shared)
             .environmentObject(controller)
             .environment(\.isSnapshot, snapshot)
+            .environment(\.meetingCues, snapshot ? nil : .shared)
         let w = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 1100, height: 740),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],

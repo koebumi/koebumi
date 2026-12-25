@@ -222,7 +222,7 @@ enum TextInserter {
     }
 
     /// Koebumi が前面のアプリでないまま、キー入力だけを受けている窓（録音中の質問の欄）があるか。貼り付けた文は、前面のアプリではなく、その欄に入る
-    private static var isTypingInPanel: Bool { (NSApp?.keyWindow as? EdgeWindowPanel)?.isTyping == true }
+    static var isTypingInPanel: Bool { (NSApp?.keyWindow as? EdgeWindowPanel)?.isTyping == true }
 
     static func focusedElement() -> AXUIElement? {
         if isTypingInPanel { return focusedElement(of: AXUIElementCreateApplication(ProcessInfo.processInfo.processIdentifier)) }

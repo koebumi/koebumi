@@ -768,6 +768,8 @@ struct SegmentedControl<Value: Hashable>: View {
     var title: (Value) -> String
     var symbol: ((Value) -> String)? = nil
     var iconOnly = false
+    /// まだ見ていないものがある印を付けるか
+    var isMarked: (Value) -> Bool = { _ in false }
     @Namespace private var namespace
 
     var body: some View {
@@ -780,6 +782,7 @@ struct SegmentedControl<Value: Hashable>: View {
                     HStack(spacing: 5) {
                         if let symbol { Image(systemName: symbol(option)).font(.system(size: 11.5, weight: .medium)) }
                         if !iconOnly { Text(title(option)) }
+                        if isMarked(option) { Circle().fill(Palette.text).frame(width: 6, height: 6).accessibilityLabel(t("新着あり", "New")) }
                     }
                     .font(.ui(12.5, selected ? .medium : .regular))
                     .foregroundStyle(selected ? Palette.text : Palette.textSecondary)

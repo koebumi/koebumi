@@ -332,7 +332,7 @@ struct EdgeLevelBars: NSViewRepresentable {
 
 // MARK: - 1 行の欄
 
-/// 窓の中の、1 行の欄。押したときだけ、窓がキー入力を受ける。空の間は右に accessory を、文があれば送るボタンを出す
+/// 1 行の欄。端の窓では、押したときだけ、窓がキー入力を受ける。空の間は右に accessory を、文があれば送るボタンを出す
 struct EdgeTextField<Accessory: View>: View {
     var placeholder: String
     /// 送るボタンの名前
@@ -454,7 +454,8 @@ struct EdgeField: NSViewRepresentable {
             switch command {
             case #selector(NSResponder.insertNewline(_:)): send()
             // 打ちかけの文は残す
-            case #selector(NSResponder.cancelOperation(_:)): control.window?.cancelOperation(nil)
+            case #selector(NSResponder.cancelOperation(_:)):
+                if let panel = control.window as? EdgeWindowPanel { panel.cancelOperation(nil) } else { control.window?.makeFirstResponder(nil) }
             default: return false
             }
             return true
@@ -476,7 +477,7 @@ struct EdgeField: NSViewRepresentable {
             }
             field.text = ""
             input.stringValue = ""
-            // 送ったら会議へ戻る。続けて聞くときは、もう一度押す
+            // 端の窓では、送ったら会議へ戻る。続けて聞くときは、もう一度押す
             (input.window as? EdgeWindowPanel)?.endTyping()
         }
     }

@@ -34,6 +34,12 @@ enum SnapshotCues {
     }
     static let cutOff = cue(8, t("予算はいくらですか", "What’s the budget?"), at: 866, t("40 万円です。\n- うち印刷が", "400,000 yen.\n- Of that, printing"), state: .finished) { $0.completed = nil }
 
+    /// 画面で見せる、送れない理由と失敗
+    static let budget = MeetingCues.Pause(reason: t("この会議で約 $1 使ったので、自動で答えるのを止めました", "Stopped answering automatically: this meeting has used about $1"), canResume: false, isSpending: true)
+    static let unpaid = MeetingCues.Pause(reason: t("OpenAI の残高がありません。", "Your OpenAI account is out of credit."), link: URL(string: "https://platform.openai.com"))
+    static let unchecked = MeetingCues.Failure(cue: 9, question: t("それっていつまでですか", "When is that due?"), reason: t("OpenAI から 10 秒返事がありませんでした。", "No response from OpenAI for 10 seconds."))
+    static let deaf = t("音声認識のモデルを使えません。", "The speech model isn’t available.")
+
     static func materials() -> CueMaterialStore {
         CueMaterialStore(preview: [(t("準備メモ.pdf", "Prep notes.pdf"), .ready(tokens: 2300)), (t("展示会の計画.pptx", "Exhibition plan.pptx"), .ready(tokens: 8100)),
                                    (t("古い見積もり.docx", "Old quote.docx"), .problem(MaterialReader.Problem.missing.localizedDescription))])
@@ -44,9 +50,11 @@ enum SnapshotCues {
     static let asked = (10..<13).map { cue($0, t("質問 \($0 - 9) の答えは", "What about item \($0 - 9)?"), at: nil, "", state: .waiting) }
 
     static func cues(_ meeting: Meeting, _ list: [MeetingCue] = [], isOn: Bool = true, isGeneral: Bool = false, materials: CueMaterialStore? = nil, isActive: Bool = true,
-                     preparation: MeetingCues.Preparation = .ready, pause: MeetingCues.Pause? = nil, failure: MeetingCues.Failure? = nil) -> MeetingCues {
+                     preparation: MeetingCues.Preparation = .ready, pause: MeetingCues.Pause? = nil, failure: MeetingCues.Failure? = nil,
+                     isCatchingUp: Bool = false, hearingProblem: String? = nil) -> MeetingCues {
         MeetingCues(preview: list, settings: SettingsStore(preview: settings(isOn: isOn, isGeneral: isGeneral)), materials: materials ?? self.materials(),
-                    kind: meeting.kind, meeting: meeting.id, isActive: isActive, preparation: preparation, pause: pause, failure: failure)
+                    kind: meeting.kind, meeting: meeting.id, isActive: isActive, preparation: preparation, pause: pause, failure: failure,
+                    isCatchingUp: isCatchingUp, hearingProblem: hearingProblem)
     }
 
     static func settings(isOn: Bool, isGeneral: Bool = false) -> AppSettings {

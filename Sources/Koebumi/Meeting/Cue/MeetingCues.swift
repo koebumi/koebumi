@@ -654,12 +654,13 @@ final class MeetingCues: ObservableObject {
 
     /// 画像の書き出しとテストの見本。何も送らない
     init(preview cues: [MeetingCue], settings: SettingsStore, materials: CueMaterialStore, kind: Meeting.Kind = .online, meeting: UUID? = nil, isActive: Bool = true,
-         preparation: Preparation = .ready, pause: Pause? = nil, failure: Failure? = nil) {
+         preparation: Preparation = .ready, pause: Pause? = nil, failure: Failure? = nil, isCatchingUp: Bool = false, hearingProblem: String? = nil) {
         dependencies = Dependencies(settings: settings, materials: materials, key: { _ in nil }, announce: { _ in })
         (self.settings, self.materials) = (settings, materials)
         isOn = settings.settings.meetingCueOn
         isGeneral = settings.settings.meetingCueGeneral
         (self.cues, self.kind, self.isActive, self.preparation, self.pause, self.failure) = (cues, kind, isActive, preparation, pause, failure)
+        (self.isCatchingUp, self.hearingProblem) = (isCatchingUp, hearingProblem)
         meetingID = meeting
         materialIDs = materials.items.map(\.id)
         turns = [Turn(id: 0, speaker: .others, text: "", start: 0, end: 0)]

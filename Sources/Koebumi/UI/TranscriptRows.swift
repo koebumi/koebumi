@@ -227,6 +227,7 @@ private struct CompactTranscriptLine<Content: View>: View {
 struct TranscriptCopyButton: View {
     var text: String
     var isShown: Bool
+    var title = t("この発言をコピー", "Copy this remark")
     @State private var copied = false
     @State private var reset: Task<Void, Never>?
     @FocusState private var focused: Bool
@@ -253,7 +254,8 @@ struct TranscriptCopyButton: View {
         .buttonStyle(.plain)
         .focused($focused)
         .opacity(isShown || focused || copied ? 1 : 0)
-        .help(copied ? t("コピーしました", "Copied") : t("この発言をコピー", "Copy this remark"))
+        .help(copied ? t("コピーしました", "Copied") : title)
+        .accessibilityLabel(title)
     }
 
     static func copy(_ text: String) {

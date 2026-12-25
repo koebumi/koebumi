@@ -9,13 +9,26 @@ final class CueGlance: ObservableObject {
     /// もっと新しい答えがある
     @Published private(set) var hasNext = false
     var isHovering = false {
-        didSet { if oldValue, !isHovering { refresh() } }
+        didSet {
+            if isHovering, !oldValue { hoveredAt = now() }
+            guard oldValue, !isHovering else { return }
+            // 載せている間は、時間を進めない（窓の数え方と同じ）
+            if let start = hoveredAt, let shown = shownAt { shownAt = shown + (now() - max(start, shown)) }
+            hoveredAt = nil
+            refresh()
+        }
     }
 
     private let now: () -> ContinuousClock.Instant
     private var answers: [MeetingCue] = []
     /// 今の答えを出した時刻
     private var shownAt: ContinuousClock.Instant?
+    private var hoveredAt: ContinuousClock.Instant?
+    /// 今の答えを読み終わるまでの、残りの秒数
+    var remaining: Double {
+        guard let shownAt else { return 0 }
+        return max(0, Self.holding(shown?.answer) - (max(shownAt, hoveredAt ?? now()) - shownAt) / .seconds(1))
+    }
     /// 閉じたか、もう出した答えの番号。同じ答えは二度出さない
     private var seen = -1
     private var timer: Task<Void, Never>?
