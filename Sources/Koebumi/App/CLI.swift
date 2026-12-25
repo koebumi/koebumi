@@ -6,7 +6,7 @@ import Foundation
 ///     Koebumi --polish "えーと、明日は3時、いや4時です" --vocab "Claude Code=クロードコード,Koebumi" --json
 @MainActor
 enum CLI {
-    static let usage = """
+    nonisolated static let usage = """
     usage: Koebumi (--transcribe <file> | --polish <text>) [--mode dictate|translate|ask] [--lang ja-JP] [--target en-US]
                  [--category chat] [--app Name] [--dir PATH] [--ssh HOST] [--selection TEXT] [--vocab "Term=heard|heard2,Term2~heard3"] [--json] [--prewarm] [--verbose] [--stream]
                  [--llm appleOnDevice|claude|claudeCode|codex|openAICompatible|none] [--stt apple|local|openai|groq|elevenLabs|custom] [--stt-model NAME] [--stt-base-url URL] [--verbatim | --no-fillers]
