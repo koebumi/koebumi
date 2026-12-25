@@ -146,17 +146,27 @@ enum MeetingWindowRules {
         return parts.count >= 2 && parts.last == "microsoft teams" && ["meeting compact view", "sharing control bar"].contains(parts[0])
     }
 
+    /// 題名だけで会議と決めてよいもの。Meet は会議番号、Zoom は決まった題名だけ。
+    /// 名前のある Meet と Teams は、会議でないページと同じ形なので決めない
     private static func webTitle(_ title: String) -> MeetingWindowKind.Service? {
+        let title = pageTitle(title)
+        if title.range(of: #"^meet\s*[-–]\s*[a-z]{3}-[a-z]{4}-[a-z]{3}(?=$|\s)"#, options: .regularExpression) != nil { return .meet }
+        return zoomTitles.contains(title) ? .zoom : nil
+    }
+
+    /// 会議のページかもしれない題名か。会議とは決めず、URL を読めるようにブラウザに頼むかどうかだけに使う
+    static func mayBeMeeting(_ title: String) -> Bool {
+        let title = pageTitle(title)
+        return webTitle(title) != nil || title.hasPrefix("meet – ") || title.hasSuffix("| microsoft teams")
+    }
+
+    /// ブラウザやアプリの名前を除いた、ページの題名
+    private static func pageTitle(_ title: String) -> String {
         var title = normalized(title)
         // Web アプリでは、アプリの名前が前に付く
         for name in ["google meet - ", "google meet – "] where title.hasPrefix(name) { title.removeFirst(name.count) }
-        // Meet は、名前のない会議では番号、名前のある会議では en ダッシュの後に名前を出す
-        if title.range(of: #"^meet\s*[-–]\s*[a-z]{3}-[a-z]{4}-[a-z]{3}(?![a-z])"#, options: .regularExpression) != nil || title.hasPrefix("meet – ") { return .meet }
         // 後ろに「 - Google Chrome」などと、プロファイルの名前が付く
-        let page = title.replacingOccurrences(of: #"\s[-–—]\s(google chrome|microsoft\u200B? edge|brave|mozilla firefox|chromium).*$"#, with: "", options: .regularExpression)
-        if isZoomTitle(page) { return .zoom }
-        let parts = page.components(separatedBy: "|").map { $0.trimmingCharacters(in: .whitespaces) }
-        return parts.count >= 2 && parts.last == "microsoft teams" ? .teams : nil
+        return title.replacingOccurrences(of: #"\s[-–—]\s(google chrome|microsoft\u200B? edge|brave|mozilla firefox|chromium).*$"#, with: "", options: .regularExpression)
     }
 
     private static func normalized(_ title: String) -> String {

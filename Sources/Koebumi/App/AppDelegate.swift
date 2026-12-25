@@ -51,6 +51,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             .sink { [weak self] phase, meeting in self?.updateStatusIcon(phase, recordsMeeting: meeting == .recording) }
             .store(in: &cancellables)
         setupMeetings()
+        MeetingWindowProbe.restoreLeftovers()
         LocalModelStore.shared.follow(controller.$phase)
         controller.startStyleTrials()
 

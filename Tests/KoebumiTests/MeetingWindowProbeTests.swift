@@ -1,3 +1,4 @@
+import AppKit
 import ApplicationServices
 import Foundation
 import Testing
@@ -21,6 +22,14 @@ private final class FakeTree: ProbeTreeSource, @unchecked Sendable {
         /// この設定が真になるまで、ページの中身を出さない
         var needs: String?
         var sets: [String] = []
+        /// 値を読めない設定
+        var unreadable: Set<String> = []
+        /// 変わったのに、失敗が返る設定
+        var failsAfterChanging: Set<String> = []
+        /// 偽に戻すのにかかる、本物の時間（秒）
+        var restoreDelay: TimeInterval = 0
+        /// 偽に戻す頼みを、この回数だけ失敗する
+        var restoreFailures = 0
         var reads = 0
         var isAllowed = true
         var isBusy = false
@@ -38,14 +47,19 @@ private final class FakeTree: ProbeTreeSource, @unchecked Sendable {
 
     func windows(_ pid: pid_t) -> [ProbeElement]? { state.withLock { $0.isBusy ? nil : ($0.windows[pid] ?? []).map(Self.element) } }
     func document(_ window: ProbeElement) -> String? { nil }
-    func flag(_ pid: pid_t, _ attribute: String) -> Bool? { state.withLock { $0.flags[attribute] } }
+    func flag(_ pid: pid_t, _ attribute: String) -> Bool? { state.withLock { $0.unreadable.contains(attribute) || $0.isBusy ? nil : $0.flags[attribute] ?? false } }
 
     func setFlag(_ pid: pid_t, _ attribute: String, _ value: Bool) -> Bool {
-        state.withLock {
+        if !value { Thread.sleep(forTimeInterval: state.value.restoreDelay) }
+        return state.withLock {
             $0.sets.append("\(attribute)=\(value)")
             guard $0.accepted.contains(attribute) else { return false }
+            if !value, $0.restoreFailures > 0 {
+                $0.restoreFailures -= 1
+                return false
+            }
             $0.flags[attribute] = value
-            return true
+            return !$0.failsAfterChanging.contains(attribute)
         }
     }
 
@@ -71,8 +85,13 @@ private final class FakeCamera: ProbeCamera, @unchecked Sendable {
     let image = Locked<CGImage?>(nil)
     let allowed = Locked(true)
     let shots = Locked(0)
+    /// 一覧を頼まれたまま、返さない間
+    let isListStuck = Locked(false)
     var isAllowed: Bool { allowed.value }
-    func windows() async throws -> [ProbeCameraWindow] { list.value }
+    func windows() async throws -> [ProbeCameraWindow] {
+        while isListStuck.value { try await Task.sleep(for: .milliseconds(5)) }
+        return list.value
+    }
     func capture(_ id: UInt32) async throws -> CGImage {
         shots.withLock { $0 += 1 }
         guard let image = image.value else { throw Failure() }
@@ -172,7 +191,11 @@ private final class Bench: @unchecked Sendable {
     let camera = FakeCamera()
     let monitorStopped = Locked(false)
     let free = Locked<Int64>(100_000_000_000)
+    let sources: MeetingWindowProbe.Sources
     let probe: MeetingWindowProbe
+    let settings: URL
+    let center = NotificationCenter()
+    let running: Locked<[ProbeProcess]>
     static let pid: pid_t = 41
 
     init(app: String = "com.google.Chrome", mic: [String]? = nil, limits: ProbeTreeReader.Limits = .init(), maxSize: Int = 1_000_000_000) throws {
@@ -182,11 +205,17 @@ private final class Bench: @unchecked Sendable {
         sources.tree = tree
         sources.camera = camera
         sources.makeMonitor = { [monitorStopped] in FakeMonitor(mic ?? [app], monitorStopped, $0) }
-        sources.processes = { [ProbeProcess(pid: Self.pid, bundleID: app)] }
+        running = Locked([ProbeProcess(pid: Self.pid, bundleID: app, startedAt: 5)])
+        sources.processes = { [running] in running.value }
+        settings = folder.appendingPathComponent("settings.json")
+        sources.settings = ProbeSettings { [settings] in settings }
+        sources.queue = DispatchQueue(label: "Koebumi.test")
+        sources.center = center
         sources.freeSpace = { [free] _ in free.value }
         sources.clock = { [time] in time.value }
         sources.limits = limits
         sources.maxSize = maxSize
+        self.sources = sources
         probe = MeetingWindowProbe(folder: folder, now: { [time] in time.value }, sources: sources)
     }
 
@@ -252,14 +281,16 @@ private final class Bench: @unchecked Sendable {
     }
 
     @Test func titlesAreUsedOnlyWithoutURL() {
-        for title in ["Meet - abc-defg-hij - Google Chrome", "Google Meet - Meet - abc-defg-hij", "Meet – 週の定例 - Google Chrome – 仕事"] {
+        for title in ["Meet - abc-defg-hij - Google Chrome", "Google Meet - Meet - abc-defg-hij", "Meet - abc-defg-hij - Google Chrome – 仕事"] {
             #expect(verdict("com.google.Chrome", title) == web(.meet, .title))
             // about:blank などは、ページの URL とみなさない
             #expect(verdict("com.google.Chrome", title, pages: ["about:blank"]) == web(.meet, .title))
         }
-        #expect(verdict("com.microsoft.edgemac", "週の定例 | Microsoft Teams - Microsoft Edge") == web(.teams, .title))
         #expect(verdict("org.mozilla.firefox", "Zoom ミーティング — Mozilla Firefox") == web(.zoom, .title))
-        for title in ["", "Meet the team - Google Chrome", "Zoom の使い方 - Google Chrome", "Microsoft Teams とは"] { #expect(verdict("com.google.Chrome", title) == .unknown) }
+        for title in ["", "Meet the team - Google Chrome", "Zoom の使い方 - Google Chrome", "Microsoft Teams とは",
+                      // 題名だけでは、会議かどうかを決められない
+                      "Zoom Meeting Tips and Tricks | Example Blog", "Zoom 会議 の始め方", "Meet – the team", "Meet – 週の定例 - Google Chrome", "Chat | 相手 | Microsoft Teams",
+                      "週の定例 | Microsoft Teams - Microsoft Edge", "Meet - abc-defg-hijk", "Meet - abc-defg-hij-klm"] { #expect(verdict("com.google.Chrome", title) == .unknown) }
     }
 
     @Test func appWindows() {
@@ -324,9 +355,9 @@ private final class Bench: @unchecked Sendable {
         return tree
     }
 
-    private func step(_ reader: inout ProbeTreeReader, _ tree: FakeTree, _ mirror: inout Mirror, at time: TimeInterval = 0, hasTime: () -> Bool = { true }) -> ProbeTreeReader.Round {
+    private func step(_ reader: inout ProbeTreeReader, _ tree: FakeTree, _ mirror: inout Mirror, at time: TimeInterval = 0, hasTime: () -> Bool = { true }, hasTimeForRecent: () -> Bool = { true }) -> ProbeTreeReader.Round {
         var changes: [ProbeTreeReader.Change] = []
-        let round = reader.step(at: time, hasTime: hasTime, read: tree.read) { changes.append($0) }
+        let round = reader.step(at: time, hasTime: hasTime, hasTimeForRecent: hasTimeForRecent, read: tree.read) { changes.append($0) }
         for change in changes { mirror.apply(change) }
         return round
     }
@@ -389,6 +420,23 @@ private final class Bench: @unchecked Sendable {
         tree.change("g200") { $0.children.append("new") }
         _ = step(&reader, tree, &mirror, at: 22)
         #expect(mirror.titles.contains("new"))
+    }
+
+    /// 変わり続ける要素が多くても、残りの要素に順番が回る
+    @Test(arguments: [0.001, 0.0013, 0.002]) func manyChangingElementsDoNotStarveTheRest(_ cost: TimeInterval) {
+        let clock = Locked<TimeInterval>(0), tree = FakeTree(clock)
+        tree.set("root", ProbeNode(role: "AXWindow"), (0..<200).map { "g\($0)" })
+        for i in 0..<200 { tree.set("g\(i)", ProbeNode(role: "AXGroup")) }
+        tree.state.withLock { $0.cost = cost }
+        var reader = ProbeTreeReader(root: FakeTree.element("root")), mirror = Mirror(), seenAt: Int?, laps = 0
+        for i in 0..<400 where seenAt == nil {
+            if i % 10 == 0 { for j in 0..<90 { tree.change("g\(j)") { $0.node.value = "\(i)" } } }
+            if i == 100 { tree.change("g195") { $0.node.classes = ["on"] } }
+            let start = clock.value
+            if step(&reader, tree, &mirror, at: Double(i) / 2, hasTime: { clock.value < start + 0.1 }, hasTimeForRecent: { clock.value < start + 0.05 }).isComplete { laps += 1 }
+            if mirror.nodes.values.contains(where: { $0.classes == ["on"] }) { seenAt = i }
+        }
+        #expect((seenAt ?? .max) <= 115 && laps > 5, "\(seenAt ?? -1) \(laps)")
     }
 
     @Test func aBusyAppDoesNotLoseElements() {
@@ -535,6 +583,273 @@ private final class Bench: @unchecked Sendable {
         #expect(!text.contains("ひみつのページ"))
     }
 
+    private func teams() throws -> Bench {
+        let bench = try Bench(app: "com.microsoft.teams2")
+        bench.tree.set("leave", ProbeNode(role: "AXButton", domID: "hangup-button"))
+        bench.tree.set("mic", ProbeNode(role: "AXButton", domID: "microphone-button"))
+        bench.open(title: "定例 | Microsoft Teams", url: "https://teams.microsoft.com/", content: ["leave", "mic"])
+        return bench
+    }
+
+    private func log(_ bench: Bench) throws -> String { try String(contentsOf: bench.window.appendingPathComponent(MeetingFiles.events), encoding: .utf8) }
+
+    @Test(arguments: [true, false]) func aTeamsWindowWithoutCallControlsIsNoLongerAMeeting(_ keepsTitle: Bool) async throws {
+        let bench = try teams()
+        #expect(bench.probe.open())
+        await bench.run(until: 3)
+        let shots = bench.camera.shots.value
+        #expect(shots > 0)
+        bench.tree.set("chat", ProbeNode(role: "AXStaticText", value: "ひみつの話"))
+        bench.tree.change("page") { $0.children = ["chat"] }
+        // 片方の要素は残っているが、木からは外れている
+        bench.tree.state.withLock { $0.items["leave"] = nil }
+        let title = keepsTitle ? "定例 | Microsoft Teams" : "ひみつの相手 | Microsoft Teams"
+        bench.tree.change("window") { $0.node.title = title }
+        bench.camera.list.withLock { $0[0].title = title }
+        await bench.run(until: 20)
+        bench.finish()
+        #expect(bench.camera.shots.value <= shots + 2, "\(shots) \(bench.camera.shots.value)")
+        #expect(try !log(bench).contains("ひみつ"))
+    }
+
+    @Test func callControlsSeenAtDifferentTimesAreNotAMeeting() async throws {
+        let bench = try teams()
+        bench.tree.change("page") { $0.children = ["leave"] }
+        #expect(bench.probe.open())
+        await bench.run(until: 3)
+        bench.tree.change("page") { $0.children = [] }
+        await bench.run(until: 6)
+        bench.tree.change("page") { $0.children = ["mic"] }
+        await bench.run(until: 9)
+        bench.finish()
+        #expect(bench.camera.shots.value == 0 && !bench.events.contains { $0.window?.kind != nil })
+        // 会議と分からないウインドウの題名は残さない
+        #expect(try !log(bench).contains("定例"))
+    }
+
+    @Test(arguments: [true, false]) func nothingIsCapturedWhileTheAppDoesNotAnswer(_ changesTitle: Bool) async throws {
+        let bench = try Bench()
+        addTile(bench)
+        bench.open(title: "Meet - abc-defg-hij", url: Self.meet, content: ["tile"])
+        #expect(bench.probe.open())
+        await bench.run(until: 2)
+        let shots = bench.camera.shots.value
+        bench.tree.state.withLock { $0.isBusy = true }
+        if changesTitle { bench.camera.list.withLock { $0[0].title = "ひみつの銀行" } }
+        await bench.run(until: 30)
+        // 題名が変わったらすぐ、変わらなくても 2 秒ほどで止める
+        #expect(bench.camera.shots.value <= shots + (changesTitle ? 0 : 5), "\(shots) \(bench.camera.shots.value)")
+        bench.tree.state.withLock { $0.isBusy = false }
+        let stopped = bench.camera.shots.value
+        await bench.run(until: 33)
+        #expect(bench.camera.shots.value > stopped)
+    }
+
+    @Test func aSettingThatChangedDespiteAnErrorIsRestored() async throws {
+        let bench = try Bench()
+        bench.open(title: "Meet - abc-defg-hij", url: Self.meet, content: [])
+        bench.tree.state.withLock { $0.failsAfterChanging = ["AXManualAccessibility", "AXEnhancedUserInterface"] }
+        #expect(bench.probe.open())
+        await bench.run(until: 12)
+        bench.finish()
+        #expect(bench.tree.state.value.sets.contains("AXManualAccessibility=true") && !bench.tree.state.value.flags.values.contains(true))
+    }
+
+    @Test func aSettingWithAnUnknownValueIsNotTouched() async throws {
+        let bench = try Bench()
+        bench.open(title: "Meet - abc-defg-hij", url: Self.meet, content: [])
+        bench.tree.state.withLock { $0.unreadable = ["AXManualAccessibility", "AXEnhancedUserInterface"] }
+        #expect(bench.probe.open())
+        await bench.run(until: 12)
+        bench.finish()
+        #expect(bench.tree.state.value.sets.isEmpty && bench.events.contains { $0.reason?.rawValue == "settingUnreadable" })
+    }
+
+    @Test func aFailedRestoreIsTriedAgain() async throws {
+        let bench = try Bench()
+        bench.open(title: "Meet - abc-defg-hij", url: Self.meet, content: [])
+        #expect(bench.probe.open())
+        await bench.run(until: 12)
+        bench.tree.state.withLock { $0.restoreFailures = 1 }
+        bench.finish()
+        #expect(bench.tree.state.value.flags.count == 2 && !bench.tree.state.value.flags.values.contains(true))
+    }
+
+    /// 会議アプリの設定を 2 つとも変えたところまで進める
+    private func asked(_ start: Bool = false) async throws -> Bench {
+        let bench = try Bench()
+        bench.open(title: "Meet - abc-defg-hij", url: Self.meet, content: [])
+        if start { bench.probe.start() } else { #expect(bench.probe.open()) }
+        bench.probe.waitUntilFinished()
+        // start() の時計は止まっているので、読むたびに進める
+        for _ in 0..<30 {
+            bench.sources.queue.sync { bench.probe.treeRound() }
+            bench.time.withLock { $0 += 0.5 }
+        }
+        #expect(bench.tree.state.value.flags == ["AXManualAccessibility": true, "AXEnhancedUserInterface": true])
+        return bench
+    }
+
+    @Test func quittingRightAfterStoppingWaitsForTheRestore() async throws {
+        let bench = try await asked(true)
+        bench.tree.state.withLock { $0.restoreDelay = 0.1 }
+        bench.probe.stop()
+        bench.center.post(name: NSApplication.willTerminateNotification, object: nil)
+        #expect(!bench.tree.state.value.flags.values.contains(true))
+        bench.probe.waitUntilFinished()
+        // 戻し終わったら、控えも残さない
+        #expect(!FileManager.default.fileExists(atPath: bench.settings.path))
+    }
+
+    @Test func settingsLeftByACrashAreRestoredAtTheNextLaunch() async throws {
+        let bench = try await asked()
+        #expect(bench.sources.settings.entries().map(\.attribute) == ["AXManualAccessibility", "AXEnhancedUserInterface"])
+        // 止めずに終わった後の、次の起動
+        MeetingWindowProbe.restoreLeftovers(bench.sources)
+        bench.sources.queue.sync {}
+        #expect(!bench.tree.state.value.flags.values.contains(true) && bench.sources.settings.isEmpty)
+        // 控えがなければ、何も読まず、何も変えない
+        let sets = bench.tree.state.value.sets, reads = bench.tree.state.value.reads
+        MeetingWindowProbe.restoreLeftovers(bench.sources)
+        bench.sources.queue.sync {}
+        #expect(bench.tree.state.value.sets == sets && bench.tree.state.value.reads == reads && bench.sources.settings.isEmpty)
+    }
+
+    @Test func settingsOfARestartedAppAreNotTouched() async throws {
+        let bench = try await asked()
+        let sets = bench.tree.state.value.sets
+        // pid は同じでも、起動し直した別のプロセス
+        bench.running.withLock { $0[0].startedAt = 6 }
+        MeetingWindowProbe.restoreLeftovers(bench.sources)
+        bench.sources.queue.sync {}
+        #expect(bench.tree.state.value.sets == sets && bench.sources.settings.isEmpty)
+    }
+
+    @Test func settingsThatCannotBeRestoredStayOnRecord() async throws {
+        let bench = try await asked()
+        bench.tree.state.withLock { $0.restoreFailures = 100 }
+        bench.finish()
+        #expect(bench.events.contains { $0.reason == .settingNotRestored } && bench.sources.settings.entries().count == 2)
+        // 次の録音は、残った設定を戻してから読むので「もともと読めた」と間違えない
+        bench.tree.state.withLock { $0.restoreFailures = 0 }
+        try FileManager.default.removeItem(at: bench.window)
+        let next = MeetingWindowProbe(folder: bench.folder, now: { 0 }, sources: bench.sources)
+        #expect(next.open() && !bench.tree.state.value.flags.values.contains(true))
+        next.stop()
+        next.waitUntilFinished()
+    }
+
+    @Test func theNextRecordingWaitsForTheRestore() async throws {
+        let bench = try await asked()
+        bench.tree.state.withLock { $0.restoreDelay = 0.1 }
+        let folder = bench.folder.appendingPathComponent("next", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let flags = Locked<[Bool]>([])
+        var sources = bench.sources
+        sources.makeMonitor = { [tree = bench.tree, stopped = bench.monitorStopped] in
+            flags.value = Array(tree.state.value.flags.values)
+            return FakeMonitor([], stopped, $0)
+        }
+        let next = MeetingWindowProbe(folder: folder, now: { 0 }, sources: sources)
+        bench.probe.stop()
+        next.start()
+        next.waitUntilFinished()
+        #expect(flags.value == [false, false])
+        next.stop()
+        next.waitUntilFinished()
+    }
+
+    @Test func aSettingIsNotChangedWithoutARecord() async throws {
+        let bench = try Bench()
+        bench.open(title: "Meet - abc-defg-hij", url: Self.meet, content: [])
+        #expect(bench.probe.open())
+        // 控えの場所がフォルダなので、書けない
+        try FileManager.default.createDirectory(at: bench.settings.appendingPathComponent("x"), withIntermediateDirectories: true)
+        await bench.run(until: 12)
+        #expect(bench.tree.state.value.sets.isEmpty && bench.events.contains { $0.reason == .settingNotRemembered })
+    }
+
+    @Test func aProcessIsKnownByItsStartTime() {
+        let start = ProbeProcess.startTime(getpid())
+        #expect((start ?? 0) > 1_600_000_000_000_000 && start == ProbeProcess.startTime(getpid()) && ProbeProcess.startTime(99_999_999) == nil)
+    }
+
+    @Test func browsersWithoutAMeetingAreNotAsked() async throws {
+        let bench = try Bench()
+        bench.open(title: "Example", url: "https://example.com/", content: [])
+        #expect(bench.probe.open())
+        await bench.run(until: 12)
+        #expect(bench.tree.state.value.sets.isEmpty)
+        // 会議らしい題名でも、URL が別のページなら頼まない
+        bench.tree.change("window") { $0.node.title = "Meet – the team" }
+        await bench.run(until: 24)
+        #expect(bench.tree.state.value.sets.isEmpty && bench.camera.shots.value == 0)
+    }
+
+    @Test func aTitleThatOnlyLooksLikeAMeetingIsNotCaptured() async throws {
+        let bench = try Bench()
+        bench.open(title: "Meet – ひみつの定例", content: [])
+        #expect(bench.probe.open())
+        await bench.run(until: 12)
+        // ページを読めるようにすることだけは頼む。読めれば URL で決まる
+        #expect(!bench.tree.state.value.sets.isEmpty && bench.camera.shots.value == 0)
+        bench.tree.state.withLock { $0.isAllowed = false }
+        await bench.run(until: 15)
+        bench.finish()
+        #expect(try bench.camera.shots.value == 0 && !log(bench).contains("ひみつ"))
+    }
+
+    @Test func aLateSpeakerMarkIsFoundOnABusyScreen() async throws {
+        let bench = try Bench()
+        bench.open(title: "Meet - abc-defg-hij", url: Self.meet, content: (0..<200).map { "c\($0)" })
+        for i in 0..<200 { bench.tree.set("c\(i)", ProbeNode(role: "AXGroup")) }
+        bench.tree.state.withLock { $0.cost = 0.002 }
+        bench.camera.allowed.value = false
+        #expect(bench.probe.open())
+        await bench.run(until: 90) { time in
+            if Int(time * 2) % 10 == 0 { for j in 0..<90 { bench.tree.change("c\(j)") { $0.node.value = "\(time)" } } }
+            if time >= 60 { bench.tree.change("c195") { $0.node.classes = ["on"] } }
+        }
+        #expect(bench.events.contains { $0.k == .change && $0.node?.classes == ["on"] })
+    }
+
+    @Test func theSizeLimitAlsoAppliesToTheTree() async throws {
+        let bench = try Bench(maxSize: 3000)
+        addTile(bench)
+        bench.open(title: "Meet - abc-defg-hij", url: Self.meet, content: ["tile"])
+        bench.camera.allowed.value = false
+        #expect(bench.probe.open())
+        await bench.run(until: 60) { time in bench.tree.change("name") { $0.node.value = "\(time)" } }
+        bench.finish()
+        #expect(try log(bench).utf8.count < 3500 && bench.events.last?.reason == .sizeLimit)
+    }
+
+    @Test func littleSpaceStopsTheTreeToo() async throws {
+        let bench = try Bench()
+        addTile(bench)
+        bench.open(title: "Meet - abc-defg-hij", url: Self.meet, content: ["tile"])
+        #expect(bench.probe.open())
+        await bench.run(until: 2)
+        bench.free.value = 1000
+        await bench.run(until: 10)
+        bench.probe.waitUntilFinished()
+        #expect(bench.events.last?.reason == .lowDisk && (bench.events.last?.t ?? 99) <= 7.5)
+    }
+
+    @Test func aStuckWindowListIsReported() async throws {
+        let bench = try Bench()
+        bench.open(title: "Meet - abc-defg-hij", url: Self.meet, content: [])
+        bench.camera.isListStuck.value = true
+        #expect(bench.probe.open())
+        let round = Task { await bench.probe.imageRound() }
+        try await Task.sleep(for: .milliseconds(100))
+        bench.time.value = 10
+        bench.finish()
+        bench.camera.isListStuck.value = false
+        await round.value
+        #expect(bench.events.contains { $0.reason?.rawValue == "listStuck" })
+    }
+
     @Test func aSlowAppIsNotAskedForLong() async throws {
         let bench = try Bench()
         bench.open(title: "Meet - abc-defg-hij", url: Self.meet, content: (0..<400).map { "c\($0)" })
@@ -546,14 +861,23 @@ private final class Bench: @unchecked Sendable {
         #expect(rounds.allSatisfy { ($0.ms ?? 0) <= 105 } && rounds.contains { $0.isComplete == true })
     }
 
-    @Test func imagesStopWhenSpaceRunsOutAndRecordingEndsAfterTenMinutes() async throws {
+    @Test func nothingIsCapturedWithoutSpace() async throws {
         let bench = try Bench()
         addTile(bench)
         bench.open(title: "Meet - abc-defg-hij", url: Self.meet, content: ["tile"])
         bench.free.value = MeetingWindowProbe.minimumSpace - 1
         #expect(bench.probe.open())
         await bench.run(until: 2)
-        #expect(bench.camera.shots.value == 0 && bench.events.filter { $0.reason == .lowDisk }.count == 1)
+        bench.probe.waitUntilFinished()
+        #expect(bench.camera.shots.value == 0 && bench.events.last?.reason == .lowDisk)
+    }
+
+    @Test func recordingEndsAfterTenMinutes() async throws {
+        let bench = try Bench()
+        addTile(bench)
+        bench.open(title: "Meet - abc-defg-hij", url: Self.meet, content: ["tile"])
+        #expect(bench.probe.open())
+        await bench.run(until: 2)
         bench.time.value = 600
         bench.probe.treeRound()
         bench.probe.waitUntilFinished()
@@ -665,22 +989,16 @@ private final class Bench: @unchecked Sendable {
 
     @Test func onlyKnownWordsArePrinted() {
         let texts = ["Alice Smith, Computer audio muted", "Alice Smith is speaking", "田中 花子さんが話しています", "田中 花子", "commuter", "tanaka@example.com", "明日の 10:00 に会いましょう。"]
-        let redactor = ProbeRedactor(texts: texts), labels = texts.map(redactor.label)
+        let redactor = ProbeRedactor(), labels = texts.map(redactor.label)
         #expect(labels[0].words == ["computer audio", "muted"] || labels[0].words == ["muted", "computer audio"])
         #expect(labels[0].token == labels[1].token && labels[1].words == ["is speaking"] && labels[2].words == ["話しています"] && labels[2].token == labels[3].token)
         #expect(labels[4].words.isEmpty && labels[5].token?.hasPrefix("T") == true && labels[6].token?.hasPrefix("T") == true)
         #expect(labels[3].shape == "5字・漢字")
-        for name in ["kssMZb", "oZRSLe", "fui-Flex", "vdi-frame-occlusion", "shareBar"] { #expect(redactor.className(name) == name) }
-        for name in ["tile-AliceSmith", "tilealicesmithx", "a@b.co", "user-12345", "090-1234-567", "https___x", "田中", "x y", "w-[10px]"] { #expect(redactor.className(name) != name) }
-        // 記録の文に出てこない名前も出さない
-        for name in ["tile-TanakaTaro", "tanaka", "TanakaT", "AnnLee", "SatoKST", "satoKST", "Schmidt", "ASchmid", "McCoy", "user-suzuki", "f1tanaka", "tile-kssMZb", "acme-corp"] {
-            #expect(redactor.className(name) != name, "\(name)")
-        }
-        #expect(redactor.identifier("kssMZb") != "kssMZb")
-        #expect(redactor.identifier("microphone-button") == "microphone-button")
-        // 識別子は、記録の文に出てこないローマ字の名前も出さない
-        #expect(redactor.identifier("participant-sato") != "participant-sato")
-        #expect(ProbeRedactor.role("AXGroup") == "AXGroup" && ProbeRedactor.role("田中") != "田中")
+        // 名前は、一覧と丸ごと同じものだけを出し、ほかは番号にする
+        let names = ProbeRedactor()
+        for name in ["kssMZb", "vdi-frame-occlusion", "hangup-button", "AXGroup", "AXStandardWindow"] { #expect(names.name(name) == name) }
+        for (i, name) in ["tile-AliceSmith", "fui-Flex", "shareBar", "田中", "AXGroupTanaka", "kssmzb", "tile-kssMZb"].enumerated() { #expect(names.name(name) == "C\(i + 1)") }
+        #expect(names.name("shareBar") == "C3")
     }
 
     /// 40 秒の会議。相手は 5 秒ごとに話し、0.5 秒遅れて印と枠が出る。25 秒から資料を共有する
@@ -729,8 +1047,95 @@ private final class Bench: @unchecked Sendable {
         let place = try #require(borders.split(separator: "\n").first { $0.hasPrefix("- 横 ") })
         #expect(borders.contains("- 色 #1") && place.hasPrefix("- 横 26・縦 26・大きさ 448×23") && place.contains("重なる名前 P3"), "\(borders)")
         let sharing = try #require(text.components(separatedBy: "### 画面の共有").last)
-        #expect(sharing.contains("共有中の語が現れた: 1 回") && sharing.contains("クラス shareBar") && sharing.contains("is presenting"), "\(sharing)")
+        #expect(sharing.contains("共有中の語が現れた: 1 回") && sharing.contains("クラス C") && sharing.contains("is presenting"), "\(sharing)")
         #expect(text.contains("Meet の Web 版、Chrome、理由: ページの URL"))
+    }
+
+    /// 木のあらゆる場所に文を入れた記録から、報告を作る。文は 1 秒ごとに出たり消えたりして、相手の音と一緒に変わる
+    private func report(texts: [String], ids: [String], isMeeting: Bool = true, ms: Double = 20) throws -> String {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("koebumi-report-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let log = try ProbeLog(meeting: folder, limit: .max), kind = isMeeting ? MeetingWindowKind(service: .meet, form: .web) : nil
+        var events = [ProbeEvent(.start, at: 0)], id = 0
+        for (i, text) in texts.enumerated() {
+            var event = ProbeEvent(.window, at: 0, window: 1)
+            event.window = ProbeEvent.Window(bundleID: "com.google.Chrome.app.\(ids[i % ids.count])", kind: kind, reason: isMeeting ? .title : nil, title: text, url: text,
+                                             subrole: ids[i % ids.count], width: 900, height: 600)
+            events.append(event)
+        }
+        var nodes: [ProbeNode] = []
+        for text in texts {
+            let frame = rect(10, 10, 100, 20)
+            nodes += [ProbeNode(role: "AXGroup", title: text, frame: frame), ProbeNode(role: "AXGroup", label: text, frame: frame), ProbeNode(role: "AXGroup", value: text, frame: frame),
+                      ProbeNode(role: "AXGroup", title: "\(text) is presenting", url: text), ProbeNode(role: text, subrole: text, identifier: text, domID: text, classes: [text], frame: frame)]
+        }
+        for name in ids {
+            nodes += [ProbeNode(role: name, value: "a", frame: rect(1, 1, 5, 5)), ProbeNode(role: "AXGroup", subrole: name), ProbeNode(role: "AXGroup", identifier: name),
+                      ProbeNode(role: "AXGroup", domID: name), ProbeNode(role: "AXGroup", classes: ["tile", name])]
+        }
+        for second in 0..<8 {
+            var round = ProbeEvent(.round, at: Double(second), window: 1)
+            (round.ms, round.count, round.isComplete) = (ms, 10, true)
+            events.append(round)
+            if second % 2 == 1 {
+                for (i, node) in nodes.enumerated() { events.append(ProbeEvent(.add(id: id + i, parent: nil, node), at: Double(second), window: 1)) }
+            } else if second > 0 {
+                events.append(ProbeEvent(.remove(Array(id..<id + nodes.count)), at: Double(second), window: 1))
+                id += nodes.count
+            }
+        }
+        log.append(events)
+        let levels = (0..<3000).map { Float($0 / 100 % 2 == 1 ? 0.3 : 0.00001).bitPattern.littleEndian }
+        try levels.withUnsafeBytes { Data($0) }.write(to: MeetingFiles.window(in: folder).appendingPathComponent(MeetingFiles.systemLevels))
+        return try ProbeReport(folder).text()
+    }
+
+    @Test func namesFoundByTheReviewAreNotPrinted() throws {
+        let ids = ["participant-max-page", "aMShoji", "uJBrown", "rTSmith", "xKTsuji", "1JClark", "tile-123-456", "AXTanakaTaro"]
+        let text = try report(texts: ["Max Page", "庄司 誠", "暗証番号 123456", "マイク"], ids: ids)
+        for secret in ids + ["Max", "Page", "庄司", "誠", "123456", "「マイク」"] { #expect(!text.contains(secret), "\(secret)") }
+        // 同じ名前には同じ番号が付くので、何が一緒に変わったかは分かる
+        #expect(text.range(of: "(クラス|識別子) C[0-9]+（", options: .regularExpression) != nil)
+    }
+
+    /// 乱数で作った名前を、木のあらゆる場所に入れる
+    @Test(arguments: 1...10) func randomNamesAreNeverPrinted(_ seed: Int) throws {
+        var random = SystemSeed(UInt64(seed))
+        func pick<T>(_ values: [T]) -> T { values[Int(random.next() % UInt64(values.count))] }
+        let kanji = Array("佐藤鈴木高橋渡辺伊東山本中村小林加賀美咲翔太陽菜結衣蓮悠真"), kana = Array("アイウエオカキクケコサシスセソタチツテトナニマミムメモリルレロン")
+        let consonants = ["", "k", "s", "t", "n", "h", "m", "r", "sh", "ts", "ch", "ky", "br", "cl", "sm", "schm"], vowels = ["a", "i", "u", "e", "o"]
+        let common = ["Max", "Page", "Will", "Bar", "Chat", "Mark", "Grant", "Rose", "Hope", "Tile", "Main", "Host", "Card", "Drew", "Slide", "Stage", "Focus", "Frame"]
+        func romaji() -> String { (0..<(2 + Int(random.next() % 2))).map { _ in pick(consonants) + pick(vowels) }.joined().capitalized + pick(["", "n", "th", "tz"]) }
+        var texts: [String] = [], ids: [String] = [], secrets: Set<String> = []
+        for _ in 0..<6 {
+            let japanese = String((0..<4).map { _ in pick(kanji) }), katakana = String((0..<4).map { _ in pick(kana) })
+            let first = pick([true, false]) ? romaji() : pick(common), last = pick([true, false]) ? romaji() : pick(common)
+            let initial = pick(Array("ABCDEFGHJKLMNPRSTW").map(String.init)), small = pick(Array("abcxyz019").map(String.init))
+            let digits = String(format: "%03d-%03d", Int(random.next() % 900) + 100, Int(random.next() % 900) + 100)
+            texts += [japanese, "\(katakana)・\(japanese)", "\(first) \(last)", "\(last), \(initial).", "\(japanese) \(digits)", "https://example.com/\(first)-\(digits)", "\(first)さんが話しています"]
+            let new = [first + last, "\(first)-\(last)".lowercased(), "participant-\(first)_\(last)", small + initial + last, initial + last, "tile-\(digits)", "AX\(first)\(last)", "AX" + last,
+                       first.lowercased(), last, "\(first)\(digits.suffix(3))", japanese, digits]
+            ids += new
+            secrets.formUnion(new + [first, last, katakana, digits.replacingOccurrences(of: "-", with: "")])
+        }
+        let text = try report(texts: texts, ids: ids)
+        for secret in secrets.union(texts) {
+            // 役割の名前（AXGroup など）の一部になる短い語は、語として出ていないかを見る
+            let pattern = "(?<![A-Za-z0-9])\(NSRegularExpression.escapedPattern(for: secret))(?![A-Za-z0-9])"
+            let isFound = secret.count >= 6 ? text.localizedCaseInsensitiveContains(secret) : text.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil
+            #expect(!isFound, "\(secret)")
+        }
+        #expect(text.contains("### 相手の音と一緒に変わる印") && text.contains("P1"))
+    }
+
+    @Test func aSlowFirstRoundDoesNotBreakTheReport() throws {
+        #expect(try report(texts: ["a"], ids: ["b"], ms: 2000).contains("### 画面の共有"))
+    }
+
+    @Test func undecidedWindowsAreOnlyCounted() throws {
+        let text = try report(texts: ["ひみつ"], ids: ["b"], isMeeting: false)
+        #expect(text.contains("不明 1 個") && !text.contains("## ウインドウ"))
     }
 
     @Test func aRecordCutInTheMiddleCanBeRead() async throws {

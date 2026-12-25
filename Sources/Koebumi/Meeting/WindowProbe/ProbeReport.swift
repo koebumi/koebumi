@@ -93,6 +93,7 @@ struct ProbeReport {
         var closed = 0
         /// 最初に木を最後まで読み終えた時刻
         var readyAt: TimeInterval?
+        var isMeeting: Bool { infos.contains { $0.info.kind != nil } }
     }
 
     private static let sharingMark = "共有中の語がある要素"
@@ -100,7 +101,7 @@ struct ProbeReport {
     private let folder: URL
     private let events: [ProbeEvent]
     private let brokenLines: Int
-    private let redactor: ProbeRedactor
+    private let redactor = ProbeRedactor()
     private let others: ProbeCorrelation?, me: ProbeCorrelation?
 
     init(_ folder: URL) throws {
@@ -112,9 +113,6 @@ struct ProbeReport {
             .sorted { ($0.element.t, $0.offset) < ($1.element.t, $1.offset) }.map(\.element)
         self.events = events
         brokenLines = lines.count - events.count
-        redactor = ProbeRedactor(texts: events.lazy.flatMap { event in
-            [event.window?.title, event.window?.url, event.node?.title, event.node?.label, event.node?.value, event.node?.url].compactMap { $0 }
-        })
         others = ProbeLevels.load(MeetingFiles.systemLevels, audio: MeetingFiles.system, in: folder).map(ProbeCorrelation.init(levels:))
         me = ProbeLevels.load(MeetingFiles.microphoneLevels, audio: MeetingFiles.microphone, in: folder).map(ProbeCorrelation.init(levels:))
     }
@@ -123,18 +121,19 @@ struct ProbeReport {
         var out: [String] = ["# 会議の画面の記録", ""]
         let windows = replay()
         out += summary(windows)
-        for number in windows.keys.sorted() { out += describe(number, windows[number]!) }
+        // 会議と決められなかったウインドウは、数だけを出す
+        for number in windows.keys.sorted() where windows[number]!.isMeeting { out += describe(number, windows[number]!) }
         return out.joined(separator: "\n") + "\n"
     }
 
     // MARK: - 記録をたどる
 
     private func features(_ node: ProbeNode) -> Set<String> {
-        let role = ProbeRedactor.role(node.role)
+        let role = redactor.name(node.role)
         var features: Set<String> = []
-        if let subrole = node.subrole { features.insert("副役割 \(ProbeRedactor.role(subrole))（\(role)）") }
-        for name in node.classes ?? [] { features.insert("クラス \(redactor.className(name))（\(role)）") }
-        for name in [node.identifier, node.domID].compactMap({ $0 }) { features.insert("識別子 \(redactor.identifier(name))（\(role)）") }
+        if let subrole = node.subrole { features.insert("副役割 \(redactor.name(subrole))（\(role)）") }
+        for name in node.classes ?? [] { features.insert("クラス \(redactor.name(name))（\(role)）") }
+        for name in [node.identifier, node.domID].compactMap({ $0 }) { features.insert("識別子 \(redactor.name(name))（\(role)）") }
         for (field, text) in [("題名", node.title), ("説明", node.label), ("値", node.value)] {
             guard let text else { continue }
             let label = redactor.label(text)
@@ -171,7 +170,7 @@ struct ProbeReport {
             for feature in features.subtracting(old?.features ?? []) { count(feature, 1, number, time) }
             if let old, let rect = old.node.frame {
                 for name in old.names {
-                    windows[number]!.names[name, default: []].append(NameSpan(start: old.since, end: time, rect: rect, element: id, role: ProbeRedactor.role(old.node.role)))
+                    windows[number]!.names[name, default: []].append(NameSpan(start: old.since, end: time, rect: rect, element: id, role: redactor.name(old.node.role)))
                 }
             }
             nodes[number, default: [:]][id] = node.map { ($0, features, names, time) }
@@ -215,7 +214,7 @@ struct ProbeReport {
         }
         for event in events where event.k == .skip && event.w == nil {
             let part = event.part == .image ? "画像" : "木"
-            out.append("- \(part)を休んだ（\(Self.seconds(event.t))）: \(event.reason.map(Self.text) ?? "理由が分からない")\(event.code.map { "、番号 \($0)" } ?? "")")
+            out.append("- \(part)で飛ばしたもの（\(Self.seconds(event.t))）: \(event.reason.map(Self.text) ?? "理由が分からない")\(event.code.map { "、番号 \($0)" } ?? "")")
         }
         for (name, sound) in [("相手の音", others), ("マイクの音", me)] {
             guard let sound = sound?.sound, !sound.isEmpty else {
@@ -225,7 +224,7 @@ struct ProbeReport {
             let starts = sound.indices.filter { sound[$0] && ($0 == 0 || !sound[$0 - 1]) }.count
             out.append("- \(name): 音がある所は \(Self.percent(Double(sound.filter { $0 }.count) / Double(sound.count)))、\(starts) 回")
         }
-        let meetings = windows.values.filter { $0.infos.contains { $0.info.kind != nil } }.count
+        let meetings = windows.values.filter(\.isMeeting).count
         out.append("- 見つけたウインドウ: 会議 \(meetings) 個、不明 \(windows.count - meetings) 個")
         return out + [""]
     }
@@ -238,12 +237,11 @@ struct ProbeReport {
         for (time, info) in window.infos {
             let kind = info.kind.map { "\(Self.text($0.service)) の\($0.form == .app ? "アプリ版" : " Web 版")" } ?? "不明"
             let line = "\(kind)、\(MeetingWindowRules.app(info.bundleID)?.name ?? "対象外のアプリ")、理由: \(info.reason.map(Self.text) ?? "決められない")"
-                + "、大きさ \(info.width)×\(info.height)、副役割 \(info.subrole.map(ProbeRedactor.role) ?? "なし")、題名 \(info.title.map { redactor.label($0).text } ?? "残していない")"
+                + "、大きさ \(info.width)×\(info.height)、副役割 \(info.subrole.map(redactor.name) ?? "なし")、題名 \(info.title.map { redactor.label($0).text } ?? "残していない")"
             if line != last { out.append("- \(Self.seconds(time)): \(line)") }
             last = line
         }
         if window.closed > 0 { out.append("- 閉じたか、会議のページから移った: \(window.closed) 回") }
-        guard window.infos.contains(where: { $0.info.kind != nil }) else { return out + [""] }
 
         let rounds = window.rounds, times = rounds.compactMap(\.ms)
         out.append("- 木: 要素は最大 \(window.elements) 個、\(rounds.count) 回読んだ。1 回の時間は\(Self.middle(times, "ミリ秒"))、1 回の要素は\(Self.middle(rounds.compactMap { $0.count.map(Double.init) }, "個"))")
@@ -293,7 +291,9 @@ struct ProbeReport {
         var isRead = [Bool](repeating: false, count: Int(last / ProbeCorrelation.step) + 1)
         for round in window.rounds where round.t >= ready || round.isComplete == true {
             // 次の回が来るまでは、同じ状態が続くとみなす
-            for i in Int(max(ready, round.t) / ProbeCorrelation.step)..<Int((round.t + 1.5) / ProbeCorrelation.step) where isRead.indices.contains(i) { isRead[i] = true }
+            // 1 回が長引くと、読み終えた時刻のほうが後になる
+            let first = Int(max(ready, round.t) / ProbeCorrelation.step)
+            for i in first..<max(first, Int((round.t + 1.5) / ProbeCorrelation.step)) where isRead.indices.contains(i) { isRead[i] = true }
         }
         return isRead
     }
@@ -540,6 +540,11 @@ struct ProbeReport {
         case .captureFailed: "撮影が失敗した"
         case .encodeFailed: "画像を書けない"
         case .captureStuck: "撮影が返ってこない"
+        case .listStuck: "ウインドウの一覧が返ってこない"
+        case .notConfirmed: "会議のウインドウだと確かめられない"
+        case .settingUnreadable: "設定の今の値が読めないので、変えなかった"
+        case .settingNotRemembered: "設定の控えを書けないので、変えなかった"
+        case .settingNotRestored: "変えた設定を戻せなかった（次の起動か録音で、もう一度戻す）"
         case .lowDisk: "ディスクの空きが少ない"
         case .sizeLimit: "記録が大きさの上限に達した"
         case .writeFailed: "記録を書けない"

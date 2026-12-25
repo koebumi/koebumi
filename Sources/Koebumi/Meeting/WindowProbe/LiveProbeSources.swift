@@ -90,7 +90,8 @@ struct LiveProbeTree: ProbeTreeSource {
 final class LiveProbeCamera: ProbeCamera, @unchecked Sendable {
     private let known = Locked<[UInt32: SCWindow]>([:])
 
-    /// ペンと同じ許可を使う。ここで確かめてから撮るので、許可のダイアログは出ない
+    /// ペンと同じ許可を使う。ここで確かめるのは、許可がないときに撮ろうとして、許可を求めるダイアログを出さないため。
+    /// 許可があっても、画面収録を続けるかを macOS が確かめるダイアログは、出ることがあるかもしれない。本物の Mac ではまだ確かめていない
     var isAllowed: Bool { ScreenCapture.isAllowed }
 
     /// 隠れているウインドウと、しまったウインドウも入れる。撮れるかどうかも調べる

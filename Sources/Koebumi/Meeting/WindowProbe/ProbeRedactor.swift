@@ -1,14 +1,16 @@
 import Foundation
 
 /// 記録の中の文を、報告に出せる形に置き換える。報告はクラウドの AI に渡るので、名前・題名・URL・チャットなどの元の文を 1 つも出さない。
-/// 出してよいのは、ここに書いてある語と、番号・長さ・文字の種類だけ。迷うものは置き換える
+/// 出してよいのは、ここの一覧に書いてあるものと、番号・長さ・文字の種類だけ。一覧にないものは、すべて置き換える
 final class ProbeRedactor {
     /// 印に使われる決まった語。元の文ではなく、この一覧の字を出す
     static let words = [
         "unmuted", "muted", "unmute", "mute", "ミュートを解除", "ミュート解除", "ミュート中", "ミュート",
         "is speaking", "speaking", "is talking", "talking", "active speaker", "話しています", "話し中", "発言中", "発言しています", "アクティブな話者",
-        "computer audio", "phone audio", "no audio connected", "コンピューター オーディオ", "コンピュータオーディオ", "オーディオ",
-        "video on", "video off", "camera on", "camera off", "microphone on", "microphone off", "ビデオオン", "ビデオオフ", "ビデオ", "カメラ", "マイク",
+        "computer audio", "phone audio", "no audio connected", "コンピューター オーディオ", "コンピュータオーディオ",
+        "video on", "video off", "camera on", "camera off", "microphone on", "microphone off",
+        // 「マイク」だけだと、人の名前のことがある
+        "ビデオオン", "ビデオオフ", "ビデオがオン", "ビデオがオフ", "カメラオン", "カメラオフ", "カメラがオン", "カメラがオフ", "マイクオン", "マイクオフ", "マイクがオン", "マイクがオフ",
         "hand raised", "raised hand", "挙手", "手を挙げています", "pinned", "ピン留め", "spotlight", "スポットライト", "(you)", "(me)", "(自分)", "(host)", "(ホスト)",
     ] + sharingWords + ["share screen", "present now", "画面を共有", "画面の共有"]
 
@@ -19,7 +21,7 @@ final class ProbeRedactor {
         "画面を表示しています", "プレゼンテーション中", "プレゼンしています", "プレゼンテーションを停止", "共有コンテンツ",
     ]
 
-    /// 画面の部品に使われる、ありふれた語。識別子は、これだけで出来ているときだけ出す
+    /// 画面の部品に使われる、ありふれた語。これだけの文は、名前の候補（P）に数えない。この一覧の語を出すことはない
     private static let common = Set("""
     action actions active activity add all alt app area arrow attendee audio auto avatar back background badge bar base body border bottom box btn button buttons \
     call calling camera cancel canvas caption captions card cell center chat close closed collapse column compact component container content context control controls \
@@ -51,38 +53,8 @@ final class ProbeRedactor {
 
     private var labels: [String: Label] = [:]
     private var tokens: [String: String] = [:]
-    private var people = 0, others = 0, hiddenNames = 0
-    private var names: [String: String] = [:]
-    /// 記録の文に出てくる語。クラス名にこれが入っていたら、人の名前や題名から作られたものかもしれない
-    private var seen: Set<String> = []
-
-    /// 記録に出てくるすべての文を先に渡す
-    init(texts: some Sequence<String>) {
-        for text in Set(texts) { seen.formUnion(Self.parts(text)) }
-        seen.subtract(Self.common)
-    }
-
-    /// 英数字の続きに分ける。aliceSmith は alice と smith と、つないだものになる
-    private static func parts(_ text: String) -> Set<String> {
-        var parts: Set<String> = []
-        for run in text.split(whereSeparator: { !($0.isASCII && ($0.isLetter || $0.isNumber)) }) {
-            parts.insert(run.lowercased())
-            parts.formUnion(components(run))
-        }
-        return parts.filter { $0.count >= 2 }
-    }
-
-    /// 大文字の始まりと、数字の境で分ける
-    private static func components(_ text: Substring) -> [String] {
-        var parts: [String] = [], last: Character?
-        for character in text {
-            if let previous = last, (character.isUppercase && !previous.isUppercase) || character.isNumber != previous.isNumber || parts.isEmpty { parts.append("") }
-            if parts.isEmpty { parts.append("") }
-            parts[parts.count - 1].append(character)
-            last = character
-        }
-        return parts.map { $0.lowercased() }.filter { !$0.isEmpty }
-    }
+    private var people = 0, others = 0
+    private var names: [String: Int] = [:]
 
     // MARK: - 文
 
@@ -151,58 +123,30 @@ final class ProbeRedactor {
         return (["\(text.count)字"] + kinds.sorted()).joined(separator: "・")
     }
 
-    // MARK: - クラス名・識別子・役割
+    // MARK: - 役割・識別子・クラス名
 
-    // どちらも、人の名前のローマ字や ID が入ることがあるので、画面の部品の語だけで出来ているときだけ出す
+    /// そのまま出してよい名前。画面のどの会議でも同じだと分かっているものだけを、丸ごと並べる。
+    /// 部品の語や文字の並びから推し量ると、人の名前（Max Page、aMShoji など）を通してしまう
+    private static let known = Set("""
+    AXApplication AXBrowser AXBusyIndicator AXButton AXCell AXCheckBox AXColorWell AXColumn AXComboBox AXDateField AXDateTimeArea AXDisclosureTriangle AXDockItem AXDrawer \
+    AXGrid AXGroup AXGrowArea AXHandle AXHeading AXHelpTag AXImage AXImageMap AXIncrementor AXLayoutArea AXLayoutItem AXLevelIndicator AXLink AXList AXListMarker AXMatte \
+    AXMenu AXMenuBar AXMenuBarItem AXMenuButton AXMenuItem AXOutline AXPopover AXPopUpButton AXProgressIndicator AXRadioButton AXRadioGroup AXRelevanceIndicator AXRow \
+    AXRuler AXRulerMarker AXScrollArea AXScrollBar AXSheet AXSlider AXSplitGroup AXSplitter AXStaticText AXSystemWide AXTabGroup AXTable AXTextArea AXTextField AXTimeField \
+    AXToolbar AXUnknown AXValueIndicator AXWebArea AXWindow \
+    AXApplicationAlert AXApplicationAlertDialog AXApplicationDialog AXApplicationGroup AXApplicationLog AXApplicationMarquee AXApplicationStatus AXApplicationTimer \
+    AXCloseButton AXContentList AXDecrementArrow AXDecrementPage AXDefinition AXDefinitionList AXDescriptionList AXDialog AXDocument AXDocumentArticle AXDocumentMath \
+    AXDocumentNote AXEmptyGroup AXFloatingWindow AXFullScreenButton AXIncrementArrow AXIncrementPage AXLandmarkBanner AXLandmarkComplementary AXLandmarkContentInfo \
+    AXLandmarkMain AXLandmarkNavigation AXLandmarkRegion AXLandmarkSearch AXMinimizeButton AXOutlineRow AXRatingIndicator AXSearchField AXSectionList AXSecureTextField \
+    AXSeparator AXSortButton AXStandardWindow AXSwitch AXSystemDialog AXSystemFloatingWindow AXTabButton AXTableRow AXTabPanel AXTerm AXTextAttachment AXTextLink AXTimeline \
+    AXToggle AXToolbarButton AXUserInterfaceTooltip AXZoomButton \
+    kssMZb oZRSLe vdi-frame-occlusion vdi-occlusion hangup-button microphone-button
+    """.split(whereSeparator: \.isWhitespace).map(String.init))
 
-    /// クラス名は、Meet の kssMZb のように、ビルドで作られた読めない並びも出す。それが話者の印になっているため
-    func className(_ name: String) -> String { safe(name, allowsGenerated: true) }
-
-    func identifier(_ name: String) -> String { safe(name, allowsGenerated: false) }
-
-    private func safe(_ name: String, allowsGenerated: Bool) -> String {
-        let key = (allowsGenerated ? "c" : "i") + name
-        if let known = names[key] { return known }
-        let result: String
-        if isSafe(name, allowsGenerated: allowsGenerated) {
-            result = name
-        } else {
-            hiddenNames += 1
-            result = "伏せた名前\(hiddenNames)（\(Self.shape(name))）"
-        }
-        names[key] = result
-        return result
+    /// 一覧にある名前か、番号。同じ名前には、どこに出てきても同じ番号が付く。元の名前は、Mac の中の記録を見れば分かる
+    func name(_ name: String) -> String {
+        if Self.known.contains(name) { return name }
+        let number = names[name] ?? names.count + 1
+        names[name] = number
+        return "C\(number)"
     }
-
-    private func isSafe(_ name: String, allowsGenerated: Bool) -> Bool {
-        guard name.count <= 40, name.range(of: "^[A-Za-z0-9_-]+$", options: .regularExpression) != nil,
-              name.range(of: "[0-9]{5}", options: .regularExpression) == nil, name.filter(\.isNumber).count < 7 else { return false }
-        let lower = name.lowercased()
-        if lower.contains("http") || lower.contains("www") { return false }
-        let parts = name.split { $0 == "-" || $0 == "_" }.flatMap(Self.components)
-        let isVocabulary = parts.allSatisfy { Self.common.contains($0) || Int($0).map { $0 < 1000 } == true }
-        guard isVocabulary || (allowsGenerated && Self.isGenerated(name)) else { return false }
-        // 2 桁の数は時刻などにも出てくるので、それだけでは伏せない
-        if parts.contains(where: { seen.contains($0) && Int($0) == nil }) { return false }
-        // 語の切れ目が分からない名前（tilealicesmith など）でも、記録の文にある 4 字以上の語が入っていれば出さない
-        let characters = Array(lower)
-        for start in characters.indices {
-            var end = start + 4
-            while end <= min(characters.count, start + 24) {
-                if seen.contains(String(characters[start..<end])) { return false }
-                end += 1
-            }
-        }
-        return true
-    }
-
-    /// 名前としては読めない、短い 1 語か。途中に大文字が続き、どの部分も 1 字か、子音が 3 つ以上続く。
-    /// 読めそうな並び（TanakaT、AnnLee など）は、ビルドで作られたものでも伏せる
-    private static func isGenerated(_ name: String) -> Bool {
-        name.range(of: "^(?=.{5,7}$)[A-Za-z0-9]*[a-z0-9][A-Z]{2}[A-Za-z0-9]*[a-z][A-Za-z0-9]*$", options: .regularExpression) != nil
-            && components(name[...]).allSatisfy { $0.count == 1 || $0.range(of: "[^aeiouy0-9]{3}", options: .regularExpression) != nil }
-    }
-
-    /// 役割は macOS が決めた名前。それ以外の形なら出さない
-    static func role(_ role: String) -> String { role.range(of: "^AX[A-Za-z]{1,30}$", options: .regularExpression) == nil ? "知らない役割" : role }
 }

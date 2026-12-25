@@ -47,6 +47,14 @@ struct ProbeEvent: Codable, Equatable, Sendable {
         case encodeFailed
         /// 撮影を頼んだまま、返ってこない
         case captureStuck
+        /// ウインドウの一覧を頼んだまま、返ってこない
+        case listStuck
+        /// 会議のウインドウだと、今は確かめられない
+        case notConfirmed
+        /// 設定の今の値が読めないか、控えを書けないので、変えなかった
+        case settingUnreadable, settingNotRemembered
+        /// 変えた設定を戻せなかった。控えに残し、次の起動か録音で戻す
+        case settingNotRestored
         case lowDisk, sizeLimit, writeFailed
         case timeLimit, recordingStopped
     }
@@ -121,6 +129,7 @@ final class ProbeLog: @unchecked Sendable {
     private struct State {
         var file: FileHandle?
         var written = 0
+        var isFull = false
     }
 
     let folder: URL
@@ -139,9 +148,10 @@ final class ProbeLog: @unchecked Sendable {
     }
 
     var isWritable: Bool { state.withLock { $0.file != nil } }
-    var isFull: Bool { state.withLock { $0.written >= limit } }
+    var isFull: Bool { state.withLock { $0.isFull } }
 
-    func append(_ events: [ProbeEvent]) {
+    /// 上限を超える分は書かない。終わりの印（isLast）だけは、超えていても書く
+    func append(_ events: [ProbeEvent], isLast: Bool = false) {
         guard !events.isEmpty else { return }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.withoutEscapingSlashes]
@@ -152,6 +162,8 @@ final class ProbeLog: @unchecked Sendable {
             data.append(UInt8(ascii: "\n"))
         }
         state.withLock {
+            $0.isFull = $0.isFull || $0.written + data.count > limit
+            guard isLast || !$0.isFull else { return }
             do {
                 try $0.file?.write(contentsOf: data)
                 $0.written += data.count
@@ -167,6 +179,11 @@ final class ProbeLog: @unchecked Sendable {
         autoreleasepool {
             // 1 枚の大きさは、同じ見た目の JPEG の半分ほどになる
             guard let data = Self.encode(image) else { return false }
+            let fits = state.withLock {
+                $0.isFull = $0.isFull || $0.written + data.count > limit
+                return !$0.isFull
+            }
+            guard fits else { return false }
             // 別の名前で書いてから移す（.atomic）と、消した会議のフォルダに残ることがある
             guard (try? data.write(to: folder.appendingPathComponent(name))) != nil else { return false }
             state.withLock { $0.written += data.count }

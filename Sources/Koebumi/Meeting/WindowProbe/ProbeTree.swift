@@ -127,16 +127,18 @@ struct ProbeTreeReader {
 
     /// 覚えている要素の数
     var count: Int { known.count }
+    func contains(_ element: ProbeElement) -> Bool { known[element] != nil }
 
-    /// 1 回分を読む。hasTime が false を返したら、続きを次の回に残す
-    mutating func step(at now: TimeInterval, hasTime: () -> Bool, read: (ProbeElement) -> ProbeRead, emit: (Change) -> Void) -> Round {
+    /// 1 回分を読む。hasTime が false を返したら、続きを次の回に残す。
+    /// hasTimeForRecent は、最近変わった要素の読み直しに使ってよい時間。全部を使うと、変化の多い画面では残りの要素にいつまでも進めない
+    mutating func step(at now: TimeInterval, hasTime: () -> Bool, hasTimeForRecent: () -> Bool = { true }, read: (ProbeElement) -> ProbeRead, emit: (Change) -> Void) -> Round {
         var round = Round()
         changedAt = changedAt.filter { now - $0.value <= limits.recentFor && known[$0.key] != nil }
         // 最近変わった要素。その下に新しくできた要素も、続けて読む
         var recent = changedAt.sorted { ($0.value, known[$1.key]?.id ?? 0) > ($1.value, known[$0.key]?.id ?? 0) }.prefix(limits.recent)
             .map { (element: $0.key, parent: known[$0.key]?.parent) }[...]
         // 新しい木が大きくても、1 周を進める分を残す
-        while round.count < limits.elements / 2, hasTime(), let (element, parent) = recent.popFirst() {
+        while round.count < limits.elements / 2, hasTime(), hasTimeForRecent(), let (element, parent) = recent.popFirst() {
             // 先に読んだ要素と一緒に消えた
             if known[element] == nil, parent.map({ known[$0] == nil }) ?? true { continue }
             let added = visit(element, parent: parent, at: now, &round, read, emit)
