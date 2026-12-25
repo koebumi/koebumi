@@ -24,29 +24,38 @@ enum SnapshotCues {
                            t("入り口から近い A の 12 に決まりました。\n出典: 会話", "Yes, A-12, close to the entrance.\n出典: 会話"))
     static let answers = [booth, brochures, invoice]
 
-    static let thinking = cue(4, t("デモ機は何台持っていく予定ですか、それと電源は足りそうですか、会場にはもう確かめてもらえたんでしたっけ", "How many demo units are we bringing, do we have enough outlets, and did someone already check with the venue about that?"),
-                              at: 790, "", state: .running)
-    static let writing = cue(5, t("印刷の締め切りはいつですか", "When is the print deadline?"), at: 812, t("来週の金曜です。\n- 印刷に", "Next Friday.\n- Printing"), state: .running)
+    static let thinking = cue(5, t("デモ機は何台持っていく予定ですか、それと電源は足りそうですか、会場にはもう確かめてもらえたんでしたっけ", "How many demo units are we bringing, do we have enough outlets, and did someone already check with the venue about that?"),
+                              at: 812, "", state: .running)
+    static let writing = cue(4, t("印刷の締め切りはいつですか", "When is the print deadline?"), at: 790, t("来週の金曜です。\n- 印刷に", "Next Friday.\n- Printing"), state: .running)
     static let missing = cue(6, t("会場の Wi-Fi のパスワードは", "What’s the venue’s Wi-Fi password?"), at: 830, "資料にありません")
-    static let failed = cue(7, t("受付は何人でしたか", "How many people at reception?"), at: 899, "") {
+    static let failed = cue(8, t("受付は何人でしたか", "How many people at reception?"), at: 899, "") {
         $0.error = t("OpenAI から 10 秒返事がありませんでした。", "No response from OpenAI for 10 seconds.")
         $0.completed = nil
     }
-    static let cutOff = cue(8, t("予算はいくらですか", "What’s the budget?"), at: 866, t("40 万円です。\n- うち印刷が", "400,000 yen.\n- Of that, printing"), state: .finished) { $0.completed = nil }
+    static let cutOff = cue(7, t("予算はいくらですか", "What’s the budget?"), at: 866, t("40 万円です。\n- うち印刷が", "400,000 yen.\n- Of that, printing"), state: .finished) { $0.completed = nil }
+
+    /// 画面で見せる、送れない理由と失敗
+    static let budget = MeetingCues.Pause(reason: t("この会議で約 $1 使ったので、自動で答えるのを止めました", "Stopped answering automatically: this meeting has used about $1"), canResume: false, isSpending: true)
+    static let unpaid = MeetingCues.Pause(reason: t("OpenAI の残高がありません。", "Your OpenAI account is out of credit."), link: URL(string: "https://platform.openai.com"))
+    static let unchecked = MeetingCues.Failure(cue: 9, question: t("それっていつまでですか", "When is that due?"), reason: t("OpenAI から 10 秒返事がありませんでした。", "No response from OpenAI for 10 seconds."))
+    static let deaf = t("音声認識のモデルを使えません。", "The speech model isn’t available.")
 
     static func materials() -> CueMaterialStore {
         CueMaterialStore(preview: [(t("準備メモ.pdf", "Prep notes.pdf"), .ready(tokens: 2300)), (t("展示会の計画.pptx", "Exhibition plan.pptx"), .ready(tokens: 8100)),
                                    (t("古い見積もり.docx", "Old quote.docx"), .problem(MaterialReader.Problem.missing.localizedDescription))])
     }
+    static let unread = CueMaterialStore(preview: [(t("準備メモ.pdf", "Prep notes.pdf"), .reading)])
     static let noMaterials = CueMaterialStore(preview: [])
     static let unreadable = CueMaterialStore(preview: [(t("古い見積もり.docx", "Old quote.docx"), .problem(MaterialReader.Problem.missing.localizedDescription))])
     /// 自分で打った質問が、順番を待っている
     static let asked = (10..<13).map { cue($0, t("質問 \($0 - 9) の答えは", "What about item \($0 - 9)?"), at: nil, "", state: .waiting) }
 
     static func cues(_ meeting: Meeting, _ list: [MeetingCue] = [], isOn: Bool = true, isGeneral: Bool = false, materials: CueMaterialStore? = nil, isActive: Bool = true,
-                     preparation: MeetingCues.Preparation = .ready, pause: MeetingCues.Pause? = nil, failure: MeetingCues.Failure? = nil) -> MeetingCues {
+                     preparation: MeetingCues.Preparation = .ready, pause: MeetingCues.Pause? = nil, failure: MeetingCues.Failure? = nil,
+                     isCatchingUp: Bool = false, hearingProblem: String? = nil) -> MeetingCues {
         MeetingCues(preview: list, settings: SettingsStore(preview: settings(isOn: isOn, isGeneral: isGeneral)), materials: materials ?? self.materials(),
-                    kind: meeting.kind, meeting: meeting.id, isActive: isActive, preparation: preparation, pause: pause, failure: failure)
+                    kind: meeting.kind, meeting: meeting.id, isActive: isActive, preparation: preparation, pause: pause, failure: failure,
+                    isCatchingUp: isCatchingUp, hearingProblem: hearingProblem)
     }
 
     static func settings(isOn: Bool, isGeneral: Bool = false) -> AppSettings {

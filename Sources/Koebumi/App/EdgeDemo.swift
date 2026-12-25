@@ -13,7 +13,7 @@ enum EdgeDemo {
         L10n.current = args.contains("--en") ? .en : .ja
         let seconds = value("--edge-demo").flatMap(Double.init) ?? 120
         let measured = value("--measure"), count = value("--utterances").flatMap(Int.init) ?? 6
-        var settings = AppSettings()
+        var settings = SnapshotCues.settings(isOn: true, isGeneral: true)
         settings.voiceBarAppearance = args.contains("--light") ? .light : args.contains("--dark") ? .dark : .theme
 
         let meeting = Meeting(start: Date().addingTimeInterval(-740), kind: .online, stage: .recording)
@@ -41,18 +41,17 @@ enum EdgeDemo {
             environment.isButtonDown = { false }
             environment.takesKeyboard = false
         }
-        let dock = EdgeDock(environment)
+        let dock = EdgeDock(environment), preferences = SettingsStore(preview: settings)
         let indicator = MeetingIndicatorController(
-            controller: controller, settings: SettingsStore(preview: settings), navigation: Navigation(), store: { store }, dock: dock,
+            controller: controller, settings: preferences, navigation: Navigation(), store: { store }, dock: dock,
             guide: .init(isDone: { measured != nil }, finish: {}), isPageInFront: { page.isInFront },
             stop: { leave("記録を止めました（見本なので、3 秒後にまた出ます）") }, open: { leave("議事録の画面を開きました（見本なので、3 秒後にまた出ます）") })
         page.indicator = indicator
-        let answers = DemoAnswers(indicator.answers)
-        indicator.answers.asking = .init(ask: { answers.answer($0); return true }, answerNow: {
-            answers.answer(t("電源の数を会場に確かめる必要があります", "We need to ask the venue how many outlets we get"))
-        })
+        let cues = MeetingCues(.init(settings: preferences, materials: CueMaterialStore(preview: []), key: { _ in "demo" }, makeEngine: { _, _, _, _ in DemoEngine() }, announce: { _ in }))
+        indicator.connect(cues)
+        cues.begin(meeting: meeting.id, kind: .online)
         indicator.update()
-        let talk = Task { await play(meeting.id, store, controller.drafts, from: count, answers: measured == nil ? answers : nil) }
+        let talk = Task { await play(meeting.id, store, controller.drafts, from: count, cues: measured == nil ? cues : nil) }
         let sound = Task { await hum(controller, always: args.contains("--voice")) }
         parts = [indicator, talk, sound]
 
@@ -63,7 +62,7 @@ enum EdgeDemo {
         }
         switch measured {
         case "open": dock.setPinned(true)
-        case "peek": answers.answer("パンフレット")
+        case "peek": cues.ask("パンフレット")
         default: break
         }
         // 出てくる動きが終わってから測る
@@ -108,14 +107,14 @@ enum EdgeDemo {
     }
 
     /// 会話を、話している途中の文から順に流す
-    private static func play(_ meeting: UUID, _ store: MeetingStore, _ drafts: MeetingDrafts, from first: Int, answers: DemoAnswers?) async {
-        let lines: [(speaker: Utterance.Speaker, text: String, asks: Bool)] = [
-            (.me, t("会場には私から連絡します。", "I'll contact the venue."), false),
-            (.others, t("ありがとうございます。そういえば、パンフレットって何部刷る予定でしたっけ。", "Thank you. By the way, how many brochures were we going to print?"), true),
-            (.me, t("500 部です。", "500 of them."), false),
+    private static func play(_ meeting: UUID, _ store: MeetingStore, _ drafts: MeetingDrafts, from first: Int, cues: MeetingCues?) async {
+        let lines: [(speaker: Utterance.Speaker, text: String)] = [
+            (.me, t("会場には私から連絡します。", "I'll contact the venue.")),
+            (.others, t("ありがとうございます。そういえば、パンフレットって何部刷る予定でしたっけ。", "Thank you. By the way, how many brochures were we going to print?")),
+            (.me, t("500 部です。", "500 of them.")),
             (.others, t("では、来週の月曜までに原稿をまとめておきます。印刷に 5 日かかるので、金曜には入稿したいです。",
-                        "Then I'll put the draft together by next Monday. Printing takes five days, so I'd like to send it on Friday."), false),
-            (.me, t("はい、それでお願いします。", "Yes, that works for me."), false),
+                        "Then I'll put the draft together by next Monday. Printing takes five days, so I'd like to send it on Friday.")),
+            (.me, t("はい、それでお願いします。", "Yes, that works for me.")),
         ]
         var id = first, time = 742.0
         while !Task.isCancelled {
@@ -124,9 +123,9 @@ enum EdgeDemo {
                 drafts.show([DraftSpan(id: id, start: time, end: time + Double(end) / 7, text: String(line.text.prefix(end)))], for: line.speaker)
                 try? await Task.sleep(for: .milliseconds(300))
             }
-            if line.asks { answers?.answer(line.text.components(separatedBy: t("、", ", ")).last ?? line.text) }
-            try? await Task.sleep(for: .milliseconds(1500))
             let end = time + Double(line.text.count) / 7
+            cues?.hear(CueHeard(speaker: line.speaker, text: line.text, start: time, end: end))
+            try? await Task.sleep(for: .milliseconds(1500))
             drafts.show([], for: line.speaker)
             store.append(Utterance(id: id, speaker: line.speaker, start: time, end: end, text: line.text), to: meeting)
             (id, time) = (id + 1, end + 2)
@@ -134,40 +133,17 @@ enum EdgeDemo {
     }
 }
 
-/// 作り物の答え。本物では、質問に答える部品が MeetingWindowAnswers に渡す
-@MainActor
-private final class DemoAnswers {
-    private weak var window: MeetingWindowAnswers?
+/// 作り物の答え。何も送らない
+private struct DemoEngine: CueAnswering {
+    func warm() async throws {}
 
-    init(_ window: MeetingWindowAnswers) { self.window = window }
-
-    func answer(_ question: String) {
-        let known: [(word: String, answer: String, source: String)] = [
-            (t("パンフ", "brochure"), t("500 部の予定です。", "500 copies are planned."), t("出典: 準備メモ.pdf　2 ページ", "Source: prep-notes.pdf, page 2")),
-            (t("電源", "outlet"), t("電源の数は、これから会場に確かめます。", "We still have to ask the venue."), t("この会議で前に話したことから", "From earlier in this meeting")),
-        ]
-        let found = known.first { question.lowercased().contains($0.word) }
-        window?.show(DemoAnswer(question: question, answer: found?.answer ?? t("資料にありません", "Not in your documents"),
-                                source: found?.source ?? t("見本なので、パンフレットと電源のことだけに答えます", "This demo only knows about brochures and outlets"),
-                                close: { [weak self] in self?.window?.clear() }))
-    }
-}
-
-struct DemoAnswer: View {
-    var question: String
-    var answer: String
-    var source: String
-    var close: @MainActor () -> Void = {}
-
-    var body: some View {
-        HStack(alignment: .top, spacing: 4) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(t("「\(question)」", "“\(question)”")).font(.ui(12)).foregroundStyle(Palette.textSecondary).lineLimit(1)
-                Text(answer).font(.ui(15, .semibold)).lineSpacing(3).foregroundStyle(Palette.text).fixedSize(horizontal: false, vertical: true)
-                Text(source).font(.ui(12)).foregroundStyle(Palette.textSecondary).fixedSize(horizontal: false, vertical: true)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            EdgeIconButton(symbol: "xmark", help: t("この答えを閉じる", "Close this answer"), size: 24, action: close).padding(.top, -5).padding(.trailing, -7)
+    func run(_ request: CueRequest, onProgress: @escaping @Sendable (CueOutcome) -> Void) async -> CueOutcome {
+        try? await Task.sleep(for: .milliseconds(900))
+        return await MainActor.run {
+            let question = request.utterance.lowercased()
+            if question.contains(t("パンフ", "brochure")) { return SnapshotCues.brochures.outcome }
+            if question.contains(t("ブース", "booth")) { return SnapshotCues.booth.outcome }
+            return request.kind == .automatic ? CueOutcome(isQuestion: false, completed: 0.9) : SnapshotCues.missing.outcome
         }
     }
 }

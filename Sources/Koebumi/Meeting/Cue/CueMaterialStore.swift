@@ -80,6 +80,8 @@ final class CueMaterialStore: ObservableObject {
     var tokens: Int { items.reduce(0) { if case .ready(let tokens) = states[$1.id] { $0 + tokens } else { $0 } } }
     var usableCount: Int { items.filter { if case .ready = states[$0.id] { true } else { false } }.count }
     var isReading: Bool { states.values.contains(.reading) }
+    /// 全部の資料を読み終わり、量が分かっているか
+    var isMeasured: Bool { items.allSatisfy { states[$0.id] != nil && states[$0.id] != .reading } }
 
     /// 使える資料がなく、一般的な知識で答えるのもオフのときの案内
     static var needed: String {

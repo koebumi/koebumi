@@ -81,29 +81,14 @@ import Testing
         #expect(rows.count == 3 && rows == added)
     }
 
-    @Test func オフのときの右の列は今までと同じ見た目にする() {
-        func size(_ cues: MeetingCues?, _ width: CGFloat?) -> CGSize {
-            NSHostingView(rootView: MeetingSideColumn(meeting: cues?.meetingID ?? UUID()) { Color.clear }.environment(\.meetingCues, cues).environmentObject(Navigation.shared).environment(\.isSnapshot, true)
-                .fixedSize(horizontal: width == nil, vertical: false).frame(width: width, height: 500)).fittingSize
+    /// 録音中の会議なら、オフでも「質問への答え」があることに気付ける
+    @Test func 右の列の幅は渡したものと会議で決まる() {
+        func size(_ cues: MeetingCues?, meeting: UUID? = nil) -> CGFloat {
+            NSHostingView(rootView: MeetingSideColumn(meeting: meeting ?? cues?.meetingID ?? UUID()) { Color.clear }.environment(\.meetingCues, cues).environmentObject(Navigation.shared)
+                .environment(\.isSnapshot, true).fixedSize(horizontal: true, vertical: false).frame(height: 500)).fittingSize.width
         }
-        var app = AppSettings()
-        let id = UUID(), materials = CueMaterialStore(preview: [])
-        let off = MeetingCues(preview: [], settings: SettingsStore(preview: app), materials: materials, meeting: id)
-        app.meetingCueOn = true
-        let on = MeetingCues(preview: [], settings: SettingsStore(preview: app), materials: materials, meeting: id)
-        #expect(size(nil, nil).width == 280 && size(off, nil).width == 280 && size(on, nil).width == 340, "\(size(nil, nil)) \(size(off, nil)) \(size(on, nil))")
-    }
-
-    @Test func 札は答えがあるときだけ出す() {
-        let settings = SettingsStore(preview: AppSettings())
-        func size(_ glance: CueGlance) -> CGSize {
-            NSHostingView(rootView: MeetingCueGlanceCard(glance: glance, settings: settings).environment(\.isSnapshot, true)).fittingSize
-        }
-        func glance(_ list: [MeetingCue]) -> CueGlance { CueGlance(MeetingCues(preview: list, settings: settings, materials: CueMaterialStore(file: nil))) }
-        #expect(size(glance([])).height == 0 && size(glance([SnapshotCues.thinking])).height == 0)
-        let card = size(glance([SnapshotCues.brochures]))
-        #expect(card.width == MeetingCueGlanceCard.width && card.height > 60)
-        settings.settings.meetingCueGlance = false
-        #expect(size(glance([SnapshotCues.brochures])).height == 0, "設定で消せる")
+        let meeting = Meeting(start: Date(), kind: .online, stage: .recording)
+        #expect(size(nil) == 280 && size(SnapshotCues.cues(meeting), meeting: UUID()) == 280)
+        #expect(size(SnapshotCues.cues(meeting, isOn: false)) == 340 && size(SnapshotCues.cues(meeting, SnapshotCues.answers)) == 340)
     }
 }

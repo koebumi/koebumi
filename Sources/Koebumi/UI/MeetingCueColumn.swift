@@ -3,19 +3,51 @@ import SwiftUI
 extension EnvironmentValues {
     /// 会話で出た質問への答え。渡していなければ、答えの画面と設定はどこにも出ない
     @Entry var meetingCues: MeetingCues? = nil
-    /// `--snapshot` で、出典の一節を開いて描く
-    @Entry var previewsCueQuote = false
+    /// `--snapshot` で描く状態
+    @Entry var cuePreview: CuePreview? = nil
 }
 
-/// 録音中の画面の右側。質問に答える機能がオフなら、今までと同じメモだけの列にする（機能を見つける場所は設定）。オンなら、メモと答えを切り替える
+struct CuePreview {
+    /// 右の列で開いておくほう
+    var tab: MeetingCueTab?
+    /// 出典の一節を開き、コピーのボタンを出す
+    var opensQuote = false
+}
+
+enum MeetingCueTab: Hashable { case notes, answers }
+
+extension MeetingCues {
+    /// 今していることを 1 行で。どの状態でも、送っているかどうかが分かるようにする
+    var status: String {
+        guard isOn else { return t("オフです。発言を送っていません", "Off. Nothing is being sent") }
+        if preparation.isBlocked { return t("答えられません。送っていません", "Can’t answer. Nothing is sent") }
+        if isCatchingUp { return t("直前の話を聞き取っています…", "Catching the last remark…") }
+        if let latest = shown.first, latest.state != .finished, latest.answer == nil { return t("答えを考えています…", "Working on an answer…") }
+        if hearingProblem != nil { return t("発言を聞き取れていません", "Can’t hear what’s said") }
+        if preparation != .ready { return t("資料を読んでいます…", "Reading your documents…") }
+        if pause != nil { return t("自動で答えるのを止めています", "Automatic answers are paused") }
+        if kind == .inPerson { return t("頼んだときだけ送ります", "Sends only when you ask") }
+        return isChecking ? t("質問かを確かめています…", "Checking for a question…") : t("相手の発言を送っています", "Sending what they say")
+    }
+}
+
+extension MeetingCues {
+    /// 答えられない理由か失敗があり、利用者に見てほしい
+    var needsAttention: Bool {
+        isOn && (preparation.isBlocked || pause != nil || hearingProblem != nil || failure != nil || shown.first.map { $0.outcome.error != nil && $0.id != desk.dismissed } == true)
+    }
+}
+
+/// 録音中の画面の右側。メモと、質問への答えを切り替える。機能がオフのときも、あることに気付けるように両方を出し、メモから始める
 struct MeetingSideColumn<Notes: View>: View {
     var meeting: UUID
     @ViewBuilder var notes: Notes
     @Environment(\.meetingCues) private var cues
+    @Environment(\.cuePreview) private var preview
 
     var body: some View {
         if let cues {
-            MeetingCueTabs(meeting: meeting, cues: cues) { notes }
+            MeetingCueTabs(meeting: meeting, cues: cues, tab: preview?.tab) { notes }
         } else {
             MeetingNotesColumn { notes }
         }
@@ -36,27 +68,38 @@ private struct MeetingNotesColumn<Notes: View>: View {
 }
 
 private struct MeetingCueTabs<Notes: View>: View {
-    enum Tab: Hashable { case answers, notes }
-
     var meeting: UUID
     @ObservedObject var cues: MeetingCues
-    @ViewBuilder var notes: Notes
-    @State private var tab = Tab.answers
+    var notes: Notes
+    @State private var tab: MeetingCueTab
     /// 答えの列で最後に見た答え
-    @State private var lastSeen = -1
+    @State private var lastSeen: Int
+
+    init(meeting: UUID, cues: MeetingCues, tab: MeetingCueTab?, @ViewBuilder notes: () -> Notes) {
+        (self.meeting, self.cues, self.notes) = (meeting, cues, notes())
+        _tab = State(initialValue: tab ?? (cues.isOn ? .answers : .notes))
+        _lastSeen = State(initialValue: cues.isOn ? -1 : cues.shown.first?.id ?? -1)
+    }
+
+    /// メモを開いている間も、見てほしいことがあるのが分かるようにする
+    private func mark(hasNew: Bool) -> SegmentMark? {
+        guard tab == .notes else { return nil }
+        if cues.needsAttention { return SegmentMark(color: Palette.warning, label: t("答えられない理由があります", "Something needs your attention")) }
+        return hasNew ? SegmentMark(color: Palette.text, label: t("新しい答えがあります", "New answer")) : nil
+    }
 
     private var latest: MeetingCue? { cues.shown.first { $0.answer != nil } }
 
     var body: some View {
-        if cues.isOn, cues.meetingID == meeting {
-            VStack(alignment: .leading, spacing: 12) {
-                SegmentedControl(selection: $tab, options: [.answers, .notes]) {
-                    $0 == .answers ? t("質問への答え", "Answers") : t("メモ", "Notes")
-                }
+        if cues.meetingID == meeting {
+            let arrived = tab == .notes ? latest.flatMap { $0.id > lastSeen ? $0 : nil } : nil
+            VStack(alignment: .leading, spacing: 10) {
+                SegmentedControl(selection: $tab, options: [.notes, .answers], title: { $0 == .answers ? t("質問への答え", "Answers") : t("メモ", "Notes") },
+                                 mark: { $0 == .answers ? mark(hasNew: arrived != nil) : nil })
                 if tab == .answers {
                     MeetingCueColumn(cues: cues, materials: cues.materials)
                 } else {
-                    if let latest, latest.id > lastSeen { arrival(latest) }
+                    if let arrived { arrival(arrived) }
                     notes.frame(maxHeight: .infinity)
                 }
             }
@@ -73,14 +116,14 @@ private struct MeetingCueTabs<Notes: View>: View {
     private func arrival(_ cue: MeetingCue) -> some View {
         Button { tab = .answers } label: {
             HStack(spacing: 8) {
-                Text(t("新しい答え", "New answer")).font(.ui(12, .medium)).foregroundStyle(Palette.text).fixedSize()
-                Text(cue.answer?.headline ?? "").font(.ui(12)).foregroundStyle(Palette.textSecondary).lineLimit(1)
+                Text(t("新しい答え", "New answer")).font(.ui(12.5, .medium)).foregroundStyle(Palette.text).fixedSize()
+                Text(cue.answer?.headline ?? "").font(.ui(12.5)).foregroundStyle(Palette.textSecondary).lineLimit(1)
                 Spacer(minLength: 0)
-                Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold)).foregroundStyle(Palette.textTertiary)
+                Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold)).foregroundStyle(Palette.textSecondary)
             }
             .padding(.horizontal, 11)
-            .frame(height: 32)
-            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Palette.card))
+            .frame(height: 34)
+            .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Palette.card))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -92,114 +135,209 @@ private struct MeetingCueTabs<Notes: View>: View {
 struct MeetingCueColumn: View {
     @ObservedObject var cues: MeetingCues
     @ObservedObject var materials: CueMaterialStore
-    @EnvironmentObject private var navigation: Navigation
-    @State private var question = ""
     @State private var showsMaterials = false
+    @State private var width: CGFloat = 320
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            header
-            CueList(cues: cues, retry: cues.retry) { if canWait { empty } }
-            // 案内は下に置く。出ても消えても、上の答えの位置が変わらない
-            notices
-            asking
+        VStack(alignment: .leading, spacing: 10) {
+            if cues.isOn || !cues.shown.isEmpty {
+                header
+                CueList(cues: cues, retry: cues.retry) { if canWait { empty } }
+                if cues.isOn {
+                    // 案内は下に置く。出ても消えても、上の答えの位置が変わらない
+                    CueNotices(cues: cues, materials: materials) { showsMaterials = true }
+                    MeetingAskBox(asking: MeetingWindowAnswers.Asking(cues, note: cues.askingProblem),
+                                  // 狭い列では、欄の中の案内とボタンが 1 行に入らない
+                                  isNarrow: width < (L10n.current == .en ? 325 : 265))
+                }
+            } else {
+                introduction
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .onGeometryChange(for: CGFloat.self, of: \.size.width) { width = $0 }
         .sheet(isPresented: $showsMaterials) { CueMaterialsSheet(materials: materials, isGeneral: cues.settings.settings.meetingCueGeneral) }
     }
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 8) {
-                Text(t("質問に答える", "Answer questions")).font(.ui(13)).foregroundStyle(Palette.text).lineLimit(1)
-                AsideSwitch(isOn: Binding { cues.isOn } set: { cues.setOn($0) }).accessibilityLabel(t("質問に答える", "Answer questions"))
-                Spacer(minLength: 0)
-                Button(materials.items.isEmpty ? t("資料なし", "No documents") : t("資料 \(materials.items.count) 件", "\(materials.items.count) document\(materials.items.count == 1 ? "" : "s")")) { showsMaterials = true }
-                    .buttonStyle(.aside(.ghost, compact: true))
-                    .fixedSize()
-                    .accessibilityHint(t("資料を足すか外します", "Add or remove documents"))
+        // 状態の文の長さではなく、列の幅だけで段を決める。状態が変わっても、下の答えを動かさない
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 9) {
+                toggle
+                status
+                documents
             }
-            // 高さを決めておき、状態が変わっても下の答えを動かさない
-            Text(status).font(.ui(12)).foregroundStyle(Palette.textTertiary).lineLimit(1).frame(height: 16)
+            .frame(minWidth: 0, idealWidth: 312, maxWidth: .infinity)
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 9) {
+                    toggle
+                    Spacer(minLength: 0)
+                    documents
+                }
+                status
+            }
         }
+    }
+
+    private var toggle: some View {
+        AsideSwitch(isOn: Binding { cues.isOn } set: { cues.setOn($0) }).accessibilityLabel(t("質問に答える", "Answer questions"))
+    }
+
+    private var status: some View {
+        Text(cues.status).font(.ui(12.5)).foregroundStyle(Palette.textSecondary).lineLimit(1).help(cues.status).frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var documents: some View {
+        Button(materials.items.isEmpty ? t("資料なし", "No documents") : t("資料 \(materials.items.count) 件", "\(materials.items.count) document\(materials.items.count == 1 ? "" : "s")")) { showsMaterials = true }
+            .buttonStyle(.aside(.ghost, compact: true))
+            .fixedSize()
+            .accessibilityHint(t("資料を足すか外します", "Add or remove documents"))
     }
 
     /// 答えを待てる状態か。送れないときに「ここに出ます」と書かない
-    private var canWait: Bool { !cues.preparation.isBlocked && cues.pause == nil }
+    private var canWait: Bool { cues.isOn && !cues.preparation.isBlocked && cues.pause == nil }
 
-    private var status: String {
-        switch cues.preparation {
-        case .none, .noMaterials, .blocked: return t("今は答えられません", "Can’t answer right now")
-        case .reading: return t("資料を読んでいます…", "Reading your documents…")
-        case .ready: break
+    /// オンにする前に、何を送るかを読めるようにする
+    private var introduction: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                Text(t("相手の質問に、資料と会話から答えを出します", "Get answers to their questions from your documents and the conversation"))
+                    .font(.ui(15.5, .semibold)).foregroundStyle(Palette.text).lineSpacing(2).fixedSize(horizontal: false, vertical: true)
+                    .accessibilityAddTraits(.isHeader)
+                CueFacts(materials: materials, isGeneral: cues.settings.settings.meetingCueGeneral, isStacked: width < 265)
+                Button(t("オンにする", "Turn on")) { cues.setOn(true) }.buttonStyle(.aside(.primary))
+            }
+            .padding(.top, 6)
+            .padding(.bottom, 4)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        if cues.pause != nil { return t("自動で答えるのを止めています", "Automatic answers are paused") }
-        if cues.kind == .inPerson { return t("ボタンを押したときだけ答えます", "Answers only when you ask") }
-        return cues.isChecking ? t("質問かを確かめています…", "Checking for a question…") : t("相手の質問を待っています", "Waiting for a question")
-    }
-
-    @ViewBuilder
-    private var notices: some View {
-        if cues.preparation == .noMaterials {
-            CueNotice(text: (materials.unreadable.map { $0 + "\n" } ?? "") + CueMaterialStore.needed) {
-                Button(t("資料を足す", "Add documents")) { CueMaterialsList.choose(materials) }.buttonStyle(.aside(compact: true))
-                if !materials.items.isEmpty { Button(t("もう一度", "Try again")) { cues.resume() }.buttonStyle(.aside(.ghost, compact: true)) }
-            }
-        } else if case .blocked(let reason) = cues.preparation {
-            CueNotice(text: reason) {
-                if reason == CueKey.missing {
-                    Button(t("AI エンジンを開く", "Open AI engines")) { navigation.go(.engines) }.buttonStyle(.aside(compact: true))
-                } else {
-                    Button(t("資料を見る", "Show documents")) { showsMaterials = true }.buttonStyle(.aside(compact: true))
-                }
-                Button(t("もう一度", "Try again")) { cues.resume() }.buttonStyle(.aside(.ghost, compact: true))
-            }
-        } else if let pause = cues.pause {
-            CueNotice(text: pause.reason) {
-                if let link = pause.link { Link(t("OpenAI のページを開く", "Open OpenAI"), destination: link).buttonStyle(.aside(compact: true)) }
-                if pause.isSpending { Button(t("続ける", "Continue")) { cues.keepSpending() }.buttonStyle(.aside(compact: true)) }
-                if pause.canResume { Button(t("もう一度", "Try again")) { cues.resume() }.buttonStyle(.aside(.ghost, compact: true)) }
-            }
-        } else if let failure = cues.failure {
-            CueNotice(text: t("「\(failure.question)」を確かめられませんでした。", "Couldn’t check “\(failure.question)”. ") + failure.reason, lines: 4) {
-                Button(t("送り直す", "Send again")) { cues.retry(failure.cue) }.buttonStyle(.aside(compact: true))
-                Button(t("閉じる", "Dismiss")) { cues.failure = nil }.buttonStyle(.aside(.ghost, compact: true))
-            }
-        }
+        .scrollBounceBehavior(.basedOnSize)
     }
 
     private var empty: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(cues.kind == .online
                 ? t("相手が質問すると、答えがここに出ます。", "When someone asks a question, the answer appears here.")
-                : t("対面の会議では声の主を分けられないので、自動では答えません。質問が出たら、下のボタンを押してください。",
-                    "In-person meetings don’t tell speakers apart, so nothing is answered automatically. When a question comes up, use the button below."))
+                : t("対面の会議では声の主を分けられないので、自動では答えません。質問が出たら、「直前の話に答える」を押してください。",
+                    "In-person meetings don’t tell speakers apart, so nothing is answered automatically. When a question comes up, press “Answer the last remark”."))
             if materials.items.isEmpty { Text(CueMaterialsList.emptyNote(isGeneral: cues.settings.settings.meetingCueGeneral)) }
         }
         .font(.ui(13))
         .foregroundStyle(Palette.textSecondary)
         .lineSpacing(3)
         .fixedSize(horizontal: false, vertical: true)
+        .padding(.top, 4)
+    }
+}
+
+/// オンにすると何が起きるか。右の列と設定の、両方で見せる
+struct CueFacts: View {
+    @ObservedObject var materials: CueMaterialStore
+    var isGeneral: Bool
+    /// 狭い所では、見出しを文の上に置く
+    var isStacked = false
+
+    private var facts: [(title: String, text: String)] {
+        let label = CueEstimate(tokens: materials.tokens, instructions: isGeneral ? .general : .materialsOnly).label
+        // 読み終わるまでは資料の分が入らず、安く見える
+        let cost = materials.isMeasured ? t("\(label)。", label.prefix(1).uppercased() + label.dropFirst() + ".") : t("資料を読んでいます… ", "Reading your documents…")
+        let limit = "$\(Int(MeetingCues.spendLimit))"
+        return [
+            (t("送るもの", "What’s sent"), t("相手の発言、直近の会話、資料の文字を OpenAI に送ります。音は送りません。",
+                                         "What the other side says, the recent conversation and the text of your documents go to OpenAI. Audio is never sent.")),
+            (t("送るとき", "When"), t("最初の声が聞こえたときと、相手が話し終わるたび。対面の会議では、頼んだときだけ。",
+                                  "When the first voice is heard, and each time the other side finishes speaking. In person, only when you ask.")),
+            (t("料金", "Cost"), t("\(cost)1 回の会議で \(limit) に達すると、自動で答えるのを止めます。", "\(cost) Automatic answers stop once a meeting reaches \(limit).")),
+            (t("画面の共有", "Screen sharing"), t("答えが相手に見えることがあります。", "Others may see the answers.")),
+        ]
     }
 
-    private var asking: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Button { cues.answerNow() } label: { Text(t("今の話から答える", "Answer what was just said")).frame(maxWidth: .infinity) }
-                .buttonStyle(.aside)
-                .disabled(!cues.canAsk || !cues.hasTalk)
-                .help(t("相手の直前の話に、質問かどうかを確かめずに答えます", "Answers the last thing said, without checking whether it was a question"))
-            AsideTextField(placeholder: t("質問を打つ", "Type a question"), text: $question) {
-                // 送れないときは、打った文を残す
-                guard cues.canAsk, !question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-                cues.ask(question)
-                question = ""
-            }
-            .disabled(!cues.canAsk)
-            .accessibilityLabel(t("質問を打つ", "Type a question"))
-            if !cues.preparation.isBlocked, let problem = cues.askingProblem {
-                Text(problem).font(.ui(12)).foregroundStyle(Palette.textSecondary).fixedSize(horizontal: false, vertical: true)
+    var body: some View {
+        Group {
+            if isStacked {
+                VStack(alignment: .leading, spacing: 9) {
+                    ForEach(facts, id: \.title) { fact in VStack(alignment: .leading, spacing: 1) { title(fact.title); text(fact.text) } }
+                }
+            } else {
+                Grid(alignment: .topLeading, horizontalSpacing: 14, verticalSpacing: 7) {
+                    ForEach(facts, id: \.title) { fact in GridRow { title(fact.title).fixedSize(); text(fact.text) } }
+                }
             }
         }
+        .font(.ui(12.5))
+        .lineSpacing(2)
+        // 料金は、資料の量で決まる
+        .task(id: materials.items.map(\.id)) { await materials.loadIfNeeded() }
+    }
+
+    private func title(_ title: String) -> some View { Text(title).foregroundStyle(Palette.textSecondary) }
+    private func text(_ text: String) -> some View {
+        Text(text).foregroundStyle(Palette.text).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// 送れない理由と失敗。右の列と端の窓の、両方で見せる
+struct CueNotices: View {
+    @ObservedObject var cues: MeetingCues
+    @ObservedObject var materials: CueMaterialStore
+    /// 端の窓では、議事録の画面を開く。資料やキーは、そこで直す
+    var openPage: (@MainActor () -> Void)?
+    var showMaterials: @MainActor () -> Void = {}
+    @EnvironmentObject private var navigation: Navigation
+    @ObservedObject private var desk: CueDesk
+
+    init(cues: MeetingCues, materials: CueMaterialStore, openPage: (@MainActor () -> Void)? = nil, showMaterials: @escaping @MainActor () -> Void = {}) {
+        (self.cues, self.materials, self.openPage, self.showMaterials, desk) = (cues, materials, openPage, showMaterials, cues.desk)
+    }
+
+    var body: some View {
+        if cues.preparation == .noMaterials {
+            CueNotice(text: (openPage == nil ? materials.unreadable.map { $0 + "\n" } ?? "" : "") + CueMaterialStore.needed) {
+                page ?? AnyView(Button(t("資料を足す", "Add documents")) { CueMaterialsList.choose(materials) }.buttonStyle(.aside(compact: true)))
+                if openPage == nil {
+                    Button(t("設定を開く", "Open Settings")) {
+                        navigation.go(.engines, to: .setting(t("資料にないことは、一般的な知識で答える", "Use general knowledge when documents don’t have it")))
+                    }
+                    .buttonStyle(.aside(compact: true))
+                }
+                if !materials.items.isEmpty { again }
+            }
+        } else if case .blocked(let reason) = cues.preparation {
+            CueNotice(text: reason) {
+                if let page {
+                    page
+                } else if reason == CueKey.missing {
+                    Button(t("AI エンジンを開く", "Open AI engines")) { navigation.go(.engines) }.buttonStyle(.aside(compact: true))
+                } else {
+                    Button(t("資料を見る", "Show documents"), action: showMaterials).buttonStyle(.aside(compact: true))
+                }
+                again
+            }
+        } else if let pause = cues.pause {
+            CueNotice(text: pause.reason) {
+                if let link = pause.link { Link(t("OpenAI のページを開く", "Open OpenAI"), destination: link).buttonStyle(.aside(compact: true)) }
+                if pause.isSpending { Button(t("続ける", "Continue")) { cues.keepSpending() }.buttonStyle(.aside(compact: true)) }
+                if pause.canResume { again }
+            }
+        } else if let problem = cues.hearingProblem {
+            CueNotice(text: t("発言を聞き取れないので、自動では答えられません。", "Can’t hear what’s said, so nothing is answered automatically. ") + problem, lines: 4) { page }
+        } else if let failure = cues.failure {
+            CueNotice(text: t("「\(failure.question)」を確かめられませんでした。", "Couldn’t check “\(failure.question)”. ") + failure.reason, lines: 4) {
+                Button(t("送り直す", "Send again")) { cues.retry(failure.cue) }.buttonStyle(.aside(compact: true))
+                Button(t("閉じる", "Dismiss")) { cues.failure = nil }.buttonStyle(.aside(.ghost, compact: true))
+            }
+        } else if openPage != nil, let cue = cues.shown.first, let error = cue.outcome.error, cue.id != desk.dismissed {
+            // 右の列では、失敗は札の中に出る
+            CueNotice(text: t("「\(cue.question)」に答えられませんでした。", "Couldn’t answer “\(cue.question)”. ") + error, lines: 4) {
+                if cues.canAsk { Button(t("送り直す", "Send again")) { cues.retry(cue.id) }.buttonStyle(.aside(compact: true)) }
+                Button(t("閉じる", "Dismiss")) { desk.dismissed = cue.id }.buttonStyle(.aside(.ghost, compact: true))
+            }
+        }
+    }
+
+    private var again: some View { Button(t("もう一度", "Try again")) { cues.resume() }.buttonStyle(.aside(.ghost, compact: true)) }
+    private var page: AnyView? {
+        openPage.map { AnyView(Button(t("議事録の画面を開く", "Open the meeting"), action: $0).buttonStyle(.aside(compact: true))) }
     }
 }
 
@@ -216,12 +354,19 @@ struct CueList<Empty: View>: View {
     @State private var reading = Reading()
     /// 列の上の端を見ているか
     @State private var isAtTop = true
+    /// 列のある窓が見えているか
+    @State private var isOnScreen = false
     /// 上を見ていない間に来た答えがある
     @State private var hasNew = false
     /// 列に出した中で、いちばん新しい札の番号。これより新しい札は、まだ足していない
     @State private var revealed = -1
+    /// 大きく出している札。下へ動かして読んでいる間は替えない（読んでいる札の字の大きさが変わる）
+    @State private var emphasized: Int?
     /// 上の端で読んでいる答えと、それを出した時刻
     @State private var read: (id: Int, since: ContinuousClock.Instant)?
+
+    /// 下の端で薄くなる長さ
+    private static var fade: CGFloat { 18 }
 
     /// 描き直しに使わない、今の位置
     private final class Reading {
@@ -235,6 +380,8 @@ struct CueList<Empty: View>: View {
     /// 足した札だけ。新しい順
     private var visible: [MeetingCue] { cues.shown.filter { $0.id <= revealed } }
     private var newestAnswer: Int? { visible.first { $0.answer != nil }?.id }
+    /// ここで読める中で、いちばん新しい答え。端の窓は、ここまでを読めたとみなして出し直さない
+    private var listed: Int? { isOnScreen && isAtTop ? newestAnswer : nil }
     /// 読み終わるまでの残り。答えが伸びたら、その分だけ延びる
     private var remaining: Double {
         guard isAtTop, let read, let cue = visible.first(where: { $0.id == read.id }) else { return 0 }
@@ -242,24 +389,31 @@ struct CueList<Empty: View>: View {
     }
 
     var body: some View {
-        let shown = visible
+        let shown = visible, top = shown.first?.id, large = isAtTop ? top : emphasized ?? top
         ScrollView {
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
                 if cues.shown.isEmpty { empty }
                 ForEach(shown) { cue in
-                    MeetingCueCard(cue: cue, retry: cues.canAsk ? retry : nil)
+                    MeetingCueCard(cue: cue, isLatest: cue.id == large, retry: cues.canAsk ? retry : nil)
+                        .padding(.bottom, cue.id == large ? 4 : 0)
                         .onGeometryChange(for: ClosedRange<CGFloat>.self) { let frame = $0.frame(in: .named("cues")); return frame.minY...max(frame.minY, frame.maxY) }
                             action: { old, new in moved(cue.id, new) }
                         .onDisappear { reading.cards[cue.id] = nil }
                 }
             }
             .coordinateSpace(.named("cues"))
+            .padding(.bottom, Self.fade)
             .frame(maxWidth: .infinity, alignment: .leading)
             // 読んでいる所を保つ間は、動きを付けない（動いている途中の位置に合わせてしまう）
             .transaction { if !isAtTop { $0.animation = nil } }
         }
         .scrollIndicators(.never)
         .scrollPosition($position)
+        // 字の途中で切らない。上の端では、いちばん新しい札をそのまま見せる
+        .mask(EdgeFade(top: isAtTop ? 0 : 14, bottom: Self.fade))
+        .background(WindowVisibility { isOnScreen = $0 }.accessibilityHidden(true))
+        .onChange(of: listed, initial: true) { cues.desk.listed = listed }
+        .onDisappear { cues.desk.listed = nil }
         .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y + $0.contentInsets.top } action: { _, offset in
             reading.offset = offset
             if isAtTop != (offset < 12) { isAtTop = offset < 12 }
@@ -267,6 +421,7 @@ struct CueList<Empty: View>: View {
             if isAtTop, cues.shown.first?.id ?? -1 <= revealed { hasNew = false }
         }
         .onChange(of: cues.shown.first?.id, initial: true) { reveal() }
+        .onChange(of: large, initial: true) { emphasized = large }
         // 読み始めた時刻。同じ答えが伸びても変えない
         .onChange(of: newestAnswer, initial: true) { read = newestAnswer.map { ($0, .now) } }
         .task(id: hasNew && isAtTop) {
@@ -320,29 +475,43 @@ struct CueList<Empty: View>: View {
     }
 }
 
-/// 1 つの質問と答え
+/// 1 つの質問と答え。いちばん新しいものだけ、地を付けて字を大きくする
 struct MeetingCueCard: View {
     var cue: MeetingCue
+    var isLatest = true
     var retry: ((Int) -> Void)? = nil
     /// 原文の一節を見せている出典
     @State private var opened: Int?
-    @Environment(\.previewsCueQuote) private var previewsQuote
+    @State private var hovering = false
+    @Environment(\.cuePreview) private var preview
+
+    private var previewsQuote: Bool { preview?.opensQuote == true }
+    /// コピーできる、書き終わった答え
+    private var copied: String? { cue.state == .finished && cue.answer?.kind == .answer ? cue.answer?.text : nil }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text((cue.time.map { playbackTime($0) + t("　", "  ") } ?? "") + t("「\(cue.question)」", "“\(cue.question)”"))
-                .font(.ui(12.5))
-                .foregroundStyle(Palette.textSecondary)
-                .lineLimit(2)
-                .help(cue.question)
-                .padding(.bottom, 5)
-            if let answer = cue.answer { CueAnswerText(answer: answer) }
-            state.padding(.top, cue.answer == nil ? 0 : 9)
+            HStack(spacing: 10) {
+                Text(t("「\(cue.question)」", "“\(cue.question)”")).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+                if let time = cue.time { Text(playbackTime(time)).monospacedDigit().fixedSize() }
+            }
+            .font(.ui(12))
+            .foregroundStyle(Palette.textSecondary)
+            .help(cue.question)
+            .padding(.bottom, 4)
+            if let answer = cue.answer { CueAnswerText(answer: answer, headline: isLatest ? .ui(15.5, .semibold) : .ui(14, .medium)) }
+            state.padding(.top, cue.answer == nil ? 0 : 6)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 14)
-        .padding(.vertical, 12)
-        .background(RoundedRectangle(cornerRadius: Metrics.cardRadius, style: .continuous).fill(Palette.card))
+        .padding(.horizontal, 12)
+        .padding(.vertical, 11)
+        .background(RoundedRectangle(cornerRadius: Metrics.cardRadius, style: .continuous).fill(isLatest ? Palette.card : .clear))
+        .overlay(alignment: .bottomTrailing) {
+            if let copied { TranscriptCopyButton(text: copied, isShown: hovering || previewsQuote, title: t("答えをコピー", "Copy this answer")).padding(7) }
+        }
+        .contentShape(Rectangle())
+        .onHover { hovering = $0 }
+        .motion(.hover, value: hovering)
         .accessibilityElement(children: .contain)
     }
 
@@ -374,11 +543,11 @@ struct MeetingCueCard: View {
 
     @ViewBuilder
     private var basis: some View {
-        VStack(alignment: .leading, spacing: 7) {
-            switch cue.outcome.basis {
-            case .materials: ForEach(Array(cue.outcome.citations.enumerated()), id: \.offset) { index, citation in source(citation, index) }
-            case .conversation: Text(t("この会議で前に話したことから", "From earlier in this meeting")).font(.ui(12)).foregroundStyle(Palette.textSecondary)
-            case .outside: CueMark(text: CueMark.outside)
+        VStack(alignment: .leading, spacing: 5) {
+            if cue.outcome.basis == .materials {
+                ForEach(Array(cue.outcome.citations.enumerated()), id: \.offset) { index, citation in source(citation, index) }
+            } else {
+                CueBasisNote(basis: cue.outcome.basis)
             }
         }
     }
@@ -388,7 +557,7 @@ struct MeetingCueCard: View {
         return VStack(alignment: .leading, spacing: 6) {
             Button { withMotion(.reveal) { opened = isOpen ? nil : index } } label: {
                 HStack(alignment: .firstTextBaseline, spacing: 5) {
-                    Text(t("出典: ", "Source: ") + citation.source).multilineTextAlignment(.leading).lineLimit(2)
+                    Text(citation.source).multilineTextAlignment(.leading).lineLimit(2)
                     Image(systemName: "chevron.down").font(.system(size: 8, weight: .semibold)).rotationEffect(.degrees(isOpen ? 180 : 0))
                 }
                 .font(.ui(12))
@@ -397,29 +566,81 @@ struct MeetingCueCard: View {
             }
             .buttonStyle(.plain)
             .help(t("資料の原文を見る", "Show the original text"))
+            .accessibilityLabel(t("出典: ", "Source: ") + citation.source)
             .accessibilityHint(t("資料の原文を見せます", "Shows the original text"))
             .accessibilityValue(isOpen ? t("開いています", "Expanded") : t("閉じています", "Collapsed"))
             if isOpen {
                 Text(citation.quote.trimmingCharacters(in: .whitespacesAndNewlines))
                     .font(.ui(12.5))
-                    .foregroundStyle(Palette.text)
+                    .foregroundStyle(Palette.textSecondary)
                     .lineSpacing(3)
                     .lineLimit(14)
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(10)
-                    .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Palette.hover))
+                    .padding(.leading, 12)
+                    .overlay(alignment: .leading) { Rectangle().fill(Palette.controlBorder).frame(width: 2) }
+                    // コピーのボタンが、文に重ならない
+                    .padding(.trailing, 28)
                     .transition(.entrance())
             }
         }
     }
 }
 
+/// 資料の一節を見せられないときの、答えの元
+private struct CueBasisNote: View {
+    var basis: CueBasis
+
+    var body: some View {
+        if basis == .outside {
+            CueMark(text: CueMark.outside)
+        } else {
+            Text(t("この会議で前に話したことから", "From earlier in this meeting")).font(.ui(12)).foregroundStyle(Palette.textSecondary)
+        }
+    }
+}
+
+/// 端の窓に出す、最新の答え 1 つ。いつ替えるかは CueGlance が決める
+struct CueGlanceView: View {
+    @ObservedObject var glance: CueGlance
+
+    var body: some View {
+        if let cue = glance.shown, let answer = cue.answer {
+            HStack(alignment: .top, spacing: 4) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(t("「\(cue.question)」", "“\(cue.question)”")).font(.ui(12)).foregroundStyle(Palette.textSecondary).lineLimit(1).help(cue.question)
+                    CueAnswerText(answer: answer, headline: .ui(15, .semibold), isBrief: true)
+                    basis(cue, answer)
+                    if glance.hasNext {
+                        Button { glance.showNext() } label: { Label(t("次の答えがあります", "There’s a newer answer"), systemImage: "arrow.right") }
+                            .buttonStyle(.aside(compact: true))
+                            .padding(.top, 4)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                EdgeIconButton(symbol: "xmark", help: glance.hasNext ? t("次の答えに替える", "Show the next answer") : t("この答えを閉じる", "Close this answer"), size: 24) { glance.close() }.padding(.top, -5).padding(.trailing, -7)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func basis(_ cue: MeetingCue, _ answer: CueAnswer) -> some View {
+        if !cue.isComplete {
+            note(cue.state == .finished ? t("答えはここまでです", "The answer stops here") : t("続きと出典を待っています…", "Waiting for the rest and its source…"))
+        } else if answer.kind == .answer {
+            if cue.outcome.basis == .materials { note(t("出典: ", "Source: ") + (cue.outcome.citations.first?.source ?? "")) } else { CueBasisNote(basis: cue.outcome.basis) }
+        }
+    }
+
+    private func note(_ text: String) -> some View { Text(text).font(.ui(12)).foregroundStyle(Palette.textSecondary).lineLimit(1) }
+}
+
 /// 答えの文。1 行目を大きく出し、補足を下に並べる
 struct CueAnswerText: View {
     var answer: CueAnswer
-    /// 小さな窓では、長い答えを途中で切る
+    var headline: Font
+    /// 端の窓では、長い答えを途中で切る
     var isBrief = false
 
     var body: some View {
@@ -428,7 +649,7 @@ struct CueAnswerText: View {
                 Text(t("資料にありません", "Not in your documents")).font(.ui(14, .medium)).foregroundStyle(Palette.textSecondary)
             } else {
                 Text(answer.headline)
-                    .font(.ui(15.5, .semibold))
+                    .font(headline)
                     .foregroundStyle(Palette.text)
                     .lineSpacing(2)
                     .lineLimit(isBrief ? 4 : nil)
@@ -453,7 +674,7 @@ struct CueAnswerText: View {
         .modifier(Selectable(isOn: !isBrief))
     }
 
-    /// 小さな窓では、文字を選べるようにすると押してもドラッグしても反応しなくなる
+    /// 端の窓はキー入力を受けないので、選んでもコピーできない
     private struct Selectable: ViewModifier {
         var isOn: Bool
         func body(content: Content) -> some View {
@@ -470,7 +691,7 @@ struct CueMark: View {
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 7) {
-            SymbolBadge(symbol: "exclamationmark", size: 14).alignmentGuide(.firstTextBaseline) { $0[.bottom] - 3 }.accessibilityHidden(true)
+            EdgeAlertBadge(size: 14).alignmentGuide(.firstTextBaseline) { $0[.bottom] - 3 }.accessibilityHidden(true)
             Text(text).font(.ui(12.5, .medium)).foregroundStyle(Palette.text).lineSpacing(2).fixedSize(horizontal: false, vertical: true)
         }
     }
@@ -483,12 +704,13 @@ private struct CueNotice<Buttons: View>: View {
     @ViewBuilder var buttons: Buttons
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 9) {
+        VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                SymbolBadge(symbol: "exclamationmark", size: 16).alignmentGuide(.firstTextBaseline) { $0[.bottom] - 3.5 }.accessibilityHidden(true)
+                EdgeAlertBadge(size: 16).alignmentGuide(.firstTextBaseline) { $0[.bottom] - 3.5 }.accessibilityHidden(true)
                 Text(text).font(.ui(12.5)).foregroundStyle(Palette.text).lineSpacing(2).lineLimit(lines).fixedSize(horizontal: false, vertical: true)
             }
-            FlowLayout(spacing: 6) { buttons }
+            // ボタンがないときに、間を空けない
+            FlowLayout(spacing: 6) { buttons.padding(.top, 9) }
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)

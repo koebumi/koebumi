@@ -20,27 +20,26 @@ private struct MeetingCueSettingRows: View {
     var body: some View {
         SectionLabel(t("会議の質問への答え", "Answers during meetings"))
         SettingsGroup {
-            ToggleRow(title: t("会議で出た質問に答える", "Answer questions asked in meetings"),
-                      subtitle: t("録音中に最初の声が聞こえると、答えを早く出すために、下の資料の文字を先に OpenAI に送ります。その後は、相手が話し終わるたびに、その発言と直近の会話、資料の文字を送り、質問なら答えを画面に出します。音は送りません。対面の会議では、頼んだときだけ送ります。画面を共有していると、答えが相手に見えることがあります。OpenAI の API の料金は、普通は\(cost)です。1 回の会議で \(limit) に達すると、自動で答えるのを止めます。",
-                                  "While recording, the text of the documents below is sent to OpenAI as soon as someone speaks, so answers come faster. After that, each time the other side finishes speaking, their words, the recent conversation and the document text are sent. If it was a question, the answer appears on screen. Audio is never sent. In person, text is sent only when you ask. If you share your screen, others may see the answers. OpenAI usually charges \(cost). Automatic answers stop once a meeting reaches \(limit)."),
-                      isOn: $settingsStore.settings.meetingCueOn)
-            ToggleRow(title: t("資料にないことは、一般的な知識で答える", "Use general knowledge when documents don’t have it"),
-                      subtitle: t("言葉の意味や広く知られたことだけに答え、「資料にない答え」の印を付けます。答えの正しさは、まだ測っていません。",
-                                  "Only for what words mean and widely known facts, marked as not from your documents. How often these answers are right hasn’t been measured yet."),
-                      isOn: $settingsStore.settings.meetingCueGeneral)
-            ToggleRow(title: t("ほかのアプリの上に、最新の答えを出す", "Show the latest answer over other apps"),
-                      subtitle: t("録音中の小さな窓の下に出します。", "Appears below the small recording window."),
-                      isOn: $settingsStore.settings.meetingCueGlance)
+            VStack(alignment: .leading, spacing: 0) {
+                ToggleRow(title: t("会議で出た質問に答える", "Answer questions asked in meetings"),
+                          subtitle: t("相手が質問すると、資料と会話から答えを探して画面に出します。", "When someone asks a question, finds the answer in your documents and the conversation."),
+                          isOn: $settingsStore.settings.meetingCueOn)
+                CueFacts(materials: materials, isGeneral: s.meetingCueGeneral).padding(.horizontal, 16).padding(.top, 6).padding(.bottom, 14)
+            }
             RowContent {
                 Text(t("答えに使う資料", "Documents for answers")).font(.ui(13.5, .medium)).foregroundStyle(Palette.text)
                 CueMaterialsList(materials: materials, isGeneral: s.meetingCueGeneral)
                 CueMaterialsAdding(materials: materials)
             }
+            ToggleRow(title: t("資料にないことは、一般的な知識で答える", "Use general knowledge when documents don’t have it"),
+                      subtitle: t("「資料にない答え」の印を付けます。答えの正しさは、まだ測っていません。",
+                                  "Marked as not from your documents. How often these answers are right hasn’t been measured yet."),
+                      isOn: $settingsStore.settings.meetingCueGeneral)
+            ToggleRow(title: t("つまみの横に、最新の答えを出す", "Show the latest answer beside the edge tab"),
+                      subtitle: t("窓を閉じている間に答えが届くと、8〜20 秒だけ出します。", "When an answer arrives while the window is closed, it appears for 8 to 20 seconds."),
+                      isOn: $settingsStore.settings.meetingCueGlance)
         }
     }
-
-    private var limit: String { "$\(Int(MeetingCues.spendLimit))" }
-    private var cost: String { CueEstimate(tokens: materials.tokens, instructions: s.meetingCueGeneral ? .general : .materialsOnly).label }
 }
 
 /// 資料の一覧。足す・外す・読めない理由を見る
@@ -85,17 +84,22 @@ struct CueMaterialsList: View {
             Image(systemName: "doc.text").font(.system(size: 12)).foregroundStyle(Palette.textSecondary).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).font(.ui(13)).foregroundStyle(Palette.text).lineLimit(1).truncationMode(.middle).help(item.path)
-                switch materials.states[item.id] {
-                case .problem(let reason): Text(t("使いません: ", "Not used: ") + reason).font(.ui(12)).foregroundStyle(Palette.textSecondary).fixedSize(horizontal: false, vertical: true)
-                case .ready(let tokens): Text(MaterialsSize.characters(tokens)).font(.ui(12)).foregroundStyle(Palette.textTertiary)
-                case .reading, nil: Text(t("読んでいます…", "Reading…")).font(.ui(12)).foregroundStyle(Palette.textTertiary)
+                if case .problem(let reason) = materials.states[item.id] {
+                    Text(t("使いません: ", "Not used: ") + reason).font(.ui(12)).foregroundStyle(Palette.textSecondary).fixedSize(horizontal: false, vertical: true)
                 }
             }
-            Spacer(minLength: 0)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            switch materials.states[item.id] {
+            case .problem: EmptyView()
+            case .ready(let tokens): size(MaterialsSize.characters(tokens))
+            case .reading, nil: size(t("読んでいます…", "Reading…"))
+            }
             IconButton(symbol: "xmark", help: t("外す", "Remove"), size: 24) { materials.remove(item.id) }
                 .accessibilityLabel(t("\(title) を外す", "Remove \(title)"))
         }
     }
+
+    private func size(_ text: String) -> some View { Text(text).font(.ui(12)).monospacedDigit().foregroundStyle(Palette.textSecondary).fixedSize() }
 
     static func choose(_ materials: CueMaterialStore) {
         let panel = NSOpenPanel()

@@ -201,9 +201,12 @@ private struct FinishedMeetingView: View {
                 }
                 Text("·")
                 Text(meeting.kind.title)
+                Spacer(minLength: 8)
+                MeetingCueReview(meeting: meeting.id)
             }
             .font(.ui(13))
             .foregroundStyle(Palette.textSecondary)
+            .lineLimit(1)
             HStack(spacing: 8) {
                 SegmentedControl(selection: Binding(get: { tab }, set: { target = nil; chosenTab = $0 }), options: MeetingTab.allCases, title: \.title)
                     // 狭い窓で縮めるのは、検索の欄だけ

@@ -24,6 +24,7 @@ struct AppContextInfo: Equatable {
 enum AppContext {
     @MainActor
     static func current(overrides: [String: AppCategory]) -> AppContextInfo {
+        if TextInserter.isTypingInPanel { return own(overrides: overrides) }
         guard let app = NSWorkspace.shared.frontmostApplication else { return .unknown }
         let title = focusedWindowTitle(pid: app.processIdentifier)
         let bundleID = app.bundleIdentifier
@@ -35,6 +36,12 @@ enum AppContext {
             category: category,
             pid: app.processIdentifier
         )
+    }
+
+    /// Koebumi 自身の欄。録音中の質問の欄に話すときは、前面の会議アプリに合わせて文体を変えない
+    static func own(overrides: [String: AppCategory]) -> AppContextInfo {
+        let bundleID = Bundle.main.bundleIdentifier
+        return AppContextInfo(bundleID: bundleID, appName: "Koebumi", windowTitle: nil, category: bundleID.flatMap { overrides[$0] } ?? .other, pid: ProcessInfo.processInfo.processIdentifier)
     }
 
     private static let bundleCategories: [(String, AppCategory)] = [

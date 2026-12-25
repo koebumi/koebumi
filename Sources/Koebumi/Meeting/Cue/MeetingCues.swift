@@ -43,6 +43,18 @@ struct MeetingCue: Identifiable, Sendable {
     var isShown: Bool { request.kind != .automatic || outcome.isQuestion == true }
 }
 
+/// 右の列と端の窓が分け合う、画面の状態。画面の部品は、窓を閉じるかページを移るたびに作り直すので、ここに置く。
+/// 打つたびに答えの一覧まで描き直さないよう、MeetingCues とは別にする
+@MainActor
+final class CueDesk: ObservableObject {
+    /// 打ちかけの質問。次の会議には持ち越さない
+    @Published var question = ""
+    /// 端の窓で案内を閉じた、失敗した札
+    @Published var dismissed: Int?
+    /// 右の列で読める中で、いちばん新しい答え。列が見えていないか、古い答えを読んでいる間は nil
+    @Published var listed: Int?
+}
+
 /// 会話で出た質問への答え。会議 1 回ごとに begin で始め直す。録音を始めただけでは何も送らず、声が聞こえてから送る（対面では、頼んだときだけ）。
 /// 発言と答えはメモリの中だけに置き、ファイル・ログ・議事録には書かない。次の会議を始めるか、アプリを終えると消える。
 ///
@@ -170,6 +182,7 @@ final class MeetingCues: ObservableObject {
 
     let settings: SettingsStore
     let materials: CueMaterialStore
+    let desk = CueDesk()
     private let dependencies: Dependencies
     private var engine: (any CueAnswering)?
     /// engine に渡した資料と、一般的な知識を使うか
@@ -253,6 +266,7 @@ final class MeetingCues: ObservableObject {
         (spent, allowance) = (Locked(0), Self.spendLimit)
         (lastUse, hasHeard) = (nil, false)
         (pause, failure) = (nil, nil)
+        desk.question = ""
         materials.forgetTemporary()
         meetingID = meeting
         self.kind = kind
@@ -343,6 +357,8 @@ final class MeetingCues: ObservableObject {
     func retry(_ id: Int) {
         guard canAsk, let index = cues.firstIndex(where: { $0.id == id }), cues[index].state == .finished, cues[index].outcome.error != nil else { return }
         if failure?.cue == id { failure = nil }
+        // また失敗したら、もう一度知らせる
+        if desk.dismissed == id { desk.dismissed = nil }
         cues[index].isAskedAgain = true
         rewind(index)
         pump()
@@ -666,12 +682,13 @@ final class MeetingCues: ObservableObject {
 
     /// 画像の書き出しとテストの見本。何も送らない
     init(preview cues: [MeetingCue], settings: SettingsStore, materials: CueMaterialStore, kind: Meeting.Kind = .online, meeting: UUID? = nil, isActive: Bool = true,
-         preparation: Preparation = .ready, pause: Pause? = nil, failure: Failure? = nil) {
+         preparation: Preparation = .ready, pause: Pause? = nil, failure: Failure? = nil, isCatchingUp: Bool = false, hearingProblem: String? = nil) {
         dependencies = Dependencies(settings: settings, materials: materials, key: { _ in nil }, announce: { _ in })
         (self.settings, self.materials) = (settings, materials)
         isOn = settings.settings.meetingCueOn
         isGeneral = settings.settings.meetingCueGeneral
         (self.cues, self.kind, self.isActive, self.preparation, self.pause, self.failure) = (cues, kind, isActive, preparation, pause, failure)
+        (self.isCatchingUp, self.hearingProblem) = (isCatchingUp, hearingProblem)
         meetingID = meeting
         materialIDs = materials.items.map(\.id)
         turns = [Turn(id: 0, speaker: .others, text: "", start: 0, end: 0)]

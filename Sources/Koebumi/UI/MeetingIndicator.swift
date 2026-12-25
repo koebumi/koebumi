@@ -23,6 +23,8 @@ final class MeetingIndicatorController {
         }
     }
 
+    /// 答えを answers に渡しているもの
+    private(set) var link: MeetingCueLink?
     private let guide: Guide?
     private var guiding: Task<Void, Never>?
     private let controller: MeetingController
@@ -79,6 +81,7 @@ final class MeetingIndicatorController {
         }
         // 窓を開くと、答えの場所にもポインタが載る。答えだけを出している間も同じ
         dock.state.$isPointerInWindow.removeDuplicates().sink { [answers] in answers.isPointerInside = $0 }.store(in: &cancellables)
+        dock.state.$canShowWindow.removeDuplicates().sink { [answers] in answers.canShow = $0 }.store(in: &cancellables)
         // つまみに触れるか、窓を開いたら、案内はもう要らない
         dock.state.$isExpanded.filter { $0 }.sink { [weak self] _ in self?.endGuide() }.store(in: &cancellables)
         dock.state.$shown.filter { $0 == .open }.sink { [weak self] _ in self?.learned() }.store(in: &cancellables)
@@ -95,8 +98,11 @@ final class MeetingIndicatorController {
             .receive(on: RunLoop.main)
             .sink { [weak self] in self?.update() }
             .store(in: &cancellables)
-        // 打ちかけの質問を、次の会議に持ち越さない。欄が打つのをやめるとき（上の update）に文を書き戻すので、その後で消す
-        controller.$phase.removeDuplicates().filter { $0 != .recording }.receive(on: RunLoop.main).sink { [model] _ in model.question = "" }.store(in: &cancellables)
+    }
+
+    /// 質問に答える部品を、窓につなぐ
+    func connect(_ cues: MeetingCues, now: @escaping () -> ContinuousClock.Instant = { .now }) {
+        link = MeetingCueLink(cues, to: answers, now: now) { [model] in model.actions.open() }
     }
 
     /// 録音中の会議か一覧を開いていれば、経過時間も止めるボタンもそこにある。別の会議を読んでいるときは出す
@@ -174,11 +180,17 @@ final class MeetingIndicatorController {
 @MainActor
 final class MeetingWindowAnswers: ObservableObject {
     /// 質問の欄と「直前の話に答える」のボタン
-    struct Asking {
-        /// 今は送れない理由。欄の下に出し、Enter を押しても送らない
+    @MainActor struct Asking {
+        /// 打ちかけの質問の置き場所
+        var desk = CueDesk()
+        /// 今は送れない理由。Enter を押しても送らない
         var problem: String?
+        /// 欄の下に出す文
+        var note: String?
         /// 「直前の話に答える」を押せるか
         var canAnswerNow = true
+        /// 「直前の話に答える」を押した後、話の途中を文にしている
+        var isCatchingUp = false
         /// 打った文を渡す。受け取ったら true を返す。false なら、打った文を欄に残す
         var ask: @MainActor (String) -> Bool
         var answerNow: @MainActor () -> Void
@@ -186,10 +198,14 @@ final class MeetingWindowAnswers: ObservableObject {
 
     /// 最新の答え。nil なら、場所ごと出さない
     @Published private(set) var answer: AnyView?
+    /// 送れない理由や失敗の案内。答えと質問の欄の間に出す
+    @Published var notice: AnyView?
     /// nil なら、質問の欄を出さない
     @Published var asking: Asking?
     /// 答えを出している窓に、ポインタが載っているか。載っている間は、答えを替えない
     @Published fileprivate(set) var isPointerInside = false
+    /// 窓を出せるか。出せない間は、答えを渡されても出さない
+    @Published fileprivate(set) var canShow = true
     fileprivate var peek: @MainActor (Double) -> Void = { _ in }
     fileprivate var extend: @MainActor (Double) -> Void = { _ in }
     fileprivate var lowerPeek: @MainActor () -> Void = {}
@@ -199,8 +215,11 @@ final class MeetingWindowAnswers: ObservableObject {
     /// ポインタが載っている間は、時間を止める
     func show(_ answer: some View, opens: Bool = true, for seconds: Double = 9) {
         self.answer = AnyView(answer)
-        if opens { peek(seconds) } else { extend(seconds) }
+        renew(opens: opens, for: seconds)
     }
+
+    /// 自分で中身を替える答えの、時間だけを数え直す
+    func renew(opens: Bool, for seconds: Double) { if opens { peek(seconds) } else { extend(seconds) } }
 
     /// 答えだけの窓を、時間を待たずに閉じる。答えは、開いた窓には残る
     func lower() { lowerPeek() }
@@ -235,8 +254,6 @@ final class MeetingWindowModel: ObservableObject {
     @Published var isConfirming = false
     /// 答えの代わりに、初めての案内を出している
     @Published var isGuiding = false
-    /// 打ちかけの質問。窓を閉じても残す
-    @Published var question = ""
     /// 最後に録音を始めた時刻。消える間も、止める前の時間を出しておく
     @Published var start: Date?
     var actions = Actions()
@@ -318,8 +335,6 @@ struct MeetingWindowView: View {
     @ObservedObject var answers: MeetingWindowAnswers
     var store: @MainActor () -> MeetingStore
     @EnvironmentObject private var dock: EdgeDock.State
-    /// 最後に質問を送った時刻
-    @State private var sentAt: ContinuousClock.Instant?
 
     static let transcriptHeight: CGFloat = 212
 
@@ -378,35 +393,9 @@ struct MeetingWindowView: View {
                 Rectangle().fill(Palette.divider).frame(height: 1).accessibilityHidden(true)
                 CappedHeight(limit: 200) { answer.padding(.horizontal, 14).padding(.top, 10).padding(.bottom, answers.asking == nil ? 13 : 5) }
             }
-            if let asking = answers.asking { ask(asking) }
+            if let notice = answers.notice { notice }
+            if let asking = answers.asking { MeetingAskBox(asking: asking).padding(EdgeWindowMetrics.inset) }
         }
-    }
-
-    private func ask(_ asking: MeetingWindowAnswers.Asking) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            EdgeTextField(placeholder: t("会議について質問", "Ask about this meeting"), sendTitle: t("質問を送る", "Send the question"), text: $model.question,
-                          canSend: asking.problem == nil) { question in
-                guard asking.problem == nil, asking.ask(question) else { return false }
-                sentAt = .now
-                return true
-            } accessory: {
-                Button(t("直前の話に答える", "Answer the last remark")) {
-                    // 送ると、送るボタンのあった所にこのボタンが出る。続けて 2 回押しても、別の質問を送らない
-                    guard sentAt.map({ .now - $0 > .seconds(max(0.6, NSEvent.doubleClickInterval)) }) ?? true else { return }
-                    // 打った直後、送るボタンに替わる前に押された 1 回も、別の質問にしない
-                    guard model.question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-                    asking.answerNow()
-                }
-                .buttonStyle(EdgeButtonStyle(kind: .strong))
-                .disabled(asking.problem != nil || !asking.canAnswerNow)
-                .help(t("相手の直前の話に答えます", "Answers the last thing said"))
-                .fixedSize()
-            }
-            if let problem = asking.problem {
-                Text(problem).font(.ui(12)).foregroundStyle(Palette.textSecondary).fixedSize(horizontal: false, vertical: true).padding(.horizontal, 6).padding(.bottom, 2)
-            }
-        }
-        .padding(EdgeWindowMetrics.inset)
     }
 
     private func message(_ text: String) -> some View {
@@ -435,6 +424,53 @@ struct MeetingWindowView: View {
         .padding(.leading, 14)
         .padding([.top, .trailing], EdgeWindowMetrics.inset)
         .padding(.bottom, 14)
+    }
+}
+
+/// 質問の欄と「直前の話に答える」。端の窓と、録音中の画面の右の列で使う
+struct MeetingAskBox: View {
+    var asking: MeetingWindowAnswers.Asking
+    /// 狭い所では、「直前の話に答える」を欄の下に置く
+    var isNarrow: Bool
+    @ObservedObject private var desk: CueDesk
+    /// 最後に質問を送った時刻
+    @State private var sentAt: ContinuousClock.Instant?
+
+    init(asking: MeetingWindowAnswers.Asking, isNarrow: Bool = false) {
+        (self.asking, self.isNarrow, desk) = (asking, isNarrow, asking.desk)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            EdgeTextField(placeholder: t("会議について質問", "Ask about this meeting"), sendTitle: t("質問を送る", "Send the question"), text: $desk.question,
+                          canSend: asking.problem == nil) { question in
+                guard asking.problem == nil, asking.ask(question) else { return false }
+                sentAt = .now
+                return true
+            } accessory: {
+                if !isNarrow { answerNow.buttonStyle(EdgeButtonStyle(kind: .strong)).fixedSize() }
+            }
+            if isNarrow { answerNow.buttonStyle(EdgeButtonStyle(kind: .outline)) }
+            if let note = asking.note {
+                Text(note).font(.ui(12)).foregroundStyle(Palette.textSecondary).fixedSize(horizontal: false, vertical: true).padding(.horizontal, 6).padding(.bottom, 2)
+            }
+        }
+    }
+
+    private var answerNow: some View {
+        Button {
+            // 送ると、送るボタンのあった所にこのボタンが出る。続けて 2 回押しても、別の質問を送らない
+            guard sentAt.map({ .now - $0 > .seconds(max(0.6, NSEvent.doubleClickInterval)) }) ?? true else { return }
+            // 打った直後、送るボタンに替わる前に押された 1 回も、別の質問にしない
+            guard isNarrow || desk.question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+            asking.answerNow()
+        } label: {
+            // 押したことが分かるように、文にしている間は字を替える。幅は変えない
+            Text(t("直前の話に答える", "Answer the last remark")).opacity(asking.isCatchingUp ? 0 : 1)
+                .overlay { if asking.isCatchingUp { Text(t("聞き取り中…", "Listening…")) } }
+        }
+        .disabled(asking.problem != nil || !asking.canAnswerNow)
+        .help(t("相手の直前の話に答えます", "Answers the last thing said"))
     }
 }
 
