@@ -231,15 +231,10 @@ struct EdgeHover: Equatable {
         peeking = Peek(left: seconds, since: isInside && !isOpen ? nil : now)
     }
 
-    /// 出すように頼まれたままなら、時間を数え直す。もう閉じていれば、出し直さない
-    mutating func extendPeek(for seconds: Double, at now: Double) {
-        if peeking != nil { peek(for: seconds, at: now) }
-    }
-
     mutating func endPeek() { peeking = nil }
 
     private mutating func open() {
-        // 出していた分は、開いた窓で読める
+        // 出していた分は、開いた窓で読める。読み終わる前に閉じるなら、頼んだ側が開いている間に頼み直す
         if !isOpen { peeking = nil }
         (isOpen, needsExit) = (true, false)
         (openAt, closeAt) = (nil, nil)

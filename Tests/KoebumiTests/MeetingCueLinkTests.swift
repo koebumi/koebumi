@@ -243,6 +243,7 @@ import Testing
     @Test func 閉じるボタンは待っている答えに替える() throws {
         var now = ContinuousClock.now
         let glance = CueGlance(SnapshotCues.cues(Meeting(start: Date(), kind: .online, stage: .recording), [SnapshotCues.booth]), now: { now })
+        glance.window = .peek
         glance.receive([SnapshotCues.booth, SnapshotCues.brochures])
         #expect(glance.shown?.id == SnapshotCues.booth.id && glance.hasNext)
         glance.close()
@@ -267,7 +268,7 @@ import Testing
         good.answers.answer(0, .failed("通信が切れました", isQuestion: true))
         await MeetingCuesTests.wait { good.cues.shown.first?.state == .finished }
         #expect(good.cues.needsAttention)
-        good.cues.desk.dismissed = good.cues.shown.first?.id
+        good.cues.dismissed = good.cues.shown.first?.id
         #expect(!good.cues.needsAttention, "閉じた失敗は、もう知らせない")
     }
 
@@ -275,6 +276,168 @@ import Testing
         #expect(!SnapshotCues.unread.isMeasured)
         #expect(CueMaterialStore(preview: []).isMeasured, "資料がなければ、量は決まっている")
         #expect(CueMaterialStore(preview: [("a", .ready(tokens: 10)), ("b", .problem("壊れている"))]).isMeasured)
+    }
+
+    private static let away = CGPoint(x: -29280, y: -29900)
+
+    private func answer(_ stage: Stage, _ index: Int, _ text: String) async throws {
+        stage.say("質問 \(index) です", at: Double(index) * 10)
+        try await stage.sent(index + 1)
+        stage.answers.answer(index, .answered(text))
+        await MeetingCuesTests.wait { stage.cues.shown.count == index + 1 && stage.cues.shown[0].isComplete }
+        try await settle()
+    }
+
+    /// 答えが出て 1 秒後に、ポインタがつまみの上を 0.2 秒通る
+    @Test func つまみの上を通って開いた窓が閉じたら残りの時間だけ出す() async throws {
+        let bench = EdgeBench(), stage = try await Stage(), (indicator, _) = Self.make(bench, stage.cues), dock = indicator.dock
+        defer { dock.removeFromScreen() }
+        await stage.begin()
+        try await answer(stage, 0, "1,200 円です。")
+        #expect(dock.hover.stage == .peek)
+        func pass(open seconds: Double) async throws {
+            bench.point(dock, at: CGPoint(x: dock.tabFrame.midX, y: dock.tabFrame.midY), for: 0.2)
+            try await settle()
+            #expect(dock.hover.stage == .open)
+            bench.now += seconds
+            dock.tick()
+            bench.point(dock, at: Self.away, for: 0.6)
+            try await settle()
+        }
+        bench.now += 1
+        dock.tick()
+        try await pass(open: 0)
+        #expect(dock.hover.stage == .peek)
+        // 開いた窓で読み終えたら、もう出さない
+        try await pass(open: 8)
+        #expect(await EdgeBench.wait { dock.state.shown == .closed })
+        #expect(indicator.link?.glance.remaining == 0)
+    }
+
+    /// 開いていた窓を押して閉じた直後に、次の答えが届く。画面には何も出ていない
+    @Test func 自分で閉じた後は次の答えをすぐ出す() async throws {
+        let bench = EdgeBench(), stage = try await Stage(), (indicator, _) = Self.make(bench, stage.cues), dock = indicator.dock
+        defer { dock.removeFromScreen() }
+        await stage.begin()
+        dock.setPinned(true)
+        try await answer(stage, 0, "1,200 円です。" + String(repeating: "長い説明です。", count: 15))
+        bench.now += 1
+        dock.tick()
+        dock.close()
+        try await settle()
+        #expect(dock.hover.stage == .closed, "読み終わりとみなし、残りを出さない")
+        try await answer(stage, 1, "月末までです。")
+        #expect(dock.hover.stage == .peek && indicator.link?.glance.shown?.answer?.headline == "月末までです。")
+    }
+
+    /// つまみへ動かす間や押した瞬間に次の答えへ替わると、見ていない答えまで読み終わりになる
+    @Test func つまみを押して閉じても次の答えは読み終わりにしない() async throws {
+        let bench = EdgeBench(), stage = try await Stage(), (indicator, _) = Self.make(bench, stage.cues), dock = indicator.dock, glance = try #require(indicator.link?.glance)
+        defer { dock.removeFromScreen() }
+        await stage.begin()
+        dock.setPinned(true)
+        bench.point(dock, at: CGPoint(x: dock.windowPanel.frame.midX, y: dock.windowPanel.frame.midY))
+        try await answer(stage, 0, "1,200 円です。")
+        try await answer(stage, 1, "月末までです。")
+        bench.now += 60
+        glance.refresh()
+        bench.point(dock, at: CGPoint(x: dock.tabFrame.midX, y: dock.tabFrame.midY))
+        #expect(glance.shown?.answer?.headline == "1,200 円です。" && glance.hasNext, "つまみに載せている間は替えない")
+        dock.pressed()
+        dock.released()
+        try await settle()
+        #expect(glance.shown?.answer?.headline == "月末までです。" && glance.remaining == 8)
+    }
+
+    /// 1 行目だけ先に届き、10 秒後に残りが届く
+    @Test(arguments: [false, true]) func 遅れて伸びた答えは自分で閉じていなければ残りを出す(isClosed: Bool) async throws {
+        let bench = EdgeBench(), stage = try await Stage(), (indicator, _) = Self.make(bench, stage.cues), dock = indicator.dock
+        defer { dock.removeFromScreen() }
+        await stage.begin()
+        stage.say("月額はいくらですか", at: 0)
+        try await stage.sent(1)
+        stage.answers.progress(0, Self.partial("1,200 円です。\n"))
+        #expect(await EdgeBench.wait { dock.hover.stage == .peek })
+        try await settle()
+        if isClosed { dock.close() }
+        bench.now += 10
+        dock.tick()
+        try await settle()
+        #expect(dock.hover.stage == .closed)
+        stage.answers.answer(0, .answered("1,200 円です。\n" + String(repeating: "ただし条件があります。", count: 8)))
+        await MeetingCuesTests.wait { stage.cues.shown.first?.isComplete == true }
+        try await settle()
+        #expect(dock.hover.stage == (isClosed ? .closed : .peek))
+    }
+
+    /// 前の答えが出ている窓にポインタを載せたまま、質問を送る
+    @Test func 自分で頼んだ答えは載せていても替える() async throws {
+        let bench = EdgeBench(), stage = try await Stage(), (indicator, _) = Self.make(bench, stage.cues), dock = indicator.dock
+        defer { dock.removeFromScreen() }
+        await stage.begin()
+        dock.setPinned(true)
+        try await answer(stage, 0, "1,200 円です。")
+        bench.point(dock, at: CGPoint(x: dock.windowPanel.frame.midX, y: dock.windowPanel.frame.midY))
+        bench.now += 60
+        dock.tick()
+        try await settle()
+        #expect(indicator.answers.isPointerInside)
+        let glance = try #require(indicator.link).glance
+        stage.cues.ask("解約はいつまでですか")
+        try await stage.sent(2)
+        stage.answers.answer(1, .answered("月末までです。"))
+        #expect(await EdgeBench.wait { glance.shown?.answer?.headline == "月末までです。" })
+        try await answer(stage, 2, "3 台です。")
+        #expect(glance.shown?.answer?.headline == "月末までです。" && glance.hasNext, "自動の答えは待たせる")
+        // 読みかけの答えは、頼んだ答えの後でまた出す
+        glance.showNext()
+        #expect(glance.shown?.answer?.headline == "3 台です。")
+        stage.cues.ask("電源はありますか")
+        try await stage.sent(4)
+        stage.answers.answer(3, .answered("4 つあります。"))
+        #expect(await EdgeBench.wait { glance.shown?.answer?.headline == "4 つあります。" && glance.hasNext })
+        glance.showNext()
+        #expect(glance.shown?.answer?.headline == "3 台です。" && glance.remaining == 8 && !glance.hasNext)
+    }
+
+    @Test func 案内を閉じたことが列に伝わる() async throws {
+        let stage = try await Stage()
+        await stage.begin()
+        stage.cues.ask("月額は")
+        try await stage.sent(1)
+        stage.answers.answer(0, .failed("通信が切れました", isQuestion: true))
+        await MeetingCuesTests.wait { stage.cues.shown.first?.state == .finished }
+        #expect(stage.cues.needsAttention)
+        var count = 0
+        let watch = stage.cues.objectWillChange.sink { count += 1 }
+        stage.cues.dismissed = stage.cues.shown.first?.id
+        #expect(!stage.cues.needsAttention && count > 0)
+        watch.cancel()
+    }
+
+    /// 札の失敗は、開いたタブの中で読めるので、タブを開いたら見たことにする
+    @Test func 答えのタブを開くと印が消える() async throws {
+        let stage = try await Stage()
+        await stage.begin()
+        stage.cues.ask("月額は")
+        try await stage.sent(1)
+        let window = NSWindow(contentRect: NSRect(x: -30000, y: -30000, width: 380, height: 600), styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = NSHostingView(rootView: MeetingSideColumn(meeting: try #require(stage.cues.meetingID)) { Color.clear }
+            .environment(\.meetingCues, stage.cues).environment(\.cuePreview, CuePreview(tab: .notes)).environmentObject(Navigation()).frame(width: 380, height: 600, alignment: .topLeading))
+        try await settle()
+        stage.answers.answer(0, .failed("通信が切れました", isQuestion: true))
+        await MeetingCuesTests.wait { stage.cues.shown.first?.state == .finished }
+        window.orderBack(nil)
+        defer { window.orderOut(nil) }
+        try await settle()
+        window.contentView?.layoutSubtreeIfNeeded()
+        #expect(stage.cues.needsAttention, "メモを開いている間は残す")
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            window.sendEvent(try #require(NSEvent.mouseEvent(with: type, location: NSPoint(x: 110, y: 586), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                                                             context: nil, eventNumber: 0, clickCount: 1, pressure: 1)))
+        }
+        #expect(await EdgeBench.wait { !stage.cues.needsAttention })
     }
 
     /// 窓の中身は、閉じるたびに作り直す
@@ -289,7 +452,7 @@ import Testing
         let plain = dock.windowPanel.frame.height
         stage.answers.answer(0, .failed("通信が切れました", isQuestion: true))
         #expect(await EdgeBench.wait { dock.windowPanel.frame.height > plain + 40 })
-        stage.cues.desk.dismissed = stage.cues.shown.first?.id
+        stage.cues.dismissed = stage.cues.shown.first?.id
         #expect(await EdgeBench.wait { dock.windowPanel.frame.height == plain })
         dock.close()
         #expect(await EdgeBench.wait { !dock.windowPanel.isVisible })
@@ -352,6 +515,7 @@ import Testing
     @Test func ポインタを載せている間は残り時間が減らない() async throws {
         var now = ContinuousClock.now
         let cues = SnapshotCues.cues(Meeting(start: Date(), kind: .online, stage: .recording), [SnapshotCues.booth]), glance = CueGlance(cues, now: { now })
+        glance.window = .peek
         let whole = glance.remaining
         #expect(whole >= 8)
         now += .seconds(3)
@@ -430,7 +594,7 @@ import Testing
 
     /// 答えの届く順・窓を隠す・つまみをつかむ・送り直しなどをばらばらに混ぜる。
     /// 届いた答えは、端の窓か右の列で、必ず 1 度は読めるだけの時間出る。
-    /// 例外は、利用者が閉じたか自分で開いて読んだもの、オフにしたもの、出す前にもっと新しい答えが来たもの
+    /// 例外は、利用者が閉じたもの、オフにしたもの、見えていない間にもっと新しい答えが来たもの。読み終わった答えは、もう出ない
     @Test(arguments: 0..<8) func ばらばらに操作しても答えを読み逃さない(seed: Int) async throws {
         var g = SplitMix(state: UInt64(seed) &* 7919 &+ 3), isFront = false, isListing = false
         let bench = EdgeBench()
@@ -442,7 +606,8 @@ import Testing
         let away = CGPoint(x: -29280, y: -29900)
         var time = 0.0, trail: [String] = [], open: Set<Int> = [], count = 0
         /// 答えごとの、読めた秒数と、もう出さなくてよいもの
-        var readable: [Int: Double] = [:], excused: Set<Int> = [], previous: Int?
+        var readable: [Int: Double] = [:], excused: Set<Int> = [], previous: Int?, wasShown = EdgeHover.Stage.closed
+        let asked: () -> Set<Int> = { Set(cues.shown.filter { !$0.isAutomatic }.map(\.id)) }
         func check(_ ok: Bool, _ what: String) { if !ok { Issue.record("seed \(seed) \(what): \(trail.suffix(16).joined(separator: " "))") } }
         func answered() -> [MeetingCue] { cues.shown.filter { $0.answer != nil } }
         func isRead(_ cue: MeetingCue) -> Bool { excused.contains(cue.id) || readable[cue.id, default: 0] >= CueGlance.holding(cue.answer) - 0.6 }
@@ -455,28 +620,35 @@ import Testing
             excused.formIntersection(now.map(\.id))
             try? await Task.sleep(for: .milliseconds(6))
             let shown = glance.shown?.id
-            // 替わったなら、前の答えは読み終わっている。右の列に並んでいた答えは、足した後も列に残る
-            if let previous, let shown, previous != shown, let cue = now.first(where: { $0.id == previous }) {
-                check(isRead(cue) || !glance.canShow, "読み終わる前に替わった \(previous)→\(shown)（\(readable[previous, default: 0]) 秒）")
+            let window = dock.state.shown
+            if let shown, shown != previous {
+                let old = now.first { $0.id == previous }, isUnread = old.map { !isRead($0) && wasShown != .closed && window != .closed } ?? false
+                // 見えている間は、自分で頼んだ答えにだけ、途中で替わる。そのときは、前の答えを後でまた出す
+                check(!isUnread || asked().contains(shown), "読み終わる前に替わった \(previous ?? -1)→\(shown)（\(readable[previous ?? -1, default: 0]) 秒）")
+                // 出した答えより古いものは、もう出さない
+                excused.formUnion(now.map(\.id).filter { $0 < shown && !(isUnread && $0 == previous) })
             }
-            // 出した答えより古いものは、もう出さない
-            if let shown { excused.formUnion(now.map(\.id).filter { $0 < shown }) }
+            if wasShown == .closed, window == .peek, let cue = now.first(where: { $0.id == shown }) {
+                check(readable[cue.id, default: 0] < CueGlance.holding(cue.answer), "読み終わった答えがまた出た \(cue.id)")
+            }
+            wasShown = window
             previous = shown
             check((answers.asking != nil) == cues.isOn, "オンと質問の欄が合わない")
             check((answers.answer != nil) == (shown != nil), "窓の答えと CueGlance が合わない")
             if !cues.isOn { check(answers.answer == nil && answers.notice == nil, "オフなのに残る") }
             if let shown { check(cues.cues.contains { $0.id == shown }, "前の会議の答え") }
             if dock.hover.stage == .peek { check(answers.answer != nil, "空の答えだけの窓") }
-            check(glance.canShow == (dock.isShown && !dock.hover.isDragging), "窓を出せるかが合わない")
+            check(glance.window == dock.state.shown, "窓の状態のつなぎ")
             check(glance.isHovering == answers.isPointerInside, "ポインタのつなぎ")
         }
         /// 今出ている答えを、seconds の間読めたことにする
         func credit(_ seconds: Double) {
             if let shown = glance.shown?.id, dock.state.shown != .closed {
-                // ポインタで開いた窓は、利用者が自分で読んで閉じる
-                if answers.isPointerInside { excused.insert(shown) } else { readable[shown, default: 0] += seconds }
-            } else if let listed = cues.desk.listed {
-                for cue in answered() where cue.id <= listed { readable[cue.id, default: 0] += seconds }
+                // 答えだけの窓に載せている間は、時間を止める
+                if dock.state.shown == .open || !answers.isPointerInside { readable[shown, default: 0] += seconds }
+            } else if let shown = glance.shown?.id, shown <= cues.desk.listed ?? -1 {
+                // 右の列に答えが並んでいても、読めるのは 1 つずつ
+                readable[shown, default: 0] += seconds
             }
         }
         func pass(_ seconds: Int) async {
@@ -502,13 +674,36 @@ import Testing
         for _ in 0..<60 {
             time += 5
             // オフのままや、答えるものがないままの時間を長くしない
-            var move = Int.random(in: 0..<26, using: &g)
+            var move = Int.random(in: 0..<33, using: &g)
             if Int.random(in: 0..<3, using: &g) == 0 {
                 if !cues.isOn { move = 8 } else if dock.hover.isDragging { move = 17 } else if cues.shown.first?.outcome.error != nil { move = 13 } else if pick() == nil { move = 0 }
             }
             switch move {
             case 0, 1, 2: trail.append("say"); stage.say("質問\(time)", at: time)
-            case 3, 4, 20, 21: if let i = pick() { trail.append("answer\(i)"); stage.answers.answer(i, .answered("答え\(i)です。")); open.remove(i) }
+            case 3, 4: if let i = pick() { trail.append("answer\(i)"); stage.answers.answer(i, .answered("答え\(i)です。")); open.remove(i) }
+            case 20, 21: if let i = pick() { trail.append("long\(i)"); stage.answers.answer(i, .answered("答え\(i)です。\n" + String(repeating: "ただし条件があります。", count: 6))); open.remove(i) }
+            case 26, 27: if let i = pick() { trail.append("first\(i)"); stage.answers.progress(i, MeetingCueLinkTests.partial("答え\(i)です。\n")) }
+            case 28: trail.append("ask"); cues.ask("頼んだ\(time)")
+            case 29:
+                // つまみの上を通る
+                trail.append("pass")
+                if dock.isShown, !dock.hover.isDragging {
+                    credit(0.2)
+                    bench.point(dock, at: CGPoint(x: dock.tabFrame.midX, y: dock.tabFrame.midY), for: 0.2)
+                    await observe()
+                    credit(0.6)
+                    bench.point(dock, at: away, for: 0.6)
+                }
+            case 30, 31:
+                // つまみを押す。開いたままにしていれば、閉じる
+                trail.append("press")
+                if dock.isShown, !dock.hover.isDragging {
+                    if dock.hover.isPinned, let id = glance.shown?.id { excused.insert(id); readable[id] = 100 }
+                    bench.point(dock, at: CGPoint(x: dock.tabFrame.midX, y: dock.tabFrame.midY))
+                    dock.pressed()
+                    dock.released()
+                }
+            case 32: trail.append("read"); if dock.state.shown != .closed { bench.point(dock, at: CGPoint(x: dock.windowPanel.frame.midX, y: dock.windowPanel.frame.midY)) }
             case 5, 22, 23: if let i = pick() { trail.append("progress\(i)"); stage.answers.progress(i, MeetingCueLinkTests.partial("答え\(i)です。\n続き")) }
             case 6:
                 if let i = pick() {
@@ -521,7 +716,7 @@ import Testing
             case 7: trail.append("off"); cues.setOn(false); excused.formUnion(answered().map(\.id))
             case 8, 9, 24: trail.append("on"); cues.setOn(true)
             case 10: trail.append("next"); cues.end(); await stage.begin(); (readable, excused, previous) = ([:], [], nil)
-            case 11: trail.append("tab"); if dock.isShown, !dock.hover.isDragging { bench.point(dock, at: CGPoint(x: dock.tabFrame.midX, y: dock.tabFrame.midY), for: 0.2); if let id = glance.shown?.id { excused.insert(id) } }
+            case 11: trail.append("tab"); if dock.isShown, !dock.hover.isDragging { credit(0.2); bench.point(dock, at: CGPoint(x: dock.tabFrame.midX, y: dock.tabFrame.midY), for: 0.2) }
             case 12: trail.append("out"); if !dock.hover.isDragging { credit(0.6); bench.point(dock, at: away, for: 0.6) }
             case 13, 25: trail.append("retry"); if let cue = cues.shown.first(where: { $0.outcome.error != nil }) { cues.retry(cue.id) }
             // 答えている途中の質問を、新しい設定で送り直す
@@ -556,9 +751,10 @@ import Testing
         release()
         isFront = false
         indicator.update()
+        dock.setPinned(false)
         bench.point(dock, at: away)
         await observe()
-        await pass(45)
+        await pass(60)
         for cue in answered() where cues.isOn { check(isRead(cue), "読めなかった \(cue.id)（\(readable[cue.id, default: 0]) 秒）") }
     }
 }
