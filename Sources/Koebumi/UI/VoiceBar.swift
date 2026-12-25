@@ -3,7 +3,7 @@ import Combine
 import SwiftUI
 
 /// フォーカスを奪わないフローティングパネル。入力先アプリのカーソルを保ったままボタンを押せる。
-final class FloatingPanel: NSPanel {
+class FloatingPanel: NSPanel {
     init() {
         super.init(contentRect: .zero, styleMask: [.nonactivatingPanel, .borderless], backing: .buffered, defer: true)
         isFloatingPanel = true

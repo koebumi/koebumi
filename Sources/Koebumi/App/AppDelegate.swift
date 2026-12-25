@@ -73,13 +73,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func setupMeetings() {
-        meetingIndicator = MeetingIndicatorController(controller: meetings, settings: settingsStore, navigation: .shared) { [weak self] in
+        meetingIndicator = MeetingIndicatorController(controller: meetings, settings: settingsStore, navigation: .shared, isPageInFront: { [weak self] in
             guard NSApp.isActive, let window = self?.window, window.isVisible, window.isMainWindow else { return false }
             return Navigation.shared.selection == .meetings
-        } open: { [weak self] in
+        }, open: { [weak self] in
             if let id = MeetingController.shared.meetingID { Navigation.shared.open(meeting: id) } else { Navigation.shared.go(.meetings) }
             self?.showMainWindow()
-        }
+        })
         meetings.$phase.removeDuplicates().dropFirst().receive(on: RunLoop.main)
             .sink { [weak self] _ in self?.rebuildMenu() }
             .store(in: &cancellables)
@@ -87,14 +87,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         meetings.$startError.removeDuplicates().receive(on: RunLoop.main)
             .sink { [weak self] error in if error != nil { self?.show(.meetings) } }
             .store(in: &cancellables)
-        // 自分で止めていないのに録音が止まったとき。会議のアプリを見ていても気付けるように、小さな窓に出す
+        // 自分で止めていないのに録音が止まったとき。会議のアプリを見ていても気付けるように、端のつまみから窓を開いて出す
         meetings.$stopReason.removeDuplicates().receive(on: RunLoop.main)
             .sink { [weak self] reason in self?.meetingIndicator.show(stopReason: reason) }
             .store(in: &cancellables)
         meetings.resumeUnfinished()
         // 会議の始まりと終わりに気付いて知らせる
         meetingDetector = MeetingDetector(controller: meetings, settings: settingsStore, dictation: controller.$phase)
-        meetingNotice = MeetingNoticeController(detector: meetingDetector, settings: settingsStore, indicator: meetingIndicator.panel)
+        meetingNotice = MeetingNoticeController(detector: meetingDetector, settings: settingsStore, avoiding: meetingIndicator.dock.panels)
         // メニューを開いたままでも変わるように、その場で受け取る
         meetingDetector.$notice.sink { [weak self] notice in
             if case .ending = notice { self?.keepMeetingItem?.isHidden = false } else { self?.keepMeetingItem?.isHidden = true }

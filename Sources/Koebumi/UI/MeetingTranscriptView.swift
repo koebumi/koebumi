@@ -1,15 +1,32 @@
 import SwiftUI
 
+extension EnvironmentValues {
+    /// 狭い窓に出す書き起こし。時刻の列を省き、文に幅を使う
+    @Entry var isCompactTranscript = false
+}
+
+/// 行の頭の時刻
+private struct RowTime: View {
+    var time: TimeInterval
+    @Environment(\.isCompactTranscript) private var isCompact
+
+    var body: some View {
+        if !isCompact {
+            Text(playbackTime(time))
+                .font(.ui(12).monospacedDigit())
+                .foregroundStyle(Palette.textTertiary)
+                .frame(width: 48, alignment: .trailing)
+        }
+    }
+}
+
 /// 書き起こしの 1 行。時刻、話し手（変わったときだけ）、文
 struct TranscriptRowView: View {
     var row: TranscriptRow
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 14) {
-            Text(playbackTime(row.utterance.start))
-                .font(.ui(12).monospacedDigit())
-                .foregroundStyle(Palette.textTertiary)
-                .frame(width: 48, alignment: .trailing)
+            RowTime(time: row.utterance.start)
             VStack(alignment: .leading, spacing: 3) {
                 if row.showsSpeaker {
                     Text(row.utterance.speaker.title)
@@ -40,10 +57,7 @@ struct DraftRowView: View {
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 14) {
-            Text(playbackTime(row.start))
-                .font(.ui(12).monospacedDigit())
-                .foregroundStyle(Palette.textTertiary)
-                .frame(width: 48, alignment: .trailing)
+            RowTime(time: row.start)
             VStack(alignment: .leading, spacing: 3) {
                 if showsSpeaker {
                     Text(row.speaker.title)
@@ -79,10 +93,7 @@ struct MissedRowView: View {
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 14) {
-            Text(playbackTime(missed.start))
-                .font(.ui(12).monospacedDigit())
-                .foregroundStyle(Palette.textTertiary)
-                .frame(width: 48, alignment: .trailing)
+            RowTime(time: missed.start)
             HStack(alignment: .firstTextBaseline, spacing: 7) {
                 Image(systemName: "exclamationmark.circle").font(.system(size: 11, weight: .medium))
                 Text(t("書き起こせなかったところ  ", "Couldn’t be transcribed  ") + missed.label).font(.ui(12.5))

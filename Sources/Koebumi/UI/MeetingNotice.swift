@@ -8,18 +8,18 @@ final class MeetingNoticeController {
     let panel = FloatingPanel()
     private let detector: MeetingDetector
     private let settings: SettingsStore
-    /// 録音中の小さな窓。重ならないように置く
-    private let indicator: NSWindow
+    /// 録音中のつまみと、そこから開く窓。重ならないように置く
+    private let avoiding: [NSWindow]
     private var hosting: FirstMouseHostingView<MeetingNoticeView>?
     private var isShown = false
     /// 動かした位置。アプリが動いている間は、次の知らせも同じところに出す
     private var moved: NSPoint?
     private var cancellables: Set<AnyCancellable> = []
 
-    init(detector: MeetingDetector, settings: SettingsStore, indicator: NSWindow) {
+    init(detector: MeetingDetector, settings: SettingsStore, avoiding: [NSWindow]) {
         self.detector = detector
         self.settings = settings
-        self.indicator = indicator
+        self.avoiding = avoiding
         panel.hasShadow = false
         // 画面共有に映りにくくする。macOS 15 以降は映ることがある
         panel.sharingType = .none
@@ -32,13 +32,12 @@ final class MeetingNoticeController {
         }
         .store(in: &cancellables)
         detector.$notice.removeDuplicates().sink { [weak self] in self?.show($0) }.store(in: &cancellables)
-        // 画面の並びや、録音中の小さな窓の場所が変わったとき
+        // 画面の並びや、録音中のつまみと窓の場所が変わったとき
         let center = NotificationCenter.default
-        Publishers.MergeMany(center.publisher(for: NSApplication.didChangeScreenParametersNotification),
-                             center.publisher(for: NSWindow.didMoveNotification, object: indicator),
-                             center.publisher(for: NSWindow.didResizeNotification, object: indicator),
-                             // 前と同じ場所に出し直されると、動いた知らせは届かない
-                             center.publisher(for: NSWindow.didChangeOcclusionStateNotification, object: indicator))
+        // 前と同じ場所に出し直されると、動いた知らせは届かないので、隠れたか見えたかも受け取る
+        let names = [NSWindow.didMoveNotification, NSWindow.didResizeNotification, NSWindow.didChangeOcclusionStateNotification]
+        Publishers.MergeMany([center.publisher(for: NSApplication.didChangeScreenParametersNotification)]
+                             + avoiding.flatMap { window in names.map { center.publisher(for: $0, object: window) } })
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in if self?.isShown == true { self?.place() } }
             .store(in: &cancellables)
@@ -94,21 +93,39 @@ final class MeetingNoticeController {
             target = NSScreen.screens.first { NSMouseInRect(center, $0.frame, false) } ?? target
         }
         guard let visible = target?.visibleFrame, size.width > 0 else { return }
-        panel.place(MeetingNoticePlacement.frame(size: size, in: visible, moved: moved, avoiding: indicator.isVisible ? indicator.frame : nil))
+        panel.place(MeetingNoticePlacement.frame(size: size, in: visible, moved: moved, avoiding: avoiding.filter(\.isVisible).map(\.frame)))
     }
 }
 
 enum MeetingNoticePlacement {
-    /// 録音中の小さな窓と同じ決まりで置き、その窓と重なるなら、すぐ下に置く。下に入らなければ上に置く
-    static func frame(size: CGSize, in visible: CGRect, moved: CGPoint?, avoiding indicator: CGRect?) -> CGRect {
-        let frame = MeetingIndicatorPlacement.frame(size: size, in: visible, moved: moved)
-        guard let indicator, frame.intersects(indicator) else { return frame }
-        for y in [indicator.minY - size.height, indicator.maxY] {
-            // 音声バーの範囲や画面の端を避けた結果、また重なることがある
-            let other = MeetingIndicatorPlacement.frame(size: size, in: visible, moved: CGPoint(x: frame.minX, y: y))
-            if !other.intersects(indicator) { return other }
-        }
-        return frame
+    /// 音声バーと、その上の札が出る範囲（画面の下中央）。いちばん長い知らせ（幅 490pt ほど）と、2 行の札（上まで 160pt ほど）が入る
+    static let voiceBar = CGSize(width: 520, height: 170)
+    /// 右上は通知が出るので、その下に置く
+    static let top: CGFloat = 130
+
+    static func voiceBarArea(in visible: CGRect) -> CGRect {
+        CGRect(x: visible.midX - voiceBar.width / 2, y: visible.minY, width: voiceBar.width, height: voiceBar.height)
+    }
+
+    /// 動かしていなければ右の端。動かしていれば、画面の中に収め、音声バーの範囲に入っていたら、その上へずらす
+    private static func frame(size: CGSize, in visible: CGRect, moved: CGPoint?) -> CGRect {
+        var origin = moved ?? CGPoint(x: visible.maxX - size.width, y: visible.maxY - top - size.height)
+        origin.x = max(visible.minX, min(origin.x, visible.maxX - size.width))
+        origin.y = max(visible.minY, min(origin.y, visible.maxY - size.height))
+        let bar = voiceBarArea(in: visible)
+        if CGRect(origin: origin, size: size).intersects(bar) { origin.y = bar.maxY }
+        return CGRect(origin: origin, size: size)
+    }
+
+    /// others（録音中のつまみと、開いた窓）と重なるなら、すぐ下、上、横の順に、空いている所へ置く
+    static func frame(size: CGSize, in visible: CGRect, moved: CGPoint?, avoiding others: [CGRect]) -> CGRect {
+        let usual = frame(size: size, in: visible, moved: moved)
+        guard others.contains(where: usual.intersects) else { return usual }
+        let all = others.reduce(CGRect.null) { $0.union($1) }
+        let points = [CGPoint(x: usual.minX, y: all.minY - size.height), CGPoint(x: usual.minX, y: all.maxY),
+                      CGPoint(x: all.minX - size.width, y: usual.minY), CGPoint(x: all.maxX, y: usual.minY)]
+        // 音声バーの範囲や画面の端を避けた結果、また重なることがある
+        return points.lazy.map { frame(size: size, in: visible, moved: $0) }.first { place in !others.contains(where: place.intersects) } ?? usual
     }
 }
 
@@ -253,5 +270,49 @@ struct MeetingNoticeView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .overlay(PanelHandle(click: {}, moved: actions.moved).accessibilityHidden(true))
         .accessibilityElement(children: .combine)
+    }
+}
+
+/// 押すと開き、ドラッグするとパネルを動かす場所。フォーカスを奪わないパネルでは、SwiftUI のジェスチャだけでは両方を見分けられない
+struct PanelHandle: NSViewRepresentable {
+    var click: @MainActor () -> Void
+    var moved: @MainActor () -> Void
+
+    func makeNSView(context: Context) -> HandleView { HandleView() }
+    func updateNSView(_ view: HandleView, context: Context) {
+        view.click = click
+        view.moved = moved
+    }
+
+    final class HandleView: NSView {
+        var click: @MainActor () -> Void = {}
+        var moved: @MainActor () -> Void = {}
+        /// 押したときの、ポインタの位置とパネルの位置（画面の座標）
+        private var start: (pointer: NSPoint, origin: NSPoint)?
+        private var dragging = false
+
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+        override func mouseDown(with event: NSEvent) {
+            guard let window else { return }
+            start = (window.convertPoint(toScreen: event.locationInWindow), window.frame.origin)
+            dragging = false
+        }
+
+        override func mouseDragged(with event: NSEvent) {
+            guard let window, let start else { return }
+            let now = window.convertPoint(toScreen: event.locationInWindow)
+            let dx = now.x - start.pointer.x, dy = now.y - start.pointer.y
+            // 押したときの手のぶれは、動かしたとみなさない
+            guard dragging || hypot(dx, dy) > 3 else { return }
+            dragging = true
+            window.setFrameOrigin(NSPoint(x: start.origin.x + dx, y: start.origin.y + dy))
+        }
+
+        override func mouseUp(with event: NSEvent) {
+            guard start != nil else { return }
+            start = nil
+            if dragging { moved() } else { click() }
+        }
     }
 }

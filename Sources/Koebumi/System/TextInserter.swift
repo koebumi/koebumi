@@ -169,7 +169,7 @@ enum TextInserter {
     /// ⌘V で文字を入力できるか。Finder で入力欄（名前の変更・検索）以外にフォーカスがあると、⌘V はデスクトップやフォルダに貼り付けてしまう。
     /// ほかのアプリは入力欄をアクセシビリティ API で公開しないこと（Electron など）があるので、入力欄が見つからなくても入力できるとみなす
     static func hasPasteTarget() -> Bool {
-        NSWorkspace.shared.frontmostApplication?.bundleIdentifier != "com.apple.finder" || hasFocusedTextField()
+        isTypingInPanel || NSWorkspace.shared.frontmostApplication?.bundleIdentifier != "com.apple.finder" || hasFocusedTextField()
     }
 
     /// 貼り付けに使っている間も含めた、ユーザーのクリップボードの文字列
@@ -221,7 +221,11 @@ enum TextInserter {
         return value as? String ?? ""
     }
 
+    /// Koebumi が前面のアプリでないまま、キー入力だけを受けている窓（録音中の質問の欄）があるか。貼り付けた文は、前面のアプリではなく、その欄に入る
+    private static var isTypingInPanel: Bool { (NSApp?.keyWindow as? EdgeWindowPanel)?.isTyping == true }
+
     static func focusedElement() -> AXUIElement? {
+        if isTypingInPanel { return focusedElement(of: AXUIElementCreateApplication(ProcessInfo.processInfo.processIdentifier)) }
         if let element = focusedElement(of: AXUIElementCreateSystemWide()) { return element }
         // macOS 27 ではシステム全体からの取得が失敗する（-25204）ことがあるので、前面のアプリから取り直す
         guard let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier else { return nil }
