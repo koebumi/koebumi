@@ -101,6 +101,8 @@ private final class SilentMonitor: AudioUseMonitoring, @unchecked Sendable {
         var isDictating = false
         var finished: [UUID] = []
         var makeWindowProbe: (URL, @escaping @Sendable () -> TimeInterval) -> (any MeetingWindowProbing)? = { _, _ in nil }
+        /// 質問に答える部品。渡した後に作った controller から使う
+        var cue: CueListener.Dependencies?
         private(set) var controller: MeetingController!
 
         init(keepsAudio: Bool = true) {
@@ -140,7 +142,16 @@ private final class SilentMonitor: AudioUseMonitoring, @unchecked Sendable {
             dependencies.freeSpace = { [free] _ in free.value }
             dependencies.onFinished = { [unowned self] id, _ in finished.append(id) }
             dependencies.makeWindowProbe = { [unowned self] in makeWindowProbe($0, $1) }
+            dependencies.cue = cue
             return MeetingController(dependencies)
+        }
+
+        /// 会議で出た質問に答える部品をつなぐ。認識した文は「聞N」になる
+        func answerQuestions(_ cues: MeetingCues, _ ears: @escaping @Sendable (Int) async throws -> String) {
+            cue = .init(cues: { cues }, engine: { _ in .local(.haas15, languages: ["ja-JP"], removesFillers: false) },
+                        transcriber: { _, _ in FileTranscriber(recognize: { .text(try await ears(Int(($0.peak * 10).rounded()))) }) },
+                        makeGate: { LevelGate() }, tick: .milliseconds(5))
+            controller = makeController(store)
         }
 
         func start(_ kind: Meeting.Kind = .online) async throws -> UUID {
@@ -164,6 +175,45 @@ private final class SilentMonitor: AudioUseMonitoring, @unchecked Sendable {
         func hasAudio(_ id: UUID) -> Bool {
             MeetingFiles.audio(in: store.folder(id)!).contains { FileManager.default.fileExists(atPath: $0.path) }
         }
+    }
+
+    // MARK: 会議で出た質問に答える
+
+    @Test func theQuestionListenerHearsOnlyTheMeetingInProgress() async throws {
+        let bench = Bench(), stage = try await MeetingCuesTests.Stage()
+        bench.answerQuestions(stage.cues) { "聞\($0)" }
+        let first = try await bench.start()
+        #expect(stage.cues.isActive && stage.cues.meetingID == first && stage.cues.kind == .online)
+        bench.capture.feed(talk(4, [:]), talk(4, [1: 2]))
+        #expect(await bench.wait { stage.answers.requests.map(\.utterance) == ["聞2"] })
+        // 話している途中で止めて、すぐ次の会議を始める
+        bench.capture.feed(talk(2, [:]), talk(2, [1: 3]))
+        bench.controller.stop()
+        #expect(!stage.cues.isActive)
+        bench.capture.clock.value = 0
+        let second = try await bench.start()
+        #expect(stage.cues.isActive && stage.cues.meetingID == second)
+        bench.capture.feed(talk(4, [:]), talk(4, [1: 4]))
+        #expect(await bench.wait { stage.answers.requests.count == 2 })
+        #expect(stage.answers.requests.last == CueRequest(context: [], utterance: "聞4"))
+        bench.controller.stop()
+        await bench.controller.finishWork(first)
+        await bench.controller.finishWork(second)
+        #expect(bench.lines(second) == ["others 文4 1"])
+    }
+
+    /// 質問に答える側が失敗し続けても、確定の文と録音は変わらない
+    @Test func aBrokenQuestionListenerDoesNotTouchTheTranscript() async throws {
+        let bench = Bench(), stage = try await MeetingCuesTests.Stage()
+        bench.answerQuestions(stage.cues) { _ in throw Failure() }
+        let id = try await bench.start()
+        bench.capture.feed(talk(16, [:]), talk(16, [1: 2, 5: 3, 9: 4, 13: 5]))
+        #expect(await bench.wait { stage.cues.hearingProblem == "つながりません" })
+        bench.controller.stop()
+        await bench.controller.finishWork(id)
+        #expect(bench.lines(id) == ["others 文2 1", "others 文3 5", "others 文4 9", "others 文5 13"])
+        #expect(bench.store.meeting(id)?.stage == .finished && bench.store.meeting(id)?.problem == nil)
+        #expect(stage.cues.hearingProblem == nil && stage.answers.requests.isEmpty)
     }
 
     private final class FakeProbe: MeetingWindowProbing, @unchecked Sendable {
