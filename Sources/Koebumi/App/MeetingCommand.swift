@@ -121,6 +121,7 @@ extension CLI {
         }
         dependencies.isDictating = { false }
         dependencies.requestMicrophone = { true }
+        dependencies.makeWindowProbe = { _, _ in nil }
         dependencies.onFinished = { _, _ in }
         let controller = MeetingController(dependencies)
         let started = Date()
