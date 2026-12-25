@@ -114,7 +114,7 @@ struct MeetingCueColumn: View {
                 Text(t("質問に答える", "Answer questions")).font(.ui(13)).foregroundStyle(Palette.text).lineLimit(1)
                 AsideSwitch(isOn: Binding { cues.isOn } set: { cues.setOn($0) }).accessibilityLabel(t("質問に答える", "Answer questions"))
                 Spacer(minLength: 0)
-                Button(materials.items.isEmpty ? t("資料なし", "No documents") : t("資料 \(materials.items.count) 件", "\(materials.items.count) documents")) { showsMaterials = true }
+                Button(materials.items.isEmpty ? t("資料なし", "No documents") : t("資料 \(materials.items.count) 件", "\(materials.items.count) document\(materials.items.count == 1 ? "" : "s")")) { showsMaterials = true }
                     .buttonStyle(.aside(.ghost, compact: true))
                     .fixedSize()
                     .accessibilityHint(t("資料を足すか外します", "Add or remove documents"))

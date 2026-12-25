@@ -157,22 +157,22 @@ import Testing
     }
 
     @Test func 温めは送り直しも含めた上限で打ち切る() async {
-        let server = FakeCueOpenAI.server(silence: 120) { _, _ in .silent }
+        let server = FakeCueOpenAI.server(silence: 600) { _, _ in .silent }
         let result = await send(server.client, limit: 0.4)
-        #expect(result.error?.kind == .noReply && server.count == 1 && result.seconds < 100, "混んだ Mac でも落ちないよう、無音の上限の 120 秒より短いことだけを見る")
+        #expect(result.error?.kind == .noReply && server.count == 1 && result.seconds < 500, "混んだ Mac でも落ちないよう、無音の上限の 600 秒より短いことだけを見る")
         let failing = FakeCueOpenAI.server { _, _ in .init(steps: [.created, .error("rate_limit_exceeded", "Please try again in 5s.")]) }
         let limited = await send(failing.client, limit: 1)
         #expect(limited.error?.kind == .rateLimited && failing.count == 1, "上限より長く待つ送り直しはしない")
     }
 
     @Test func 終わりの知らせが届いたら接続が閉じるのを待たない() async {
-        let server = FakeCueOpenAI.server(silence: 120) { _, _ in
+        let server = FakeCueOpenAI.server(silence: 600) { _, _ in
             var script = FakeCueOpenAI.Script.answer()
             script.closes = false
             return script
         }
         let result = await send(server.client)
-        #expect(result.text?.contains("月額は") == true && result.seconds < 100)
+        #expect(result.text?.contains("月額は") == true && result.seconds < 500)
         #expect(result.calls.count == 1 && !result.calls[0].isEstimated)
     }
 

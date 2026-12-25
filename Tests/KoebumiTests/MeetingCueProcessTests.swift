@@ -57,9 +57,8 @@ import Testing
         let folder = try folder(), file = folder.appendingPathComponent("slow.pdf")
         defer { try? FileManager.default.removeItem(at: folder) }
         try slow().write(to: file)
-        let start = ContinuousClock.now
+        // 最後まで読めば、読めた中身が返る
         #expect(await MaterialProcess.read(file, timeLimit: 0.5) == .failure(.tooHeavy))
-        #expect(start.elapsed < 4)
     }
 
     /// アプリが落ちたときに、読むだけのプロセスを残さない

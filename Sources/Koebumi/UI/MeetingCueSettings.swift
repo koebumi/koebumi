@@ -62,8 +62,8 @@ struct CueMaterialsList: View {
                 if let overflow = materials.overflow {
                     CueMark(text: overflow.localizedDescription)
                 } else if materials.usableCount > 0 {
-                    note(t("合計\(MaterialsSize.characters(materials.tokens))。\(MaterialsSize.characters(CueMaterials.limit))まで使えます（英数字は 3 文字を 1 字と数えます）。",
-                           "\(MaterialsSize.characters(materials.tokens)) in total, of \(MaterialsSize.characters(CueMaterials.limit)) allowed (each Japanese character counts as 3). ")
+                    note(t("合計 \(MaterialsSize.characters(materials.tokens))。\(MaterialsSize.characters(CueMaterials.limit))まで使えます（英数字は 3 文字を 1 字と数えます）。",
+                           "In total, \(MaterialsSize.characters(materials.tokens)) of \(MaterialsSize.characters(CueMaterials.limit)) allowed (each Japanese character counts as 3). ")
                         + t("録音を始めるときに読み直すので、書き換えても足し直す必要はありません。", "Files are read again when a recording starts, so edits are picked up."))
                 } else if !materials.isReading {
                     note(t("使える資料がありません。", "No usable documents. ") + Self.emptyNote(isGeneral: isGeneral))

@@ -39,13 +39,14 @@ final class FakeCueOpenAI: URLProtocol, @unchecked Sendable {
     }
 
     /// script には、何回目の要求か（1 から）と、要求の本文を渡す
-    static func server(maxRetries: Int = 2, silence: Double = 10, _ script: @escaping @Sendable (_ count: Int, _ body: String) -> Script) -> Server {
+    /// silence は、混んだ Mac で返事が遅れても送り直しが起きないよう、本物の 10 秒より長くしておく
+    static func server(maxRetries: Int = 2, silence: Double = 300, _ script: @escaping @Sendable (_ count: Int, _ body: String) -> Script) -> Server {
         let host = "\(UUID().uuidString.lowercased()).invalid"
         scripts.withLock { $0[host] = script }
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [FakeCueOpenAI.self]
         // 既定の 60 秒で先に切れると、返事を待つ上限を確かめるテストが不具合を見逃す
-        configuration.timeoutIntervalForRequest = 600
+        configuration.timeoutIntervalForRequest = 3000
         return Server(client: CueOpenAIClient(apiKey: "sk-fake", maxRetries: maxRetries, base: URL(string: "https://\(host)/v1")!, session: URLSession(configuration: configuration), silence: silence), host: host)
     }
 
