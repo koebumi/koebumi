@@ -122,7 +122,7 @@ struct LiveEchoGate {
     }
 }
 
-/// 録音しているファイルを、仮の文のために読み進める。確定の側の読み手（MeetingAudioSource）とは別に読み、待たせも待ちもしない。
+/// 録音しているファイルを、仮の文か、質問に答える部品（CueListener）のために読み進める。確定の側の読み手（MeetingAudioSource）とは別に読み、待たせも待ちもしない。
 /// ディスクが詰まっても画面を止めないように、自分のキューで読む
 final class LiveAudioReader: @unchecked Sendable {
     /// 1 回に読む長さの上限（サンプル数）。遅れていたら、続けて何度も読む
@@ -142,10 +142,13 @@ final class LiveAudioReader: @unchecked Sendable {
     private let microphone: (track: MeetingTrack, file: FileHandle)
     private let system: (track: MeetingTrack, file: FileHandle)?
     // ここから下は queue でだけ使う
-    private var gate = LiveEchoGate()
-    private var microphonePosition = 0, systemPosition = 0
+    private var gate: LiveEchoGate
+    private var microphonePosition: Int, systemPosition: Int
 
-    init(microphone: MeetingTrack, system: MeetingTrack?) throws {
+    /// position（サンプル数）より前は読まない
+    init(microphone: MeetingTrack, system: MeetingTrack?, from position: Int = 0) throws {
+        gate = LiveEchoGate(from: position)
+        (microphonePosition, systemPosition) = (position, position)
         self.microphone = (microphone, try FileHandle(forReadingFrom: microphone.url))
         self.system = try system.map { ($0, try FileHandle(forReadingFrom: $0.url)) }
     }
@@ -159,7 +162,7 @@ final class LiveAudioReader: @unchecked Sendable {
     private func next() throws -> Chunk {
         var heard: [Float] = [], limit = microphone.track.count, hasMore = false
         if let system {
-            let count = system.track.count, end = min(count, systemPosition + Self.chunk)
+            let count = system.track.count, end = max(systemPosition, min(count, systemPosition + Self.chunk))
             heard = try MeetingAudioSource.read(system.file, from: systemPosition, count: end - systemPosition)
             systemPosition = end
             hasMore = end < count

@@ -137,15 +137,23 @@ final class SpeechEndpointer {
             voiced += 1
             lastVoice = position + 1
         }
-        let quiet = Double(position + 1 - lastVoice) * Self.chunkSeconds
         let isForced = Double(position + 1 - startChunk) * Self.chunkSeconds >= maxLength
-        guard quiet >= silence - 1e-9 || isForced else { return nil }
-        defer { isActive = false }
+        guard Double(position + 1 - lastVoice) * Self.chunkSeconds >= silence - 1e-9 || isForced else { return nil }
+        return finish(at: position + 1, isForced: isForced)
+    }
+
+    /// 話している途中で、ここまでを 1 つの発言として区切る。話していなければ nil
+    func cut() -> SpokenSegment? { isSpeaking ? finish(at: position, isForced: true) : nil }
+
+    /// end は、渡し終えた枠の数
+    private func finish(at end: Int, isForced: Bool) -> SpokenSegment? {
+        isActive = false
+        let quiet = Double(end - lastVoice) * Self.chunkSeconds
         // 次の発言の頭に使う音。今の発言に入れた声は繰り返さない
         history = isForced ? [] : Array(current.suffix(min(Int(lead * 16_000), Int(max(0, quiet - tail) * 16_000))))
         guard Double(voiced) * Self.chunkSeconds >= minVoice else { return nil }
         let extra = max(0, Int((quiet - tail) * 16_000))
         return SpokenSegment(samples: Array(current.dropLast(extra)), start: Double(startChunk) * Self.chunkSeconds,
-                             voiceEnd: Double(lastVoice) * Self.chunkSeconds, decidedAt: Double(position + 1) * Self.chunkSeconds, isForced: isForced)
+                             voiceEnd: Double(lastVoice) * Self.chunkSeconds, decidedAt: Double(end) * Self.chunkSeconds, isForced: isForced)
     }
 }

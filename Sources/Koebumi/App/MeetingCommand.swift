@@ -77,9 +77,20 @@ final class FileMeetingCapture: MeetingCapture, @unchecked Sendable {
     }
 }
 
+/// 会議で出た質問を、送らずに数える
+private final class CueCounter: CueAnswering, @unchecked Sendable {
+    let count = Locked(0)
+    func warm() async throws {}
+    func run(_ request: CueRequest, onProgress: @escaping @Sendable (CueOutcome) -> Void) async -> CueOutcome {
+        count.withLock { $0 += 1 }
+        return CueOutcome(isQuestion: false, completed: 0)
+    }
+}
+
 extension CLI {
     /// `--meeting-transcribe --mic FILE --system FILE`。会議の録音と同じ経路（書き足す → 読みながら書き起こす）で書き起こし、発言を時刻順に出す。
     /// `--live` を付けると、話している途中の文（仮の文）も、届いた時刻と一緒に標準エラーに出す（`--realtime` と一緒に使う）。
+    /// `--cues` を付けると、「会議で出た質問に答える」に渡す発言も、届いた時刻と一緒に標準エラーに出す（`--realtime` と一緒に使う）。答えは作らず、送るはずだった件数だけを数える。
     /// 会議の保存先には触らず、一時フォルダに置いて、終わったら消す
     static func transcribeMeeting(_ args: [String]) async -> Int32 {
         func value(_ flag: String) -> String? {
@@ -113,6 +124,8 @@ extension CLI {
             print("ERROR: \(obstacle)")
             return 1
         }
+        // 答える機能がオンのときだけ聞くので、この中だけオンにする
+        if args.contains("--cues") { (settings.meetingCueOn, settings.meetingCueGeneral) = (true, true) }
         let store = MeetingStore(root: folder), settingsStore = SettingsStore(preview: settings)
         dependencies.store = { store }
         dependencies.settings = { settingsStore }
@@ -125,6 +138,22 @@ extension CLI {
         dependencies.makeWindowProbe = { _, _ in nil }
         dependencies.onFinished = { _, _ in }
         if args.contains("--live") { dependencies.live = .app { (words.vocabulary, words.dictionary, words.aliases) } }
+        let counter = CueCounter()
+        let cues = MeetingCues(.init(settings: settingsStore, materials: CueMaterialStore(file: nil), key: { _ in "unused" }, makeEngine: { _, _, _, _ in counter }, announce: { _ in }))
+        var heard: [[String: Any]] = []
+        if args.contains("--cues") {
+            var cue = CueListener.Dependencies.app(cues: { cues }) { (words.vocabulary, words.dictionary, words.aliases) }
+            cue.onRecognized = { spoken, text in
+                let now = capture.now
+                heard.append(["speaker": spoken.speaker.rawValue, "start": spoken.start, "voice_end": spoken.end, "decided": spoken.decided,
+                              "detected": spoken.detected, "text_at": now, "text": text])
+                log(String(format: "[%.2fs] 発言 %@ %.2f–%.2fs 話し終わり %.2fs（分かったのは %.2fs）+%.2fs: ", now, spoken.speaker.rawValue, spoken.start, spoken.end,
+                           spoken.decided, spoken.detected, now - spoken.end) + text)
+            }
+            dependencies.cue = cue
+        }
+        let problems = cues.$hearingProblem.sink { if let problem = $0 { log("発言を文にできません: \(problem)") } }
+        defer { problems.cancel() }
         let controller = MeetingController(dependencies)
         controller.drafts.setNeeded(true, by: "--live")
         // 行の番号と声の始まりを付けて、文か始まりが変わるたびに出す。消えた行は、文が空になる
@@ -180,6 +209,7 @@ extension CLI {
             fields["missed"] = (meeting?.missed ?? []).map { ["speaker": $0.speaker.rawValue, "start": $0.start, "end": $0.end] as [String: Any] }
             if let problem = meeting?.problem { fields["problem"] = problem }
             if !delays.isEmpty { fields["delays"] = delays }
+            if args.contains("--cues") { (fields["cues"], fields["cue_requests"]) = (heard, counter.count.value) }
             guard let data = try? JSONSerialization.data(withJSONObject: fields, options: [.sortedKeys]) else { return 1 }
             print(String(decoding: data, as: UTF8.self))
         } else {
@@ -187,6 +217,7 @@ extension CLI {
                 print("[\(playbackTime(utterance.start))] " + (utterance.speaker == .room ? "" : utterance.speaker.title + ": ") + utterance.text)
             }
         }
+        if args.contains("--cues") { log("質問かを確かめるために送るはずだった件数: \(counter.count.value)") }
         log(String(format: "%.1fs for %.1fs of audio", seconds, meeting?.duration ?? 0))
         if let problem = meeting?.problem { log("ERROR: \(problem)") }
         return meeting?.stage == .finished ? 0 : 1

@@ -1,0 +1,330 @@
+import Foundation
+
+/// 録音しているファイルから、話し終わった発言を 1 つずつ取り出し、この Mac の中で文にして MeetingCues に渡す。
+/// 1 つの会議で、「会議で出た質問に答える」がオンの間だけ作る。仮の文（MeetingLiveText）とは別に動き、止まっても、録音・確定の文・自動停止には関わらない
+@MainActor
+final class CueListener {
+    /// 話し終わった 1 つの発言。時刻は会議の始まりからの秒数
+    struct Spoken: Sendable {
+        var id = 0
+        var speaker: Utterance.Speaker
+        /// 声の始まりと終わり
+        var start: TimeInterval
+        var end: TimeInterval
+        /// 話し終わったと決めた音の位置
+        var decided: TimeInterval
+        /// 話し終わったと分かった時刻
+        var detected: TimeInterval = 0
+        var samples: [Float]
+    }
+
+    /// 認識と、声の見分け方。テストで差し替える
+    struct Dependencies {
+        var cues: @MainActor () -> MeetingCues
+        var engine: @MainActor (AppSettings) -> MeetingLiveText.Engine
+        /// この Mac のモデルを、初めの声を待たずに読み込む
+        var prepare: @MainActor (AppSettings) -> Void = { _ in }
+        var transcriber: @MainActor (AppSettings, MeetingLiveText.Engine) -> FileTranscriber
+        /// 話し手ごとに 1 つ作る
+        var makeGate: @Sendable () async -> VoiceGate = { await VoiceGates.make() }
+        /// 音声を読みに行く間隔
+        var tick: Duration = .milliseconds(100)
+        /// 認識が 1 つ済んだ（CLI で測るため）。聞き取れなかった発言では、文が空になる
+        var onRecognized: @MainActor (Spoken, String) -> Void = { _, _ in }
+
+        /// 使う辞書は、呼ばれたときのもの
+        @MainActor
+        static func app(cues: @escaping @MainActor () -> MeetingCues = { .shared },
+                        words: @escaping @MainActor () -> (vocabulary: [String], dictionary: [DictionaryTerm], aliases: [String: String]) = {
+            let words = DictionaryStore.shared
+            return (words.terms, words.entries.map(DictionaryTerm.init), words.aliases)
+        }) -> Dependencies {
+            Dependencies(cues: cues, engine: { .init($0) { $0.isDownloaded } }, prepare: { LocalSpeechRuntime.shared.prewarm($0.localSpeechModel) }, transcriber: { settings, engine in
+                let words = words(), settings = CueListener.onDevice(settings, engine)
+                var transcriber = FileTranscriber(settings: settings, language: settings.currentDictationLanguage, vocabulary: words.vocabulary, dictionary: words.dictionary, aliases: words.aliases)
+                if case .stream(let language) = engine {
+                    let recognize = transcriber.recognize
+                    transcriber.recognize = {
+                        try await AppleParts.check(language)
+                        return try await recognize($0)
+                    }
+                }
+                return transcriber
+            })
+        }
+    }
+
+    /// 音は外へ送らない。クラウドを選んでいるときは、Apple の音声認識に替える
+    static func onDevice(_ settings: AppSettings, _ engine: MeetingLiveText.Engine) -> AppSettings {
+        guard case .stream = engine else { return settings }
+        var settings = settings
+        settings.sttProvider = .apple
+        return settings
+    }
+
+    /// 話し終わってからこれだけたった発言には、答えない（秒）。会話としては残す
+    static let answersWithin: TimeInterval = 8
+    /// 認識を待たせる発言の数（話し手ごと）。超えたら、古いものから捨てる
+    static let waitingLimit = 3
+    /// 続けてこれだけ失敗したら、理由を出す。その後も、次の発言で試し続ける
+    static let maxFailures = 3
+
+    /// ここから聞く（会議の始まりからの秒数）
+    let start: TimeInterval
+    private let speakers: [Utterance.Speaker]
+    private let dependencies: Dependencies
+    private let settings: () -> AppSettings
+    private let turn: SectionTurn
+    private let isDictating: () -> Bool
+    private let now: () -> TimeInterval
+    private let onHeard: (CueHeard) -> Void
+    /// 続けて文にできない理由。直ったら nil
+    private let onProblem: (String?) -> Void
+
+    private var loop: Task<Void, Never>?
+    /// 声を見分ける用意ができるまでは nil
+    private var detector: Detector?
+    private var isStopped = false
+    /// 認識を待っている発言。話し終わった順
+    private(set) var waiting: [Spoken] = []
+    private var lastID = 0
+    private var recognizing: Task<Void, Never>?
+    private var isWaitingForTurn = false
+    private var engine: MeetingLiveText.Engine?
+    private var failures = 0
+    private var hasProblem = false
+    /// 「今の話から答える」が待っている。spoken は、待っている発言
+    private var asked: (token: UUID, spoken: Int?, done: CheckedContinuation<Void, Never>)?
+
+    init(microphone: MeetingTrack, system: MeetingTrack?, dependencies: Dependencies, settings: @escaping () -> AppSettings, turn: SectionTurn,
+         isDictating: @escaping () -> Bool, now: @escaping () -> TimeInterval, onHeard: @escaping (CueHeard) -> Void, onProblem: @escaping (String?) -> Void) throws {
+        self.dependencies = dependencies
+        self.settings = settings
+        self.turn = turn
+        self.isDictating = isDictating
+        self.now = now
+        self.onHeard = onHeard
+        self.onProblem = onProblem
+        // 前に話したことは、確定の文から分かる
+        let position = microphone.count
+        start = Double(position) / MeetingTimeline.rate
+        speakers = system == nil ? [.room] : [.others, .me]
+        let reader = try LiveAudioReader(microphone: microphone, system: system, from: position)
+        loop = Task { [weak self, start, speakers, makeGate = dependencies.makeGate, tick = dependencies.tick] in
+            // モデルを読み込む間に話したことも、ファイルに残っているので、後から聞ける
+            var gates: [Utterance.Speaker: UncheckedBox<VoiceGate>] = [:]
+            for speaker in speakers { gates[speaker] = UncheckedBox(await makeGate()) }
+            let detector = Detector(gates, from: start)
+            self?.detector = detector
+            var ticks = 0
+            while !Task.isCancelled {
+                do {
+                    if ticks % 10 == 0 { self?.chooseEngine() }
+                    ticks += 1
+                    let chunk = try await reader.read()
+                    let spoken = await detector.append(chunk)
+                    guard let self, !isStopped else { return }
+                    receive(spoken)
+                    recognizeNext()
+                    if !chunk.hasMore { try? await Task.sleep(for: tick) }
+                } catch {
+                    NSLog("Koebumi: the meeting question listener cannot read the recording: \((error as NSError).domain) \((error as NSError).code)")
+                    guard let self, !isStopped else { return }
+                    stop()
+                    onProblem(error.localizedDescription)
+                }
+            }
+        }
+    }
+
+    /// 録音を止めたか、オフにした。この後は、何も渡さない
+    func stop() {
+        guard !isStopped else { return }
+        isStopped = true
+        loop?.cancel()
+        // 始めた認識は取り消さない。順番は、終わったときに返す
+        if isWaitingForTurn { recognizing?.cancel() }
+        waiting = []
+        stopAsking()
+    }
+
+    /// 相手がまだ話していれば、ここまでを 1 つの発言として区切る。いちばん新しい相手の発言が文になるか、文にならないと分かるか、limit 秒が過ぎるまで待つ。
+    /// 待った発言は、頼んだ側が送るので、自動では答えない。間に合わなければ、自動で答えてよいものに戻す
+    func catchUp(within limit: TimeInterval) async {
+        guard !isStopped, asked == nil else { return }
+        let token = UUID()
+        await withCheckedContinuation { done in
+            asked = (token, nil, done)
+            Task {
+                try? await Task.sleep(for: .seconds(limit))
+                if asked?.token == token { stopAsking() }
+            }
+            Task {
+                if let spoken = await detector?.cut(speakers[0]), !isStopped { receive([spoken]) }
+                guard asked?.token == token else { return }
+                let last = waiting.last { $0.speaker != .me } ?? current.flatMap { $0.speaker == .me ? nil : $0 }
+                guard let last else { return stopAsking() }
+                asked?.spoken = last.id
+                recognizeNext()
+            }
+        }
+    }
+
+    private func stopAsking() {
+        let done = asked?.done
+        asked = nil
+        done?.resume()
+    }
+
+    // MARK: 認識
+
+    /// 認識している発言。音は、認識に渡したので持たない
+    private var current: Spoken?
+
+    private func receive(_ spoken: [Spoken]) {
+        for var spoken in spoken {
+            lastID += 1
+            (spoken.id, spoken.detected) = (lastID, now())
+            // 2 人の音は、少しずれて読める
+            waiting.insert(spoken, at: waiting.lastIndex { $0.decided <= spoken.decided }.map { $0 + 1 } ?? 0)
+            let same = waiting.filter { $0.speaker == spoken.speaker }
+            guard same.count > Self.waitingLimit else { continue }
+            waiting.removeAll { $0.id == same[0].id }
+            if asked?.spoken == same[0].id { stopAsking() }
+        }
+    }
+
+    /// 替わっていたら true
+    @discardableResult
+    private func chooseEngine() -> Bool {
+        guard !isStopped else { return false }
+        let settings = settings(), new = dependencies.engine(settings)
+        guard new != engine else { return false }
+        engine = new
+        if case .local = new { dependencies.prepare(settings) }
+        recovered()
+        return true
+    }
+
+    private func recovered() {
+        failures = 0
+        guard hasProblem else { return }
+        hasProblem = false
+        onProblem(nil)
+    }
+
+    /// 確定の文と同じ認識を使うなら、順番を待つ。確定の文がクラウドの返事を待っている間は、待たない
+    private var needsTurn: Bool {
+        if case .local = engine { true } else { settings().sttProvider == .apple }
+    }
+
+    private func recognizeNext() {
+        guard !isStopped, recognizing == nil, !waiting.isEmpty, !isDictating() else { return }
+        recognizing = Task {
+            await recognizeFirst()
+            recognizing = nil
+            recognizeNext()
+        }
+    }
+
+    private func recognizeFirst() async {
+        guard !isStopped else { return }
+        chooseEngine()
+        let holdsTurn = needsTurn
+        if holdsTurn {
+            isWaitingForTurn = true
+            defer { isWaitingForTurn = false }
+            guard (try? await turn.take()) != nil else { return }
+        }
+        // 順番を待っている間に、止めたか、音声入力が始まったか、エンジンが替わったことがある
+        guard !isStopped, !waiting.isEmpty, !isDictating() else { return holdsTurn ? turn.give() : () }
+        chooseEngine()
+        guard let engine, holdsTurn || !needsTurn else { return }
+        var spoken = waiting.removeFirst()
+        let rate = MeetingTimeline.rate, voice = Int(spoken.start * rate)..<Int(spoken.end * rate)
+        let section = AudioSection(samples: spoken.samples, offset: voice.lowerBound, voice: voice, resume: voice.upperBound)
+        spoken.samples = []
+        current = spoken
+        let result: Result<String, Error>
+        do { result = .success(try await dependencies.transcriber(settings(), engine).transcribe(section)?.text ?? "") } catch { result = .failure(error) }
+        if holdsTurn { turn.give() }
+        current = nil
+        guard !isStopped else { return }
+        let isAsked = asked?.spoken == spoken.id
+        defer { if isAsked { stopAsking() } }
+        switch result {
+        case .success(let text):
+            recovered()
+            dependencies.onRecognized(spoken, text)
+            guard !text.isEmpty else { return }
+            onHeard(CueHeard(speaker: spoken.speaker, text: text, start: spoken.start, end: spoken.end, isAnswerable: !isAsked && now() - spoken.end <= Self.answersWithin))
+        case .failure(let error):
+            NSLog("Koebumi: a meeting utterance could not be recognized: \((error as NSError).domain) \((error as NSError).code)")
+            // 替える前のエンジンの失敗は数えない
+            guard !chooseEngine() else { return }
+            failures += 1
+            guard failures >= Self.maxFailures, !hasProblem else { return }
+            hasProblem = true
+            onProblem(error.localizedDescription)
+        }
+    }
+}
+
+/// 話し手ごとに声を見分け、発言に区切る。会議の間ずっと動くので、メインスレッドの外の、自分のキューで行う
+private final class Detector: @unchecked Sendable {
+    private let queue = DispatchQueue(label: "Koebumi.CueListener", qos: .userInitiated)
+    private let endpointers: [Utterance.Speaker: SpeechEndpointer]
+    private let start: TimeInterval
+
+    init(_ gates: [Utterance.Speaker: UncheckedBox<VoiceGate>], from start: TimeInterval) {
+        endpointers = gates.mapValues { SpeechEndpointer(gate: $0.value) }
+        self.start = start
+    }
+
+    func append(_ chunk: LiveAudioReader.Chunk) async -> [CueListener.Spoken] {
+        await run {
+            $0.endpointers.flatMap { speaker, endpointer in
+                endpointer.append(speaker == .others ? chunk.system : chunk.microphone).map { self.spoken($0, speaker) }
+            }.sorted { $0.decided < $1.decided }
+        }
+    }
+
+    func cut(_ speaker: Utterance.Speaker) async -> CueListener.Spoken? {
+        await run { detector in detector.endpointers[speaker]?.cut().map { detector.spoken($0, speaker) } }
+    }
+
+    private func spoken(_ segment: SpokenSegment, _ speaker: Utterance.Speaker) -> CueListener.Spoken {
+        .init(speaker: speaker, start: start + segment.start, end: start + segment.voiceEnd, decided: start + segment.decidedAt, samples: segment.samples)
+    }
+
+    private func run<T: Sendable>(_ work: @escaping @Sendable (Detector) -> T) async -> T {
+        await withCheckedContinuation { done in queue.async { done.resume(returning: work(self)) } }
+    }
+}
+
+/// Apple の音声認識の部品
+private enum AppleParts {
+    private struct Missing: LocalizedError {
+        var errorDescription: String? {
+            t("Apple の音声認識の部品がまだこの Mac にありません。いま取ってきています。", "The parts for Apple speech recognition aren’t on this Mac yet. They’re being downloaded.")
+        }
+    }
+
+    private static let downloads = Locked<Set<String>>([])
+
+    /// 部品がなければ、裏で取り始めて失敗にする。取り終わるのを待つと、その間、確定の文の順番もふさぐ
+    static func check(_ language: String) async throws {
+        switch await AppleTranscriber.assetStatus(locale: language) {
+        case .installed: return
+        case .unsupported: throw TranscriptionError.unsupportedLocale(language)
+        default:
+            if downloads.withLock({ $0.insert(language).inserted }) {
+                Task.detached(priority: .utility) {
+                    _ = try? await AppleTranscriber.ensureAssets(locale: language)
+                    _ = downloads.withLock { $0.remove(language) }
+                }
+            }
+            throw Missing()
+        }
+    }
+}

@@ -17,7 +17,7 @@ import Testing
         await stage.begin()
         await settle()
         #expect(stage.answers.warms.value == 0, "録音を始めただけでは、何も送らない")
-        stage.say("よろしく", .me, at: 0, ends: false)
+        stage.say("よろしく", .me, at: 0)
         stage.say("お願いします", .me, at: 1)
         await wait { stage.answers.warms.value > 0 }
         await settle()
@@ -102,43 +102,6 @@ import Testing
             #expect(stage.answers.requests.map(\.utterance) == ["それで料金は"] && stage.answers.requests.first?.context.map(\.text) == ["料金は"])
         }
         #expect(!CueMaterialsList.emptyNote(isGeneral: false).contains("話したことにしか"))
-    }
-
-    // MARK: 5. 終わりと文の順
-
-    @Test func 終わりが文より先に届いても同じ発言になる() async throws {
-        let stage = try await Stage()
-        await stage.begin()
-        // 書き起こしの終わりは、声の終わりより早いことがある
-        stage.say("", at: 1, for: 2, ends: true)
-        stage.say("料金は", at: 0, ends: false)
-        stage.say("いくらですか", at: 1.2, for: 1.3, ends: false)
-        await wait(3) { stage.answers.reached(1) }
-        #expect(stage.answers.requests.map(\.utterance) == ["料金はいくらですか"])
-        stage.say("では次の話です", at: 300)
-        await wait(3) { stage.answers.reached(2) }
-        #expect(stage.answers.requests.last?.utterance == "では次の話です")
-    }
-
-    @Test func 終わりの時刻まで文が届かなくても待ち続けない() async throws {
-        let stage = try await Stage()
-        await stage.begin()
-        stage.say("料金は", at: 0, ends: false)
-        stage.say("", at: 1, for: 3, ends: true)
-        await wait(4) { stage.answers.reached(1) }
-        #expect(stage.answers.requests.map(\.utterance) == ["料金は"])
-    }
-
-    @Test func 二秒以上空いた文はつながない() async throws {
-        let stage = try await Stage()
-        await stage.begin()
-        stage.say("料金はいくらですか", at: 0, ends: false)
-        stage.say("では次の話です", at: 300, ends: false)
-        await wait(3) { stage.answers.reached(1) }
-        #expect(stage.answers.requests.map(\.utterance) == ["料金はいくらですか"])
-        stage.say("", at: 300, ends: true)
-        try await stage.sent(2)
-        #expect(stage.answers.requests.last?.utterance == "では次の話です")
     }
 
     // MARK: 6. 上限

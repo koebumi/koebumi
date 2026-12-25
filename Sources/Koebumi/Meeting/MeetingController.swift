@@ -9,6 +9,7 @@ final class MeetingController: ObservableObject {
     static let shared: MeetingController = {
         var dependencies = Dependencies()
         dependencies.live = .app()
+        dependencies.cue = .app()
         return MeetingController(dependencies)
     }()
 
@@ -52,6 +53,8 @@ final class MeetingController: ObservableObject {
         }
         /// 話している途中の文を作る認識。nil なら、確定の文だけを出す。テストで本物の認識を動かさないように、アプリと CLI だけが渡す
         var live: MeetingLiveText.Dependencies?
+        /// 会議で出た質問に答える部品。live と同じく、アプリと CLI だけが渡す
+        var cue: CueListener.Dependencies?
         /// 書き起こしを始められない理由
         var obstacle: @MainActor (AppSettings) -> String? = { settings in
             // 途中で消えたモデルに気付けるように、ファイルを見直す
@@ -122,6 +125,7 @@ final class MeetingController: ObservableObject {
         var capture: any MeetingCapture
         var recorder: MeetingRecorder
         var live: MeetingLiveText?
+        var cues: MeetingCues?
         var folder: URL
         var health = MeetingHealth()
         var isChecking = false
@@ -237,12 +241,23 @@ final class MeetingController: ObservableObject {
             active?.windowProbe = probe
             probe.start()
         }
+        if let cue = dependencies.cue { answerQuestions(cue, in: meeting.id, kind, recorder, now: { capture.now }) }
         guard let live = dependencies.live else { return }
         do {
             active?.live = try MeetingLiveText(microphone: recorder.microphone, system: recorder.system, drafts: drafts, dependencies: live,
                                                settings: { [dependencies] in dependencies.settings().settings }, turn: turn, isDictating: dependencies.isDictating)
         } catch {
             NSLog("Koebumi: live meeting text is unavailable: \((error as NSError).domain) \((error as NSError).code)")
+        }
+    }
+
+    /// 質問に答える部品に、この会議の始まりを伝える。オフなら、部品は音も読まない
+    private func answerQuestions(_ cue: CueListener.Dependencies, in id: UUID, _ kind: Meeting.Kind, _ recorder: MeetingRecorder, now: @escaping () -> TimeInterval) {
+        let cues = cue.cues()
+        active?.cues = cues
+        cues.begin(meeting: id, kind: kind, recorded: { [store] in store.content(id).utterances }) { [turn, dependencies] onHeard, onProblem in
+            try CueListener(microphone: recorder.microphone, system: recorder.system, dependencies: cue, settings: { dependencies.settings().settings }, turn: turn,
+                            isDictating: dependencies.isDictating, now: now, onHeard: onHeard, onProblem: onProblem)
         }
     }
 
@@ -262,6 +277,7 @@ final class MeetingController: ObservableObject {
         active.watch?.cancel()
         active.windowProbe?.stop()
         active.live?.stop()
+        active.cues?.end()
         // 止めたら、仮の文はすぐに消す。止めた後は会議の画面に移り、残りの確定の文は数秒で届く
         drafts.clear()
         if let sleep = active.sleep { NSWorkspace.shared.notificationCenter.removeObserver(sleep) }
@@ -381,7 +397,6 @@ final class MeetingController: ObservableObject {
             if active?.id == id { updateWarnings() } else { store.update(id) { $0.problem = problem } }
         }, onAdvance: { [weak self] speaker, position, section in
             guard let active = self?.active, active.id == id else { return }
-            self?.drafts.advance(speaker, until: position, section)
             active.live?.confirm(speaker, until: position, section)
         })
         let task = Task {

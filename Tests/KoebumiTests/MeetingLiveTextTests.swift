@@ -934,7 +934,7 @@ extension LiveAudioTests {
 
     // MARK: 知らせ
 
-    /// 仮の文、確定、全部消えたことが、この順に、何か所にも届く
+    /// 仮の文と、それが消えたことが、何か所にも同じように届く
     @Test func everyListenerHearsDraftsFinalsAndTheEnd() async throws {
         let bench = Bench()
         var other: [MeetingDrafts.Event] = []
@@ -948,17 +948,14 @@ extension LiveAudioTests {
         #expect(bench.controller.drafts.spans[.others] == spans)
         bench.capture.feed(silence(10), silence(10))
         #expect(await wait { !bench.finals(id).isEmpty })
-        let i = try #require(bench.events.firstIndex { if case .advanced(.others, _, .some) = $0 { true } else { false } })
-        guard case .advanced(_, let position, let final?) = bench.events[i] else { return }
-        #expect(final.text == "確定2" && abs(final.start - 1) < 0.2 && position >= final.end)
-        #expect(bench.events[i + 1] == .drafts(.others, []))
-        // 話している途中で止めても、受け手に文が残らない
+        #expect(bench.events.last == .drafts(.others, []))
+        // 話している途中で止めても、文が残らない
         bench.capture.feed(silence(1), voice(3, 1))
         #expect(await wait { bench.drafts == ["others 仮3"] })
         bench.controller.stop()
-        #expect(bench.events.last == .cleared && bench.controller.drafts.spans.isEmpty)
+        #expect(bench.controller.drafts.spans.isEmpty && bench.controller.drafts.rows.isEmpty)
         await bench.controller.finishWork(id)
-        #expect(bench.events.last == .cleared && bench.events.filter { $0 == .cleared }.count == 1 && other == bench.events)
+        #expect(bench.controller.drafts.spans.isEmpty && other == bench.events)
     }
 
     // MARK: 設定から選ぶ認識

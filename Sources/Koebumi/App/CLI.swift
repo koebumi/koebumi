@@ -13,7 +13,7 @@ enum CLI {
                  [--previous-question TEXT --previous-answer TEXT] [--stop-after SECONDS]
                  [--service openai|groq|openrouter|gemini|ollama|custom] [--base-url URL] [--model NAME]
            Koebumi --transcribe-file <audio or video> [--srt FILE] [--txt FILE] [--from SECONDS] [--section SECONDS] [--json] [--lang ja-JP] [--vocab SPEC] [--stt ...]
-           Koebumi --meeting-transcribe --mic <audio> [--system <audio>] [--realtime [--live]] [--json] [--lang ja-JP] [--vocab SPEC] [--stt ...]
+           Koebumi --meeting-transcribe --mic <audio> [--system <audio>] [--realtime [--live] [--cues]] [--json] [--lang ja-JP] [--vocab SPEC] [--stt ...]
     """
 
     private static var streamFinishSeconds: TimeInterval = 0

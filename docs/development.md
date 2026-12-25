@@ -56,6 +56,7 @@ ANTHROPIC_API_KEY=sk-... .build/debug/Koebumi --transcribe /tmp/t.aiff --llm cla
 .build/debug/Koebumi --transcribe-file meeting.mp4 --srt /tmp/meeting.srt --txt /tmp/meeting.txt
 .build/debug/Koebumi --transcribe-file meeting.mp4 --from 600 --stt local --stt-model haas-ja-v1.5 --lang ja-JP --json   # 600 秒の位置から。--json は区間と語の時刻を出す。--section で区間の長さの上限（秒）を変える
 .build/debug/Koebumi --meeting-transcribe --mic mic.wav --system system.wav --realtime --live   # 会議の録音と同じ経路で流す。--live は、話している途中の文も届いた時刻と一緒に標準エラーへ出す
+.build/debug/Koebumi --meeting-transcribe --mic mic.wav --system system.wav --realtime --cues   # 「会議で出た質問に答える」に渡す発言と、文になるまでの時間を出す。答えは作らず、OpenAI には送らない
 
 # 音声なしで整形だけを試す（--vocab の "=" は聞き取られ方の置き換え、"~" は AI へのヒント。--verbose は使わなかった AI の出力を表示）
 .build/debug/Koebumi --polish "で、明日は 9時集合ですけど、違う 9時半に集合してください。" --json --prewarm

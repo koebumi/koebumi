@@ -1,18 +1,15 @@
 import Combine
 import Foundation
 
-/// 会議の録音から受け取る文
+/// 話し終わった 1 つの発言
 struct CueHeard: Equatable, Sendable {
     var speaker: Utterance.Speaker
-    /// 新しく確定した文だけ（前に渡した分は含めない）。まだ変わるかもしれない下書きは渡さない
     var text: String
-    /// 会議の始まりからの秒数。声の始まりと終わり。文を渡すときは、その文が書き起こしに出てくる範囲
+    /// 会議の始まりからの秒数。声の始まりと終わり
     var start: TimeInterval
     var end: TimeInterval
-    /// 話が終わった（0.5 秒の無音が続いた）。false の間は、次の文を待って 1 つの発言にまとめる。
-    /// 終わりだけを渡すときは、text を空にし、end に声が終わった時刻（終わったと決めた時刻ではない）を入れる。
-    /// 文より先に渡しても、後に渡してもよい
-    var endsTurn: Bool
+    /// 質問として扱ってよいか。文になるのが遅れたときは false で、会話としてだけ残す
+    var isAnswerable = true
 }
 
 /// 1 つの質問と答え
@@ -79,6 +76,8 @@ final class MeetingCues: ObservableObject {
         var cancelsWithin = 1.5
         /// 資料のキャッシュを使ってからこれだけたっていたら、次に声が聞こえたときに入れ直す（秒）
         var rewarmsAfter = CueEngine.rewarmsAfter
+        /// 「今の話から答える」で、話している途中の文を待つ秒数の上限
+        var catchesUpWithin = 1.5
     }
 
     enum Preparation: Equatable, Sendable {
@@ -133,15 +132,10 @@ final class MeetingCues: ObservableObject {
     static let keptAnswers = 50
     /// 一緒に送る、直近の会話の数
     static let contextTurns = 12
-    /// 続きとみなす間の上限（秒）。これ以上空いた文は、終わりが届いていなくても、別の発言にする
+    /// 続きとみなす間の上限（秒）
     static let joinWithin = 2.0
     /// つないだ発言の長さの上限（秒）。話し続ける相手の発言を、際限なくつながない
     static let joinedLimit = 45.0
-    /// 書き起こしの終わりと声の終わりの、食い違いの幅（秒）。書き起こしは、声の終わりより 0.5 秒ほど早く終わることがある
-    static let endSlack = 0.7
-    /// 終わりの時刻まで文が届ききらないときに、残りの文を待つ秒数。過ぎたら、届いた分で区切る。
-    /// 書き起こしがどこまで進んだかを伝えてもらう形にはしない。伝え忘れると答えが出なくなり、残りの文が後から届いても、続きの発言としてつなげるため
-    static let settlesWithin = 1.0
     /// 続けて取り消してよい回数
     static let cancelLimit = 2
 
@@ -165,6 +159,10 @@ final class MeetingCues: ObservableObject {
     @Published private(set) var preparation = Preparation.none
     @Published private(set) var pause: Pause?
     @Published var failure: Failure?
+    /// 「今の話から答える」を押した後、話している途中の文を待っている
+    @Published private(set) var isCatchingUp = false
+    /// 発言を文にできない理由。1 回でも文にできれば消える
+    @Published private(set) var hearingProblem: String?
     /// この会議で送れる回数を使い切った
     @Published private(set) var isExhausted = false
 
@@ -182,13 +180,15 @@ final class MeetingCues: ObservableObject {
     private var running: [Int: (token: UUID, task: Task<Void, Never>)] = [:]
     /// 一覧にある資料。外したことに気づくため
     private var materialIDs: [UUID]
-    private var turns: [Turn] = []
-    /// まだ話の終わりが来ていない発言
-    private var unfinished: [Utterance.Speaker: Turn] = [:]
-    /// 文より先に届いた、話の終わりの時刻
-    private var ends: [Utterance.Speaker: [TimeInterval]] = [:]
-    /// 残りの文を待っている
-    private var settling: [Utterance.Speaker: Task<Void, Never>] = [:]
+    /// 聞いた発言。届いた順
+    @Published private var turns: [Turn] = []
+    /// 録音から発言を取り出す所。録音中で、オンの間だけある
+    private var listener: CueListener?
+    private var makeListener: MakeListener?
+    /// この会議の、確定の文
+    private var recorded: () -> [Utterance] = { [] }
+    /// 最後に聞き始めた時刻（会議の始まりからの秒数）。これより前の話は、確定の文で補う
+    private var listensFrom: TimeInterval = 0
     /// つないでいる途中の、相手の発言
     private var joined: [Int] = []
     private var nextTurn = 0
@@ -236,12 +236,16 @@ final class MeetingCues: ObservableObject {
         return t("\(Self.askingLimit) 件が順番を待っています。1 つ送ると、また頼めます", "\(Self.askingLimit) questions are waiting. You can ask again once one is sent")
     }
     /// 「今の話から答える」の元になる話があるか
-    var hasTalk: Bool { !turns.isEmpty || !unfinished.isEmpty }
+    var hasTalk: Bool { !talk.isEmpty }
 
     // MARK: 会議から呼ぶ
 
-    /// 録音を始めた。前の会議の答えは、ここで消す。資料は手元で読むだけで、声が聞こえるまで送らない
-    func begin(meeting: UUID, kind: Meeting.Kind) {
+    /// 発言を受け取る口と、文にできない理由を受け取る口を渡す
+    typealias MakeListener = (_ onHeard: @escaping (CueHeard) -> Void, _ onProblem: @escaping (String?) -> Void) throws -> CueListener
+
+    /// 録音を始めた。前の会議の答えは、ここで消す。資料は手元で読むだけで、声が聞こえるまで送らない。
+    /// recorded はこの会議の確定の文、listen は録音から発言を取り出す所を作る（オンのときだけ呼ぶ）
+    func begin(meeting: UUID, kind: Meeting.Kind, recorded: @escaping () -> [Utterance] = { [] }, listen: MakeListener? = nil) {
         cancelAll()
         forgetTalk()
         cues = []
@@ -253,6 +257,8 @@ final class MeetingCues: ObservableObject {
         meetingID = meeting
         self.kind = kind
         isActive = true
+        (self.recorded, makeListener) = (recorded, listen)
+        startListening()
         prepare()
     }
 
@@ -266,91 +272,71 @@ final class MeetingCues: ObservableObject {
     }
 
     private func forgetTalk() {
-        settling.values.forEach { $0.cancel() }
-        (turns, unfinished, ends, settling, joined) = ([], [:], [:], [:], [])
+        (turns, listensFrom, recorded, makeListener) = ([], 0, { [] }, nil)
     }
 
-    /// 書き起こした文と、話の終わりを受け取る。どちらが先に届いても、同じ発言に区切る。
-    /// オフの間も、途中でオンにしたときのために直近の会話だけは覚えておく（送らない）
+    /// 途中でオンにしたときは、その時点から聞く
+    private func startListening() {
+        guard isOn, isActive, listener == nil, let makeListener else { return }
+        do {
+            let listener = try makeListener({ [weak self] in self?.hear($0) }, { [weak self] in self?.hearingProblem = $0 })
+            (self.listener, listensFrom) = (listener, listener.start)
+        } catch {
+            hearingProblem = error.localizedDescription
+        }
+    }
+
+    /// 話し終わった発言を受け取る
     func hear(_ heard: CueHeard) {
-        guard isActive else { return }
-        let speaker = heard.speaker, text = heard.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else {
-            if heard.endsTurn { ended(speaker, at: heard.end) }
-            return
-        }
+        let text = heard.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard isOn, isActive, !text.isEmpty else { return }
         hasHeard = true
-        if let turn = unfinished[speaker], heard.start - turn.end >= Self.joinWithin { complete(speaker) }
-        // この文より前の終わりは、もう使わない（音だけで、文にならなかったもの）
-        ends[speaker]?.removeAll { $0 <= heard.start }
-        var turn = unfinished[speaker] ?? Turn(id: 0, speaker: speaker, text: "", start: heard.start, end: heard.end)
-        turn.text = Self.join(turn.text, text)
-        turn.end = heard.end
-        unfinished[speaker] = turn
-        let waiting = ends[speaker] ?? []
-        // 終わりが来ないまま話し続けるときも、どこかで区切る
-        if heard.endsTurn || turn.end - turn.start >= Self.joinedLimit || waiting.contains(where: { $0 - turn.end <= Self.endSlack }) {
-            complete(speaker)
-        } else if !waiting.isEmpty {
-            settle(speaker)
-        }
+        let turn = Turn(id: nextTurn, speaker: heard.speaker, text: text, start: heard.start, end: heard.end)
+        nextTurn += 1
+        // 送るのは直近の 12 発言と、つないでいる発言だけ
+        turns = (turns + [turn]).suffix(40)
+        // 止まっている間の発言は、会話として残すだけにする。直した後に、古い質問をまとめて送らない
+        if heard.speaker == .others, heard.isAnswerable, isAutomatic { evaluate(turn) }
         // すぐ上で質問として送っていれば、それが資料のキャッシュも作るので、別には送らない
         warm()
     }
 
-    /// 話の終わりだけが届いた
-    private func ended(_ speaker: Utterance.Speaker, at end: TimeInterval) {
-        if let turn = unfinished[speaker] {
-            if end - turn.end <= Self.endSlack { return complete(speaker) }
-            settle(speaker)
-        } else if let last = turns.last(where: { $0.speaker == speaker }), end - last.end <= Self.endSlack {
-            // もう区切った発言の終わり
-            return
-        }
-        ends[speaker, default: []].append(end)
-    }
-
-    /// 残りの文を少しだけ待ち、来なければ、届いた分で区切る
-    private func settle(_ speaker: Utterance.Speaker) {
-        settling[speaker]?.cancel()
-        settling[speaker] = Task { [weak self] in
-            guard (try? await Task.sleep(for: .seconds(Self.settlesWithin))) != nil else { return }
-            self?.complete(speaker)
-        }
-    }
-
-    /// 溜めていた文を、1 つの発言として区切る
-    private func complete(_ speaker: Utterance.Speaker) {
-        settling.removeValue(forKey: speaker)?.cancel()
-        guard var turn = unfinished.removeValue(forKey: speaker) else { return }
-        ends[speaker]?.removeAll { $0 - turn.end <= Self.endSlack }
-        turn.id = nextTurn
-        nextTurn += 1
-        turns.append(turn)
-        // 送るのは直近の 12 発言と、つないでいる発言だけ
-        turns.removeFirst(max(0, turns.count - 40))
-        // 止まっている間の発言は、会話として残すだけにする。直した後に、古い質問をまとめて送らない
-        if speaker == .others, isAutomatic { evaluate(turn) }
+    /// 会話の全体。話し終わった順（2 人の発言は、少し前後して届くことがある）。聞き始める前の話は確定の文で補い、聞いた発言と重なるものは除く
+    private var talk: [Turn] {
+        let earlier = listensFrom > 0 ? recorded().filter { said in
+            said.start < listensFrom && !turns.contains { $0.speaker == said.speaker && $0.start < said.end && said.start < $0.end }
+        }.map { Turn(id: -1, speaker: $0.speaker, text: $0.text, start: $0.start, end: $0.end) } : []
+        return (earlier + turns).sorted { $0.end < $1.end }
     }
 
     // MARK: 利用者が頼む
 
-    /// 「今の話から答える」。質問かどうかは判定しない
+    /// 「今の話から答える」。質問かどうかは判定しない。相手がまだ話していれば、ここまでの話を文にしてから送る
     func answerNow() {
-        guard canAsk else { return }
-        // 話している途中でも、ここまでの文で答える
-        let talk = (turns + unfinished.values).sorted { $0.start < $1.start }
-        guard let last = talk.last(where: { $0.speaker != .me }) ?? talk.last else { return }
+        guard canAsk, !isCatchingUp else { return }
+        guard let listener else { return answerLast() }
+        isCatchingUp = true
+        let epoch = epoch
+        Task {
+            await listener.catchUp(within: dependencies.catchesUpWithin)
+            guard epoch == self.epoch else { return }
+            isCatchingUp = false
+            answerLast()
+        }
+    }
+
+    private func answerLast() {
+        var talk = talk
+        guard canAsk, let index = talk.lastIndex(where: { $0.speaker != .me }) ?? talk.indices.last else { return }
+        let last = talk.remove(at: index)
         // 相手の最後の発言より後に自分が話したことも渡す
-        let context = talk.filter { $0.id != last.id || $0.start != last.start || $0.speaker != last.speaker }
-        start(CueRequest(kind: .manual, context: Self.context(context), utterance: last.text, speaker: Self.name(last.speaker)), question: last.text, time: last.start)
+        start(CueRequest(kind: .manual, context: Self.context(talk), utterance: last.text, speaker: Self.name(last.speaker)), question: last.text, time: last.start)
     }
 
     /// 自分で打った質問に答える
     func ask(_ question: String) {
         let question = question.trimmingCharacters(in: .whitespacesAndNewlines)
         guard canAsk, !question.isEmpty else { return }
-        let talk = (turns + unfinished.values).sorted { $0.start < $1.start }
         start(CueRequest(kind: .typed, context: Self.context(talk), utterance: String(question.prefix(2000))), question: question)
     }
 
@@ -402,6 +388,7 @@ final class MeetingCues: ObservableObject {
             if wasOn, isActive { withdraw() }
             // 設定の変わった後の値を読ませる（この時点では、まだ前の値が入っている）
             DispatchQueue.main.async { [weak self] in self?.prepare() }
+            startListening()
         }
     }
 
@@ -489,9 +476,11 @@ final class MeetingCues: ObservableObject {
 
     private func use() { (lastUse, hasHeard) = (.now, false) }
 
-    /// 動いているものを全部止める。遅れて届いた結果は、epoch が違うので捨てる
+    /// 聞くのも、動いているものも、全部止める。遅れて届いた結果は、epoch が違うので捨てる
     private func cancelAll() {
         epoch = UUID()
+        listener?.stop()
+        (listener, isCatchingUp, hearingProblem) = (nil, false, nil)
         preparing?.cancel()
         warming?.cancel()
         running.values.forEach { $0.task.cancel() }
@@ -516,7 +505,7 @@ final class MeetingCues: ObservableObject {
             joined = [turn.id]
         }
         let parts = turns.filter { joined.contains($0.id) }
-        let context = turns.filter { !joined.contains($0.id) && ($0.id < joined[0] || $0.speaker == .me) }
+        let context = talk.filter { !joined.contains($0.id) && ($0.id < joined[0] || $0.speaker == .me) }
         let text = parts.map(\.text).joined(separator: " ")
         start(CueRequest(context: Self.context(context), utterance: text), question: text, time: parts.first?.start, utterances: joined)
     }
@@ -659,12 +648,6 @@ final class MeetingCues: ObservableObject {
         case .others: "相手"
         case .room: "参加者"
         }
-    }
-
-    /// 英数字どうしの境目にだけ空白を入れる
-    private static func join(_ a: String, _ b: String) -> String {
-        guard let last = a.unicodeScalars.last, let first = b.unicodeScalars.first else { return a + b }
-        return a + (last.isASCII && first.isASCII ? " " : "") + b
     }
 
     // MARK: 見本
