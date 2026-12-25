@@ -22,16 +22,11 @@ final class MeetingDrafts: ObservableObject {
         static func == (a: Row, b: Row) -> Bool { a.id == b.id && a.start == b.start && a.speaker == b.speaker }
     }
 
-    /// 仮の文を使う所（CLI や、質問に答える部品）への知らせ。画面は rows を使う
+    /// 仮の文を使う所（CLI）への知らせ。画面は rows を使う
     enum Event: Equatable {
         /// ある話し手の、今の仮の文の全体。話した順。同じ行は、書き直されても id が変わらない。
         /// text は表記と辞書の語をそろえた文、words は認識したままの語と時刻（時刻を返さないエンジンでは空）
         case drafts(Utterance.Speaker, [DraftSpan])
-        /// 確定の側が until 秒まで済ませた。final は確定の文とその範囲で、声がなかったところなら nil。
-        /// 消える仮の文があれば、この後に drafts が届く
-        case advanced(Utterance.Speaker, until: TimeInterval, final: TranscribedSection?)
-        /// 録音を止めて、全部消えた。その会議の知らせは、もう届かない
-        case cleared
     }
 
     /// 話した順。行が増えるか減るか、始まりの時刻が変わったときだけ変わる
@@ -68,16 +63,10 @@ final class MeetingDrafts: ObservableObject {
         events.send(.drafts(speaker, spans))
     }
 
-    /// 確定の側が進んだ。仮の文を作れないときも届く
-    func advance(_ speaker: Utterance.Speaker, until position: TimeInterval, _ final: TranscribedSection?) {
-        events.send(.advanced(speaker, until: position, final: final))
-    }
-
     /// 録音を止めた
     func clear() {
         spans = [:]
         if !rows.isEmpty { rows = [] }
-        events.send(.cleared)
     }
 }
 

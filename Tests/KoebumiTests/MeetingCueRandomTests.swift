@@ -150,19 +150,13 @@ import Testing
             history.append("\(roll)")
             switch roll {
             case 0..<40:
-                // 文と終わりを、いろいろな順と間で渡す
+                // いろいろな間で渡す。ときどき、遅れて文になったことにする
                 let start = clock + [0.1, 0.5, 1.5, 3, 60].randomElement(using: &dice)!
                 let speaker: Utterance.Speaker = log.kind == .inPerson ? .room : (.random(using: &dice) ? .others : .me)
                 clock = start + 1
                 if log.isActive { log.hasVoice = true }
-                switch Int.random(in: 0..<4, using: &dice) {
-                case 0:
-                    cues.hear(CueHeard(speaker: speaker, text: "", start: start, end: clock, endsTurn: true))
-                    cues.hear(CueHeard(speaker: speaker, text: "発言 \(roll)", start: start, end: clock, endsTurn: false))
-                case 1: cues.hear(CueHeard(speaker: speaker, text: "発言 \(roll)", start: start, end: clock, endsTurn: false))
-                default: cues.hear(CueHeard(speaker: speaker, text: "発言 \(roll)", start: start, end: clock, endsTurn: true))
-                }
-            case 40..<44: cues.hear(CueHeard(speaker: .others, text: " ", start: clock, end: clock + 1, endsTurn: true))
+                cues.hear(CueHeard(speaker: speaker, text: "発言 \(roll)", start: start, end: clock, isAnswerable: Int.random(in: 0..<4, using: &dice) > 0))
+            case 40..<44: cues.hear(CueHeard(speaker: .others, text: " ", start: clock, end: clock + 1))
             case 44..<52:
                 log.asked += 1
                 if .random(using: &dice) { cues.ask("質問") } else { cues.answerNow() }
