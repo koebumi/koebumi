@@ -14,8 +14,8 @@ final class CueGlance: ObservableObject {
 
     private let now: () -> ContinuousClock.Instant
     private var answers: [MeetingCue] = []
-    /// これより前の答えには替えてよい
-    private var heldUntil: ContinuousClock.Instant?
+    /// 今の答えを出した時刻
+    private var shownAt: ContinuousClock.Instant?
     /// 閉じたか、もう出した答えの番号。同じ答えは二度出さない
     private var seen = -1
     private var timer: Task<Void, Never>?
@@ -62,7 +62,8 @@ final class CueGlance: ObservableObject {
             hasNext = false
             return
         }
-        guard shown != nil, let heldUntil, isHovering || now() < heldUntil else { return show(latest) }
+        // 答えは出した後にも伸びるので、秒数は今の長さで決め直す
+        guard let shown, let heldUntil = shownAt.map({ $0 + .seconds(Self.holding(shown.answer)) }), isHovering || now() < heldUntil else { return show(latest) }
         hasNext = true
         timer?.cancel()
         guard !isHovering else { return }
@@ -78,7 +79,7 @@ final class CueGlance: ObservableObject {
         shown = cue
         seen = max(seen, cue.id)
         hasNext = false
-        heldUntil = now() + .seconds(Self.holding(cue.answer))
+        shownAt = now()
     }
 }
 

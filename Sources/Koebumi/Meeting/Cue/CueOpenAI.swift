@@ -332,6 +332,8 @@ final class CueOpenAIClient: Sendable {
         let start = ContinuousClock.now, deadline = limit.map { start + .seconds($0) }
         var retries = 0, waited = 0.0, hasBeenSilent = false
         while true {
+            // 資料を外して取り消した呼び出しは、もう送らない
+            try Task.checkCancellation()
             var stream = CueOpenAIStream()
             let sent = ContinuousClock.now, watch = SilenceWatch(silence: silence, deadline: deadline, origin: AppSettings.origin(base.absoluteString))
             defer { watch.close() }
@@ -380,7 +382,7 @@ final class CueOpenAIClient: Sendable {
                 let isSilent = (error as? OpenAIFailure)?.kind == .noReply
                 var delay: Double?
                 if stream.text.isEmpty, !Task.isCancelled {
-                    delay = isSilent ? (hasBeenSilent ? nil : 0) : retries < maxRetries ? Self.delay(error, retries: retries) : nil
+                    delay = retries >= maxRetries ? nil : isSilent ? (hasBeenSilent ? nil : 0) : Self.delay(error, retries: retries)
                 }
                 if let wait = delay, let deadline, .now + .seconds(wait) >= deadline { delay = nil }
                 guard let delay else {

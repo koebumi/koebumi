@@ -21,8 +21,8 @@ private struct MeetingCueSettingRows: View {
         SectionLabel(t("会議の質問への答え", "Answers during meetings"))
         SettingsGroup {
             ToggleRow(title: t("会議で出た質問に答える", "Answer questions asked in meetings"),
-                      subtitle: t("録音中、相手が話し終わるたびに、その発言と直近の会話、下の資料の文字を OpenAI に送り、質問なら答えを画面に出します。音は送りません。対面の会議では、頼んだときだけ送ります。画面を共有していると、答えが相手に見えることがあります。OpenAI の API の料金は、\(cost)です。",
-                                  "While recording, each time the other side finishes speaking, their words, the recent conversation and the text of the documents below are sent to OpenAI. If it was a question, the answer appears on screen. Audio is never sent. In person, text is sent only when you ask. If you share your screen, others may see the answers. OpenAI charges \(cost)."),
+                      subtitle: t("録音中に最初の声が聞こえると、答えを早く出すために、下の資料の文字を先に OpenAI に送ります。その後は、相手が話し終わるたびに、その発言と直近の会話、資料の文字を送り、質問なら答えを画面に出します。音は送りません。対面の会議では、頼んだときだけ送ります。画面を共有していると、答えが相手に見えることがあります。OpenAI の API の料金は、\(cost)です。",
+                                  "While recording, the text of the documents below is sent to OpenAI as soon as someone speaks, so answers come faster. After that, each time the other side finishes speaking, their words, the recent conversation and the document text are sent. If it was a question, the answer appears on screen. Audio is never sent. In person, text is sent only when you ask. If you share your screen, others may see the answers. OpenAI charges \(cost)."),
                       isOn: $settingsStore.settings.meetingCueOn)
             ToggleRow(title: t("資料にないことは、一般的な知識で答える", "Use general knowledge when documents don’t have it"),
                       subtitle: t("言葉の意味や広く知られたことだけに答え、「資料にない答え」の印を付けます。答えの正しさは、まだ測っていません。",
@@ -47,9 +47,7 @@ struct CueMaterialsList: View {
     var isGeneral: Bool
 
     static func emptyNote(isGeneral: Bool) -> String {
-        isGeneral ? t("資料がないので、この会議の会話と一般的な知識だけで答えます。", "With no documents, answers come only from this meeting and general knowledge.")
-                  : t("資料がないので、この会議で話したことにしか答えられません。資料を足すか、設定で「一般的な知識で答える」をオンにしてください。",
-                      "With no documents, only things said in this meeting can be answered. Add documents, or turn on general knowledge in Settings.")
+        isGeneral ? t("資料がないので、この会議の会話と一般的な知識だけで答えます。", "With no documents, answers come only from this meeting and general knowledge.") : CueMaterialStore.needed
     }
 
     var body: some View {
@@ -64,13 +62,16 @@ struct CueMaterialsList: View {
                 if let overflow = materials.overflow {
                     CueMark(text: overflow.localizedDescription)
                 } else if materials.usableCount > 0 {
-                    note(t("合わせて\(MaterialsSize.readable(materials.tokens))。", "\(MaterialsSize.readable(materials.tokens)) in total. ")
+                    note(t("合計\(MaterialsSize.characters(materials.tokens))。\(MaterialsSize.characters(CueMaterials.limit))まで使えます（英数字は 3 文字を 1 字と数えます）。",
+                           "\(MaterialsSize.characters(materials.tokens)) in total, of \(MaterialsSize.characters(CueMaterials.limit)) allowed (each Japanese character counts as 3). ")
                         + t("録音を始めるときに読み直すので、書き換えても足し直す必要はありません。", "Files are read again when a recording starts, so edits are picked up."))
+                } else if !materials.isReading {
+                    note(t("使える資料がありません。", "No usable documents. ") + Self.emptyNote(isGeneral: isGeneral))
                 }
             }
             if let notice = materials.notice { CueMark(text: notice) }
             HStack(alignment: .center, spacing: 10) {
-                Button { choose() } label: { Label(t("資料を足す", "Add documents"), systemImage: "plus") }.buttonStyle(.aside(compact: true))
+                Button { Self.choose(materials) } label: { Label(t("資料を足す", "Add documents"), systemImage: "plus") }.buttonStyle(.aside(compact: true))
                 Text(verbatim: "PDF, Word, PowerPoint, Markdown, CSV, HTML, RTF, TXT").font(.ui(11.5)).foregroundStyle(Palette.textTertiary).lineLimit(2)
             }
         }
@@ -88,7 +89,7 @@ struct CueMaterialsList: View {
                 Text(title).font(.ui(13)).foregroundStyle(Palette.text).lineLimit(1).truncationMode(.middle).help(item.path)
                 switch materials.states[item.id] {
                 case .problem(let reason): Text(t("使いません: ", "Not used: ") + reason).font(.ui(12)).foregroundStyle(Palette.textSecondary).fixedSize(horizontal: false, vertical: true)
-                case .ready(let tokens): Text(MaterialsSize.readable(tokens)).font(.ui(12)).foregroundStyle(Palette.textTertiary)
+                case .ready(let tokens): Text(MaterialsSize.characters(tokens)).font(.ui(12)).foregroundStyle(Palette.textTertiary)
                 case .reading, nil: Text(t("読んでいます…", "Reading…")).font(.ui(12)).foregroundStyle(Palette.textTertiary)
                 }
             }
@@ -98,7 +99,7 @@ struct CueMaterialsList: View {
         }
     }
 
-    private func choose() {
+    static func choose(_ materials: CueMaterialStore) {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = MaterialReader.extensions.compactMap { UTType(filenameExtension: $0) }
         panel.allowsMultipleSelection = true

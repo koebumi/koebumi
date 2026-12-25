@@ -609,9 +609,12 @@ enum Snapshot {
                 ("cue-unchecked", live, Samples.cues(live, [Samples.booth], failure: keyless), false),
                 ("cue-no-key", live, Samples.cues(live, preparation: .blocked(CueKey.missing)), false),
                 ("cue-paused", live, Samples.cues(live, [Samples.booth], pause: .init(reason: t("OpenAI の残高がありません。", "Your OpenAI account is out of credit."), link: URL(string: "https://platform.openai.com"))), false),
-                ("cue-no-materials", live, Samples.cues(live, materials: Samples.noMaterials), false),
+                ("cue-no-materials", live, Samples.cues(live, materials: Samples.noMaterials, preparation: .noMaterials), false),
+                ("cue-unreadable", live, Samples.cues(live, [Samples.booth], materials: Samples.unreadable, preparation: .noMaterials), false),
+                ("cue-general-only", live, Samples.cues(live, isGeneral: true, materials: Samples.noMaterials), false),
+                ("cue-waiting", live, Samples.cues(live, Samples.asked), false),
                 ("cue-room", room, Samples.cues(room), false),
-                ("cue-notes", live, Samples.cues(live, isOn: false), false),
+                ("cue-off", live, Samples.cues(live, isOn: false), false),
             ]
             for (name, meeting, cues, quote) in states {
                 Navigation.shared.open(meeting: meeting.id)
@@ -620,16 +623,9 @@ enum Snapshot {
             }
             Navigation.shared.go(.engines, to: .setting(t("会議で出た質問に答える", "Answer questions asked in meetings")))
             await renderMain("cue-settings", settings: Samples.settings(isOn: true), cues: Samples.cues(live))
+            await renderMain("cue-settings-empty", settings: Samples.settings(isOn: true), cues: Samples.cues(live, materials: Samples.noMaterials))
             await render(CueMaterialsSheet(materials: Samples.materials(), isGeneral: false).background(Palette.panel), "cue-materials", size: NSSize(width: 480, height: 420))
             await render(MeetingCueReviewSheet(cues: Samples.cues(live, Samples.answers, isActive: false)).background(Palette.panel), "cue-review", size: NSSize(width: 520, height: 600))
-            // オンにする前の説明。会議と対面で、送るときの説明が違う
-            let introductions = HStack(alignment: .top, spacing: 40) {
-                ForEach([live, room], id: \.kind) { meeting in
-                    let cues = Samples.cues(meeting, isOn: false)
-                    MeetingCueColumn(cues: cues, materials: cues.materials).frame(width: 276)
-                }
-            }
-            await render(introductions.padding(24).environmentObject(Navigation.shared).background(Palette.panel), "cue-off", size: NSSize(width: 640, height: 480))
             // 小さな窓。次の答えがあるとき、資料にない答え、資料にありません、書いている途中
             let settings = SettingsStore(preview: Samples.settings(isOn: true))
             func glance(_ first: MeetingCue, then next: MeetingCue? = nil) -> some View {

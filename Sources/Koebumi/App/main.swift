@@ -1,5 +1,9 @@
 import AppKit
 
+// アプリの中から起動する: `Koebumi --read-material <ファイル>` で、会議の質問に答える資料を 1 つ読む（Meeting/Cue/MaterialProcess.swift）。
+// 設定・履歴・モデルの置き場所に触らないよう、何よりも先に分ける
+if CommandLine.arguments.dropFirst().first == MaterialProcess.flag { MaterialProcess.run(CommandLine.arguments) }
+
 // この Mac のモデルを Application Support に置く。古い版が Caches に置いたモデルは、ここで移す（Speech/LocalModelLocation.swift）。
 // CLI でも設定画面と同じモデルを使うよう、どのコマンドよりも先に呼ぶ
 LocalModelLocation.activate()

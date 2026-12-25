@@ -3,7 +3,7 @@ import Foundation
 /// 会議の前に渡しておく資料 1 つ。出典に短い範囲を示せるよう、段落・箇条書きの項目・表の行に分けて持つ
 struct MaterialDocument: Equatable, Sendable {
     /// 文字があったところの番号（1 から）
-    enum Place: Equatable, Sendable {
+    enum Place: Equatable, Codable, Sendable {
         case page(Int), slide(Int)
 
         var label: String {
@@ -14,7 +14,7 @@ struct MaterialDocument: Equatable, Sendable {
         }
     }
 
-    struct Block: Equatable, Sendable {
+    struct Block: Equatable, Codable, Sendable {
         var text: String
         var place: Place?
     }
@@ -27,8 +27,8 @@ struct MaterialDocument: Equatable, Sendable {
 struct CueMaterials: Equatable, Sendable {
     var documents: [MaterialDocument] = []
 
-    /// 渡す資料の合計の上限（トークン）。測ったのは約 2.7 万トークンまで。これより多いと、OpenAI の 1 分あたりの上限に当たりやすくなる
-    static let limit = 100_000
+    /// 渡す資料の合計の上限（トークン）。画面では「約 12 万字」と見せる。測ったのは約 2.7 万トークンまで。これより多いと、OpenAI の 1 分あたりの上限に当たりやすくなる
+    static let limit = 102_000
     /// 出典の一節として見せられる長さ（文字）。これより長い段落は、文の終わりで分ける
     static let longestBlock = 600
 
@@ -144,8 +144,8 @@ struct CueMaterialsOverflow: LocalizedError, Equatable, Sendable {
 
     var errorDescription: String? {
         let ja = removable.map { "「\($0)」" }.joined(), en = removable.map { "“\($0)”" }.joined(separator: ", ")
-        let size = MaterialsSize.readable(tokens), limit = MaterialsSize.readable(limit)
-        return t("資料が多すぎるので、何も送っていません（合計 約 \(size)、上限 \(limit)）。\(ja)を外すと収まります",
-                 "Nothing was sent because the documents are too long (about \(size); the limit is \(limit)). Remove \(en) to fit")
+        let size = MaterialsSize.characters(tokens, isOver: true), limit = MaterialsSize.characters(limit)
+        return t("資料が多すぎるので、何も送っていません（合計\(size)、上限は\(limit)）。\(ja)を外すと収まります",
+                 "Nothing was sent because the documents are too long (\(size) in total; the limit is \(limit)). Remove \(en) to fit")
     }
 }

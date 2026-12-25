@@ -92,17 +92,19 @@ struct CueOutcome: Sendable {
 
     /// 画面に出してよい答え。まだ 1 行目が書き終わっていなければ nil
     var answer: CueAnswer? {
-        guard isQuestion == true, firstLine != nil, let answer = CueAnswer(text), answer.kind != .notQuestion else { return nil }
+        guard isQuestion == true, firstLine != nil, let answer = CueAnswer(text, titles: citations.map(\.document)), answer.kind != .notQuestion else { return nil }
         return answer
     }
 
-    /// 何を元にした答えか。印が欠けていて出典もなければ、資料にない答えとして扱う。
-    /// 一般的な知識を足したと書いてあれば、出典があっても資料にない答えとする
+    /// 何を元にした答えか。資料の答えとするのは、最後まで届き、根拠の行を確かに読めて、番号の一節が資料にあるときだけ。
+    /// 根拠の断りは答えの後ろに来ることもあるので、書いている途中は資料の答えと言わない
     var basis: CueBasis {
-        let mark = CueAnswer(text)?.mark
-        if mark == .general { return .outside }
-        if !citations.isEmpty { return .materials }
-        return mark == .conversation ? .conversation : .outside
+        guard completed != nil else { return .outside }
+        switch CueAnswer(text, titles: citations.map(\.document))?.mark {
+        case .general, .unclear: return .outside
+        case .conversation: return .conversation
+        case nil: return citations.isEmpty ? .outside : .materials
+        }
     }
 
     var dollars: Double { calls.reduce(0) { $0 + $1.dollars } }
@@ -126,12 +128,14 @@ final class CueEngine: CueAnswering {
     private let client: CueOpenAIClient
     /// 送る資料。毎回作り直さず、同じ文字列を使う
     private let numbered: String
+    private let titles: [String]
 
     init(materials: CueMaterials, instructions: CueInstructions = .materialsOnly, client: CueOpenAIClient) {
         self.materials = materials
         self.instructions = instructions
         self.client = client
         numbered = materials.numberedText
+        titles = materials.documents.map(\.title)
     }
 
     private func body(_ tail: String) -> [String: Any] { OpenAIRequest.body(rules: instructions.rules, materials: numbered, tail: tail) }
@@ -162,7 +166,7 @@ final class CueEngine: CueAnswering {
                 $0.text = text
                 $0.isRetrying = false
                 $0.firstText = $0.firstText ?? start.elapsed
-                guard let cue = CueAnswer(text) else { return }
+                guard let cue = CueAnswer(text, titles: titles) else { return }
                 // 印は後から出てくることもあるので、届くたびに決め直す
                 if request.kind == .automatic {
                     $0.isQuestion = cue.kind != .notQuestion
@@ -185,7 +189,7 @@ final class CueEngine: CueAnswering {
             case "completed", nil: break
             case .some: throw LLMError.interrupted
             }
-            guard let cue = CueAnswer(reply.text) else { throw LLMError.badResponse }
+            guard let cue = CueAnswer(reply.text, titles: titles) else { throw LLMError.badResponse }
             // 質問かどうかを聞いていないのに、質問ではないと返した
             if request.kind != .automatic, cue.kind == .notQuestion {
                 throw LLMError.unavailable(t("答えることが見つかりませんでした", "Couldn’t find anything to answer"))

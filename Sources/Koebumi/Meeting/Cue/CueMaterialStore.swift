@@ -1,6 +1,6 @@
 import Foundation
 
-/// 質問に答えるときの資料の一覧。覚えておくのはファイルの場所だけで、中身は写さない。中身は、足したときと、録音を始めるときに読む
+/// 質問に答えるときの資料の一覧。覚えておくのはファイルの場所だけで、中身は写さない。中身は、足したときと、録音を始めるときに、別のプロセスで読む
 @MainActor
 final class CueMaterialStore: ObservableObject {
     static let shared = CueMaterialStore(file: Storage.root.appendingPathComponent("meeting-materials.json"))
@@ -19,6 +19,8 @@ final class CueMaterialStore: ObservableObject {
         case problem(String)
     }
 
+    typealias Reader = @Sendable (URL) async -> Result<[MaterialDocument.Block], MaterialReader.Problem>
+
     /// 一覧に載せられる数
     static let maxItems = 50
 
@@ -29,16 +31,22 @@ final class CueMaterialStore: ObservableObject {
 
     /// nil なら、ファイルに書かない（テストと画像の書き出し）
     private let file: URL?
+    private let reader: Reader
+    /// 今の一覧を読んでいる途中のもの。足したときと録音を始めたときが重なっても、同じ資料を二重に読まない
+    private var loading: (items: [Item], task: Task<Result<CueMaterials, CueMaterialsOverflow>, Never>)?
     /// 最後に始めた読み込み。遅れて終わった前の読み込みで、新しい状態を上書きしない
     private var token = UUID()
 
-    init(file: URL?) {
+    /// reader を変えるのは、テストだけ
+    init(file: URL?, reader: @escaping Reader = { await MaterialProcess.read($0) }) {
         self.file = file
+        self.reader = reader
         if let file, let saved = Storage.load([Item].self, at: file) { items = saved }
     }
 
     init(preview items: [(name: String, state: State)]) {
         file = nil
+        reader = { _ in .failure(.missing) }
         for item in items {
             let entry = Item(path: "/tmp/" + item.name)
             self.items.append(entry)
@@ -55,6 +63,19 @@ final class CueMaterialStore: ObservableObject {
     var tokens: Int { items.reduce(0) { if case .ready(let tokens) = states[$1.id] { $0 + tokens } else { $0 } } }
     var usableCount: Int { items.filter { if case .ready = states[$0.id] { true } else { false } }.count }
     var isReading: Bool { states.values.contains(.reading) }
+
+    /// 使える資料がなく、一般的な知識で答えるのもオフのときの案内
+    static var needed: String {
+        t("資料を足すか、「資料にないことは、一般的な知識で答える」をオンにすると答えられます。", "To get answers, add documents, or turn on general knowledge in Settings.")
+    }
+
+    /// 読めない資料と、その理由。長くならないよう、始めの 2 つだけ
+    var unreadable: String? {
+        let titles = titles
+        let problems = items.compactMap { item in if case .problem(let reason) = states[item.id] { t("「\(titles[item.id] ?? "")」は読めません: \(reason)。", "Can’t read “\(titles[item.id] ?? "")”: \(reason).") } else { nil } }
+        guard !problems.isEmpty else { return nil }
+        return problems.prefix(2).joined(separator: "\n") + (problems.count > 2 ? t("\nほか \(problems.count - 2) 件", "\nand \(problems.count - 2) more") : "")
+    }
 
     /// 合計が多すぎるときの案内
     var overflow: CueMaterialsOverflow? {
@@ -94,24 +115,31 @@ final class CueMaterialStore: ObservableObject {
 
     // MARK: 読む
 
-    /// 今のファイルの中身を読み直す。読めない資料は外し、理由を states に残す。合計が多すぎれば CueMaterialsOverflow を投げる
+    /// 今のファイルの中身を読み直す。読めない資料は外し、理由を states に残す。合計が多すぎれば CueMaterialsOverflow を返す
     @discardableResult
     func load() async -> Result<CueMaterials, CueMaterialsOverflow> {
-        let token = UUID()
+        if let loading, loading.items == items { return await loading.task.value }
+        let token = UUID(), items = items
         self.token = token
-        let items = items, titles = titles
+        let task = Task { await read(items, token) }
+        loading = (items, task)
+        let result = await task.value
+        if self.token == token { loading = nil }
+        return result
+    }
+
+    private func read(_ items: [Item], _ token: UUID) async -> Result<CueMaterials, CueMaterialsOverflow> {
+        let titles = titles, reader = reader
         for item in items where states[item.id] == nil { states[item.id] = .reading }
-        let results = await Task.detached(priority: .userInitiated) { items.map(Self.read) }.value
+        let results = await Task.detached(priority: .userInitiated) { await Self.read(items, titles, reader) }.value
         var materials = CueMaterials(), sizes: [(title: String, tokens: Int)] = []
         var moved = false
         for (item, result) in zip(items, results) {
             // 読んでいる間に外した資料は、送らない
             guard let index = self.items.firstIndex(where: { $0.id == item.id }) else { continue }
             let state: State
-            switch result.blocks {
-            case .success(let blocks):
-                let document = MaterialDocument(title: titles[item.id] ?? (item.path as NSString).lastPathComponent, blocks: blocks)
-                let tokens = TokenEstimate.tokens(CueMaterials(documents: [document]).numberedText)
+            switch result.content {
+            case .success(let (document, tokens)):
                 materials.documents.append(document)
                 sizes.append((document.title, tokens))
                 state = .ready(tokens: tokens)
@@ -139,28 +167,50 @@ final class CueMaterialStore: ObservableObject {
 
     private struct Reading: Sendable {
         var item: Item
-        var blocks: Result<[MaterialDocument.Block], MaterialReader.Problem>
+        var content: Result<(document: MaterialDocument, tokens: Int), MaterialReader.Problem>
+    }
+
+    /// 同時に読む数。多いと、録音と書き起こしの邪魔になる
+    private nonisolated static let width = 4
+
+    /// 結果は items と同じ順。番号付けとトークンの計算も、画面を止めないようここで済ませる
+    private nonisolated static func read(_ items: [Item], _ titles: [UUID: String], _ reader: @escaping Reader) async -> [Reading] {
+        await withTaskGroup(of: (Int, Reading).self) { group in
+            var results = [Reading?](repeating: nil, count: items.count), next = 0
+            func add() {
+                guard next < items.count else { return }
+                let index = next, item = items[index]
+                next += 1
+                group.addTask { (index, await read(item, title: titles[item.id] ?? (item.path as NSString).lastPathComponent, reader)) }
+            }
+            for _ in 0..<width { add() }
+            for await (index, reading) in group {
+                results[index] = reading
+                add()
+            }
+            return results.compactMap { $0 }
+        }
     }
 
     /// 書き換えの保存では、同じ場所に別のファイルが置かれることが多いので、まず元の場所を見る。なければ、名前や場所を変えたファイルを探す
-    private nonisolated static func read(_ item: Item) -> Reading {
+    private nonisolated static func read(_ item: Item, title: String, _ reader: Reader) async -> Reading {
         var item = item
         var url = URL(fileURLWithPath: item.path)
         if !FileManager.default.fileExists(atPath: url.path) {
             var isStale = false
             guard let bookmark = item.bookmark, let found = try? URL(resolvingBookmarkData: bookmark, options: [.withoutUI, .withoutMounting], bookmarkDataIsStale: &isStale),
-                  FileManager.default.fileExists(atPath: found.path), !found.pathComponents.contains(".Trash") else { return Reading(item: item, blocks: .failure(.missing)) }
+                  FileManager.default.fileExists(atPath: found.path), !found.pathComponents.contains(".Trash") else { return Reading(item: item, content: .failure(.missing)) }
             // 足したときと同じ形の場所にそろえる（見つかる場所は /private/var、足したときは /var のように食い違う）
             url = found.resolvingSymlinksInPath()
             item.path = url.path
         }
-        do {
-            let blocks = try autoreleasepool { try MaterialReader.blocks(url) }
+        switch await reader(url) {
+        case .success(let blocks):
             // 置き換わったファイルも、次から追えるようにする
             if let bookmark = try? url.bookmarkData() { item.bookmark = bookmark }
-            return Reading(item: item, blocks: .success(blocks))
-        } catch {
-            return Reading(item: item, blocks: .failure(error as? MaterialReader.Problem ?? .broken))
+            let document = MaterialDocument(title: title, blocks: blocks)
+            return Reading(item: item, content: .success((document, TokenEstimate.tokens(CueMaterials(documents: [document]).numberedText))))
+        case .failure(let problem): return Reading(item: item, content: .failure(problem))
         }
     }
 

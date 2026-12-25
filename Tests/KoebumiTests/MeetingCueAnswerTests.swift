@@ -104,7 +104,7 @@ import Testing
 
     @Test func 印が欠けていれば資料にない答えとして扱う() {
         func basis(_ text: String, cited: Bool) -> CueBasis {
-            CueOutcome(isQuestion: true, text: text, citations: cited ? [CueCitation(document: "a", quote: "b", number: 12)] : []).basis
+            CueOutcome(isQuestion: true, text: text, citations: cited ? [CueCitation(document: "a", quote: "b", number: 12)] : [], completed: 1).basis
         }
         #expect(basis("出典: 12\n来週です。", cited: true) == .materials)
         #expect(basis("出典: 会話\n来週です。", cited: false) == .conversation)
@@ -162,7 +162,7 @@ import Testing
     // MARK: 合否
 
     private func pass(_ kind: CueCaseKind, _ text: String?, _ expect: [String] = []) -> Bool {
-        CueGrader.grade(kind: kind, expect: expect, cue: text.flatMap(CueAnswer.init)).pass
+        CueGrader.grade(kind: kind, expect: expect, cue: text.flatMap { CueAnswer($0) }).pass
     }
 
     @Test func 種類ごとに合否を決める() {
@@ -199,5 +199,12 @@ import Testing
         #expect(CueEstimate(tokens: 0).hour < 0.12 && CueEstimate(tokens: 100_000).hour > measured.hour * 2)
         #expect(measured.label.hasPrefix("1 時間で約 $0.1"))
         #expect(MaterialsSize.readable(540) == "500 トークン" && MaterialsSize.readable(27_000) == "2.7 万トークン")
+    }
+
+    @Test func 資料の量は文字数で見せ上限の数字と食い違わない() {
+        #expect(MaterialsSize.characters(TokenEstimate.tokens(String(repeating: "あ", count: 4000))) == "約 4,000 字")
+        #expect(MaterialsSize.characters(TokenEstimate.tokens(String(repeating: "あ", count: 12_340))) == "約 1.2 万字" && MaterialsSize.characters(CueMaterials.limit) == "約 12 万字")
+        // 収まっていれば上限以下、超えていれば上限より大きい数字に見える
+        #expect(MaterialsSize.characters(CueMaterials.limit - 1) == "約 11.9 万字" && MaterialsSize.characters(CueMaterials.limit + 1, isOver: true) == "約 12.1 万字")
     }
 }

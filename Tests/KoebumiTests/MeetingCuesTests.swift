@@ -6,7 +6,7 @@ import Testing
 @testable import Koebumi
 
 /// テストが決めたときに、決めた結果を返す
-private final class FakeAnswers: CueAnswering, @unchecked Sendable {
+final class FakeCueAnswers: CueAnswering, @unchecked Sendable {
     struct Call {
         var request: CueRequest
         var onProgress: @Sendable (CueOutcome) -> Void
@@ -55,7 +55,7 @@ private final class FakeAnswers: CueAnswering, @unchecked Sendable {
     func progress(_ index: Int, _ outcome: CueOutcome) { calls.value[index].onProgress(outcome) }
 }
 
-private extension CueOutcome {
+extension CueOutcome {
     static func answered(_ text: String = "月額は 1,200 円です。") -> CueOutcome {
         CueOutcome(isQuestion: true, text: text, citations: [CueCitation(document: "a.md", quote: "月額 1,200 円", number: 1)], firstLine: 0.5, completed: 1)
     }
@@ -68,20 +68,28 @@ private extension CueOutcome {
 /// 会話で出た質問への答え：質問と答えの管理
 @MainActor @Suite struct MeetingCuesTests {
     /// 答えを作る所を差し替えた管理役
-    @MainActor private final class Stage {
+    @MainActor final class Stage {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("cues-\(UUID().uuidString)")
-        let answers: FakeAnswers
+        let answers: FakeCueAnswers
         let settings: SettingsStore
-        let materials = CueMaterialStore(file: nil)
+        /// 別のプロセスは、資料のテストで確かめる。ここでは、速く終わるよう同じプロセスで読む
+        let materials = CueMaterialStore(file: nil, reader: Stage.read)
         let announced = Locked<[String]>([])
         let made = Locked<[(tokens: Int, isGeneral: Bool, key: String)]>([])
         var key: String? = "sk-fake"
         private(set) var cues: MeetingCues!
+        /// 資料を読む所と、資料に番号を付ける所が、メインスレッドで動いた
+        nonisolated static let blocksMain = Locked(false)
 
-        init(isOn: Bool = true, answers: FakeAnswers = FakeAnswers(), cancelsWithin: Double = 60, automaticLimit: Int = 1000, totalLimit: Int = 1100, hasMaterials: Bool = true) throws {
+        nonisolated static let read: CueMaterialStore.Reader = { url in
+            if pthread_main_np() != 0 { blocksMain.value = true }
+            do { return .success(try MaterialReader.blocks(url)) } catch { return .failure(error as? MaterialReader.Problem ?? .broken) }
+        }
+
+        init(isOn: Bool = true, answers: FakeCueAnswers = FakeCueAnswers(), cancelsWithin: Double = 60, automaticLimit: Int = 1000, totalLimit: Int = 1100, hasMaterials: Bool = true, isGeneral: Bool = false, rewarmsAfter: Double = 1000) throws {
             self.answers = answers
             var app = AppSettings()
-            app.meetingCueOn = isOn
+            (app.meetingCueOn, app.meetingCueGeneral) = (isOn, isGeneral)
             settings = SettingsStore(preview: app)
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             if hasMaterials {
@@ -89,9 +97,10 @@ private extension CueOutcome {
                 materials.add([folder.appendingPathComponent("a.md")])
             }
             cues = MeetingCues(.init(settings: settings, materials: materials, key: { [weak self] _ in self?.key }, makeEngine: { [made] in
+                if pthread_main_np() != 0 { Stage.blocksMain.value = true }
                 made.withLock { [m = $0, i = $1, k = $2] in $0.append((TokenEstimate.tokens(m.numberedText), i.isGeneral, k)) }
                 return answers
-            }, announce: { [announced] text in announced.withLock { $0.append(text) } }, automaticLimit: automaticLimit, totalLimit: totalLimit, cancelsWithin: cancelsWithin))
+            }, announce: { [announced] text in announced.withLock { $0.append(text) } }, automaticLimit: automaticLimit, totalLimit: totalLimit, cancelsWithin: cancelsWithin, rewarmsAfter: rewarmsAfter))
         }
 
         deinit { try? FileManager.default.removeItem(at: folder) }
@@ -109,7 +118,7 @@ private extension CueOutcome {
         func sent(_ count: Int) async { await MeetingCuesTests.wait { self.answers.reached(count) } }
     }
 
-    nonisolated private static func wait(_ seconds: Double = 10, until condition: @MainActor () -> Bool) async {
+    nonisolated static func wait(_ seconds: Double = 10, until condition: @MainActor () -> Bool) async {
         let start = ContinuousClock.now
         while await !condition(), start.elapsed < seconds { try? await Task.sleep(for: .milliseconds(5)) }
     }
@@ -355,10 +364,11 @@ private extension CueOutcome {
     }
 
     @Test func 温めでキーの間違いが分かれば自動を止める() async throws {
-        let answers = FakeAnswers()
+        let answers = FakeCueAnswers()
         answers.warming = OpenAIFailure(kind: .invalidKey)
         let stage = try Stage(answers: answers)
         await stage.begin()
+        stage.say("よろしくお願いします", .me, at: 0)
         await Self.wait { stage.cues.pause != nil }
         #expect(stage.cues.pause?.reason.contains("API キー") == true && !stage.cues.isAutomatic)
     }
@@ -366,7 +376,7 @@ private extension CueOutcome {
     // MARK: オフ・終わり・始め直し
 
     @Test func オフにしたら取り消し直後に届いた返事も出さない() async throws {
-        let stage = try Stage(answers: FakeAnswers(ignoresCancel: true))
+        let stage = try Stage(answers: FakeCueAnswers(ignoresCancel: true))
         await stage.begin()
         stage.say("料金は", at: 0)
         stage.cues.ask("返金は")
@@ -390,7 +400,7 @@ private extension CueOutcome {
     }
 
     @Test func 会議を続けて始めたら前の会議の答えと返事を混ぜない() async throws {
-        let stage = try Stage(answers: FakeAnswers(ignoresCancel: true))
+        let stage = try Stage(answers: FakeCueAnswers(ignoresCancel: true))
         await stage.begin()
         stage.cues.ask("前の会議の質問 1")
         stage.cues.ask("前の会議の質問 2")
@@ -453,16 +463,12 @@ private extension CueOutcome {
     }
 
     @Test func 資料がなくても使え温めない() async throws {
-        let stage = try Stage(hasMaterials: false)
+        let stage = try Stage(hasMaterials: false, isGeneral: true)
         await stage.begin()
         #expect(stage.cues.preparation == .ready)
         stage.say("料金は", at: 0)
         await stage.sent(1)
         #expect(stage.made.value.map(\.tokens) == [0] && stage.answers.warms.value == 0)
-        let with = try Stage()
-        await with.begin()
-        await Self.wait { with.answers.warms.value == 1 }
-        #expect(with.answers.warms.value == 1)
     }
 
     @Test func キーがなければ何をすればよいかを出し送らない() async throws {
@@ -554,7 +560,7 @@ private extension CueOutcome {
         let server = FakeCueOpenAI.server { _, _ in .answer(after: 0.6) }
         let materials = CueMaterialStore(file: nil)
         var app = AppSettings()
-        app.meetingCueOn = true
+        (app.meetingCueOn, app.meetingCueGeneral) = (true, true)
         // 返事 3 秒・発言の間隔 2 秒・1.5 秒までは取り消す、を 1/5 の時間で確かめる
         let cues = MeetingCues(.init(settings: SettingsStore(preview: app), materials: materials, key: { _ in "sk-fake" },
                                      makeEngine: { materials, instructions, _ in CueEngine(materials: materials, instructions: instructions, client: server.client) }, announce: { _ in }, cancelsWithin: 0.3))
@@ -669,7 +675,7 @@ private extension CueOutcome {
         for index in 0..<8 { await answer(index) }
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 320), styleMask: .titled, backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        window.contentView = NSHostingView(rootView: CueList(cues: stage.cues) { EmptyView() }.frame(width: 300, height: 320))
+        window.contentView = NSHostingView(rootView: CueList(cues: stage.cues, holding: { _ in 0 }) { EmptyView() }.frame(width: 300, height: 320))
         func settle(_ milliseconds: Int = 600) async throws {
             for _ in 0..<(milliseconds / 20) {
                 try await Task.sleep(for: .milliseconds(20))

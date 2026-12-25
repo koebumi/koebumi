@@ -72,6 +72,19 @@ enum TokenEstimate {
 
 /// 資料の量
 enum MaterialsSize {
+    /// 画面で見せる文字数（「約 4,000 字」）。上限はトークンで決めるので、数えた文字数をそのまま見せると、上限の数字と食い違う。
+    /// トークン数の目安を日本語の文字数に直し、英数字は 3 文字ほどを 1 字とする（英語の画面では、英数字の文字数に直す）。
+    /// 端数は切り捨てる。isOver は、上限を超えた量。上限と同じ数字に見えないよう、切り上げる
+    static func characters(_ tokens: Int, isOver: Bool = false) -> String {
+        func rounded(_ count: Double, _ step: Double) -> Int { Int((count / step + (isOver ? -1e-6 : 1e-6)).rounded(isOver ? .up : .down) * step) }
+        let ja = Double(tokens) / 0.85, en = Double(tokens) / 0.3
+        let man = rounded(ja, 1000)
+        let japanese = ja < 10_000 ? "\(max(100, rounded(ja, 100)).formatted(.number.locale(Locale(identifier: "ja_JP")))) 字"
+            : "\(man % 10_000 == 0 ? "\(man / 10_000)" : String(format: "%.1f", Double(man) / 10_000)) 万字"
+        return t("約 \(japanese)", "about \(max(100, rounded(en, en < 10_000 ? 100 : 1000)).formatted(.number.locale(Locale(identifier: "en_US")))) characters")
+    }
+
+    /// OpenAI の上限を超えたときの案内に使う、トークンの数
     static func readable(_ count: Int) -> String {
         if count < 10_000 {
             let rounded = max(100, (count + 50) / 100 * 100)

@@ -16,8 +16,8 @@ enum MaterialReader {
     /// 1 つの資料の文字数の上限。合計の上限（10 万トークン）を大きく超えるものを、最後まで処理しない
     static let maxCharacters = 400_000
 
-    enum Problem: LocalizedError, Equatable, Sendable {
-        case missing, notFile, unsupported(String), tooLarge, tooManyPages, tooLong, broken, locked, empty, emptyPDF
+    enum Problem: LocalizedError, Equatable, Codable, Sendable {
+        case missing, notFile, unsupported(String), tooLarge, tooManyPages, tooLong, tooHeavy, broken, locked, empty, emptyPDF
 
         var errorDescription: String? {
             let formats = "md, txt, csv, html, rtf, docx, pdf, pptx"
@@ -28,7 +28,8 @@ enum MaterialReader {
                 return ext.isEmpty ? t("種類が分からないので読めません（\(formats)）", "Unknown file type (\(formats))") : t(".\(ext) は読めません（\(formats)）", "Can’t read .\(ext) files (\(formats))")
             case .tooLarge: return t("大きすぎます（\(maxBytes / 1_000_000) MB まで）", "Too large (up to \(maxBytes / 1_000_000) MB)")
             case .tooManyPages: return t("ページが多すぎます（\(maxPages) ページまで）", "Too many pages (up to \(maxPages))")
-            case .tooLong: return t("文字が多すぎます（\(maxCharacters / 10_000) 万字まで）", "Too much text (up to \(maxCharacters / 1000)k characters)")
+            case .tooLong: return t("文字が多すぎます（資料は合計で\(MaterialsSize.characters(CueMaterials.limit))まで）", "Too much text (up to \(MaterialsSize.characters(CueMaterials.limit)) for all documents)")
+            case .tooHeavy: return t("中身が複雑すぎて、読むのを途中でやめました", "Stopped reading it because its contents are too complex")
             case .broken: return t("壊れているか、中身の形式が違うので読めません", "Can’t read it. The file is damaged or in another format")
             case .locked: return t("パスワードがかかっているので読めません", "Can’t read it because it’s password-protected")
             case .empty: return t("文字がありません", "No text in it")
@@ -37,7 +38,8 @@ enum MaterialReader {
         }
     }
 
-    /// 段落・箇条書き・表の行に分けた中身。時間がかかることがあるので、メインスレッドでは呼ばない
+    /// 段落・箇条書き・表の行に分けた中身。時間とメモリを使い切ることがあるので、アプリからは MaterialProcess を通して呼ぶ。
+    /// このまま呼ぶのは、開発用のコマンドとテストだけ
     static func blocks(_ url: URL) throws -> [MaterialDocument.Block] {
         let url = url.resolvingSymlinksInPath()
         guard let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]) else { throw Problem.missing }

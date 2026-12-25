@@ -81,10 +81,17 @@ import Testing
         #expect(rows.count == 3 && rows == added)
     }
 
-    @Test func 対面の説明では自動で送るとは書かない() {
-        let online = MeetingCueIntroduction.facts(kind: .online, cost: "1 時間で約 $0.06"), room = MeetingCueIntroduction.facts(kind: .inPerson, cost: "1 時間で約 $0.06")
-        #expect(online.joined().contains("$0.06") && !room.joined().contains("$0.06"))
-        #expect(online[0] != room[0] && online[2] == room[2])
+    @Test func オフのときの右の列は今までと同じ見た目にする() {
+        func size(_ cues: MeetingCues?, _ width: CGFloat?) -> CGSize {
+            NSHostingView(rootView: MeetingSideColumn(meeting: cues?.meetingID ?? UUID()) { Color.clear }.environment(\.meetingCues, cues).environmentObject(Navigation.shared).environment(\.isSnapshot, true)
+                .fixedSize(horizontal: width == nil, vertical: false).frame(width: width, height: 500)).fittingSize
+        }
+        var app = AppSettings()
+        let id = UUID(), materials = CueMaterialStore(preview: [])
+        let off = MeetingCues(preview: [], settings: SettingsStore(preview: app), materials: materials, meeting: id)
+        app.meetingCueOn = true
+        let on = MeetingCues(preview: [], settings: SettingsStore(preview: app), materials: materials, meeting: id)
+        #expect(size(nil, nil).width == 280 && size(off, nil).width == 280 && size(on, nil).width == 340, "\(size(nil, nil)) \(size(off, nil)) \(size(on, nil))")
     }
 
     @Test func 小さな窓は答えがあるときだけ札を足す() {

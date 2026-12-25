@@ -43,6 +43,9 @@ enum SnapshotCues {
                                    (t("古い見積もり.docx", "Old quote.docx"), .problem(MaterialReader.Problem.missing.localizedDescription))])
     }
     static let noMaterials = CueMaterialStore(preview: [])
+    static let unreadable = CueMaterialStore(preview: [(t("古い見積もり.docx", "Old quote.docx"), .problem(MaterialReader.Problem.missing.localizedDescription))])
+    /// 自分で打った質問が、順番を待っている
+    static let asked = (10..<13).map { cue($0, t("質問 \($0 - 9) の答えは", "What about item \($0 - 9)?"), at: nil, "", state: .waiting) }
 
     static func cues(_ meeting: Meeting, _ list: [MeetingCue] = [], isOn: Bool = true, isGeneral: Bool = false, materials: CueMaterialStore? = nil, isActive: Bool = true,
                      preparation: MeetingCues.Preparation = .ready, pause: MeetingCues.Pause? = nil, failure: MeetingCues.Failure? = nil) -> MeetingCues {
