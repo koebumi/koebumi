@@ -524,6 +524,56 @@ private extension EdgeWindowMotion { var rested: Self? { var copy = self; return
         #expect(!arrivals.isNew(place(5).id), "読み返している間")
     }
 
+    /// 話している途中の文が出ていなかった発言には、途中の印を出さない
+    @Test func 仮の文がなかった発言に途中の印を出さない() {
+        func hasMark(after draft: String) -> Bool {
+            func veils(_ view: NSView) -> [FreshInkVeil.Veil] { ((view as? FreshInkVeil.Veil).map { [$0] } ?? []) + view.subviews.flatMap(veils) }
+            let row = TranscriptRow(utterance: Utterance(id: 9, speaker: .others, start: 1, end: 2, text: "来週の火曜です。"), showsSpeaker: true)
+            let host = NSHostingView(rootView: TranscriptItemView(place: TranscriptPlace(item: .row(row)), draft: draft).frame(width: 360).environment(\.isCompactTranscript, true))
+            let window = NSWindow(contentRect: NSRect(x: -30000, y: -30000, width: 360, height: 100), styleMask: .borderless, backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.contentView = host
+            defer { window.orderOut(nil) }
+            window.orderFrontRegardless()
+            host.layoutSubtreeIfNeeded()
+            CATransaction.flush()
+            return veils(host).contains { $0.layer?.sublayers?.contains { $0.zPosition == 1 && !$0.isHidden } == true }
+        }
+        #expect(!hasMark(after: "") && hasMark(after: "来週の"))
+    }
+
+    /// 場所が足りないときは高いものから縮め、縮めない部品と、決めた 1 行目は残す
+    @Test func 答えの元は長い答えと警告の下でも隠れない() {
+        final class Heights { var all: [String: CGFloat] = [:] }
+        func heights(warnings: CGFloat, answer: CGFloat, next: CGFloat = 0) -> [String: CGFloat] {
+            let seen = Heights()
+            func part(_ name: String, _ height: CGFloat) -> some View { Color.clear.frame(height: height).onGeometryChange(for: CGFloat.self) { $0.size.height } action: { seen.all[name] = $0 } }
+            func scroll(_ name: String, _ height: CGFloat) -> some View {
+                SqueezedScroll { Color.clear.frame(height: height) }.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { seen.all[name] = $0 }.squeezes(least: 32)
+            }
+            let host = NSHostingView(rootView: Squeeze(limit: 204) {
+                if warnings > 0 { scroll("警告", warnings) }
+                AnyView(Squeeze {
+                    part("質問", 28)
+                    scroll("答え", answer)
+                    part("元", 40)
+                    if next > 0 { part("次", next) }
+                }).squeezes()
+            }.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { seen.all["全体"] = $0 }.frame(width: 360, height: 420, alignment: .top))
+            host.frame = CGRect(x: 0, y: 0, width: 360, height: 420)
+            let window = NSWindow(contentRect: NSRect(x: -30000, y: -30000, width: 360, height: 420), styleMask: .borderless, backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.contentView = host
+            host.layoutSubtreeIfNeeded()
+            return seen.all.mapValues { $0.rounded() }
+        }
+        #expect(heights(warnings: 0, answer: 60) == ["質問": 28, "答え": 60, "元": 40, "全体": 128], "足りるときは縮めない")
+        #expect(heights(warnings: 0, answer: 300) == ["質問": 28, "答え": 136, "元": 40, "全体": 204])
+        #expect(heights(warnings: 100, answer: 300, next: 38) == ["警告": 66, "質問": 28, "答え": 32, "元": 40, "次": 38, "全体": 204], "1 行目は残す")
+        #expect(heights(warnings: 40, answer: 300) == ["警告": 40, "質問": 28, "答え": 96, "元": 40, "全体": 204], "低い部品はそのまま")
+        #expect(heights(warnings: 100, answer: 300, next: 90)["全体"] == 204, "残す分が多すぎても、決めた高さを超えない")
+    }
+
     @Test func 新しい字だけを覆う() {
         let veil = FreshInkVeil.Veil("来週"), rects = (0..<4).map { CGRect(x: Double($0) * 14, y: 0, width: 14, height: 16) }
         veil.show("来週", Array(rects.prefix(2)), [], .white, isStill: false)

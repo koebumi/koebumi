@@ -65,7 +65,9 @@ enum EdgeDemo {
         case "open": dock.setPinned(true)
         case "peek": cues.ask("パンフレット")
         case "light": dock.think(true)
-        case "frames": return frames(dock)
+        case "frames":
+            cues.ask("パンフレット")
+            return frames(dock)
         default: break
         }
         // 出てくる動きが終わってから測る
@@ -81,12 +83,16 @@ enum EdgeDemo {
 
     /// 開け閉めを繰り返して、1 コマごとの時間（形の計算・並べ直し・描画・影の作り直し）を出す
     private static func frames(_ dock: EdgeDock) {
-        var times: [Double] = []
+        var times: [Double] = [], opens: [Double] = []
         Task {
-            try? await Task.sleep(for: .seconds(1.5))
+            try? await Task.sleep(for: .seconds(3))
+            dock.close()
+            try? await Task.sleep(for: .seconds(1))
             dock.onFrame = { times.append($0) }
             for _ in 0..<12 {
+                let start = CACurrentMediaTime()
                 dock.setPinned(true)
+                opens.append((CACurrentMediaTime() - start) * 1000)
                 try? await Task.sleep(for: .seconds(0.9))
                 dock.close()
                 try? await Task.sleep(for: .seconds(0.7))
@@ -94,6 +100,8 @@ enum EdgeDemo {
             times.sort()
             func at(_ share: Double) -> Double { times[min(times.count - 1, Int(Double(times.count) * share))] * 1000 }
             print(String(format: "%d コマ: 真ん中 %.1f ms、95%% %.1f ms、99%% %.1f ms、最大 %.1f ms、16.7 ms を超えたコマ %d", times.count, at(0.5), at(0.95), at(0.99), at(1), times.filter { $0 > 1.0 / 60 }.count))
+            // 開くときに中身を作って並べる時間は、上のコマに入らない
+            print("開く 1 回:", opens.map { String(format: "%.1f", $0) }.joined(separator: " "), "ms")
             exit(0)
         }
     }

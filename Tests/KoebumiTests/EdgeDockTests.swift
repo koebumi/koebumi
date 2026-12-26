@@ -609,6 +609,46 @@ extension EdgeDock {
     }
 
     /// 外した画面の場所は消さない。つなぎ直したら戻る
+    /// 閉じた後に反対の端へ動かして開いても、ウインドウは前の場所まで広がらない
+    @Test func aClosedWindowForgetsItsOldPlace() async {
+        let bench = EdgeBench(), dock = bench.dock()
+        defer { dock.removeFromScreen() }
+        dock.show()
+        dock.setPinned(true)
+        #expect(await dock.rest())
+        dock.close()
+        #expect(await EdgeBench.wait { !dock.windowPanel.isVisible && !dock.isMoving })
+        bench.pointer = CGPoint(x: dock.tabFrame.midX, y: dock.tabFrame.maxY - 20)
+        bench.drag(dock, to: CGPoint(x: EdgeBench.main.frame.minX + 60, y: bench.pointer.y - 200))
+        bench.land(dock)
+        dock.setPinned(true)
+        var widest = 0.0
+        while dock.isMoving {
+            widest = max(widest, dock.windowPanel.frame.width)
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(dock.state.side == .left && widest > 0 && widest < EdgeWindowMetrics.width + 120, "\(widest)")
+    }
+
+    /// つかんだら、閉じる途中の窓は手に付いてこない
+    @Test func grabbingWhileClosingHidesTheWindowAtOnce() async {
+        let bench = EdgeBench(), dock = bench.dock()
+        defer { dock.removeFromScreen() }
+        dock.show()
+        dock.setPinned(true)
+        #expect(await dock.rest())
+        bench.pointer = CGPoint(x: dock.tabFrame.midX, y: dock.tabFrame.maxY - 20)
+        dock.close()
+        #expect(dock.windowPanel.isVisible)
+        dock.pressed()
+        bench.pointer.x -= 300
+        dock.dragged()
+        #expect(!dock.windowPanel.isVisible && dock.state.shown == .closed)
+        dock.released()
+        bench.land(dock)
+        #expect(await dock.rest())
+    }
+
     @Test func aMissingScreenIsReplacedButNotForgotten() {
         let bench = EdgeBench(), dock = bench.dock()
         defer { dock.removeFromScreen() }
@@ -863,8 +903,8 @@ extension EdgeDock {
         #expect(await EdgeBench.wait { !dock.windowPanel.isVisible })
         answers.show(Text("電源は 4 つです。"))
         #expect(dock.state.shown == .peek)
-        #expect(await EdgeBench.wait { dock.windowPanel.frame.height < 80 })
-        #expect(dock.windowPanel.frame.maxY == dock.tabFrame.maxY)
+        #expect(await dock.rest())
+        #expect(dock.windowPanel.frame.height < 80 && dock.windowPanel.frame.maxY == dock.tabFrame.maxY)
         bench.pointer = CGPoint(x: dock.windowPanel.frame.midX, y: dock.windowPanel.frame.midY)
         dock.pointerMoved()
         #expect(answers.isPointerInside)

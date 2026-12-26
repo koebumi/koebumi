@@ -101,7 +101,7 @@ private struct TranscriptText: View {
             .fixedSize(horizontal: false, vertical: true)
             .overlayPreferenceValue(Text.LayoutKey.self) { layouts in
                 if let layout = layouts.first, isDraft || start != nil {
-                    FreshInkVeil(text: text, layout: layout, ground: ground, old: isDraft ? old : start, isStill: isStill, hasMark: isDraft, losesMark: !isDraft)
+                    FreshInkVeil(text: text, layout: layout, ground: ground, old: isDraft ? old : start, isStill: isStill, hasMark: isDraft, losesMark: !isDraft && start?.isEmpty == false)
                 }
             }
             .backgroundPreferenceValue(Text.LayoutKey.self) { layouts in

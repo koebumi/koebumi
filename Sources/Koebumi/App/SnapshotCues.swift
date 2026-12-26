@@ -15,6 +15,13 @@ enum SnapshotCues {
 
     static let invoice = cue(3, t("そういえばインボイス制度ってそもそも何でしたっけ", "By the way, what was the invoice system again?"), at: 755,
                              t("消費税の控除に、登録番号の入った請求書が要る制度です。\n出典: 一般知識", "It requires invoices with a registration number to deduct consumption tax.\n出典: 一般知識"))
+    /// 資料にない、長い答え。書きかけと、書き終わり
+    static let taxes = lengthy(.finished), taxesWriting = lengthy(.running)
+    private static func lengthy(_ state: MeetingCue.State) -> MeetingCue {
+        cue(3, t("インボイス制度ってそもそも何でしたっけ", "What was the invoice system again?"), at: 755,
+            t("消費税の控除を受けるために、登録番号の入った請求書を受け取って保存しておくことが必要になる制度です。\n- 2023 年 10 月から始まり、登録していない相手からの仕入れは、控除できる割合が段階的に下がります\n- 登録番号は T と 13 桁の数字で、国税庁のサイトで本物かどうかを確かめられます\n- 免税の事業者が登録すると、消費税を納める義務が生じます\n出典: 一般知識",
+              "To deduct consumption tax, you have to receive and keep invoices that carry a registration number.\n- It began in October 2023, and the share you can deduct for purchases from unregistered sellers goes down in steps\n- The number is a T and 13 digits, and you can check it on the National Tax Agency site\n- A tax-exempt business that registers has to start paying consumption tax\n出典: 一般知識"), state: state)
+    }
     static let brochures = cue(2, t("えっとパンフレットって何部刷る予定でしたっけ", "Um, how many brochures were we going to print?"), at: 747,
                                t("500 部の予定です。\n- 去年は 300 部で、昼に足りなくなりました\n出典: 1", "We plan to print 500.\n- Last year we had 300 and ran out by noon\n出典: 1"),
                                [CueCitation(document: t("準備メモ.pdf", "Prep notes.pdf"), place: .page(2),

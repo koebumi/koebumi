@@ -473,7 +473,8 @@ final class EdgeDock {
     }
 
     private func closeWindow() {
-        guard state.shown != .closed, !isClosing else { return }
+        // 閉じる途中でつかまれたら、続きを待たずに消す
+        guard state.shown != .closed, !isClosing || hover.isDragging else { return }
         isClosing = true
         windowPanel.isLeaving = true
         watchEscape(false)
@@ -490,6 +491,8 @@ final class EdgeDock {
     private func finishClosing() {
         isClosing = false
         isWindowSettled = true
+        // 残すと、別の場所で開いたときに、前の場所まで届く大きさになる
+        windowRoom = nil
         windowMotion.vanish()
         windowPanel.orderOut(nil)
         state.shown = .closed
@@ -566,6 +569,7 @@ final class EdgeDock {
 
     private func screensChanged() {
         guard isShown else { return }
+        windowRoom = nil
         // 動かしている間に画面が変わったら、すぐ端に置く
         if settling != nil { land() } else { layout() }
         lastTab = tabFrame.origin

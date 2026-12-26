@@ -26,7 +26,7 @@ struct MeetingAnswerPlace: View {
                     .padding(.top, EdgeAnswerMetrics.top)
                     .padding(.bottom, last == .warnings ? EdgeAnswerMetrics.bottom : 2)
                 }
-                .squeezes()
+                .squeezes(least: EdgeAnswerMetrics.least)
             }
             if let notice = answers.notice {
                 SqueezedScroll {
@@ -35,7 +35,7 @@ struct MeetingAnswerPlace: View {
                         .padding(.top, EdgeAnswerMetrics.top)
                         .padding(.bottom, last == .notice ? EdgeAnswerMetrics.bottom : 2)
                 }
-                .squeezes()
+                .squeezes(least: EdgeAnswerMetrics.least)
             }
             switch last {
             case .answer: answers.answer.squeezes()
@@ -66,6 +66,8 @@ enum EdgeAnswerMetrics {
     static let close: CGFloat = 26
     /// 「次の答え」の行。中身が替わっても高さを変えない
     static let next: CGFloat = 38
+    /// 場所が足りなくても見せる、警告や答えの 1 行目
+    static let least: CGFloat = 32
 }
 
 extension Text {
@@ -170,18 +172,28 @@ struct CueGlanceView: View {
 
     var body: some View {
         if let cue = glance.shown, let answer = cue.answer {
-            let isThinking = cues.thinking != nil, hasRow = glance.hasNext || isThinking
+            let isThinking = cues.thinking != nil, hasRow = glance.hasNext || isThinking, hasBasis = !cue.isComplete || answer.kind == .answer
+            let bottom = hasRow ? 10 : EdgeAnswerMetrics.bottom
             Squeeze {
                 CueQuestion(text: cue.question).padding(.horizontal, EdgeAnswerMetrics.inset).padding(.top, EdgeAnswerMetrics.top)
                 SqueezedScroll {
                     text(cue, answer)
                         .padding(.horizontal, EdgeAnswerMetrics.inset)
-                        .padding(.bottom, hasRow ? 10 : EdgeAnswerMetrics.bottom)
+                        .padding(.bottom, hasBasis ? 0 : bottom)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         // 答えごとに、初めて見せるときだけ動かす
                         .id(cue.id)
                 }
-                .squeezes()
+                .squeezes(least: EdgeAnswerMetrics.least)
+                // 答えが長くても、資料にない答えと書きかけの答えを見分けられるように、スクロールの外に置く
+                if hasBasis {
+                    basis(cue, answer)
+                        .edgeWipes(!glance.played.contains(cue.id), after: EdgeReveal.wipeDelays.source)
+                        .id(Seen(id: cue.id, isDone: cue.isComplete))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, EdgeAnswerMetrics.inset)
+                        .padding(.bottom, bottom)
+                }
                 if hasRow { next }
             }
             .overlay(alignment: .topTrailing) {
@@ -197,7 +209,7 @@ struct CueGlanceView: View {
         }
     }
 
-    private struct Seen: Equatable { var id: Int, isDone: Bool }
+    private struct Seen: Hashable { var id: Int, isDone: Bool }
 
     /// 答えが替わった所を続けて押しても、替わったばかりの答えまで閉じない
     private func settled(_ action: () -> Void) {
@@ -232,7 +244,6 @@ struct CueGlanceView: View {
                         .edgeWipes(plays, after: delays.points)
                 }
             }
-            basis(cue, answer).edgeWipes(plays, after: delays.source).id(cue.isComplete)
         }
     }
 
@@ -283,11 +294,11 @@ struct CueGlanceView: View {
 
 // MARK: - 高さを分け合う
 
-private struct SqueezesKey: LayoutValueKey { static let defaultValue = false }
+private struct SqueezesKey: LayoutValueKey { static let defaultValue: CGFloat? = nil }
 
 extension View {
-    /// 場所が足りないとき、Squeeze がこの部品を縮める
-    func squeezes() -> some View { layoutValue(key: SqueezesKey.self, value: true) }
+    /// 場所が足りないとき、Squeeze がこの部品を縮める。least より低くはしない
+    func squeezes(least: CGFloat = 0) -> some View { layoutValue(key: SqueezesKey.self, value: least) }
 }
 
 /// 縦に並べ、limit か渡された高さに収まらない分を、縮められる部品だけで分け合う。低い部品はそのままにし、高いものから縮める
@@ -297,14 +308,23 @@ struct Squeeze: Layout {
     private func heights(_ width: CGFloat?, _ height: CGFloat, _ subviews: Subviews) -> [CGFloat] {
         let natural = subviews.map { $0.sizeThatFits(ProposedViewSize(width: width, height: nil)).height }
         guard natural.reduce(0, +) > height + 0.01 else { return natural }
-        var room = height, waiting = 0
-        for (subview, need) in zip(subviews, natural) { if subview[SqueezesKey.self] { waiting += 1 } else { room -= need } }
-        var result = natural
-        for i in subviews.indices.filter({ subviews[$0][SqueezesKey.self] }).sorted(by: { natural[$0] < natural[$1] }) {
-            result[i] = min(natural[i], max(0, room / CGFloat(waiting)))
-            room -= result[i]
-            waiting -= 1
+        var room = height, soft: [(index: Int, least: CGFloat)] = []
+        for (i, subview) in subviews.enumerated() {
+            guard let least = subview[SqueezesKey.self] else { room -= natural[i]; continue }
+            // 中にも Squeeze があれば、そこで縮められない分も残す
+            soft.append((i, min(natural[i], max(least, subview.sizeThatFits(ProposedViewSize(width: width, height: 0)).height))))
         }
+        // 残す分だけで場所を超えるなら、収めるほうを選ぶ。高さ 0 は、どこまで縮められるかを聞かれている
+        if height > 0, soft.reduce(0, { $0 + $1.least }) > max(0, room) { soft = soft.map { ($0.index, 0) } }
+        // 縮める部品の高さをそろえる線を、ちょうど収まる所まで下げる
+        func share(_ level: CGFloat) -> [CGFloat] { soft.map { max($0.least, min(natural[$0.index], level)) } }
+        var low: CGFloat = 0, high = max(0, room)
+        for _ in 0..<20 {
+            let level = (low + high) / 2
+            if share(level).reduce(0, +) > room { high = level } else { low = level }
+        }
+        var result = natural
+        for (one, height) in zip(soft, share(low)) { result[one.index] = height }
         return result
     }
 

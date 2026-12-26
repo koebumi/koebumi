@@ -694,6 +694,12 @@ enum Snapshot {
             await edge("open-only-failed", .open, drafting, cues: Cues.cues(live, [Cues.failed]))
             await edge("open-outside", .open, drafting, cues: Cues.cues(live, [Cues.invoice]))
             await edge("open-missing", .open, drafting, cues: Cues.cues(live, [Cues.missing]))
+            // 答えが長くても、警告が重なっても、確かめてほしい印は見える
+            await edge("open-outside-long", .open, drafting, cues: Cues.cues(live, [Cues.taxes]))
+            await edge("answer-outside-long", .peek, recorder(live), cues: Cues.cues(live, [Cues.taxes]))
+            await edge("answer-writing-long", .peek, recorder(live), cues: Cues.cues(live, [Cues.taxesWriting]))
+            await edge("answer-outside-warning", .peek, recorder(live, [.noSystemAudio]), cues: Cues.cues(live, [Cues.taxes]))
+            await edge("open-outside-crowded", .open, recorder(live, [.noMicrophone, .noSystemAudio]), cues: Cues.cues(live, [Cues.taxes, Cues.thinking]))
             // 質問に答える部品の、ほかの状態
             for (name, cues) in [
                 ("off", Cues.cues(live, Cues.answers, isOn: false)), ("reading", Cues.cues(live, preparation: .reading)), ("thinking", Cues.cues(live, [Cues.booth, Cues.thinking])),
