@@ -72,8 +72,8 @@ struct EdgeLight: Equatable {
     enum Phase: Equatable { case off, turning, landing, fading }
     /// 1 秒に進む長さと、尾の長さ
     static let speed = 0.95, longest = 0.34, growth = 1.2
-    /// 尾を重ねて描く数
-    static let parts = 5
+    /// 尾を重ねて描く数。少ないと、濃さの段が目に見える
+    static let parts = 12
 
     private(set) var phase = Phase.off
     private(set) var head = 0.0
@@ -122,12 +122,15 @@ struct EdgeLight: Equatable {
         var from: Double, to: Double, opacity: Double
     }
 
-    /// 頭から順に薄くなる 5 本
+    /// 頭から順に薄くなる尾。どれも頭から始め、長さだけを変えて重ねる（端どうしをつなぐと、つなぎ目が線に見える）
     var segments: [Segment] {
-        (0..<Self.parts).map { i in
-            let part = tail / Double(Self.parts), from = head - part * Double(i + 1)
-            return Segment(from: from, to: from + part + (tail > 0 ? 0.004 : 0), opacity: pow(1 - Double(i) / Double(Self.parts), 1.6))
-        }
+        (0..<Self.parts).map { Segment(from: head - tail * Double($0 + 1) / Double(Self.parts), to: head, opacity: Self.opacities[$0]) }
+    }
+
+    /// 重ねたときに、頭から i 番目の区間の濃さが (1 - i / parts) の 1.6 乗になる、1 本ずつの濃さ
+    private static let opacities: [Double] = (0..<parts).map { i in
+        func shown(_ i: Int) -> Double { pow(1 - Double(i) / Double(parts), 1.6) }
+        return 1 - (1 - shown(i)) / (1 - shown(i + 1))
     }
 
     /// 光の通る道。右の端のつまみでは左の線の真ん中から、左の端では右の線の真ん中から始める。laps 周つなげる

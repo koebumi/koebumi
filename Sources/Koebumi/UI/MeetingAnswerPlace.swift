@@ -149,6 +149,9 @@ private struct CueThinking: View {
                 EdgeDots()
             }
             .edgePlays(.thinking, 0.4, onAppear: true) { EdgeLook(opacity: EdgeReveal.fade($0, after: 0.15)) }
+            // 飛んでくる文は、この行の上を通る。着いてから出す
+            .opacity(isFlying ? 0 : 1)
+            .animation(.easeOut(duration: 0.16), value: isFlying)
             .accessibilityElement(children: .combine)
         }
         .padding(.horizontal, EdgeAnswerMetrics.inset)

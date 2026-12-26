@@ -548,6 +548,8 @@ struct FlyingQuestion: View {
             content.overlay(alignment: .leading) {
                 Text(text).font(.ui(13.5)).lineLimit(1)
                     .foregroundStyle(Palette.text.mix(with: Palette.textSecondary, by: share))
+                    // 書き起こしの上を通る間、下の字と重ねない。着く所と同じ色なので、着くと地は見えなくなる
+                    .background { RoundedRectangle(cornerRadius: 9).fill(EdgePalette.zone).padding(.horizontal, -9).padding(.vertical, -6) }
                     .frame(width: EdgeWindowMetrics.width - 60, alignment: .leading)
                     .scaleEffect(EdgeEase.mix(1, 0.89, share), anchor: .leading)
                     .offset(x: EdgeEase.mix(start.x, end.x, share), y: EdgeEase.mix(start.y, end.y, share) - lift)

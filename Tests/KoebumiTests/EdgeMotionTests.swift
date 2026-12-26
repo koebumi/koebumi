@@ -242,6 +242,21 @@ private extension EdgeWindowMotion { var rested: Self? { var copy = self; return
         #expect(!light.isOn && light.segments.allSatisfy { $0.to == $0.from })
     }
 
+    /// 尾は頭から切れ目なく薄くなり、濃さの段が目に付かない
+    @Test func theTailFadesWithoutSeams() {
+        var light = EdgeLight()
+        light.turn()
+        step(&light, 1) { $0.advance($1) }
+        let parts = light.segments, width = light.tail / Double(EdgeLight.parts)
+        #expect(parts.allSatisfy { $0.to == light.head })
+        let shown = (0..<EdgeLight.parts).map { band in
+            let at = light.head - (Double(band) + 0.5) * width
+            return 1 - parts.filter { $0.from < at }.reduce(1) { $0 * (1 - $1.opacity) }
+        }
+        #expect(abs(shown[0] - 1) < 0.001 && shown.last! < 0.05)
+        #expect(zip(shown, shown.dropFirst()).allSatisfy { $0 > $1 && $0 - $1 < 0.14 }, "\(shown)")
+    }
+
     /// 窓の側の真ん中から、時計回り。左の端では左右が逆になる
     @Test func theLightStartsBesideTheWindow() {
         for side in [EdgeSide.right, .left] {

@@ -169,7 +169,7 @@ private struct CompactTranscriptFade: View {
         VStack(spacing: 0) {
             Color.clear.animation(fade.animation) { $0.frame(height: fade.top) }
             LinearGradient(stops: [.init(color: .clear, location: 0.08), .init(color: .black.opacity(0.18), location: 0.32), .init(color: .black.opacity(0.72), location: 0.68),
-                                   .init(color: .black, location: 1)], startPoint: .top, endPoint: .bottom).frame(height: 50)
+                                   .init(color: .black, location: 1)], startPoint: .top, endPoint: .bottom).frame(height: 34)
             Rectangle().fill(.black)
             LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: 8)
         }
