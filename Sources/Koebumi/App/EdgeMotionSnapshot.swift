@@ -36,7 +36,7 @@ enum EdgeMotionSnapshot {
         var last: String?
     }
 
-    private static let cell = NSSize(width: 446, height: 470)
+    private static let cell = NSSize(width: 446, height: 350)
     private static func windowsSize(_ count: Int) -> NSSize { NSSize(width: cell.width * Double(min(4, count)), height: cell.height * Double((count + 3) / 4)) }
 
     private static func windows(_ frames: [WindowFrame], _ side: EdgeSide) -> AnyView {
@@ -90,16 +90,8 @@ enum EdgeMotionSnapshot {
 
     /// 質問を送って、答えが届くまで
     private static func answering(_ side: EdgeSide) -> AnyView {
-        var asked = SnapshotCues.thinking
-        asked.question = SnapshotCues.brochures.question
-        func height(_ time: Double, from: Double, to: Double) -> Double {
-            var spring = EdgeSpring(from, 0.36, 0.86)
-            spring.go(to)
-            for _ in 0..<Int((time / EdgeEase.tick).rounded()) { spring.step(EdgeEase.tick) }
-            return spring.value
-        }
-        return windows([0.08, 0.2, 0.32].map { WindowFrame(time: $0, moments: [.sending: $0, .thinking: $0, .place: height($0, from: 38, to: 64)], cues: [asked]) }
-            + [0.06, 0.18, 0.3, 0.42, 0.8].map { WindowFrame(time: $0, moments: [.answer: $0, .place: height($0, from: 64, to: 116)], cues: [SnapshotCues.brochures]) }, side)
+        windows([0.08, 0.2, 0.32].map { WindowFrame(time: $0, moments: [.sending: $0, .thinking: $0], cues: [SnapshotCues.asking]) }
+            + [0.06, 0.18, 0.3, 0.42, 0.8].map { WindowFrame(time: $0, moments: [.answer: $0], cues: [SnapshotCues.askedAnswer]) }, side)
     }
 
     private static func confirming(_ side: EdgeSide) -> AnyView {
@@ -116,10 +108,9 @@ enum EdgeMotionSnapshot {
         return windows([0.03, 0.09, 0.15, 0.24, 0.35, 0.6].map { WindowFrame(time: $0, moments: [.ink: $0], draft: (old, new)) }, .right)
     }
 
-    /// 答えた質問に、緑の地が付くまで
+    /// 答えを考えている質問に、緑の地が付くまで
     private static func marking() -> AnyView {
-        let question = SnapshotCues.brochures.question, said = t("ありがとうございます。" + question, "Thank you. " + question)
-        return windows([0.05, 0.12, 0.25, 0.5].map { WindowFrame(time: $0, moments: [.answer: $0], cues: [SnapshotCues.brochures], last: said) }, .right)
+        windows([0.05, 0.12, 0.25, 0.5].map { WindowFrame(time: $0, moments: [.answer: $0], cues: [SnapshotCues.pending], last: SnapshotCues.said) }, .right)
     }
 
     // MARK: つまみ

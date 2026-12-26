@@ -3,17 +3,10 @@ import SwiftUI
 extension EnvironmentValues {
     /// 端の窓に出す書き起こし。時刻と名前を省き、文に幅を使う
     @Entry var isCompactTranscript = false
-    /// 端の窓で、上に重なる答えの場所の高さ。書き起こしは、この下から見せる
+    /// 端の窓で、上に重なるお知らせの高さ。書き起こしは、この下から見せる
     @Entry var transcriptTop: CGFloat = 0
-    /// 上の端のぼかしの位置。答えの場所の高さが変わるときは、transcriptTop に少し遅れて付いていく
-    @Entry var transcriptFade = TranscriptFade()
     /// 端の窓で、書き起こしの中に印を付ける、会議で出た質問
     @Entry var askedQuestions: [String] = []
-}
-
-struct TranscriptFade: Equatable {
-    var top: CGFloat = 0
-    var animation: Animation?
 }
 
 /// 終わった会議の書き起こし。議事録の根拠から、その発言へ飛べる
@@ -58,6 +51,10 @@ struct LiveTranscriptView: View {
     @ObservedObject var document: MeetingDocument
     @ObservedObject var drafts: MeetingDrafts
     var missed: [Meeting.Missed] = []
+    /// 端の窓で、発言がまだないときに足す案内
+    var hint = ""
+    /// 上へ読み返しているかを伝える
+    var readBack: @MainActor (Bool) -> Void = { _ in }
     @State private var follow = TranscriptFollow()
     @State private var position = ScrollPosition(edge: .bottom)
     /// 仮の文を必要としている所としての、この画面の番号
@@ -66,7 +63,6 @@ struct LiveTranscriptView: View {
     @State private var slide = TranscriptSlide()
     @Environment(\.isCompactTranscript) private var isCompact
     @Environment(\.transcriptTop) private var top
-    @Environment(\.transcriptFade) private var fade
     @Environment(\.edgeOpening) private var opening
     @Environment(\.meetingsPreview) private var preview
 
@@ -81,10 +77,9 @@ struct LiveTranscriptView: View {
         return ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
                 ForEach(places) { place in
-                    let distance = distances[place.id] ?? 12, pops = isCompact && place.item.voice?.isMine == true, isNew = arrivals.isNew(place.id)
-                    // 自分の発言は地ごと大きくなって出る。ほかの行は、字だけを濃くする（行ごと動かすと、行が出るたびに窓を 20 コマほど描き直す）
-                    TranscriptItemView(place: place, draft: arrivals.draft(of: place.id) ?? (isNew && !pops ? "" : nil), isStill: isStill)
-                        .modifier(TranscriptRowPlays(distance: distance, opening: opening, pops: isNew && pops))
+                    // 新しい行は、字だけを濃くする（行ごと動かすと、行が出るたびに窓を 20 コマほど描き直す）
+                    TranscriptItemView(place: place, draft: arrivals.draft(of: place.id) ?? (arrivals.isNew(place.id) ? "" : nil), isStill: isStill)
+                        .modifier(TranscriptRowPlays(distance: distances[place.id] ?? 12, opening: opening))
                 }
             }
             .background(TranscriptSlide.Anchor(slide: slide).accessibilityHidden(true))
@@ -93,7 +88,7 @@ struct LiveTranscriptView: View {
             .padding(.leading, isCompact ? TranscriptStyle.compactInset : 0)
             .padding(.trailing, isCompact ? TranscriptStyle.compactInset : 20)
         }
-        // 答えの場所が伸び縮みしても、下にそろえた発言も、読み返している発言も動かさない。見える高さではなく、上の余白を変える
+        // お知らせが伸び縮みしても、下にそろえた発言も、読み返している発言も動かさない。見える高さではなく、上の余白を変える
         .contentMargins(.top, top, for: .scrollContent)
         .scrollIndicators(isCompact ? .never : .automatic)
         .scrollPosition($position)
@@ -101,7 +96,7 @@ struct LiveTranscriptView: View {
         // 狭い窓では、発言が少ないうちも、下の欄の近くに置く
         .defaultScrollAnchor(isCompact ? .bottom : nil, for: .alignment)
         .onScrollGeometryChange(for: TranscriptFollow.Geometry.self) {
-            // containerSize は上の余白を除いた高さ。足し戻さないと、答えの場所が伸びただけで、上へ動かしたように見える
+            // containerSize は上の余白を除いた高さ。足し戻さないと、お知らせが伸びただけで、上へ動かしたように見える
             TranscriptFollow.Geometry(offset: $0.contentOffset.y, contentHeight: $0.contentSize.height, viewHeight: $0.containerSize.height + $0.contentInsets.top, top: $0.contentInsets.top)
         } action: { old, new in
             // 上の余白が変わると、読んでいる発言がその分ずれる。元の位置に戻す（scrollTo は、余白の下の端に合わせる位置で受ける）
@@ -125,7 +120,7 @@ struct LiveTranscriptView: View {
             if !Task.isCancelled, follow.isFollowing { position.scrollTo(edge: .bottom) }
         }
         .mask {
-            if isCompact { CompactTranscriptFade(fade: fade) } else { EdgeFade(top: 14, bottom: 18) }
+            if isCompact { CompactTranscriptFade(top: top) } else { EdgeFade(top: 14, bottom: 18) }
         }
         .overlay {
             if document.rows.isEmpty, missed.isEmpty, drafts.rows.isEmpty { waiting.padding(.top, top) }
@@ -138,6 +133,8 @@ struct LiveTranscriptView: View {
             }
         }
         .motion(.reveal, value: follow.isFollowing)
+        .onChange(of: follow.isFollowing) { _, isFollowing in readBack(!isFollowing) }
+        .onDisappear { readBack(false) }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(t("書き起こし", "Transcript"))
         // 見えない間は、仮の文を作らせない（電池を使わない）
@@ -146,7 +143,22 @@ struct LiveTranscriptView: View {
 
     private func toLatest() { withMotion(.page) { position.scrollTo(edge: .bottom) } }
 
+    @ViewBuilder
     private var waiting: some View {
+        if isCompact {
+            VStack(spacing: 0) {
+                Text(t("声を待っています", "Waiting for speech")).edgeText(13.5, .medium, height: 21.6).foregroundStyle(Palette.text)
+                Text(t("話した言葉がここに出ます。", "What people say appears here.") + (hint.isEmpty ? "" : "\n" + hint)).edgeText(12.5, height: 20).foregroundStyle(Palette.textSecondary)
+            }
+            .multilineTextAlignment(.center)
+            .padding(.horizontal, TranscriptStyle.compactInset)
+            .allowsHitTesting(false)
+        } else {
+            pageWaiting
+        }
+    }
+
+    private var pageWaiting: some View {
         VStack(spacing: 6) {
             Text(t("声を待っています", "Waiting for speech")).font(.ui(13.5, .medium)).foregroundStyle(Palette.text)
             Text(t("話した言葉がここに出ます。\n緑の印が付いた文は途中で、話し終わってから数秒〜20 秒ほどで確定します。",
@@ -161,17 +173,15 @@ struct LiveTranscriptView: View {
     }
 }
 
-/// 端の窓の、上の端のぼかし。答えの場所との境目に、切れた字の濃い線を残さない
+/// 端の窓の、上の端のぼかし。見出しやお知らせとの境目に、切れた字の濃い線を残さない
 private struct CompactTranscriptFade: View {
-    var fade: TranscriptFade
+    var top: CGFloat
 
     var body: some View {
         VStack(spacing: 0) {
-            Color.clear.animation(fade.animation) { $0.frame(height: fade.top) }
-            LinearGradient(stops: [.init(color: .clear, location: 0.08), .init(color: .black.opacity(0.18), location: 0.32), .init(color: .black.opacity(0.72), location: 0.68),
-                                   .init(color: .black, location: 1)], startPoint: .top, endPoint: .bottom).frame(height: 34)
+            Color.clear.frame(height: top)
+            LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: 44)
             Rectangle().fill(.black)
-            LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: 8)
         }
     }
 }

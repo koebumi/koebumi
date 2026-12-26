@@ -61,12 +61,12 @@ enum TranscriptStyle {
     static let gutter: CGFloat = 4, inset: CGFloat = 12
     static let radius: CGFloat = 12
     /// 狭い窓
-    static let compactRadius: CGFloat = 13, compactInset: CGFloat = 14
-    /// 13.5 pt の字を、21 pt の行に置く
-    static let compactLeading: CGFloat = 5
+    static let compactInset: CGFloat = 14, compactGap: CGFloat = 9
+    /// 13.5 pt の字を、21.6 pt の行に置く
+    static let compactLeading: CGFloat = 5.6
 }
 
-/// 文。仮の文も確定した文も、同じ字・行の間・色で置く。仮の文は、終わりの印で見分ける（薄い字は、いちばん読みたい今の話が読みにくい）
+/// 文。仮の文も確定した文も、同じ字・行の間・色で置く。大きいページでは、仮の文を終わりの印で見分ける（薄い字は、いちばん読みたい今の話が読みにくい）
 private struct TranscriptText: View {
     var text: String
     var isMine: Bool
@@ -86,8 +86,8 @@ private struct TranscriptText: View {
         _start = State(initialValue: old)
     }
 
-    private var ground: Color { isMine ? TranscriptStyle.mine : Palette.panel }
-    /// 答えの元になった質問の範囲
+    private var ground: Color { isMine && !isCompact ? TranscriptStyle.mine : Palette.panel }
+    /// 答えを考えている質問の範囲
     private var question: Range<Int>? {
         guard isCompact, !isDraft, !isMine, let found = asked.lazy.compactMap({ text.range(of: $0) }).first else { return nil }
         return text.distance(from: text.startIndex, to: found.lowerBound)..<text.distance(from: text.startIndex, to: found.upperBound)
@@ -97,11 +97,12 @@ private struct TranscriptText: View {
         (mark.map { Text($0.highlighted(text)) } ?? Text(verbatim: text))
             .font(.ui(isCompact ? 13.5 : 14.5))
             .lineSpacing(isCompact ? TranscriptStyle.compactLeading : 6)
-            .foregroundStyle(!isCompact ? Palette.text : isMine ? EdgePalette.mine : EdgePalette.say)
+            .foregroundStyle(!isCompact ? Palette.text : isMine ? Palette.textSecondary : EdgePalette.say)
             .fixedSize(horizontal: false, vertical: true)
             .overlayPreferenceValue(Text.LayoutKey.self) { layouts in
                 if let layout = layouts.first, isDraft || start != nil {
-                    FreshInkVeil(text: text, layout: layout, ground: ground, old: isDraft ? old : start, isStill: isStill, hasMark: isDraft, losesMark: !isDraft && start?.isEmpty == false)
+                    FreshInkVeil(text: text, layout: layout, ground: ground, old: isDraft ? old : start, isStill: isStill,
+                                 hasMark: isDraft && !isCompact, losesMark: !isDraft && !isCompact && start?.isEmpty == false)
                 }
             }
             .backgroundPreferenceValue(Text.LayoutKey.self) { layouts in
@@ -111,7 +112,7 @@ private struct TranscriptText: View {
     }
 }
 
-/// 質問が出た所の、緑の地。左から付き、残る
+/// 答えを考えている質問の、緑の地。左から付く
 private struct QuestionMark: View {
     var text: Text.LayoutKey.Value.Element
     var range: Range<Int>
@@ -170,14 +171,15 @@ struct TranscriptItemView: View {
         case .missed(_, let missed):
             MissedRowView(missed: missed)
                 .padding(.leading, isCompact ? 0 : TranscriptStyle.time + TranscriptStyle.gutter + TranscriptStyle.inset)
-                .padding(.top, isCompact ? 12 : 14)
+                .padding(.top, isCompact ? TranscriptStyle.compactGap : 14)
         }
     }
 
     @ViewBuilder
     private func line(_ voice: TranscriptVoice, _ start: TimeInterval, id: Int?, copies text: String?, @ViewBuilder content: () -> some View) -> some View {
         if isCompact {
-            CompactTranscriptLine(isMine: voice.isMine, starts: place.starts, ends: place.ends, content: content)
+            // 端の窓では、左にそろえた地の文だけにする。自分の発言は、字の濃さで見分ける
+            content().frame(maxWidth: .infinity, alignment: .leading).padding(.top, TranscriptStyle.compactGap)
         } else {
             PageTranscriptLine(id: id, voice: voice, start: start, starts: place.starts, ends: place.ends, isCurrent: mark?.current != nil, copies: text, content: content)
         }
@@ -249,42 +251,6 @@ private struct PageTranscriptLine<Content: View>: View {
         // 議事録の根拠から飛んできた印は、行の後ろに付く。この地に隠れるので、上にも重ねる
         return shape.fill(TranscriptStyle.mine)
             .overlay(shape.fill(Palette.selection).opacity(isMarked ? 1 : 0).motion(.fade, value: isMarked))
-    }
-}
-
-/// 端の窓の行。自分の発言は右に寄せて薄い地に、ほかは左の地の文に置く。名前と時刻は出さない
-private struct CompactTranscriptLine<Content: View>: View {
-    var isMine: Bool
-    var starts: Bool
-    var ends: Bool
-    @ViewBuilder var content: Content
-    /// 文を置ける幅
-    private static var width: CGFloat { EdgeWindowMetrics.width - TranscriptStyle.compactInset * 2 }
-
-    var body: some View {
-        // HStack と Spacer で寄せると、余り方を調べるために同じ文を何通りもの幅で折り返し、仮の文が伸びるたびに前の行まで測り直す
-        // （日本語の折り返しは重く、開いた窓の CPU が 3 割増えた）。余白と寄せなら、1 つの幅で済む
-        Group {
-            if isMine {
-                content
-                    .padding(.horizontal, 11)
-                    .padding(.vertical, 6)
-                    .background(shape.fill(TranscriptStyle.mine))
-                    .padding(.leading, Self.width * 0.2)
-            } else {
-                content.padding(.trailing, Self.width * 0.08)
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: isMine ? .trailing : .leading)
-        // 同じ人の続きは寄せて、話し手が替わる所で空ける
-        .padding(.top, starts ? 12 : 5)
-    }
-
-    /// 続けて話した発言は、右の角を小さくしてつなげる
-    private var shape: UnevenRoundedRectangle {
-        let radius = TranscriptStyle.compactRadius, joined: CGFloat = 5
-        return UnevenRoundedRectangle(topLeadingRadius: radius, bottomLeadingRadius: radius, bottomTrailingRadius: ends ? radius : joined, topTrailingRadius: starts ? radius : joined,
-                                      style: .continuous)
     }
 }
 

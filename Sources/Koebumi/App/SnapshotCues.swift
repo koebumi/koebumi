@@ -30,6 +30,14 @@ enum SnapshotCues {
     static let booth = cue(1, t("ブースの場所はもう決まってますか", "Is the booth location set?"), at: 702,
                            t("入り口から近い A の 12 に決まりました。\n出典: 会話", "Yes, A-12, close to the entrance.\n出典: 会話"))
     static let answers = [booth, brochures, invoice]
+    /// 相手の質問の答えを、考えている間。said は、その質問が入った発言
+    static let pending = cue(2, brochures.question, at: 747, "", state: .running)
+    static let said = t("ありがとうございます。" + brochures.question, "Thank you. " + brochures.question)
+    /// 自分で打った質問
+    static let asking = cue(6, t("去年の来場者は何人？", "How many visitors last year?"), at: nil, "", state: .running)
+    static let askedAnswer = cue(6, asking.question, at: nil, t("約 1,200 人でした。\n出典: 1", "About 1,200.\n出典: 1"), brochures.outcome.citations)
+    static let askedMissing = cue(6, asking.question, at: nil, "資料にありません")
+    static let askingLong = cue(6, thinking.question, at: nil, "", state: .running)
 
     static let thinking = cue(5, t("デモ機は何台持っていく予定ですか、それと電源は足りそうですか、会場にはもう確かめてもらえたんでしたっけ", "How many demo units are we bringing, do we have enough outlets, and did someone already check with the venue about that?"),
                               at: 812, "", state: .running)

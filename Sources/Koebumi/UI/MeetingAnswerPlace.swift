@@ -1,73 +1,82 @@
 import AppKit
 import SwiftUI
 
-// 端の窓の、答えの場所。答えだけの窓でも、全体の窓でも、同じ部品を同じ所に置く
+// 端の窓の、見出しの下に重ねる場所。答えだけの窓でも、全体の窓でも、同じ部品を同じ所に置く
 
-/// 上から、録音の警告・送れない理由と失敗・答え。答えがなければ、考えている質問か、待っていることを出す
+/// 上から、お知らせ（録音の警告・送れない理由と失敗）、線、答えか考えている質問
 struct MeetingAnswerPlace: View {
-    @ObservedObject var controller: MeetingController
-    @ObservedObject var answers: MeetingWindowAnswers
+    var warnings: [String]
+    var notice: AnyView?
+    var answer: AnyView?
+    var waiting: MeetingWindowAnswers.Waiting?
+    /// 見出しも会話もない、答えだけの窓か
+    var isAlone = false
+    /// 止めるかを確かめているので、薄くするか
+    var isDimmed = false
     /// これより高くしない。超える分は、中でスクロールする
     var limit: CGFloat
+    @Binding var notesHeight: CGFloat
 
-    static func isNeeded(_ controller: MeetingController, _ answers: MeetingWindowAnswers) -> Bool {
-        answers.asking != nil || answers.answer != nil || !controller.warnings.isEmpty
-    }
+    /// 答えだけの窓で、お知らせの上に空ける。見出しの下では空けない
+    static func top(hasNotes: Bool) -> CGFloat { hasNotes ? 10 : 0 }
 
     var body: some View {
-        let last: Part = answers.answer != nil ? .answer : answers.waiting?.isThinking == true ? .thinking : answers.notice != nil ? .notice : controller.warnings.isEmpty ? .waiting : .warnings
-        Squeeze(limit: limit) {
-            if !controller.warnings.isEmpty {
-                SqueezedScroll {
-                    VStack(alignment: .leading, spacing: 8) {
-                        ForEach(Array(controller.warnings.enumerated()), id: \.offset) { _, warning in EdgeAlertLine(text: warning.message) }
+        let hasNotes = !warnings.isEmpty || notice != nil, hasContent = answer != nil || waiting != nil
+        Squeeze(limit: limit + (isAlone ? Self.top(hasNotes: hasNotes) + EdgeAnswerMetrics.bottom : 0)) {
+            if hasNotes {
+                notes
+                    .onGeometryChange(for: CGFloat.self, of: \.size.height) { notesHeight = $0 }
+                    .padding(.top, isAlone ? Self.top(hasNotes: true) : 0)
+                    .edgeOpens(0, staysFromPeek: true)
+                    .squeezes(least: EdgeAnswerMetrics.least)
+            }
+            // 出入りの間、2 つが縦に並ばないように重ねる
+            ZStack(alignment: .top) {
+                if hasContent {
+                    Group {
+                        if let answer { answer } else if let waiting { CueThinking(question: waiting.question, text: waiting.text) }
                     }
-                    .padding(.horizontal, EdgeAnswerMetrics.inset)
-                    .padding(.top, EdgeAnswerMetrics.top)
-                    .padding(.bottom, last == .warnings ? EdgeAnswerMetrics.bottom : 2)
+                    .edgeOpens(0, staysFromPeek: true)
+                    .transition(.opacity.animation(.easeOut(duration: EdgeReveal.faceTime)))
                 }
-                .squeezes(least: EdgeAnswerMetrics.least)
             }
-            if let notice = answers.notice {
-                SqueezedScroll {
-                    notice
-                        .padding(.horizontal, EdgeAnswerMetrics.inset)
-                        .padding(.top, EdgeAnswerMetrics.top)
-                        .padding(.bottom, last == .notice ? EdgeAnswerMetrics.bottom : 2)
-                }
-                .squeezes(least: EdgeAnswerMetrics.least)
-            }
-            switch last {
-            case .answer: answers.answer.squeezes()
-            case .thinking: if let waiting = answers.waiting { CueThinking(question: waiting.question, text: waiting.text) }
-            case .waiting:
-                Text(answers.waiting?.text ?? "")
-                    .edgeText(13, height: 18)
-                    .foregroundStyle(Palette.textSecondary)
-                    .padding(.horizontal, EdgeAnswerMetrics.inset)
-                    .padding(.top, 8)
-                    .padding(.bottom, 12)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            case .notice, .warnings: EmptyView()
-            }
+            .environment(\.isAnswerAlone, isAlone)
+            .edgeConfirms(isDimmed, MeetingWindowView.dim)
+            .squeezes()
         }
         .frame(width: EdgeWindowMetrics.width)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(t("質問への答え", "Answer"))
     }
 
-    /// いちばん下に出すもの
-    private enum Part { case warnings, notice, answer, thinking, waiting }
+    private var notes: some View {
+        Squeeze {
+            if !warnings.isEmpty {
+                SqueezedScroll {
+                    VStack(alignment: .leading, spacing: 8) {
+                        ForEach(Array(warnings.enumerated()), id: \.offset) { _, warning in EdgeAlertLine(text: warning) }
+                    }
+                    .padding(.horizontal, EdgeAnswerMetrics.inset)
+                    .padding(.bottom, notice == nil ? 11 : 8)
+                }
+                .squeezes(least: EdgeAnswerMetrics.least)
+            }
+            if let notice {
+                SqueezedScroll { notice.padding(.horizontal, EdgeAnswerMetrics.inset).padding(.bottom, 11) }.squeezes(least: EdgeAnswerMetrics.least)
+            }
+            EdgeLine()
+        }
+    }
 }
 
 enum EdgeAnswerMetrics {
-    static let inset: CGFloat = 14, top: CGFloat = 11, bottom: CGFloat = 13
-    /// 質問の行の右に、× のために空ける
-    static let close: CGFloat = 26
-    /// 「次の答え」の行。中身が替わっても高さを変えない
+    static let inset: CGFloat = 14, top: CGFloat = 8, bottom: CGFloat = 14
+    /// 質問の行の高さと、その右に × のために空ける幅
+    static let question: CGFloat = 19.2, close: CGFloat = 23
+    /// 「次の答えがあります」の行
     static let next: CGFloat = 38
-    /// 場所が足りなくても見せる、警告や答えの 1 行目
-    static let least: CGFloat = 32
+    /// 場所が足りなくても見せる、お知らせの 1 行目と、答えの 1 行目
+    static let least: CGFloat = 32, headline: CGFloat = 36
 }
 
 extension Text {
@@ -82,7 +91,7 @@ private extension View {
     /// 書いている途中の答えは、届いた字から濃くする
     func inks(_ text: String) -> some View {
         overlayPreferenceValue(Text.LayoutKey.self) { layouts in
-            if let layout = layouts.first { FreshInkVeil(text: text, layout: layout, ground: EdgePalette.zone) }
+            if let layout = layouts.first { FreshInkVeil(text: text, layout: layout, ground: Palette.panel) }
         }
     }
 }
@@ -95,14 +104,16 @@ extension NSFont {
 /// 答えの上に出す質問。長ければ途中で切り、全文は乗せると読める
 struct CueQuestion: View {
     var text: String
+    /// 右に × を置くか
+    var isClosable = false
 
     var body: some View {
         Text(text)
             .font(.ui(12))
             .foregroundStyle(Palette.textSecondary)
             .lineLimit(1)
-            .frame(maxWidth: .infinity, minHeight: 17, maxHeight: 17, alignment: .leading)
-            .padding(.trailing, EdgeAnswerMetrics.close)
+            .frame(maxWidth: .infinity, minHeight: EdgeAnswerMetrics.question, maxHeight: EdgeAnswerMetrics.question, alignment: .leading)
+            .padding(.trailing, isClosable ? EdgeAnswerMetrics.close : 0)
             .help(text)
             .accessibilityLabel(t("質問: ", "Question: ") + text)
     }
@@ -129,8 +140,12 @@ struct EdgeAlertLine: View {
 }
 
 extension EnvironmentValues {
-    /// 送った質問が、欄から答えの場所へ飛んでいる途中か
+    /// 送った質問が、欄から答えの面へ飛んでいる途中か
     @Entry var isQuestionFlying = false
+    /// 答えだけの窓か
+    @Entry var isAnswerAlone = false
+    /// 画像の書き出しで、答えに乗せた様子を描く
+    @Entry var hoversAnswer = false
 }
 
 /// 答えを考えている間
@@ -140,14 +155,17 @@ private struct CueThinking: View {
     @Environment(\.isQuestionFlying) private var isFlying
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 3) {
+        VStack(alignment: .leading, spacing: 6) {
+            // 質問がまだ分からない間も、下の文の場所を変えない
             if let question {
                 CueQuestion(text: question).edgePlays(.thinking, 0.4, onAppear: true) { EdgeLook(opacity: EdgeReveal.fade($0)) }.id(question)
                     // 送った文が飛んでくる間は、二重に見せない
                     .opacity(isFlying ? 0 : 1)
+            } else {
+                Color.clear.frame(height: EdgeAnswerMetrics.question)
             }
             HStack(spacing: 8) {
-                Text(text).edgeText(13.5, height: 20).foregroundStyle(EdgePalette.say).lineLimit(1)
+                Text(text).edgeText(14, height: 22.4).foregroundStyle(EdgePalette.say).lineLimit(1)
                 EdgeDots()
             }
             .edgePlays(.thinking, 0.4, onAppear: true) { EdgeLook(opacity: EdgeReveal.fade($0, after: 0.15)) }
@@ -158,7 +176,6 @@ private struct CueThinking: View {
         }
         .padding(.horizontal, EdgeAnswerMetrics.inset)
         .padding(.top, EdgeAnswerMetrics.top)
-        .padding(.bottom, EdgeAnswerMetrics.bottom)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
@@ -166,42 +183,59 @@ private struct CueThinking: View {
 /// 端の窓に出す、最新の答え 1 つ。いつ替えるかは CueGlance が決める
 struct CueGlanceView: View {
     @ObservedObject var glance: CueGlance
-    @ObservedObject var cues: MeetingCues
-    /// 最後に答えが替わった時刻
-    @State private var changedAt: ContinuousClock.Instant?
+    var close: @MainActor () -> Void
+    /// 最後に出した答え。閉じた後の、消えていく間も見せる
+    @State private var last: MeetingCue?
+    /// 答えが替わったばかりか
+    @State private var changed = EdgeSettling()
+    @State private var hovering = false
+    @Environment(\.isAnswerAlone) private var isAlone
+    @Environment(\.hoversAnswer) private var hovers
 
     var body: some View {
-        if let cue = glance.shown, let answer = cue.answer {
-            let isThinking = cues.thinking != nil, hasRow = glance.hasNext || isThinking, hasBasis = !cue.isComplete || answer.kind == .answer
-            let bottom = hasRow ? 10 : EdgeAnswerMetrics.bottom
+        if let cue = glance.shown ?? last, let answer = cue.answer {
+            let source = source(of: cue, answer), showsSource = source != nil && (hovering || hovers), hasNext = isAlone && glance.hasNext
             Squeeze {
-                CueQuestion(text: cue.question).padding(.horizontal, EdgeAnswerMetrics.inset).padding(.top, EdgeAnswerMetrics.top)
+                CueQuestion(text: cue.question, isClosable: true).padding(.horizontal, EdgeAnswerMetrics.inset).padding(.top, EdgeAnswerMetrics.top)
                 SqueezedScroll {
-                    text(cue, answer)
+                    text(cue, answer, source: source)
                         .padding(.horizontal, EdgeAnswerMetrics.inset)
-                        .padding(.bottom, hasBasis ? 0 : bottom)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         // 答えごとに、初めて見せるときだけ動かす
                         .id(cue.id)
                 }
-                .squeezes(least: EdgeAnswerMetrics.least)
+                .squeezes(least: EdgeAnswerMetrics.headline)
                 // 答えが長くても、資料にない答えと書きかけの答えを見分けられるように、スクロールの外に置く
-                if hasBasis {
-                    basis(cue, answer)
-                        .edgeWipes(!glance.played.contains(cue.id), after: EdgeReveal.wipeDelays.source)
-                        .id(Seen(id: cue.id, isDone: cue.isComplete))
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, EdgeAnswerMetrics.inset)
-                        .padding(.bottom, bottom)
+                caution(cue, answer)
+                    .edgeWipes(!glance.played.contains(cue.id), after: EdgeReveal.wipeDelays.source)
+                    .id(Seen(id: cue.id, isDone: cue.isComplete))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, EdgeAnswerMetrics.inset)
+                if showsSource, let source {
+                    HStack(spacing: 5) {
+                        Image(systemName: source.symbol).font(.system(size: 11)).frame(width: 13, height: 13)
+                        Text(source.text).font(.ui(12)).lineLimit(1).truncationMode(.middle).help(source.text)
+                    }
+                    .foregroundStyle(Palette.textSecondary)
+                    .frame(maxWidth: .infinity, minHeight: 16, maxHeight: 16, alignment: .leading)
+                    .padding(.horizontal, EdgeAnswerMetrics.inset)
+                    .padding(.top, 7)
+                    // 1 行目の値として読み上げる
+                    .accessibilityHidden(true)
+                    .transition(.opacity.animation(.easeOut(duration: 0.12)))
                 }
-                if hasRow { next }
+                if hasNext { next } else if isAlone { Color.clear.frame(height: EdgeAnswerMetrics.bottom) }
             }
             .overlay(alignment: .topTrailing) {
-                EdgeIconButton(symbol: "xmark", help: glance.hasNext ? t("次の答えに替える", "Show the next answer") : t("この答えを閉じる", "Close this answer"), size: 24) { settled { glance.close() } }
-                    .padding(.top, 7)
-                    .padding(.trailing, 8)
+                EdgeIconButton(symbol: "xmark", help: glance.hasNext ? t("次の答えに替える", "Show the next answer") : t("この答えを閉じる", "Close this answer"), size: 24) { settled(close) }
+                    .padding(.top, EdgeAnswerMetrics.top + EdgeAnswerMetrics.question / 2 - 12)
+                    .padding(.trailing, 9.5)
             }
-            .onChange(of: cue.id) { changedAt = .now }
+            .contentShape(Rectangle())
+            .onHover { hovering = $0 }
+            .allowsHitTesting(glance.shown != nil)
+            .onReceive(glance.$shown) { if let shown = $0 { last = shown } }
+            .onChange(of: cue.id) { changed.start() }
             .task(id: Seen(id: cue.id, isDone: cue.state == .finished)) {
                 guard cue.state == .finished, (try? await Task.sleep(for: .seconds(1))) != nil else { return }
                 glance.played.insert(cue.id)
@@ -212,27 +246,25 @@ struct CueGlanceView: View {
     private struct Seen: Hashable { var id: Int, isDone: Bool }
 
     /// 答えが替わった所を続けて押しても、替わったばかりの答えまで閉じない
-    private func settled(_ action: () -> Void) {
-        guard changedAt.map({ .now - $0 > .seconds(max(0.6, NSEvent.doubleClickInterval)) }) ?? true else { return }
-        action()
-    }
+    private func settled(_ action: () -> Void) { if changed.isDone { action() } }
 
-    private func text(_ cue: MeetingCue, _ answer: CueAnswer) -> some View {
+    private func text(_ cue: MeetingCue, _ answer: CueAnswer, source: Source?) -> some View {
         let plays = !glance.played.contains(cue.id), delays = EdgeReveal.wipeDelays
         return VStack(alignment: .leading, spacing: 0) {
             if answer.kind == .notInMaterials {
-                Text(t("資料にありません", "Not in your documents")).edgeText(17, .medium, height: 24).foregroundStyle(Palette.textSecondary).padding(.top, 3).edgeWipes(plays, after: delays.headline)
+                Text(t("資料にありません", "Not in your documents")).edgeText(21, .medium, height: 29.4).foregroundStyle(Palette.textSecondary).padding(.vertical, 6).edgeWipes(plays, after: delays.headline)
             } else {
-                Text(answer.headline).edgeText(17, .semibold, height: 24).foregroundStyle(Palette.text).fixedSize(horizontal: false, vertical: true).inks(answer.headline).padding(.top, 3)
+                Text(answer.headline).edgeText(21, .semibold, height: 29.4).foregroundStyle(Palette.text).fixedSize(horizontal: false, vertical: true).inks(answer.headline).padding(.vertical, 6)
+                    .accessibilityValue(source.map { $0.label + $0.text } ?? "")
                     .edgeWipes(plays, after: delays.headline)
-                ForEach(Array(answer.points.enumerated()), id: \.offset) { _, point in
-                    HStack(alignment: .firstTextBaseline, spacing: 4) {
+                ForEach(Array(answer.points.enumerated()), id: \.offset) { i, point in
+                    HStack(alignment: .firstTextBaseline, spacing: 0) {
                         // 1 つだけなら、並びではない
-                        if answer.points.count > 1 { Text(verbatim: "・").font(.ui(13.5)).accessibilityHidden(true) }
-                        Text(point).edgeText(13.5, height: 20).fixedSize(horizontal: false, vertical: true).inks(point)
+                        if answer.points.count > 1 { Text(verbatim: "・").font(.ui(14)).accessibilityHidden(true) }
+                        Text(point).edgeText(14, height: 22.4).fixedSize(horizontal: false, vertical: true).inks(point)
                     }
                     .foregroundStyle(EdgePalette.say)
-                    .padding(.top, 4)
+                    .padding(.top, i == 0 ? 0 : 4)
                     .edgeWipes(plays, after: delays.points)
                 }
                 if let missing = answer.missing {
@@ -240,55 +272,51 @@ struct CueGlanceView: View {
                         .edgeText(12.5, height: 19)
                         .foregroundStyle(Palette.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
-                        .padding(.top, 4)
+                        .padding(.top, answer.points.isEmpty ? 0 : 4)
                         .edgeWipes(plays, after: delays.points)
                 }
             }
         }
     }
 
-    /// 答えの元。資料にない答えは、口に出す前に気付けるように印を付ける
+    /// 口に出す前に知らないと困ること。いつも出す
     @ViewBuilder
-    private func basis(_ cue: MeetingCue, _ answer: CueAnswer) -> some View {
+    private func caution(_ cue: MeetingCue, _ answer: CueAnswer) -> some View {
         if !cue.isComplete {
-            source(cue.state == .finished ? t("答えはここまでです", "The answer stops here") : t("続きと出典を待っています", "Waiting for the rest and its source"), nil)
-        } else if answer.kind == .answer {
-            switch cue.outcome.basis {
-            case .materials: source(cue.outcome.citations.first?.source ?? "", "doc.text", label: t("出典: ", "Source: "))
-            case .outside: EdgeAlertLine(text: CueMark.outside).padding(.top, 8)
-            default: source(t("この会議で前に話したことから", "From earlier in this meeting"), "text.bubble")
-            }
+            Text(cue.state == .finished ? t("答えはここまでです", "The answer stops here") : t("続きと出典を待っています", "Waiting for the rest and its source"))
+                .font(.ui(12)).lineLimit(1).foregroundStyle(Palette.textSecondary).frame(height: 16).padding(.top, 7)
+        } else if answer.kind == .answer, cue.outcome.basis == .outside {
+            EdgeAlertLine(text: CueMark.outside).padding(.top, 8)
         }
     }
 
-    private func source(_ text: String, _ symbol: String?, label: String = "") -> some View {
-        HStack(spacing: 5) {
-            if let symbol { Image(systemName: symbol).font(.system(size: 11)).frame(width: 13, height: 13).accessibilityHidden(true) }
-            Text(text).font(.ui(12)).lineLimit(1).truncationMode(.middle).help(text).accessibilityLabel(label + text)
+    private struct Source { var symbol: String, label = "", text: String }
+
+    /// 答えの元。確かめたいときに、答えに乗せると見える
+    private func source(of cue: MeetingCue, _ answer: CueAnswer) -> Source? {
+        guard cue.isComplete, answer.kind == .answer else { return nil }
+        return switch cue.outcome.basis {
+        case .materials: cue.outcome.citations.first.map { Source(symbol: "doc.text", label: t("出典: ", "Source: "), text: $0.source) }
+        case .outside: nil
+        default: Source(symbol: "text.bubble", text: t("この会議で前に話したことから", "From earlier in this meeting"))
         }
-        .foregroundStyle(Palette.textSecondary)
-        .frame(height: 16)
-        .padding(.top, 8)
     }
 
-    /// 読んでいる答えを替えずに、次があることだけを伝える
+    /// 答えだけの窓で、読んでいる答えを替えずに、次があることだけを伝える。開いた窓では、見出しに出る
     private var next: some View {
         HStack(spacing: 8) {
-            if glance.hasNext {
-                Text(t("次の答えがあります", "There’s another answer"))
-                Spacer(minLength: 0)
-                Button(t("次の答えを見る", "Show it")) { settled { glance.showNext() } }.buttonStyle(EdgeButtonStyle(kind: .small)).fixedSize()
-            } else {
-                Text(t("次の質問に答えています", "Answering the next question"))
-                EdgeDots()
-            }
+            Text(t("次の答えがあります", "There’s another answer"))
+            Spacer(minLength: 0)
+            Button(t("見る", "Show")) { settled { glance.showNext() } }.buttonStyle(EdgeButtonStyle(size: 12, inset: 7)).fixedSize()
         }
         .font(.ui(12))
         .foregroundStyle(Palette.textSecondary)
-        .padding(.horizontal, EdgeAnswerMetrics.inset)
+        .padding(.leading, EdgeAnswerMetrics.inset)
+        .padding(.trailing, EdgeAnswerMetrics.inset - 7)
         .frame(maxWidth: .infinity, alignment: .leading)
         .frame(height: EdgeAnswerMetrics.next)
-        .overlay(alignment: .top) { Rectangle().fill(EdgePalette.line).frame(height: 1).accessibilityHidden(true) }
+        .overlay(alignment: .top) { EdgeLine() }
+        .padding(.top, 12)
     }
 }
 
@@ -301,30 +329,25 @@ extension View {
     func squeezes(least: CGFloat = 0) -> some View { layoutValue(key: SqueezesKey.self, value: least) }
 }
 
-/// 縦に並べ、limit か渡された高さに収まらない分を、縮められる部品だけで分け合う。低い部品はそのままにし、高いものから縮める
+/// 縦に並べ、limit か渡された高さに収まらない分だけ、縮められる部品を縮める。下にあるものから先に、least まで縮める
 struct Squeeze: Layout {
     var limit = CGFloat.infinity
 
     private func heights(_ width: CGFloat?, _ height: CGFloat, _ subviews: Subviews) -> [CGFloat] {
         let natural = subviews.map { $0.sizeThatFits(ProposedViewSize(width: width, height: nil)).height }
-        guard natural.reduce(0, +) > height + 0.01 else { return natural }
-        var room = height, soft: [(index: Int, least: CGFloat)] = []
-        for (i, subview) in subviews.enumerated() {
-            guard let least = subview[SqueezesKey.self] else { room -= natural[i]; continue }
+        var over = natural.reduce(0, +) - height, result = natural
+        guard over > 0.01 else { return natural }
+        let soft = subviews.enumerated().compactMap { i, subview -> (index: Int, least: CGFloat)? in
             // 中にも Squeeze があれば、そこで縮められない分も残す
-            soft.append((i, min(natural[i], max(least, subview.sizeThatFits(ProposedViewSize(width: width, height: 0)).height))))
+            subview[SqueezesKey.self].map { (i, min(natural[i], max($0, subview.sizeThatFits(ProposedViewSize(width: width, height: 0)).height))) }
+        }
+        for (i, least) in soft.reversed() {
+            let part = min(over, natural[i] - least)
+            (result[i], over) = (result[i] - part, over - part)
         }
         // 残す分だけで場所を超えるなら、収めるほうを選ぶ。高さ 0 は、どこまで縮められるかを聞かれている
-        if height > 0, soft.reduce(0, { $0 + $1.least }) > max(0, room) { soft = soft.map { ($0.index, 0) } }
-        // 縮める部品の高さをそろえる線を、ちょうど収まる所まで下げる
-        func share(_ level: CGFloat) -> [CGFloat] { soft.map { max($0.least, min(natural[$0.index], level)) } }
-        var low: CGFloat = 0, high = max(0, room)
-        for _ in 0..<20 {
-            let level = (low + high) / 2
-            if share(level).reduce(0, +) > room { high = level } else { low = level }
-        }
-        var result = natural
-        for (one, height) in zip(soft, share(low)) { result[one.index] = height }
+        let left = soft.reduce(0) { $0 + $1.least }
+        if height > 0, over > 0.01, left > 0 { for (i, least) in soft { result[i] = least * max(0, left - over) / left } }
         return result
     }
 
@@ -347,14 +370,16 @@ struct SqueezedScroll<Content: View>: View {
     @ViewBuilder var content: Content
     @State private var cut = Cut()
 
-    private struct Cut: Equatable { var top = false, bottom = false }
+    private struct Cut: Equatable { var top = false, bottom: CGFloat = 0 }
 
     var body: some View {
         ScrollView { content.frame(maxWidth: .infinity, alignment: .leading) }
             .scrollIndicators(.never)
             .scrollBounceBehavior(.basedOnSize)
-            .onScrollGeometryChange(for: Cut.self) { Cut(top: $0.contentOffset.y > 1, bottom: $0.contentSize.height - $0.containerSize.height - $0.contentOffset.y > 1) } action: { cut = $1 }
-            .mask(EdgeFade(top: cut.top ? 12 : 0, bottom: cut.bottom ? 22 : 0))
+            .onScrollGeometryChange(for: Cut.self) { Cut(top: $0.contentOffset.y > 1, 
+                    // 1 行目しか見えない高さでは、その行を薄くしない
+                    bottom: $0.contentSize.height - $0.containerSize.height - $0.contentOffset.y > 1 ? min(22, $0.containerSize.height / 4) : 0) } action: { cut = $1 }
+            .mask(EdgeFade(top: cut.top ? 12 : 0, bottom: cut.bottom))
     }
 }
 

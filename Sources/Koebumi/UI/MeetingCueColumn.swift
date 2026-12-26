@@ -162,7 +162,7 @@ struct MeetingCueColumn: View {
                     CueNotices(cues: cues, materials: materials, showMaterials: { showsMaterials = true })
                     MeetingAskBox(asking: MeetingWindowAnswers.Asking(cues, note: cues.askingProblem),
                                   // 狭い列では、欄の中の案内とボタンが 1 行に入らない
-                                  isNarrow: width < (L10n.current == .en ? 345 : 300))
+                                  place: width < (L10n.current == .en ? 345 : 300) ? .narrow : .wide)
                 }
             } else {
                 introduction
@@ -684,9 +684,9 @@ private struct CueNotice<Buttons: View>: View {
     var body: some View {
         if isEdge {
             VStack(alignment: .leading, spacing: 0) {
-                if let question { CueQuestion(text: question).padding(.bottom, 6) }
+                if let question { CueQuestion(text: question).padding(.bottom, 4) }
                 EdgeAlertLine(text: text, lines: lines)
-                FlowLayout(spacing: 6) { buttons.padding(.top, 9) }.padding(.leading, 23)
+                FlowLayout(spacing: 6) { buttons.padding(.top, 8) }.padding(.leading, 23)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         } else {

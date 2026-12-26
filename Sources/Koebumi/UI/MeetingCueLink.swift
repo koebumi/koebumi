@@ -18,28 +18,14 @@ extension MeetingWindowAnswers.Asking {
     }
 }
 
-extension MeetingWindowAnswers.Waiting {
-    @MainActor
-    init(_ cues: MeetingCues) {
-        if let thinking = cues.thinking {
-            self = thinking
-        } else if cues.preparation != .ready, !cues.preparation.isBlocked {
-            self.init(text: t("資料を読んでいます", "Reading your documents"))
-        } else if cues.kind == .inPerson {
-            self.init(text: t("「直前の話に答える」を押すと、ここに答えます", "Press “Answer the last remark” for an answer here"))
-        } else {
-            // 質問かを確かめているだけのときは、文を替えない。相づちのたびにちらつく
-            self.init(text: t("質問が出ると、ここに答えます", "Answers appear here when a question comes up"))
-        }
-    }
-}
-
 extension MeetingCues {
-    /// 答えを待っている質問。書き始めた答えは含まない
-    var thinking: MeetingWindowAnswers.Waiting? {
+    /// 答えを待っている質問。新しい順。書き始めた答えは含まない
+    var pending: [MeetingCue] { isOn && isActive ? shown.filter { $0.state != .finished && $0.answer == nil } : [] }
+    /// 自分で頼んで、答えを待っている質問
+    var asking: MeetingWindowAnswers.Waiting? {
         guard isOn, isActive else { return nil }
-        if isCatchingUp { return .init(text: t("直前の話を聞き取っています", "Catching the last remark"), isThinking: true) }
-        return shown.first { $0.state != .finished && $0.answer == nil }.map { .init(question: $0.question, text: $0.progress, isThinking: true) }
+        if isCatchingUp { return .init(text: t("直前の話を聞き取っています", "Catching the last remark")) }
+        return pending.first { !$0.isAutomatic }.map { .init(question: $0.question, text: $0.progress) }
     }
 
     /// 会議の文字を送っているか。自動で答えていない間（対面の会議など）も、頼まれた質問を送っている間は含む
@@ -57,16 +43,28 @@ final class MeetingCueLink {
     private weak var answers: MeetingWindowAnswers?
     private let openPage: @MainActor () -> Void
     private var cancellables: Set<AnyCancellable> = []
-    /// 答えを待っている質問。「直前の話に答える」で、話の途中を文にしている間は、番号がまだない
-    private var pending: Set<Int> = []
-    private var isThinking = false
+    private var face = CueFace()
+    /// 前に見たときの、答えを待っている質問と、届いた答えの数
+    private var pending: Set<Int> = [], arrivals = 0
+    private var isThinking = false, isCatchingUp = false
+    /// 「資料にありません」を消す
+    private var fading: Task<Void, Never>?
 
     init(_ cues: MeetingCues, to answers: MeetingWindowAnswers, now: @escaping () -> ContinuousClock.Instant = { .now }, openPage: @escaping @MainActor () -> Void) {
         (self.cues, self.answers, self.openPage) = (cues, answers, openPage)
         glance = CueGlance(cues, now: now)
-        answers.$isPointerInside.removeDuplicates().sink { [glance] in if glance.isHovering != $0 { glance.isHovering = $0 } }.store(in: &cancellables)
+        glance.isCovered = true
+        answers.actions = .init(look: { [weak self] in self?.look() }, talk: { [weak self] in self?.talk() }, next: { [weak self] in self?.next() },
+                                previous: { [weak self] in self?.previous() }, readBack: { [weak self] in self?.face.isReadingBack = $0 })
+        answers.$isPointerInside.removeDuplicates().sink { [weak self] inside in
+            guard let self else { return }
+            // 窓の中身は、つまみに載せたときに作る。その前に、古い答えを下げる
+            if inside { age() }
+            if glance.isHovering != inside { glance.isHovering = inside }
+        }
+        .store(in: &cancellables)
         cues.desk.$listed.sink { [glance] in glance.listed = $0 }.store(in: &cancellables)
-        answers.$window.sink { [glance] in glance.window = $0 }.store(in: &cancellables)
+        answers.$window.sink { [weak self] in self?.open($0) }.store(in: &cancellables)
         // 知らせは変わる直前に届くので、次の回で読む
         cues.objectWillChange.merge(with: glance.objectWillChange, cues.settings.objectWillChange, answers.$window.map { _ in () }).receive(on: DispatchQueue.main)
             .sink { [weak self] in MainActor.assumeIsolated { self?.update() } }.store(in: &cancellables)
@@ -82,7 +80,8 @@ final class MeetingCueLink {
             if answers.answer != nil { answers.clear() }
             // オンに戻したときに、前の答えをまた出さない
             if glance.shown != nil { glance.dismiss() }
-            return
+            face.talk()
+            return showFace()
         }
         let asking = MeetingWindowAnswers.Asking(cues)
         if answers.asking.map({ !$0.looks(like: asking) }) ?? true { answers.asking = asking }
@@ -90,20 +89,23 @@ final class MeetingCueLink {
         if (answers.notice != nil) != cues.hasEdgeNotice {
             answers.notice = cues.hasEdgeNotice ? AnyView(CueNotices(cues: cues, materials: cues.materials, openPage: openPage).environmentObject(Navigation.shared)) : nil
         }
-        let waiting = MeetingWindowAnswers.Waiting(cues)
+        let waiting = cues.asking
         if answers.waiting != waiting { answers.waiting = waiting }
-        let questions = cues.shown.filter { $0.isAutomatic && $0.outcome.error == nil }.map { $0.question.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        let questions = cues.pending.map { $0.question.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
         if answers.questions != questions { answers.questions = questions }
         if answers.isSending != cues.isSending { answers.isSending = cues.isSending }
         show(in: answers)
+        showFace()
     }
 
-    /// 答えを考えているかを、つまみの光に伝える。質問かを確かめているだけの間は、光らせない（相づちのたびに光る）
+    /// 頼んだか、答えが届いたかを面に伝える。答えを考えているかは、つまみの光にも伝える。質問かを確かめているだけの間は、光らせない（相づちのたびに光る）
     private func think() {
-        let waiting = cues.isOn && cues.isActive ? Set(cues.shown.filter { $0.state != .finished && $0.answer == nil }.map(\.id)) : []
-        let on = !waiting.isEmpty || cues.isOn && cues.isActive && cues.isCatchingUp
+        let waiting = cues.pending, ids = Set(waiting.map(\.id)), catches = cues.isOn && cues.isActive && cues.isCatchingUp
+        if catches && !isCatchingUp || waiting.contains(where: { !$0.isAutomatic && !pending.contains($0.id) }) { face.ask() }
+        if glance.arrivals != arrivals { face.arrive() }
+        let on = !ids.isEmpty || catches
         let arrived = cues.shown.contains { pending.contains($0.id) && $0.answer != nil && $0.outcome.error == nil }
-        pending = waiting
+        (pending, isCatchingUp, arrivals) = (ids, catches, glance.arrivals)
         guard on != isThinking || arrived else { return }
         isThinking = on
         answers?.think(on, arrived)
@@ -115,12 +117,84 @@ final class MeetingCueLink {
             return
         }
         // CueGlanceView は自分で中身を替える。入れ直すと、答えの続きが届くたびに窓全体を描き直す
-        if answers.answer == nil { answers.answer = AnyView(CueGlanceView(glance: glance, cues: cues)) }
+        if answers.answer == nil { answers.answer = AnyView(CueGlanceView(glance: glance) { [weak self] in self?.close() }) }
         if !cues.settings.settings.meetingCueGlance {
             answers.lower()
         } else if glance.remaining > 0 {
             // 答えだけの窓が先に閉じて、わずかな残りをまた出すことがないように、少し長くする。開いた窓が閉じるときは、残っている分だけを出す
             answers.peek(glance.window == .open ? glance.remaining : max(EdgeHover.peekLeast, glance.remaining + 0.1))
         }
+    }
+
+    // MARK: 面
+
+    private func showFace() {
+        guard let answers else { return }
+        face.settle(hasAnswer: glance.shown != nil, isAsking: cues.asking != nil)
+        let isCovered = face.face != .answer
+        if glance.isCovered != isCovered { glance.isCovered = isCovered }
+        if answers.face != face.face { answers.face = face.face }
+        let isOn = cues.isOn && cues.isActive, left = glance.missingLeft
+        let status = isOn ? CueFace.status(face.face, hasAnswer: glance.shown != nil, hasNext: glance.hasNext, isThinking: isThinking, isMissing: left > 0,
+                                           isPreparing: cues.preparation != .ready && !cues.preparation.isBlocked) : nil
+        if answers.status != status { answers.status = status }
+        let hasPrevious = isOn && glance.previous != nil
+        if answers.hasPrevious != hasPrevious { answers.hasPrevious = hasPrevious }
+        fading?.cancel()
+        guard status == .missing else { return }
+        fading = Task { [weak self] in
+            if (try? await Task.sleep(for: .seconds(left + 0.05))) != nil { self?.showFace() }
+        }
+    }
+
+    /// 窓に出るものが変わる。新しい中身で並ぶ前に、面を決める
+    private func open(_ window: EdgeHover.Stage) {
+        let isPeeking = glance.window == .peek
+        if window == .open, !isPeeking { age() }
+        glance.window = window
+        // 答えだけの窓から開いたら、読んでいる答えのまま開く
+        if window == .open, isPeeking, glance.shown != nil { face.look() }
+        showFace()
+    }
+
+    private func age() {
+        glance.age()
+        if glance.shown == nil { showFace() }
+    }
+
+    // MARK: 利用者が選ぶ。次の描画までに面を替える
+
+    private func look() {
+        guard glance.shown != nil else { return }
+        face.look()
+        glance.isCovered = false
+        glance.look()
+        update()
+    }
+
+    private func talk() {
+        if face.face == .answer {
+            glance.isCovered = true
+            glance.putAway()
+            answers?.lower()
+        }
+        face.talk()
+        update()
+    }
+
+    private func next() {
+        glance.showNext()
+        update()
+    }
+
+    private func close() {
+        glance.close()
+        update()
+    }
+
+    private func previous() {
+        glance.showPrevious()
+        if glance.shown != nil { face.look() }
+        update()
     }
 }

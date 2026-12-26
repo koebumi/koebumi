@@ -546,6 +546,8 @@ struct CopyButton: View {
 enum MenuEntry {
     case item(String, symbol: String? = nil, checked: Bool = false, destructive: Bool = false, enabled: Bool = true, action: () -> Void)
     case header(String)
+    /// 押せない説明の文。長ければ折り返す
+    case note(String)
     case separator
 }
 
@@ -579,6 +581,22 @@ private struct MenuAnchorView: NSViewRepresentable {
 
 @MainActor
 enum MenuPresenter {
+    /// メニューの項目は、改行のある所でしか折り返さない。width に入る所で、先に分けておく
+    static func note(_ text: String, width: Double = 230) -> NSMenuItem {
+        let item = NSMenuItem(title: text, action: nil, keyEquivalent: ""), whole = NSAttributedString(string: text, attributes: [.font: NSFont.systemFont(ofSize: 11.5)])
+        let setter = CTTypesetterCreateWithAttributedString(whole)
+        var lines: [String] = [], start = 0
+        while start < whole.length {
+            let count = max(1, CTTypesetterSuggestLineBreak(setter, start, width))
+            lines.append((text as NSString).substring(with: NSRange(location: start, length: count)).trimmingCharacters(in: .whitespaces))
+            start += count
+        }
+        item.attributedTitle = NSAttributedString(string: lines.joined(separator: "\n"), attributes: [.font: NSFont.systemFont(ofSize: 11.5), .foregroundColor: NSColor.secondaryLabelColor])
+        item.setAccessibilityLabel(text)
+        item.isEnabled = false
+        return item
+    }
+
     static func present(_ entries: [MenuEntry], from anchor: MenuAnchor, trailing: Bool) {
         guard let view = anchor.view else { return }
         let menu = NSMenu()
@@ -589,6 +607,8 @@ enum MenuPresenter {
                 menu.addItem(.separator())
             case .header(let title):
                 menu.addItem(.sectionHeader(title: title))
+            case .note(let text):
+                menu.addItem(note(text))
             case let .item(title, symbol, checked, destructive, enabled, action):
                 let item = ClosureMenuItem(title: title, handler: action)
                 item.state = checked ? .on : .off
@@ -610,12 +630,17 @@ enum MenuPresenter {
 struct MenuButton<Label: View>: View {
     var trailing = false
     var entries: () -> [MenuEntry]
+    /// メニューを出す前と、閉じた後に伝える
+    var isPresenting: @MainActor (Bool) -> Void = { _ in }
     @ViewBuilder var label: Label
     @State private var anchor = MenuAnchor()
 
     var body: some View {
         Button {
+            isPresenting(true)
+            // メニューが閉じるまで戻らない
             MenuPresenter.present(entries(), from: anchor, trailing: trailing)
+            isPresenting(false)
         } label: {
             label
         }

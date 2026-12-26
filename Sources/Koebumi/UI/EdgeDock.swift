@@ -71,8 +71,8 @@ final class EdgeDock {
 
         init() {}
         /// `--snapshot` で、決まった状態を描く
-        init(side: EdgeSide, shown: EdgeHover.Stage, isPinned: Bool = false, isExpanded: Bool = false, touch: Touch = .none, light: EdgeLight = EdgeLight()) {
-            (self.side, self.shown, self.isPinned, self.isExpanded, self.touch, self.light) = (side, shown, isPinned, isExpanded, touch, light)
+        init(side: EdgeSide, shown: EdgeHover.Stage, isPinned: Bool = false, isExpanded: Bool = false, touch: Touch = .none, light: EdgeLight = EdgeLight(), room: CGFloat = .infinity) {
+            (self.side, self.shown, self.isPinned, self.isExpanded, self.touch, self.light, self.room) = (side, shown, isPinned, isExpanded, touch, light, room)
         }
     }
 
@@ -257,6 +257,13 @@ final class EdgeDock {
     func setPinned(_ on: Bool) { change { $0.pin(on, at: environment.now()) } }
     /// 読んでほしいことがある間、窓を閉じずに出す
     func setHeld(_ on: Bool) { change { $0.hold(on, at: environment.now()) } }
+    /// 理由がある間、ポインタが離れても窓を閉じない。なくなったら、今のポインタの場所から決め直す。
+    /// メニューを開いている間に窓が消えても、残さない
+    func keepOpen(_ reason: EdgeHover.Keep, _ on: Bool) {
+        guard hover.keeps.contains(reason) != on else { return }
+        hover.keep(reason, on, at: environment.now())
+        pointerMoved()
+    }
     /// 閉じていれば、窓の一部だけを出す。何を出すかは、窓の中身が State.shown で決める
     func peek(for seconds: Double) { change { $0.peek(for: seconds, at: environment.now()) } }
     func endPeek() { change { $0.endPeek() } }

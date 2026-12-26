@@ -29,14 +29,12 @@ enum EdgeWindowMetrics {
 
 /// 窓の中だけの色。小さい字と広い地が隣り合うので、ほかの画面より差を付ける
 enum EdgePalette {
-    /// 見出しと答えの場所の地
-    static let zone = Color.dynamic(0xf4f5f7, 0x26272b)
     static let line = Color.dynamic(0xe6e8ec, 0x2f3136)
     /// 相手の発言と、答えの補足。いちばん目立たせる答えの 1 行目（Palette.text）より、少しだけ弱い
     static let say = Color.dynamic(0x2b3036, 0xdcdfe3)
-    /// 自分の発言。読み返す必要が少ない
-    static let mine = Color.dynamic(0x565d65, 0xb4b9c1)
-    /// 書き起こしの中の、答えている質問
+    /// 録音中の丸
+    static let recording = Color.dynamic(0xd92d20, 0xf87171)
+    /// 書き起こしの中の、答えを考えている質問
     static let question = Color.dynamic(0x16a34a, 0x4ade80, lightAlpha: 0.16, darkAlpha: 0.2)
     static let border = Color.dynamic(0xd3d7dd, 0x45474e)
     static let hover = Color.dynamic(0x0b0f19, 0xffffff, lightAlpha: 0.05, darkAlpha: 0.075)
@@ -232,29 +230,31 @@ struct EdgeSurface<S: InsettableShape>: View {
 
 /// 窓の中のボタン
 struct EdgeButtonStyle: ButtonStyle {
-    /// field は、質問の欄の横に並べるボタン。small は、文の行の中に置くボタン
-    enum Kind { case plain, primary, outline, field, small }
+    /// field は、右の列で、質問の欄の横に並べるボタン
+    enum Kind { case plain, primary, outline, field }
     var kind = Kind.plain
+    /// 字の大きさと、字の左右の余白
+    var size: CGFloat = 12.5, inset: CGFloat = 10
 
-    func makeBody(configuration: Configuration) -> some View { Label(configuration: configuration, kind: kind) }
+    func makeBody(configuration: Configuration) -> some View { Label(configuration: configuration, style: self) }
 
     private struct Label: View {
         let configuration: ButtonStyleConfiguration
-        let kind: Kind
+        let style: EdgeButtonStyle
         @State private var hovering = false
         @Environment(\.isEnabled) private var isEnabled
 
         var body: some View {
-            let isField = kind == .field, isSolid = isField || kind == .small, shape = RoundedRectangle(cornerRadius: isField ? EdgeWindowMetrics.innerRadius : EdgeWindowMetrics.buttonRadius, style: .continuous)
+            let kind = style.kind, isField = kind == .field, shape = RoundedRectangle(cornerRadius: isField ? EdgeWindowMetrics.innerRadius : EdgeWindowMetrics.buttonRadius, style: .continuous)
             configuration.label
-                .font(.ui(12.5, .medium))
+                .font(.ui(style.size, .medium))
                 .lineLimit(1)
-                .foregroundStyle(kind == .primary ? Palette.inverseText : kind != .plain || hovering ? Palette.text : EdgePalette.say)
-                .padding(.horizontal, isField ? 12 : 10)
-                .frame(height: isField ? EdgeWindowMetrics.field : kind == .small ? 26 : EdgeWindowMetrics.button)
-                .background(shape.fill(configuration.isPressed || isSolid && hovering ? EdgePalette.selection : hovering || isSolid ? EdgePalette.hover : .clear))
+                .foregroundStyle(kind == .primary ? Palette.inverseText : Palette.text)
+                .padding(.horizontal, isField ? 12 : style.inset)
+                .frame(height: isField ? EdgeWindowMetrics.field : EdgeWindowMetrics.button)
+                .background(shape.fill(configuration.isPressed || isField && hovering ? EdgePalette.selection : hovering || isField ? EdgePalette.hover : .clear))
                 .background(shape.fill(kind == .primary ? Palette.inverse : .clear))
-                .overlay(shape.strokeBorder(kind == .outline || isSolid ? EdgePalette.border : .clear, lineWidth: 1))
+                .overlay(shape.strokeBorder(kind == .outline || isField ? EdgePalette.border : .clear, lineWidth: 1))
                 .contentShape(shape)
                 .opacity(isEnabled ? 1 : 0.4)
                 .onHover { hovering = $0 && isEnabled }
@@ -263,33 +263,52 @@ struct EdgeButtonStyle: ButtonStyle {
     }
 }
 
-/// 窓の中の、印だけのボタン
+/// 窓の中の、印だけのボタンの形。見出しと答えの中では 24 pt にする
+struct EdgeIconStyle: ButtonStyle {
+    var size = EdgeWindowMetrics.button
+    /// 押している間を伝える
+    var pressed: @MainActor (Bool) -> Void = { _ in }
+
+    func makeBody(configuration: Configuration) -> some View { Icon(configuration: configuration, style: self) }
+
+    private struct Icon: View {
+        let configuration: ButtonStyleConfiguration
+        let style: EdgeIconStyle
+        @State private var hovering = false
+
+        var body: some View {
+            let isLarge = style.size > 24
+            configuration.label
+                .font(.system(size: isLarge ? 13 : 11, weight: .medium))
+                .foregroundStyle(hovering ? Palette.text : isLarge ? EdgePalette.say : Palette.textSecondary)
+                .frame(width: style.size, height: style.size)
+                .background(RoundedRectangle(cornerRadius: isLarge ? EdgeWindowMetrics.buttonRadius : 7, style: .continuous).fill(hovering ? EdgePalette.hover : .clear))
+                .contentShape(Rectangle())
+                .onHover { hovering = $0 }
+                .motion(.hover, value: hovering)
+                .onChange(of: configuration.isPressed) { style.pressed(configuration.isPressed) }
+                .onDisappear { style.pressed(false) }
+        }
+    }
+}
+
 struct EdgeIconButton: View {
     var symbol: String
     var help: String
-    /// 選んである（固定など）
-    var isOn = false
     var size = EdgeWindowMetrics.button
     var action: @MainActor () -> Void
-    @State private var hovering = false
 
     var body: some View {
-        Button(action: action) {
-            Image(systemName: symbol)
-                .font(.system(size: size > 24 ? 13 : 11, weight: .medium))
-                .foregroundStyle(isOn || hovering ? Palette.text : size > 24 ? EdgePalette.say : Palette.textSecondary)
-                .frame(width: size, height: size)
-                .background(RoundedRectangle(cornerRadius: size > 24 ? EdgeWindowMetrics.buttonRadius : 7, style: .continuous)
-                    .fill(isOn ? EdgePalette.selection : hovering ? EdgePalette.hover : .clear))
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .help(help)
-        .accessibilityLabel(help)
-        .accessibilityAddTraits(isOn ? .isSelected : [])
-        .onHover { hovering = $0 }
-        .motion(.hover, value: hovering)
+        Button(action: action) { Image(systemName: symbol) }
+            .buttonStyle(EdgeIconStyle(size: size))
+            .help(help)
+            .accessibilityLabel(help)
     }
+}
+
+/// 窓の中を分ける線
+struct EdgeLine: View {
+    var body: some View { Rectangle().fill(EdgePalette.line).frame(height: 1).accessibilityHidden(true) }
 }
 
 /// 直してほしいことがある印
@@ -630,6 +649,8 @@ struct EdgeLightRing: View {
 /// 1 行の欄。端の窓では、押したときだけ、窓がキー入力を受ける。文があれば、右に送るボタンを出す
 struct EdgeTextField: View {
     var placeholder: String
+    /// 枠も地も付けない。窓の下の端に、幅いっぱいに置く
+    var isBare = false
     /// 送るボタンの名前
     var sendTitle: String
     @Binding var text: String
@@ -670,12 +691,12 @@ struct EdgeTextField: View {
             }
         }
         .animation(nil, value: isBlank)
-        .padding(.leading, 9)
-        .padding(.trailing, 5)
-        .frame(height: EdgeWindowMetrics.field)
-        .background(shape.fill(Palette.control))
-        .overlay(shape.strokeBorder(focused ? Palette.textSecondary : EdgePalette.border, lineWidth: focused ? 1.5 : 1))
-        .contentShape(shape)
+        .padding(.leading, isBare ? 14 : 9)
+        .padding(.trailing, isBare ? (isBlank ? 0 : 10) : 5)
+        .frame(height: isBare ? MeetingWindowView.field - 1 : EdgeWindowMetrics.field)
+        .background(shape.fill(isBare ? .clear : Palette.control))
+        .overlay { if !isBare { shape.strokeBorder(focused ? Palette.textSecondary : EdgePalette.border, lineWidth: focused ? 1.5 : 1) } }
+        .contentShape(Rectangle())
         // 字の上下の余白を押しても打ち始められる
         .onTapGesture { link.begin() }
         .motion(.hover, value: focused)

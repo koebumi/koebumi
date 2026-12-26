@@ -16,7 +16,7 @@ struct EdgeLook: Equatable {
 
 enum EdgeReveal {
     /// 何の動きか。画像では、種類ごとに決めた時刻で止める
-    enum Kind: Hashable { case opening, answer, thinking, ink, sending, confirming, place }
+    enum Kind: Hashable { case opening, answer, thinking, ink, sending, confirming }
 
     /// 窓が出るとき。order の小さい順に出す（答え 0、見出しと欄 1、発言は新しいほど先）
     static let openingTime = 0.36
@@ -35,35 +35,28 @@ enum EdgeReveal {
     static let wipeTime = 0.42, wipeDelays = (headline: 0.1, points: 0.2, source: 0.3)
     static func wipe(_ time: Double, after delay: Double) -> EdgeLook { EdgeLook(wipe: EdgeEase.clamp((time - delay) / wipeTime)) }
 
-    /// 自分の新しい発言。右下から大きくなる
-    static let lineTime = 0.3
-    static func pop(_ time: Double) -> EdgeLook {
-        let v = EdgeEase.out(time / lineTime)
-        return EdgeLook(opacity: v, scale: 0.86 + 0.14 * v)
-    }
-
-    /// 送った質問が、欄から答えの場所へ飛ぶ。share は進んだ割合、lift は弧の高さ
+    /// 送った質問が、欄から答えの面へ飛ぶ。share は進んだ割合、lift は弧の高さ
     static let flightTime = 0.38
     static func flight(_ time: Double) -> (share: Double, lift: Double) {
         let t = EdgeEase.clamp(time / flightTime), v = t * t * (3 - 2 * t)
         return (v, sin(v * .pi) * 10)
     }
 
-    /// 止める確認。share は 0 がふだん、1 が確認中。dir は、つまみのある向き（右が 1）
-    static func header(_ share: Double, dir: Double) -> EdgeLook { EdgeLook(opacity: EdgeEase.clamp(1 - share * 2.2), x: -dir * share * 10) }
-    /// 確認のボタン。つまみに近いほうが後
-    static func confirmButton(_ share: Double, _ order: Int, dir: Double) -> EdgeLook {
+    /// 会話と答えが入れ替わる秒数
+    static let faceTime = 0.18
+
+    /// 止める確認。share は 0 がふだん、1 が確認中。ボタンは左から順に、文は右から出る
+    static func header(_ share: Double) -> EdgeLook { EdgeLook(opacity: EdgeEase.clamp(1 - share * 2.2), x: share * 10) }
+    static func confirmButton(_ share: Double, _ order: Int) -> EdgeLook {
         let v = EdgeEase.clamp(share * 1.7 - 0.45 - Double(order) * 0.12, 0, 1.2)
-        return EdgeLook(opacity: EdgeEase.clamp(v), x: dir * (1 - v) * 18, scale: 0.88 + 0.12 * v)
+        return EdgeLook(opacity: EdgeEase.clamp(v), x: -(1 - v) * 18, scale: 0.88 + 0.12 * v)
     }
-    static func confirmText(_ share: Double, dir: Double) -> EdgeLook {
+    static func confirmText(_ share: Double) -> EdgeLook {
         let v = EdgeEase.clamp(share * 1.7 - 0.45, 0, 1.2)
-        return EdgeLook(opacity: EdgeEase.clamp(v), x: -dir * (1 - v) * 12)
+        return EdgeLook(opacity: EdgeEase.clamp(v), x: (1 - v) * 12)
     }
     static func dim(_ share: Double) -> Double { EdgeEase.clamp(1 - share * 0.6) }
     static let confirming = Animation.spring(response: 0.3, dampingFraction: 0.82)
-    /// 答えの場所の高さ
-    static let place = Animation.spring(response: 0.36, dampingFraction: 0.86)
 }
 
 /// 窓が出た回数と、最後に中身が替わった時刻
@@ -185,6 +178,18 @@ private struct EdgeOpens: ViewModifier {
             EdgeLook(opacity: EdgeReveal.opening(order, $0))
         }
     }
+}
+
+/// 中身が替わったばかりの所か。続けて 2 回押しても、同じ所に出た別のものを押さない
+struct EdgeSettling {
+    /// 待つ秒数
+    @MainActor static var length: Double { max(0.6, NSEvent.doubleClickInterval) }
+    private var at: ContinuousClock.Instant?
+
+    mutating func start() { at = .now }
+    /// 替わってからの秒数
+    var elapsed: Double? { at.map { (.now - $0) / .seconds(1) } }
+    @MainActor var isDone: Bool { elapsed.map { $0 > Self.length } ?? true }
 }
 
 // MARK: - 新しい字だけを濃くする
@@ -393,24 +398,21 @@ struct FreshInkVeil: View {
 
 // MARK: - 書き起こしの行の出方
 
-/// 書き起こしの行の出方。新しく出たときと、窓が出たとき。
-/// 行の数だけ並ぶので、2 つの動きを 1 つの部品にまとめ、動く行だけを withAnimation で動かす
+/// 窓が出たときの、書き起こしの行の出方。行の数だけ並ぶので、動く行だけを withAnimation で動かす
 /// （全部の行に `.animation(_:body:)` を付けると、話が続く間、開いた窓の CPU が 15% ほど増えた）
 struct TranscriptRowPlays: ViewModifier {
     /// 下から何番目か
     var distance: Int
     var opening: EdgeOpening?
-    /// 新しく出たときの秒数と、窓が出たときの秒数。窓が出るたびに、戻さずに続きの区間へ進める
-    @State private var line: Double
+    /// 窓が出てからの秒数。窓が出るたびに、戻さずに続きの区間へ進める
     @State private var entry: Double
     @Environment(\.edgeMoments) private var moments
     @Environment(\.isSnapshot) private var isSnapshot
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private static let length = EdgeReveal.openingTime
 
-    init(distance: Int, opening: EdgeOpening?, pops: Bool) {
+    init(distance: Int, opening: EdgeOpening?) {
         (self.distance, self.opening) = (distance, opening)
-        _line = State(initialValue: pops ? 0 : Self.length)
         _entry = State(initialValue: Self.start(opening) + (opening?.isNow == true ? 0 : Self.length))
     }
 
@@ -419,34 +421,25 @@ struct TranscriptRowPlays: ViewModifier {
     func body(content: Content) -> some View {
         let start = Self.start(opening)
         content
-            .modifier(Looks(line: isSnapshot ? Self.length : line, opening: isSnapshot ? start + (moments[.opening] ?? Self.length) : entry, start: start,
-                            distance: distance, isCalm: reduceMotion || Motion.isReduced))
+            .modifier(Looks(time: isSnapshot ? start + (moments[.opening] ?? Self.length) : entry, start: start, distance: distance, isCalm: reduceMotion || Motion.isReduced))
             .onAppear(perform: play)
             .onChange(of: opening?.count) { play() }
     }
 
     private func play() {
         let end = Self.start(opening) + Self.length
-        guard !isSnapshot, line < Self.length || entry < end else { return }
-        withAnimation(.linear(duration: Self.length)) { (line, entry) = (Self.length, end) }
+        guard !isSnapshot, entry < end else { return }
+        withAnimation(.linear(duration: Self.length)) { entry = end }
     }
 
     private struct Looks: ViewModifier, Animatable {
-        var line: Double, opening: Double
-        var start: Double
+        var time: Double, start: Double
         var distance: Int, isCalm: Bool
-
-        var animatableData: AnimatablePair<Double, Double> {
-            get { AnimatablePair(line, opening) }
-            set { (line, opening) = (newValue.first, newValue.second) }
-        }
+        var animatableData: Double { get { time } set { time = newValue } }
 
         func body(content: Content) -> some View {
-            var look = EdgeReveal.pop(line)
-            let entry = EdgeReveal.openingRow(distance, opening - start)
-            (look.opacity, look.y) = (look.opacity * entry.opacity, entry.y)
-            if isCalm { look = look.calm }
-            return content.scaleEffect(look.scale, anchor: .bottomTrailing).offset(x: look.x, y: look.y).opacity(look.opacity)
+            let full = EdgeReveal.openingRow(distance, time - start), look = isCalm ? full.calm : full
+            return content.offset(y: look.y).opacity(look.opacity)
         }
     }
 }

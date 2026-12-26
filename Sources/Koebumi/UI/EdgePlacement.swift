@@ -153,6 +153,9 @@ struct EdgeHover: Equatable {
     private(set) var isTyping = false
     /// 読んでほしいことがあり、閉じずに出している
     private(set) var isHeld = false
+    /// ポインタが離れても閉じない理由。メニューのボタンを押している、メニューが出ている
+    enum Keep { case press, menu }
+    private(set) var keeps: Set<Keep> = []
     private(set) var isInside = false
     /// 頼まれて、一部だけを出す。left は出しておく残りの秒数、since は数え始めた時刻（ポインタが載っていて止めている間は nil）
     private struct Peek: Equatable {
@@ -237,6 +240,11 @@ struct EdgeHover: Equatable {
         if on { closeAt = nil } else { settle(at: now) }
     }
 
+    mutating func keep(_ reason: Keep, _ on: Bool, at now: Double) {
+        if on { keeps.insert(reason) } else { keeps.remove(reason) }
+        settle(at: now)
+    }
+
     mutating func beginDrag() {
         isDragging = true
         (openAt, closeAt) = (nil, nil)
@@ -272,7 +280,7 @@ struct EdgeHover: Equatable {
 
     /// 離れていて、開いておく理由がなければ、少し後に閉じる
     private mutating func settle(at now: Double) {
-        guard isOpen, !isInside, !isPinned, !isTyping, !isHeld else { return closeAt = nil }
+        guard isOpen, !isInside, !isPinned, !isTyping, !isHeld, keeps.isEmpty else { return closeAt = nil }
         if closeAt == nil { closeAt = now + Self.closeDelay }
     }
 }
