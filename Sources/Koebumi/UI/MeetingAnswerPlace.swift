@@ -76,6 +76,15 @@ extension Text {
     }
 }
 
+private extension View {
+    /// 書いている途中の答えは、届いた字から濃くする
+    func inks(_ text: String) -> some View {
+        overlayPreferenceValue(Text.LayoutKey.self) { layouts in
+            if let layout = layouts.first { FreshInkVeil(text: text, layout: layout, ground: EdgePalette.zone) }
+        }
+    }
+}
+
 extension NSFont {
     /// SwiftUI の Text が 1 行に使う高さ
     var lineHeight: CGFloat { (ascender - descender + leading).rounded(.up) }
@@ -117,18 +126,29 @@ struct EdgeAlertLine: View {
     }
 }
 
+extension EnvironmentValues {
+    /// 送った質問が、欄から答えの場所へ飛んでいる途中か
+    @Entry var isQuestionFlying = false
+}
+
 /// 答えを考えている間
 private struct CueThinking: View {
     var question: String?
     var text: String
+    @Environment(\.isQuestionFlying) private var isFlying
 
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
-            if let question { CueQuestion(text: question) }
+            if let question {
+                CueQuestion(text: question).edgePlays(.thinking, 0.4, onAppear: true) { EdgeLook(opacity: EdgeReveal.fade($0)) }.id(question)
+                    // 送った文が飛んでくる間は、二重に見せない
+                    .opacity(isFlying ? 0 : 1)
+            }
             HStack(spacing: 8) {
                 Text(text).edgeText(13.5, height: 20).foregroundStyle(EdgePalette.say).lineLimit(1)
                 EdgeDots()
             }
+            .edgePlays(.thinking, 0.4, onAppear: true) { EdgeLook(opacity: EdgeReveal.fade($0, after: 0.15)) }
             .accessibilityElement(children: .combine)
         }
         .padding(.horizontal, EdgeAnswerMetrics.inset)
@@ -155,6 +175,8 @@ struct CueGlanceView: View {
                         .padding(.horizontal, EdgeAnswerMetrics.inset)
                         .padding(.bottom, hasRow ? 10 : EdgeAnswerMetrics.bottom)
                         .frame(maxWidth: .infinity, alignment: .leading)
+                        // 答えごとに、初めて見せるときだけ動かす
+                        .id(cue.id)
                 }
                 .squeezes()
                 if hasRow { next }
@@ -165,8 +187,14 @@ struct CueGlanceView: View {
                     .padding(.trailing, 8)
             }
             .onChange(of: cue.id) { changedAt = .now }
+            .task(id: Seen(id: cue.id, isDone: cue.state == .finished)) {
+                guard cue.state == .finished, (try? await Task.sleep(for: .seconds(1))) != nil else { return }
+                glance.played.insert(cue.id)
+            }
         }
     }
+
+    private struct Seen: Equatable { var id: Int, isDone: Bool }
 
     /// 答えが替わった所を続けて押しても、替わったばかりの答えまで閉じない
     private func settled(_ action: () -> Void) {
@@ -174,21 +202,23 @@ struct CueGlanceView: View {
         action()
     }
 
-    @ViewBuilder
     private func text(_ cue: MeetingCue, _ answer: CueAnswer) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
+        let plays = !glance.played.contains(cue.id), delays = EdgeReveal.wipeDelays
+        return VStack(alignment: .leading, spacing: 0) {
             if answer.kind == .notInMaterials {
-                Text(t("資料にありません", "Not in your documents")).edgeText(17, .medium, height: 24).foregroundStyle(Palette.textSecondary).padding(.top, 3)
+                Text(t("資料にありません", "Not in your documents")).edgeText(17, .medium, height: 24).foregroundStyle(Palette.textSecondary).padding(.top, 3).edgeWipes(plays, after: delays.headline)
             } else {
-                Text(answer.headline).edgeText(17, .semibold, height: 24).foregroundStyle(Palette.text).fixedSize(horizontal: false, vertical: true).padding(.top, 3)
+                Text(answer.headline).edgeText(17, .semibold, height: 24).foregroundStyle(Palette.text).fixedSize(horizontal: false, vertical: true).inks(answer.headline).padding(.top, 3)
+                    .edgeWipes(plays, after: delays.headline)
                 ForEach(Array(answer.points.enumerated()), id: \.offset) { _, point in
                     HStack(alignment: .firstTextBaseline, spacing: 4) {
                         // 1 つだけなら、並びではない
                         if answer.points.count > 1 { Text(verbatim: "・").font(.ui(13.5)).accessibilityHidden(true) }
-                        Text(point).edgeText(13.5, height: 20).fixedSize(horizontal: false, vertical: true)
+                        Text(point).edgeText(13.5, height: 20).fixedSize(horizontal: false, vertical: true).inks(point)
                     }
                     .foregroundStyle(EdgePalette.say)
                     .padding(.top, 4)
+                    .edgeWipes(plays, after: delays.points)
                 }
                 if let missing = answer.missing {
                     Text(t("資料にないこと: ", "Not in your documents: ") + missing)
@@ -196,9 +226,10 @@ struct CueGlanceView: View {
                         .foregroundStyle(Palette.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.top, 4)
+                        .edgeWipes(plays, after: delays.points)
                 }
             }
-            basis(cue, answer)
+            basis(cue, answer).edgeWipes(plays, after: delays.source).id(cue.isComplete)
         }
     }
 

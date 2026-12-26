@@ -9,6 +9,8 @@ final class CueGlance: ObservableObject {
     @Published private(set) var shown: MeetingCue?
     /// まだ出していない答えがある
     @Published private(set) var hasNext = false
+    /// もう見せ終わった答え。窓を開き直しても、左から見せる動きを繰り返さない
+    var played: Set<Int> = []
     /// 端の窓に、ポインタを載せているか
     var isHovering = false { didSet { if isHovering != oldValue { changed() } } }
     /// 端の窓に、今出ているもの

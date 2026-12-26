@@ -78,7 +78,7 @@ final class MeetingCueLink {
         // 録音を止めた後は、窓が消えていく間、中身をそのまま見せる。前の会議の答えは、次の会議が始まるときに CueGlance から消える
         guard let answers, cues.isActive || glance.shown == nil else { return }
         guard cues.isOn, cues.isActive else {
-            if cues.isActive { (answers.asking, answers.notice, answers.waiting, answers.isSending) = (nil, nil, nil, false) }
+            if cues.isActive { (answers.asking, answers.notice, answers.waiting, answers.isSending, answers.questions) = (nil, nil, nil, false, []) }
             if answers.answer != nil { answers.clear() }
             // オンに戻したときに、前の答えをまた出さない
             if glance.shown != nil { glance.dismiss() }
@@ -92,6 +92,8 @@ final class MeetingCueLink {
         }
         let waiting = MeetingWindowAnswers.Waiting(cues)
         if answers.waiting != waiting { answers.waiting = waiting }
+        let questions = cues.shown.filter { $0.isAutomatic && $0.outcome.error == nil }.map { $0.question.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        if answers.questions != questions { answers.questions = questions }
         if answers.isSending != cues.isSending { answers.isSending = cues.isSending }
         show(in: answers)
     }

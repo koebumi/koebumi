@@ -64,6 +64,8 @@ final class EdgeDock {
         let closed = PassthroughSubject<Void, Never>()
         /// 考えている間に縁を回る光。変わるのは、回り始めと終わりだけ
         @Published fileprivate(set) var light = EdgeLight()
+        /// 窓が出た回数。中身を順に見せるのに使う
+        @Published fileprivate(set) var opening = EdgeOpening()
         /// 今の画面で、窓に使える高さ
         @Published fileprivate(set) var room = CGFloat.infinity
 
@@ -450,6 +452,8 @@ final class EdgeDock {
         isClosing = false
         windowPanel.isLeaving = false
         if state.shown != stage {
+            // 閉じた所からなら全部を、答えだけの窓からなら、足す部品だけを順に見せる
+            state.opening = EdgeOpening(count: state.opening.count + (isNew ? 1 : 0), at: Date())
             state.shown = stage
             // 入れ直すと、次の描画を待たずに、新しい中身で並ぶ。待つと、前の中身の大きさで置き、読んでいる答えが 1 コマ跳ねる
             windowHosting.rootView = windowHosting.rootView

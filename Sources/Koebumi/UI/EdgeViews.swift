@@ -36,6 +36,8 @@ enum EdgePalette {
     static let say = Color.dynamic(0x2b3036, 0xdcdfe3)
     /// 自分の発言。読み返す必要が少ない
     static let mine = Color.dynamic(0x565d65, 0xb4b9c1)
+    /// 書き起こしの中の、答えている質問
+    static let question = Color.dynamic(0x16a34a, 0x4ade80, lightAlpha: 0.16, darkAlpha: 0.2)
     static let border = Color.dynamic(0xd3d7dd, 0x45474e)
     static let hover = Color.dynamic(0x0b0f19, 0xffffff, lightAlpha: 0.05, darkAlpha: 0.075)
     static let selection = Color.dynamic(0x0b0f19, 0xffffff, lightAlpha: 0.085, darkAlpha: 0.13)
@@ -634,11 +636,19 @@ struct EdgeTextField: View {
     var submit: @MainActor (String) -> Bool
     @State private var focused = false
     @State private var link = EdgeFieldLink()
+    /// 送った回数
+    @State private var sent = 0
 
     var body: some View {
         let isBlank = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, shape = RoundedRectangle(cornerRadius: EdgeWindowMetrics.innerRadius, style: .continuous)
         HStack(spacing: 4) {
-            EdgeField(placeholder: placeholder, text: $text, focused: $focused, link: link, submit: submit)
+            EdgeField(placeholder: placeholder, text: $text, focused: $focused, link: link) { question in
+                guard submit(question) else { return false }
+                sent += 1
+                return true
+            }
+            // 送った文が離れてから、案内の文が戻る。続けて打ち始めた字は、待たせない
+            .edgePlays(.sending, 0.47, trigger: sent) { [isBlank] in EdgeLook(opacity: isBlank ? EdgeReveal.fade($0, after: 0.22) : 1) }
             // 出入りを動かすと、消えていく途中のボタンが 0.1 秒ほど押せる
             if !isBlank {
                 Button { link.send() } label: {

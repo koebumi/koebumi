@@ -441,3 +441,81 @@ private extension EdgeWindowMotion { var rested: Self? { var copy = self; return
         #expect(count(dock.tabPanel.contentView?.layer) + count(dock.windowPanel.contentView?.layer) <= first)
     }
 }
+
+/// 窓の中の動き
+@MainActor
+@Suite(.serialized) struct EdgeRevealTests {
+    @Test func 変わっていない字は動かさない() {
+        var ink = FreshInk("来週の月曜に")
+        #expect(ink.fresh(at: 0).isEmpty, "初めから出ている字は動かさない")
+        ink.set("来週の火曜に送ります", at: 10)
+        #expect(ink.fresh(at: 10).map(\.index).sorted() == [3, 6, 7, 8, 9])
+        for i in [0, 1, 2, 4, 5] { #expect(ink.opacity(i, at: 10) == 1) }
+        #expect(ink.opacity(3, at: 10) == 0 && ink.opacity(3, at: 10.12) > 0.5)
+        #expect(ink.fresh(at: 10.6).isEmpty)
+    }
+
+    @Test func 途中で文が変わっても出ている字は続きから濃くなる() {
+        var ink = FreshInk("")
+        ink.set("あい", at: 0)
+        let before = ink.opacity(0, at: 0.1)
+        ink.set("ああい", at: 0.1)
+        #expect(ink.opacity(0, at: 0.1) == before || ink.opacity(1, at: 0.1) == before)
+        // まとめて届いても、待たせるのは 0.3 秒まで
+        var many = FreshInk("")
+        many.set(String(repeating: "字", count: 200), at: 0)
+        #expect(many.births.max()! <= FreshInk.longest && many.fresh(at: 0.55).isEmpty)
+    }
+
+    @Test func 緑の印は出た字のすぐ後ろを進む() {
+        var ink = FreshInk("では")
+        ink.set("では明日まで", at: 0)
+        #expect(ink.markIndex(at: -0.01) == 1)
+        #expect(ink.markIndex(at: 0.05) == 3)
+        #expect(ink.markIndex(at: 1) == 5)
+    }
+
+    @Test func どの動きも終わりには落ち着いた形になる() {
+        #expect(EdgeReveal.openingRow(5, EdgeReveal.openingTime) == EdgeLook())
+        #expect(EdgeReveal.opening(1, 0) == 0 && EdgeReveal.opening(EdgeReveal.rowOrder(9), EdgeReveal.openingTime) == 1)
+        for delay in [0.1, 0.2, 0.3] { #expect(EdgeReveal.wipe(delay + EdgeReveal.wipeTime, after: delay).wipe > 0.999 && EdgeReveal.wipe(delay, after: delay).wipe == 0) }
+        for isMine in [true, false] { #expect(EdgeReveal.line(isMine: isMine, 0.3) == EdgeLook()) }
+        #expect(EdgeReveal.flight(0).share == 0 && EdgeReveal.flight(0.38).share == 1 && EdgeReveal.flight(0.19).lift > 9)
+        #expect(EdgeReveal.header(0, dir: 1) == EdgeLook() && EdgeReveal.header(1, dir: 1).opacity == 0)
+        for order in 0..<2 { #expect(EdgeReveal.confirmButton(0, order, dir: 1).opacity == 0 && EdgeReveal.confirmButton(1, order, dir: 1).opacity == 1) }
+        // 動きを減らす設定では、位置と大きさを変えない
+        #expect(EdgeReveal.line(isMine: true, 0.1).calm.scale == 1 && EdgeReveal.openingRow(0, 0.1).calm.y == 0)
+    }
+
+    @Test func 前の行を並べ直しても動かさない() {
+        func place(_ id: Int, _ speaker: Utterance.Speaker = .others) -> TranscriptPlace {
+            TranscriptPlace(item: .row(TranscriptRow(utterance: Utterance(id: id, speaker: speaker, start: Double(id), end: Double(id) + 1, text: "文 \(id)"), showsSpeaker: true)))
+        }
+        func draft(_ id: Int, _ text: String, _ speaker: Utterance.Speaker = .others) -> TranscriptPlace {
+            let drafts = MeetingDrafts()
+            drafts.show([DraftSpan(id: id, start: 90, end: 91, text: text)], for: speaker)
+            return TranscriptPlace(item: .draft(drafts.rows[0], showsSpeaker: false))
+        }
+        let arrivals = TranscriptArrivals(), old = (0..<3).map { place($0) }, line = draft(1, "途中の")
+        arrivals.note(old, isStill: false)
+        #expect(!arrivals.isNew(old[2].id), "窓を開いたときの行")
+        arrivals.note(old + [line], isStill: false)
+        #expect(arrivals.isNew(line.id))
+        arrivals.note(old + [place(3)], isStill: false)
+        #expect(!arrivals.isNew(place(3).id) && arrivals.draft(of: place(3).id) == "途中の", "仮の文から替わった行は、違う字だけを動かす")
+        arrivals.note(old + [place(3), place(4, .me)], isStill: false)
+        #expect(arrivals.isNew(place(4).id))
+        arrivals.note(old + [place(3), place(4, .me), place(5)], isStill: true)
+        #expect(!arrivals.isNew(place(5).id), "読み返している間")
+    }
+
+    @Test func 新しい字だけを覆う() {
+        let veil = FreshInkVeil.Veil("来週"), rects = (0..<4).map { CGRect(x: Double($0) * 14, y: 0, width: 14, height: 16) }
+        veil.show("来週", Array(rects.prefix(2)), [], .white, isStill: false)
+        #expect(veil.count == 0)
+        veil.show("来週まで", rects, [], .white, isStill: false)
+        #expect(veil.count == 2)
+        veil.show("来週までに", rects, [], .white, isStill: true)
+        #expect(veil.count == 0)
+    }
+}

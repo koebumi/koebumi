@@ -231,6 +231,8 @@ final class MeetingWindowAnswers: ObservableObject {
     @Published var waiting: Waiting?
     /// 相手の発言を送っているか
     @Published var isSending = false
+    /// 会議で出て、答えを出した質問。書き起こしの中に印を付ける
+    @Published var questions: [String] = []
     /// nil なら、答えの場所も質問の欄も出さない
     @Published var asking: Asking?
     /// 答えを出している窓かつまみに、ポインタが載っているか。載っている間は、答えを替えない
@@ -369,6 +371,9 @@ struct MeetingWindowView: View {
     @EnvironmentObject private var dock: EdgeDock.State
     /// 答えの場所の高さ。書き起こしは、この下から見せる
     @State private var placeHeight: CGFloat = 0
+    /// 欄から答えの場所へ飛んでいる、送ったばかりの質問
+    @State private var flight: Flight?
+    @Environment(\.edgeMoments) private var moments
 
     /// 質問に答える機能がオンのときと、オフのときの、窓の高さ。中身が変わっても変えない
     static let height: CGFloat = 420, plainHeight: CGFloat = 300
@@ -404,10 +409,14 @@ struct MeetingWindowView: View {
         let isOpen = dock.shown != .peek, asking = answers.asking, field = asking == nil ? 0 : Self.field
         let height = min(asking == nil ? Self.plainHeight : Self.height, dock.room)
         let hasPlace = isOpen ? MeetingAnswerPlace.isNeeded(controller, answers) : true
-        let dim = model.isConfirming ? 0.4 : 1
+        let confirming = model.isConfirming, shownTop = moments[.place].map { CGFloat($0) } ?? placeHeight
+        // 見せる高さだけをばねで動かす。書き起こしの余白まで動かすと、並べ直しが続いて発言が跳ねる（withAnimation では、同じ回の変更が全部動いた）
+        let growth = isOpen && !dock.opening.isNow && !Motion.isReduced ? EdgeReveal.place : nil
+        func dim(_ share: Double) -> EdgeLook { EdgeLook(opacity: EdgeReveal.dim(share)) }
         return VStack(spacing: 0) {
             if isOpen {
                 MeetingWindowHeader(model: model, isSending: answers.isSending, canAsk: answers.asking != nil)
+                    .edgeOpens(1)
                     .background(EdgePalette.zone.padding(.horizontal, -Self.spill).padding(.top, -Self.spill))
                     .overlay(alignment: .bottom) { if !hasPlace { line } }
                     .accessibilitySortPriority(1)
@@ -416,22 +425,51 @@ struct MeetingWindowView: View {
                 if isOpen {
                     transcript
                         .environment(\.transcriptTop, hasPlace ? placeHeight : 0)
+                        .environment(\.transcriptFade, .init(top: hasPlace ? shownTop : 0, animation: growth))
+                        .environment(\.askedQuestions, answers.questions)
                         .frame(height: max(0, height - Self.header - field))
-                        .opacity(dim)
+                        .edgeConfirms(confirming, dim)
                         .accessibilitySortPriority(3)
                 }
                 if hasPlace {
                     MeetingAnswerPlace(controller: controller, answers: answers, limit: max(60, height - Self.header - field - Self.leastTranscript))
-                        .opacity(isOpen ? dim : 1)
+                        .environment(\.isQuestionFlying, (flight ?? stillFlight) != nil)
+                        .fixedSize(horizontal: false, vertical: true)
                         .onGeometryChange(for: CGFloat.self, of: \.size.height) { placeHeight = $0 }
+                        // 中身は伸びた後の場所に置いたまま、見せる高さだけを広げる。答えだけの窓は、窓の枠が動く
+                        .animation(growth) { $0.frame(height: isOpen && shownTop > 0 ? shownTop : nil, alignment: .top) }
+                        .clipped()
+                        .edgeOpens(0, staysFromPeek: true)
+                        .edgeConfirms(confirming && isOpen, dim)
                         .background(EdgePalette.zone.padding(.horizontal, -Self.spill).padding(.top, isOpen ? 0 : -Self.spill).padding(.bottom, isOpen ? 0 : -500))
                         .overlay(alignment: .bottom) { if isOpen { line } }
                         .accessibilitySortPriority(4)
                 }
             }
             if isOpen, let asking {
-                MeetingAskBox(asking: asking).padding(EdgeWindowMetrics.inset).opacity(dim).accessibilitySortPriority(2)
+                MeetingAskBox(asking: asking, sent: { fly($0) }).padding(EdgeWindowMetrics.inset).edgeOpens(1).edgeConfirms(confirming, dim).accessibilitySortPriority(2)
             }
+        }
+        .environment(\.edgeOpening, dock.opening)
+        .overlay(alignment: .topLeading) { if isOpen, let flight = flight ?? stillFlight { FlyingQuestion(text: flight.text, from: height - field / 2).id(flight.id) } }
+    }
+
+    private struct Flight: Equatable { var id = UUID(), text: String }
+
+    /// 画像の書き出しで、飛んでいる途中を描く
+    private var stillFlight: Flight? {
+        guard moments[.sending].map({ $0 < EdgeReveal.flightTime }) == true else { return nil }
+        return answers.waiting?.question.map { Flight(text: $0) }
+    }
+
+    /// 質問を送った。答えの場所がその質問に替わるときだけ、文を飛ばす
+    private func fly(_ question: String) {
+        guard answers.answer == nil, answers.notice == nil, controller.warnings.isEmpty, !Motion.isReduced else { return }
+        let new = Flight(text: question)
+        flight = new
+        Task {
+            try? await Task.sleep(for: .seconds(EdgeReveal.flightTime))
+            if flight == new { flight = nil }
         }
     }
 
@@ -479,17 +517,58 @@ struct MeetingWindowView: View {
     }
 }
 
+/// 欄から、答えの場所の質問の行へ飛ぶ文。from は、欄の真ん中の高さ
+struct FlyingQuestion: View {
+    var text: String
+    var from: CGFloat
+    @State private var hasStarted = false
+    @Environment(\.edgeMoments) private var moments
+
+    /// 欄の字の左の端と、質問の行の左の端・真ん中の高さ
+    private static let start: CGFloat = EdgeWindowMetrics.inset + 11, end = CGPoint(x: EdgeAnswerMetrics.inset, y: MeetingWindowView.header + EdgeAnswerMetrics.top + 8.5)
+
+    var body: some View {
+        Color.clear.frame(width: 0, height: 0)
+            .animation(.linear(duration: EdgeReveal.flightTime)) {
+                $0.modifier(Path(time: moments[.sending] ?? (hasStarted ? EdgeReveal.flightTime : 0), text: text, start: CGPoint(x: Self.start, y: from), end: Self.end))
+            }
+            .onAppear { hasStarted = true }
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+
+    private struct Path: ViewModifier, Animatable {
+        var time: Double
+        var text: String
+        var start: CGPoint, end: CGPoint
+        var animatableData: Double { get { time } set { time = newValue } }
+
+        func body(content: Content) -> some View {
+            let (share, lift) = EdgeReveal.flight(time)
+            content.overlay(alignment: .leading) {
+                Text(text).font(.ui(13.5)).lineLimit(1)
+                    .foregroundStyle(Palette.text.mix(with: Palette.textSecondary, by: share))
+                    .frame(width: EdgeWindowMetrics.width - 60, alignment: .leading)
+                    .scaleEffect(EdgeEase.mix(1, 0.89, share), anchor: .leading)
+                    .offset(x: EdgeEase.mix(start.x, end.x, share), y: EdgeEase.mix(start.y, end.y, share) - lift)
+            }
+        }
+    }
+}
+
 /// 質問の欄と「直前の話に答える」。端の窓と、録音中の画面の右の列で使う
 struct MeetingAskBox: View {
     var asking: MeetingWindowAnswers.Asking
     /// 狭い所では、「直前の話に答える」を欄の下に置く
     var isNarrow: Bool
     @ObservedObject private var desk: CueDesk
+    /// 打った質問が受け取られた
+    var sent: @MainActor (String) -> Void
     /// 最後に質問を送った時刻
     @State private var sentAt: ContinuousClock.Instant?
 
-    init(asking: MeetingWindowAnswers.Asking, isNarrow: Bool = false) {
-        (self.asking, self.isNarrow, desk) = (asking, isNarrow, asking.desk)
+    init(asking: MeetingWindowAnswers.Asking, isNarrow: Bool = false, sent: @escaping @MainActor (String) -> Void = { _ in }) {
+        (self.asking, self.isNarrow, self.sent, desk) = (asking, isNarrow, sent, asking.desk)
     }
 
     var body: some View {
@@ -498,7 +577,11 @@ struct MeetingAskBox: View {
             HStack(spacing: 8) {
                 field
                 // 打ち始めたら、欄に場所を譲る
-                if !isNarrow, isBlank { answerNow.buttonStyle(EdgeButtonStyle(kind: .field)).fixedSize().transition(.identity) }
+                if !isNarrow, isBlank {
+                    answerNow.buttonStyle(EdgeButtonStyle(kind: .field)).fixedSize()
+                        .edgePlays(.sending, 0.55, onAppear: sentAt.map { .now - $0 < .seconds(0.2) } ?? false) { EdgeLook(opacity: EdgeReveal.fade($0, after: 0.3)) }
+                        .transition(.identity)
+                }
             }
             .animation(nil, value: isBlank)
             if isNarrow { answerNow.buttonStyle(EdgeButtonStyle(kind: .outline)) }
@@ -513,6 +596,7 @@ struct MeetingAskBox: View {
                       canSend: asking.problem == nil) { question in
             guard asking.problem == nil, asking.ask(question) else { return false }
             sentAt = .now
+            sent(question)
             return true
         }
     }
@@ -555,67 +639,89 @@ struct MeetingWindowHeader: View {
     @EnvironmentObject private var dock: EdgeDock.State
     @AccessibilityFocusState private var keepFocused: Bool
 
+    /// つまみのある向き。右が 1
+    private var dir: Double { dock.side == .right ? 1 : -1 }
+
+    /// ふだんの行と確認の行を重ねておき、入れ替える。押せるのは、いつも片方だけ
     var body: some View {
-        HStack(spacing: 4) {
-            if dock.side == .right {
-                far
-                Spacer(minLength: 0)
-                near
-            } else {
-                near
-                Spacer(minLength: 0)
-                far
-            }
+        let confirming = model.isConfirming
+        ZStack {
+            row { far } near: { near }
+                .edgeConfirms(confirming) { [dir] in EdgeReveal.header($0, dir: dir) }
+                .allowsHitTesting(!confirming)
+                .accessibilityHidden(confirming)
+            row { question } near: { choices }
+                .allowsHitTesting(confirming)
+                // 見えない「止める」を、キーボードでも押させない
+                .disabled(!confirming)
+                .accessibilityHidden(!confirming)
         }
         .padding(.horizontal, EdgeWindowMetrics.inset)
         .frame(height: 44)
         .onChange(of: model.isConfirming, initial: true) { _, confirming in if confirming { keepFocused = true } }
     }
 
+    private func row(@ViewBuilder far: () -> some View, @ViewBuilder near: () -> some View) -> some View {
+        HStack(spacing: 4) {
+            if dock.side == .right {
+                far()
+                Spacer(minLength: 0)
+                near()
+            } else {
+                near()
+                Spacer(minLength: 0)
+                far()
+            }
+        }
+    }
+
     /// 1 回目に押した所には、ボタンを置かない。続けて 2 回押しても止まらない
+    private var question: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(t("記録を止めますか？", "Stop recording?")).font(.ui(13, .semibold)).foregroundStyle(Palette.text).frame(height: 17)
+            Text(t("止めると、続きは録れません", "You can’t resume it")).font(.ui(11.5)).foregroundStyle(Palette.textSecondary).frame(height: 15)
+        }
+        .fixedSize()
+        .padding(.horizontal, 6)
+        .accessibilityElement(children: .combine)
+        .edgeConfirms(model.isConfirming) { [dir] in EdgeReveal.confirmText($0, dir: dir) }
+    }
+
     @ViewBuilder
     private var far: some View {
-        if model.isConfirming {
-            VStack(alignment: .leading, spacing: 0) {
-                Text(t("記録を止めますか？", "Stop recording?")).font(.ui(13, .semibold)).foregroundStyle(Palette.text).frame(height: 17)
-                Text(t("止めると、続きは録れません", "You can’t resume it")).font(.ui(11.5)).foregroundStyle(Palette.textSecondary).frame(height: 15)
+        if dock.side == .left { elapsed }
+        Button { model.isConfirming = true } label: {
+            HStack(spacing: 7) {
+                RoundedRectangle(cornerRadius: 2, style: .continuous).frame(width: 9, height: 9)
+                Text(t("止める", "Stop"))
             }
-            .fixedSize()
-            .padding(.horizontal, 6)
-            .accessibilityElement(children: .combine)
-        } else {
-            if dock.side == .left { elapsed }
-            Button { model.isConfirming = true } label: {
-                HStack(spacing: 7) {
-                    RoundedRectangle(cornerRadius: 2, style: .continuous).frame(width: 9, height: 9)
-                    Text(t("止める", "Stop"))
-                }
-            }
-            .buttonStyle(EdgeButtonStyle())
-            .accessibilityLabel(t("記録を止める", "Stop recording"))
-            .fixedSize()
-            if dock.side == .right { elapsed }
         }
+        .buttonStyle(EdgeButtonStyle())
+        .accessibilityLabel(t("記録を止める", "Stop recording"))
+        .fixedSize()
+        if dock.side == .right { elapsed }
+    }
+
+    @ViewBuilder
+    private var choices: some View {
+        if dock.side == .left { yes }
+        // はじめに選ばれているのは、続けるほう
+        Button(t("続ける", "Keep recording")) { model.isConfirming = false }
+            .buttonStyle(EdgeButtonStyle(kind: .primary))
+            .keyboardShortcut(model.isConfirming ? .defaultAction : nil)
+            .accessibilityFocused($keepFocused)
+            .accessibilityHint(t("録音を止めずに続けます", "The recording won’t stop"))
+            .fixedSize()
+            .edgeConfirms(model.isConfirming) { [dir] in EdgeReveal.confirmButton($0, 0, dir: dir) }
+        if dock.side == .right { yes }
     }
 
     @ViewBuilder
     private var near: some View {
-        if model.isConfirming {
-            if dock.side == .left { yes }
-            // はじめに選ばれているのは、続けるほう
-            Button(t("続ける", "Keep recording")) { model.isConfirming = false }
-                .buttonStyle(EdgeButtonStyle(kind: .primary))
-                .keyboardShortcut(.defaultAction)
-                .accessibilityFocused($keepFocused)
-                .accessibilityHint(t("録音を止めずに続けます", "The recording won’t stop"))
-                .fixedSize()
-            if dock.side == .right { yes }
-        } else {
-            // つまみに近いほうから、ページ・固定の順
-            if dock.side == .left { page }
-            EdgeIconButton(symbol: dock.isPinned ? "pin.fill" : "pin", help: t("開いたままにする", "Keep open"), isOn: dock.isPinned) { model.actions.pin(!dock.isPinned) }
-            if dock.side == .right { page }
-        }
+        // つまみに近いほうから、ページ・固定の順
+        if dock.side == .left { page }
+        EdgeIconButton(symbol: dock.isPinned ? "pin.fill" : "pin", help: t("開いたままにする", "Keep open"), isOn: dock.isPinned) { model.actions.pin(!dock.isPinned) }
+        if dock.side == .right { page }
     }
 
     @ViewBuilder
@@ -673,6 +779,7 @@ struct MeetingWindowHeader: View {
         .buttonStyle(EdgeButtonStyle(kind: .outline))
         .accessibilityHint(t("録音を止めて、残りを書き起こします", "Stops recording and transcribes the rest"))
         .fixedSize()
+        .edgeConfirms(model.isConfirming) { [dir] in EdgeReveal.confirmButton($0, 1, dir: dir) }
     }
 
     private var page: some View {
