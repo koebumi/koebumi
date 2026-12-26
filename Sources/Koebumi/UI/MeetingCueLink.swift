@@ -42,8 +42,8 @@ extension MeetingCues {
         return shown.first { $0.state != .finished && $0.answer == nil }.map { .init(question: $0.question, text: $0.progress, isThinking: true) }
     }
 
-    /// 相手の発言を送っているか。対面の会議では、頼んだときだけ送る
-    var isSending: Bool { isAutomatic && preparation == .ready && hearingProblem == nil }
+    /// 会議の文字を送っているか。自動で答えていない間（対面の会議など）も、頼まれた質問を送っている間は含む
+    var isSending: Bool { isAutomatic && preparation == .ready && hearingProblem == nil || isActive && cues.contains { $0.state == .running } }
     /// 端の窓の答えの場所に、案内を出すか
     var hasEdgeNotice: Bool { needsAttention || isOn && askingProblem != nil }
 }

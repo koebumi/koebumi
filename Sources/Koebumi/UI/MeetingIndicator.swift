@@ -96,6 +96,8 @@ final class MeetingIndicatorController {
         dock.state.$shown.filter { $0 == .open }.sink { [weak self] _ in self?.learned() }.store(in: &cancellables)
         controller.$warnings.filter { !$0.isEmpty }.sink { [weak self] _ in self?.endGuide() }.store(in: &cancellables)
         controller.$startedAt.compactMap { $0 }.sink { [model] in model.start = $0 }.store(in: &cancellables)
+        settings.$settings.map { if case .cloud(let provider) = SpeechEngineChoice($0) { provider.title } else { nil } }.removeDuplicates()
+            .sink { [model] in model.audioDestination = $0 }.store(in: &cancellables)
 
         // 前にある画面が変わるもの。どれも変わった後の状態を読みたいので、次の回で確かめる
         let center = NotificationCenter.default
@@ -276,6 +278,8 @@ final class MeetingWindowModel: ObservableObject {
     @Published var isGuiding = false
     /// 最後に録音を始めた時刻。消える間も、止める前の時間を出しておく
     @Published var start: Date?
+    /// 書き起こしのために音を送る先。Mac の中で書き起こすなら nil
+    @Published var audioDestination: String?
     var actions = Actions()
 
     func stop(because reason: String) {
@@ -403,7 +407,7 @@ struct MeetingWindowView: View {
         let dim = model.isConfirming ? 0.4 : 1
         return VStack(spacing: 0) {
             if isOpen {
-                MeetingWindowHeader(model: model, isSending: answers.isSending)
+                MeetingWindowHeader(model: model, isSending: answers.isSending, canAsk: answers.asking != nil)
                     .background(EdgePalette.zone.padding(.horizontal, -Self.spill).padding(.top, -Self.spill))
                     .overlay(alignment: .bottom) { if !hasPlace { line } }
                     .accessibilitySortPriority(1)
@@ -546,6 +550,8 @@ struct MeetingGuideView: View {
 struct MeetingWindowHeader: View {
     @ObservedObject var model: MeetingWindowModel
     var isSending = false
+    /// 質問に答える機能がオンか
+    var canAsk = false
     @EnvironmentObject private var dock: EdgeDock.State
     @AccessibilityFocusState private var keepFocused: Bool
 
@@ -626,16 +632,26 @@ struct MeetingWindowHeader: View {
             .padding(dock.side == .right ? .leading : .trailing, 4)
             // 空きより先に場所を取る
             .layoutPriority(1)
-            .help(isSending ? sending : t("録音しています。発言は送っていません。", "Recording. Nothing is being sent."))
+            .help(isSending ? sending : t("録音しています。", "Recording. ") + idle)
             // 経過時間は、つまみの値として読み上げる
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel(isSending ? t("録音中。発言を送信中", "Recording. Sending speech") : t("録音中。発言は送っていません", "Recording. Nothing is being sent"))
+            .accessibilityLabel(isSending ? t("録音中。発言を送信中", "Recording. Sending speech") : t("録音中。", "Recording. ") + idle)
             .accessibilityHint(isSending ? sending : "")
         }
     }
 
+    // どちらの文でも、書き起こしにクラウドを選んでいるときは、音を送っていることを書く
     private var sending: String {
-        t("相手の発言の文字を OpenAI に送って、質問に答えています。音は送りません。", "What the other side says is sent to OpenAI as text to answer questions. Audio is never sent.")
+        t("相手の発言の文字を OpenAI に送って、質問に答えています。", "What the other side says is sent to OpenAI as text to answer questions. ") + audio
+    }
+
+    private var idle: String {
+        (canAsk ? t("会議の文字は、答えを頼んだときに OpenAI に送ります。", "Meeting text is sent to OpenAI when you ask for an answer. ")
+            : t("質問に答える機能はオフです。", "Answering questions is off. ")) + audio
+    }
+
+    private var audio: String {
+        model.audioDestination.map { t("音は、書き起こしのために \($0) に送ります。", "Audio is sent to \($0) for transcription.") } ?? t("音は送りません。", "Audio is never sent.")
     }
 
     private func time(_ start: Date, showsSending: Bool) -> some View {
