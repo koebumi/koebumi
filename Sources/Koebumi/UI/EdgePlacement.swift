@@ -167,6 +167,8 @@ struct EdgeHover: Equatable {
     private var needsExit = false
 
     var stage: Stage { isDragging ? .closed : isOpen ? .open : peeking != nil ? .peek : .closed }
+    /// つまみに載せていて、もうすぐ開く
+    var isOpening: Bool { openAt != nil && stage == .closed }
     /// 次に tick を呼ぶ時刻
     var nextCheck: Double? { [openAt, closeAt, isOpen ? nil : peeking?.end].compactMap { $0 }.filter(\.isFinite).min() }
 

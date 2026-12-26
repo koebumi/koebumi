@@ -4,7 +4,7 @@ import SwiftUI
 
 /// 画面の端に付くつまみと、そこから開く窓。中身のことは知らないので、会議のほかにも使える。
 /// つまみの中身と窓の中身は setContent で替え、つまみは 1 つだけ出す。
-/// 窓の中身は、開いている間だけ作る。閉じている間に描き直さない
+/// 窓の中身は、開いている間と、つまみに載せて開くのを待つ間だけ作る。閉じている間に描き直さない
 @MainActor
 final class EdgeDock {
     /// 画面・ポインタ・時計・覚えておく場所。テストと見本で差し替える
@@ -429,6 +429,9 @@ final class EdgeDock {
             watch = schedule(after: 0.15, repeats: true) { $0.pointerMoved() }
         }
 
+        // つまみが動き出す前に作る
+        let isOpening = isShown && hover.isOpening
+        if isOpening { prepare() }
         let expanded = isShown && (hover.isInside || hover.isDragging || hover.stage == .open)
         if state.isExpanded != expanded {
             state.isExpanded = expanded
@@ -443,6 +446,16 @@ final class EdgeDock {
         if state.isPinned != hover.isPinned { state.isPinned = hover.isPinned }
         let stage = isShown ? hover.stage : .closed
         if stage == .closed { closeWindow() } else if stage != state.shown || isClosing { openWindow(stage) }
+        // 開かずに離れた
+        if !isOpening, windowHosting.rootView.isPrepared { windowHosting.rootView.isPrepared = false }
+    }
+
+    /// 開くまでの 0.12 秒の始めに、窓の中身を作って並べておく。開くときに作ると、つまみと窓の動きが 2〜3 コマ止まる
+    private func prepare() {
+        guard state.shown == .closed, !windowHosting.rootView.isPrepared, let screen else { return }
+        windowHosting.rootView.isPrepared = true
+        windowHosting.setFrameSize(measureWindow(in: screen))
+        windowHosting.layoutSubtreeIfNeeded()
     }
 
     private var isClosing = false
@@ -456,7 +469,9 @@ final class EdgeDock {
             state.opening = EdgeOpening(count: state.opening.count + (isNew ? 1 : 0), at: Date())
             state.shown = stage
             // 入れ直すと、次の描画を待たずに、新しい中身で並ぶ。待つと、前の中身の大きさで置き、読んでいる答えが 1 コマ跳ねる
-            windowHosting.rootView = windowHosting.rootView
+            var root = windowHosting.rootView
+            root.isPrepared = false
+            windowHosting.rootView = root
         }
         if isNew {
             // つまみは窓の反対側へ少し押され、鳥がうなずく
@@ -467,6 +482,7 @@ final class EdgeDock {
         isWindowSettled = false
         layout()
         run()
+        clock.skip()
         windowPanel.orderFrontRegardless()
         // 窓は、つまみの陰から出て、陰へ戻る
         tabPanel.orderFrontRegardless()
@@ -495,6 +511,8 @@ final class EdgeDock {
         windowRoom = nil
         windowMotion.vanish()
         windowPanel.orderOut(nil)
+        // 閉じる途中で、また載せた。作り直さずに、次に開くときに使う
+        if isShown, hover.isOpening { windowHosting.rootView.isPrepared = true }
         state.shown = .closed
         // つまみにしまわれた
         if !hover.isDragging { pulse(22) }
@@ -597,10 +615,7 @@ final class EdgeDock {
         placeTab()
 
         guard state.shown != .closed else { return }
-        let room = screen.visible.height - EdgePlacement.windowMargin * 2
-        if state.room != room { state.room = room }
-        windowHosting.layoutSubtreeIfNeeded()
-        let size = windowHosting.fittingSize
+        let size = measureWindow(in: screen)
         guard size.width > 0, size.height > 0 else { return }
         let goal = Self.snap(EdgePlacement.window(size, tab: tabFrame, side: side, in: screen.visible, lead: lead(state.shown)))
         if goal != windowFrame || windowMotion.isUnplaced {
@@ -612,6 +627,14 @@ final class EdgeDock {
             }
         }
         placeWindow(side)
+    }
+
+    /// 窓の中身を今の状態で並べて、大きさを測る
+    private func measureWindow(in screen: EdgeScreen) -> CGSize {
+        let room = screen.visible.height - EdgePlacement.windowMargin * 2
+        if state.room != room { state.room = room }
+        windowHosting.layoutSubtreeIfNeeded()
+        return windowHosting.fittingSize
     }
 
     private func placeTab() {
@@ -695,6 +718,9 @@ final class EdgeClock: NSObject {
         RunLoop.main.add(timer, forMode: .common)
         self.timer = timer
     }
+
+    /// ここまでにたった時間を、動きに数えない。中身を作るのに時間がかかっても、出だしを飛ばさずに始める
+    func skip() { last = CACurrentMediaTime() }
 
     func stop() {
         timer?.invalidate()

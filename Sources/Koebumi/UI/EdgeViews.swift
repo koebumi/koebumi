@@ -86,10 +86,12 @@ struct EdgeWindowRoot: View {
     let poses: EdgeWindowPoses
     var onHover: @MainActor () -> Void = {}
     var onResize: @MainActor () -> Void = {}
+    /// もうすぐ開くので、中身を先に作っておく
+    var isPrepared = false
 
     var body: some View {
         // 閉じている間は、中身を作らない
-        if state.shown != .closed {
+        if state.shown != .closed || isPrepared {
             Posed(poses: poses, content: AnyView(content.window))
                 .background(PointerTracker { _ in onHover() }.accessibilityHidden(true))
                 .environmentObject(state)

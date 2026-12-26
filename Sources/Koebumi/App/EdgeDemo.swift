@@ -36,9 +36,11 @@ enum EdgeDemo {
             }
         }
         var environment = EdgeDock.Environment()
+        let hand = Hand()
         if measured != nil {
             environment.screens = { [EdgeScreen(id: "offscreen", frame: offscreen, visible: offscreen)] }
-            environment.pointer = { CGPoint(x: offscreen.midX, y: offscreen.midY) }
+            environment.pointer = { hand.place }
+            environment.now = { hand.now }
             environment.isButtonDown = { false }
             environment.takesKeyboard = false
         }
@@ -67,7 +69,7 @@ enum EdgeDemo {
         case "light": dock.think(true)
         case "frames":
             cues.ask("パンフレット")
-            return frames(dock)
+            return frames(dock, hand)
         default: break
         }
         // 出てくる動きが終わってから測る
@@ -81,27 +83,42 @@ enum EdgeDemo {
         }
     }
 
-    /// 開け閉めを繰り返して、1 コマごとの時間（形の計算・並べ直し・描画・影の作り直し）を出す
-    private static func frames(_ dock: EdgeDock) {
-        var times: [Double] = [], opens: [Double] = []
+    /// 測るときの、ポインタの場所と時刻。時刻は、自分で進めたときだけ進む
+    private final class Hand {
+        var place = CGPoint(x: offscreen.midX, y: offscreen.midY), now = 0.0
+    }
+
+    /// つまみに載せて開け閉めを繰り返し、1 コマごとの時間（形の計算・並べ直し・描画・影の作り直し）を出す
+    private static func frames(_ dock: EdgeDock, _ hand: Hand) {
+        var times: [Double] = [], touches: [Double] = [], opens: [Double] = []
+        func time(_ body: () -> Void) -> Double {
+            let start = CACurrentMediaTime()
+            body()
+            return (CACurrentMediaTime() - start) * 1000
+        }
         Task {
             try? await Task.sleep(for: .seconds(3))
             dock.close()
             try? await Task.sleep(for: .seconds(1))
             dock.onFrame = { times.append($0) }
             for _ in 0..<12 {
-                let start = CACurrentMediaTime()
-                dock.setPinned(true)
-                opens.append((CACurrentMediaTime() - start) * 1000)
+                hand.place = CGPoint(x: dock.tabFrame.midX, y: dock.tabFrame.midY)
+                touches.append(time { dock.pointerMoved() })
+                try? await Task.sleep(for: .seconds(EdgeHover.openDelay))
+                hand.now += EdgeHover.openDelay + 0.01
+                opens.append(time { dock.tick() })
+                if dock.state.shown != .open { print("開いていません") }
                 try? await Task.sleep(for: .seconds(0.9))
+                hand.place = CGPoint(x: offscreen.midX, y: offscreen.midY)
+                dock.pointerMoved()
                 dock.close()
                 try? await Task.sleep(for: .seconds(0.7))
             }
             times.sort()
             func at(_ share: Double) -> Double { times[min(times.count - 1, Int(Double(times.count) * share))] * 1000 }
             print(String(format: "%d コマ: 真ん中 %.1f ms、95%% %.1f ms、99%% %.1f ms、最大 %.1f ms、16.7 ms を超えたコマ %d", times.count, at(0.5), at(0.95), at(0.99), at(1), times.filter { $0 > 1.0 / 60 }.count))
-            // 開くときに中身を作って並べる時間は、上のコマに入らない
-            print("開く 1 回:", opens.map { String(format: "%.1f", $0) }.joined(separator: " "), "ms")
+            // 中身を作って並べる時間は、上のコマに入らない
+            for (name, list) in [("載せたとき", touches), ("開くとき", opens)] { print(name + ":", list.map { String(format: "%.1f", $0) }.joined(separator: " "), "ms") }
             exit(0)
         }
     }

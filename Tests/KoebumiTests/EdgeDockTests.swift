@@ -859,6 +859,38 @@ extension EdgeDock {
         #expect(!views(dock).contains { $0 is NSScrollView })
     }
 
+    /// 開く前に作った中身を、そのまま使う。開かずに離れたら捨てる
+    @Test func hoveringPreparesTheWindowBeforeItOpens() async throws {
+        let bench = EdgeBench(), (indicator, _) = make(bench, Log())
+        let dock = indicator.dock
+        defer { dock.removeFromScreen() }
+        let tab = CGPoint(x: dock.tabFrame.midX, y: dock.tabFrame.midY), away = CGPoint(x: -29280, y: -29500)
+        func transcript() -> NSView? { views(dock).first { $0 is NSScrollView } }
+        #expect(transcript() == nil)
+
+        bench.point(dock, at: tab)
+        #expect(transcript() != nil && !dock.windowPanel.isVisible && dock.state.shown == .closed)
+        bench.point(dock, at: away)
+        #expect(await EdgeBench.wait { dock.windowPanel.contentView?.layoutSubtreeIfNeeded(); return transcript() == nil })
+        #expect(!dock.windowPanel.isVisible)
+
+        bench.point(dock, at: tab)
+        let prepared = try #require(transcript())
+        bench.point(dock, at: tab, for: 0.2)
+        #expect(dock.windowPanel.isVisible && transcript() === prepared)
+        #expect(await dock.rest())
+        #expect(transcript() === prepared)
+
+        // 閉じる途中で、また載せる。閉じ終わっても、作り直さない
+        bench.point(dock, at: away, for: 0.5)
+        bench.point(dock, at: tab)
+        #expect(await EdgeBench.wait { !dock.windowPanel.isVisible })
+        dock.windowPanel.contentView?.layoutSubtreeIfNeeded()
+        #expect(transcript() === prepared)
+        bench.point(dock, at: away)
+        #expect(await EdgeBench.wait { dock.windowPanel.contentView?.layoutSubtreeIfNeeded(); return transcript() == nil })
+    }
+
     /// つまみを隠している間は、声が続いても棒を動かさない
     @Test func theBarsRestWhileTheTabIsHidden() async throws {
         let bench = EdgeBench(), log = Log(), (indicator, controller) = make(bench, log)
