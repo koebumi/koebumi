@@ -61,15 +61,40 @@ enum EdgePlacement {
         return EdgePosition(side: tab.midX < screen.frame.midX ? .left : .right, height: room > 0 ? min(1, max(0, top / room)) : 0, screen: screen.id)
     }
 
-    /// 離してから time 秒後の場所。少し行き過ぎて戻るが、画面からは出さない
-    static func settling(from: CGRect, to: CGRect, after time: Double, in visible: CGRect) -> CGRect {
-        let t = time / settleTime
-        guard t < 1 else { return to }
-        let s = 1 - exp(-6.5 * t) * cos(7 * t), inner = visible.insetBy(dx: 2, dy: 2)
-        // はみ出した所で離したときは、そこから戻す
-        func between(_ a: CGFloat, _ b: CGFloat, _ low: CGFloat, _ high: CGFloat) -> CGFloat { min(max(a + (b - a) * s, min(low, a)), max(high, a)) }
-        return CGRect(x: between(from.minX, to.minX, inner.minX, inner.maxX - to.width), y: between(from.minY, to.minY, inner.minY, inner.maxY - to.height),
-                      width: to.width, height: to.height)
+    /// 離してから time 秒後の場所。手の速さ（横、pt/秒）から続けてばねで飛び、端は壁なので行き過ぎない。高さは少し遅れて落ち着く
+    static func settling(from: CGRect, to: CGRect, after time: Double, speed: Double = 0) -> CGRect {
+        guard time > 0 else { return from }
+        guard time < settleTime else { return to }
+        let hit = impact(from: from, to: to, speed: speed), across = Swing(from.minX - to.minX, speed, 0.34, 0.7), down = Swing(from.minY - to.minY, 0, 0.34, 0.9)
+        return CGRect(x: to.minX + (time < hit.time ? across.at(time) : 0), y: to.minY + down.at(time), width: to.width, height: to.height)
+    }
+
+    /// 端に当たるまでの秒数と、そのときの速さ（pt/秒）
+    static func impact(from: CGRect, to: CGRect, speed: Double = 0) -> (time: Double, speed: Double) {
+        let across = Swing(from.minX - to.minX, speed, 0.34, 0.7)
+        return (across.crossing, abs(across.speed(across.crossing)))
+    }
+
+    /// 行き過ぎるばねを、時刻から直接求める。from は行き先からのずれ
+    private struct Swing {
+        private let decay: Double, turn: Double, a: Double, b: Double
+
+        init(_ from: Double, _ speed: Double, _ response: Double, _ damping: Double) {
+            let w = 2 * Double.pi / response
+            decay = damping * w
+            turn = w * (1 - damping * damping).squareRoot()
+            a = from
+            b = (speed + decay * from) / turn
+        }
+
+        func at(_ t: Double) -> Double { exp(-decay * t) * (a * cos(turn * t) + b * sin(turn * t)) }
+        func speed(_ t: Double) -> Double { exp(-decay * t) * ((b * turn - a * decay) * cos(turn * t) - (a * turn + b * decay) * sin(turn * t)) }
+        /// 初めて行き先を通る時刻
+        var crossing: Double {
+            guard abs(a) > 0.01 else { return 0 }
+            let angle = atan2(-a, b)
+            return (angle > 0 ? angle : angle + .pi) / turn
+        }
     }
 
     /// ポインタのある画面。どの画面にも入っていなければ、いちばん近い画面

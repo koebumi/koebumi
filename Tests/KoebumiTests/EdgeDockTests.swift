@@ -72,6 +72,8 @@ final class EdgeBench {
 }
 
 extension EdgeDock {
+    /// 開閉の動きが終わり、ウインドウが窓の大きさに縮むまで待つ
+    func rest() async -> Bool { await EdgeBench.wait { !isMoving } }
     func removeFromScreen() { for panel in panels { panel.orderOut(nil) } }
 }
 
@@ -116,11 +118,11 @@ extension EdgeDock {
             let end = EdgePlacement.tab(tab, at: EdgePosition(side: side, height: 0, screen: ""), in: visible)
             for from in [CGPoint(x: visible.midX, y: visible.midY), CGPoint(x: visible.maxX - 10, y: visible.minY - 30), CGPoint(x: visible.minX - 20, y: visible.maxY - 20)] {
                 let start = CGRect(origin: from, size: tab)
-                #expect(EdgePlacement.settling(from: start, to: end, after: 0, in: visible) == start)
-                #expect(EdgePlacement.settling(from: start, to: end, after: EdgePlacement.settleTime, in: visible) == end)
+                #expect(EdgePlacement.settling(from: start, to: end, after: 0) == start)
+                #expect(EdgePlacement.settling(from: start, to: end, after: EdgePlacement.settleTime) == end)
                 var last = start
                 for i in 1...50 {
-                    let frame = EdgePlacement.settling(from: start, to: end, after: EdgePlacement.settleTime * Double(i) / 50, in: visible)
+                    let frame = EdgePlacement.settling(from: start, to: end, after: EdgePlacement.settleTime * Double(i) / 50)
                     #expect(visible.union(start).contains(frame) && frame.size == tab)
                     #expect(hypot(frame.minX - last.minX, frame.minY - last.minY) < 0.2 * hypot(end.minX - start.minX, end.minY - start.minY) + 1, "1 回で大きく跳ばない")
                     last = frame
@@ -355,9 +357,8 @@ extension EdgeDock {
         let tab = CGPoint(x: dock.tabFrame.midX, y: dock.tabFrame.maxY - 10)
         bench.point(dock, at: tab, for: 0.13)
         #expect(dock.state.shown == .open && dock.windowPanel.isVisible)
-        // 滑って出てくる動きが終わるまで待つ
-        #expect(await EdgeBench.wait { dock.windowPanel.frame.maxX < dock.tabFrame.minX })
-        try? await Task.sleep(for: .milliseconds(300))
+        // 広がって出てくる動きが終わるまで待つ
+        #expect(await dock.rest() && dock.windowPanel.frame.maxX < dock.tabFrame.minX)
         let window = dock.windowPanel.frame
         #expect(window.width == 340 && dock.tabFrame.minX - window.maxX == 8)
         // 窓の中と、つまみとの間では閉じない
@@ -637,8 +638,7 @@ extension EdgeDock {
         defer { dock.removeFromScreen() }
         dock.show()
         dock.setPinned(true)
-        #expect(await EdgeBench.wait { dock.windowPanel.alphaValue == 1 && dock.tabPanel.alphaValue == 1 })
-        try await Task.sleep(for: .milliseconds(400))
+        #expect(await dock.rest())
         let bottom = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.minimumWindow)) + 1)
         let shift = CGPoint(x: real.midX - dock.tabFrame.minX, y: real.midY - dock.tabFrame.midY)
         for panel in dock.panels {
@@ -664,7 +664,7 @@ extension EdgeDock {
         #expect(!mine.contains(hit(window.maxX + 2, window.minY + 5)), "窓とつまみのすき間")
         dock.close()
         bench.point(dock, at: .zero)
-        #expect(await EdgeBench.wait { !dock.windowPanel.isVisible && abs(dock.tabPanel.frame.height - 74) < 0.01 })
+        #expect(await EdgeBench.wait { !dock.windowPanel.isVisible && abs(dock.tabPanel.frame.height - 74) < 0.01 && !dock.isMoving })
         dock.tabPanel.setFrameOrigin(NSPoint(x: tab.minX - 4, y: tab.minY + 14 - 4))
         try await Task.sleep(for: .milliseconds(400))
         #expect(hit(tab.midX, tab.midY + 10) == dock.tabPanel.windowNumber)
@@ -733,8 +733,8 @@ extension EdgeDock {
 
     private func open(_ indicator: MeetingIndicatorController) async throws {
         indicator.dock.setPinned(true)
-        #expect(await EdgeBench.wait { indicator.dock.windowPanel.alphaValue == 1 })
-        try await Task.sleep(for: .milliseconds(400))
+        #expect(await indicator.dock.rest())
+        try await Task.sleep(for: .milliseconds(60))
     }
 
     /// 続けて 2 回押しても止まらない。日本語でも英語でも、左右のどちらの端でも
@@ -850,7 +850,7 @@ extension EdgeDock {
         dock.pointerMoved()
         #expect(answers.isPointerInside)
         // 読んでいる間は、全体を開かず、消えもしない
-        try await Task.sleep(for: .milliseconds(300))
+        #expect(await dock.rest())
         let reading = dock.windowPanel.frame
         bench.now += 60
         dock.tick()
@@ -880,10 +880,10 @@ extension EdgeDock {
         #expect(dock.state.shown == .peek)
         #expect(await EdgeBench.wait { dock.windowPanel.frame.height < 80 })
         // 答えが伸びても、上の端は動かない
-        try await Task.sleep(for: .milliseconds(300))
+        #expect(await dock.rest())
         let first = dock.windowPanel.frame
         answers.answer = AnyView(Text("500 部の予定です。\n印刷に 5 日かかります。\n原稿は金曜までに要ります。\n部数は後から変えられます。"))
-        #expect(await EdgeBench.wait { dock.windowPanel.frame.height > first.height + 30 })
+        #expect(await EdgeBench.wait { dock.windowPanel.frame.height > first.height + 30 && !dock.isMoving })
         #expect(dock.windowPanel.frame.maxY == first.maxY)
         bench.now += 9
         dock.tick()

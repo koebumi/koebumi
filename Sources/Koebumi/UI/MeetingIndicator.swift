@@ -32,6 +32,8 @@ final class MeetingIndicatorController {
     private let model: MeetingWindowModel
     /// 止まった理由を、まだ読んでいない
     private var hasNotice = false
+    /// 前に確かめたとき、録音中だったか
+    private var wasRecording = false
     /// 議事録の画面（一覧か、どれかの会議）が前にあるか
     private let isPageInFront: @MainActor () -> Bool
     private var cancellables: Set<AnyCancellable> = []
@@ -76,6 +78,7 @@ final class MeetingIndicatorController {
             // 案内が出ている間に、前の答えを下げられても、案内は閉じない
             if let self, !model.isGuiding { self.dock.endPeek() }
         }
+        answers.think = { [weak dock] in dock?.think($0, arrived: $1) }
         // 窓を開くと、答えの場所にもポインタが載る。答えだけを出している間も同じ
         dock.state.$isPointerInside.removeDuplicates().sink { [answers] in answers.isPointerInside = $0 }.store(in: &cancellables)
         dock.state.$shown.removeDuplicates().sink { [answers] in answers.window = $0 }.store(in: &cancellables)
@@ -123,8 +126,12 @@ final class MeetingIndicatorController {
         // 消える間は、中身をそのまま見せる
         guard shouldShow else {
             guiding?.cancel()
-            return dock.hide()
+            // 自分で止めたときだけ、チェックを見せてから消す。録音中の画面を開いただけのときや、理由の窓を閉じたときは、そのまま消す
+            let isDone = wasRecording && controller.phase != .recording && controller.stopReason == nil && !hasNotice
+            wasRecording = controller.phase == .recording
+            return dock.hide(isDone: isDone)
         }
+        wasRecording = controller.phase == .recording
         if !hasNotice, model.reason != nil { model.reason = nil }
         let isNew = !dock.isShown
         dock.show()
@@ -211,6 +218,8 @@ final class MeetingWindowAnswers: ObservableObject {
     /// 答えだけの窓を、今から何秒出すか。開いていれば、窓が閉じるときに、残りの時間だけ出す。ポインタが載っている間は、時間を止める
     fileprivate(set) var peek: @MainActor (Double) -> Void = { _ in }
     fileprivate var lowerPeek: @MainActor () -> Void = {}
+    /// 答えを考えているか。変わったら、つまみの光に伝える。arrived は、答えが届いて終わったか
+    fileprivate(set) var think: @MainActor (_ on: Bool, _ arrived: Bool) -> Void = { _, _ in }
 
     /// 答えだけの窓を、時間を待たずに閉じる。答えは、開いた窓には残る
     func lower() { lowerPeek() }
@@ -263,28 +272,36 @@ struct MeetingTabContent: View {
     @ObservedObject var controller: MeetingController
     @ObservedObject var model: MeetingWindowModel
     @Environment(\.isSnapshot) private var isSnapshot
+    @Environment(\.edgeTabPose) private var pose
 
     var body: some View {
         let start = controller.startedAt ?? model.start ?? Date()
         VStack(spacing: 8) {
-            KoebumiMark(size: 18).opacity(model.reason == nil ? 1 : 0.45)
+            KoebumiMark(size: 18, lid: pose.lid)
+                .rotationEffect(.degrees(pose.mark.angle))
+                .scaleEffect(pose.mark.scale)
+                .offset(x: pose.mark.x, y: pose.mark.y)
+                .opacity(pose.mark.opacity * (model.reason == nil ? 1 : 0.45))
             // 直してほしいことがあるときは、棒を「!」に替える
             Group {
                 if model.reason != nil || !controller.warnings.isEmpty {
-                    EdgeAlertBadge()
+                    EdgeAlertBadge().opacity(pose.bars[1] * pose.barOpacity)
                 } else if isSnapshot {
                     // Core Animation の層は画像に写らない
                     let level = max(controller.levels.me, controller.levels.others)
-                    HStack(spacing: EdgeBars.spacing) {
-                        ForEach(Array(EdgeBars.heights([level, level, level]).enumerated()), id: \.offset) { _, height in
-                            RoundedRectangle(cornerRadius: EdgeBars.width / 2).fill(Palette.success).frame(width: EdgeBars.width, height: height)
+                    ZStack {
+                        ForEach(Array(EdgeBars.heights([level, level, level]).enumerated()), id: \.offset) { i, height in
+                            let place = EdgeBars.place(i, pose, height: height)
+                            RoundedRectangle(cornerRadius: EdgeBars.width / 2).fill(Palette.success).frame(width: EdgeBars.width, height: place.height)
+                                .offset(x: place.x, y: place.y).opacity(place.opacity)
                         }
                     }
                 } else {
-                    EdgeLevelBars(level: controller.levels.$me.combineLatest(controller.levels.$others).map { max($0, $1) }.eraseToAnyPublisher()).fixedSize()
+                    EdgeLevelBars(level: controller.levels.$me.combineLatest(controller.levels.$others).map { max($0, $1) }.eraseToAnyPublisher(), pose: pose).fixedSize()
                 }
             }
             .frame(height: EdgeBars.height)
+            .overlay { if pose.checkOpacity > 0 { EdgeCheck(drawn: pose.check).opacity(pose.checkOpacity) } }
         }
         .modifier(TabAccessibility(start: start, warning: controller.warnings.first?.message, reason: model.reason))
         .accessibilityAddTraits(.isButton)

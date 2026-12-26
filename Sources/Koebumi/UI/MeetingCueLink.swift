@@ -27,6 +27,9 @@ final class MeetingCueLink {
     private weak var answers: MeetingWindowAnswers?
     private let openPage: @MainActor () -> Void
     private var cancellables: Set<AnyCancellable> = []
+    /// 答えを待っている質問。「直前の話に答える」で、話の途中を文にしている間は、番号がまだない
+    private var pending: Set<Int> = []
+    private var isThinking = false
 
     init(_ cues: MeetingCues, to answers: MeetingWindowAnswers, now: @escaping () -> ContinuousClock.Instant = { .now }, openPage: @escaping @MainActor () -> Void) {
         (self.cues, self.answers, self.openPage) = (cues, answers, openPage)
@@ -41,6 +44,7 @@ final class MeetingCueLink {
     }
 
     func update() {
+        think()
         // 録音を止めた後は、窓が消えていく間、中身をそのまま見せる。前の会議の答えは、次の会議が始まるときに CueGlance から消える
         guard let answers, cues.isActive || glance.shown == nil else { return }
         guard cues.isOn, cues.isActive else {
@@ -57,6 +61,17 @@ final class MeetingCueLink {
                 .environmentObject(Navigation.shared))
         }
         show(in: answers)
+    }
+
+    /// 答えを考えているかを、つまみの光に伝える。質問かを確かめているだけの間は、光らせない（相づちのたびに光る）
+    private func think() {
+        let waiting = cues.isOn && cues.isActive ? Set(cues.shown.filter { $0.state != .finished && $0.answer == nil }.map(\.id)) : []
+        let on = !waiting.isEmpty || cues.isOn && cues.isActive && cues.isCatchingUp
+        let arrived = cues.shown.contains { pending.contains($0.id) && $0.answer != nil && $0.outcome.error == nil }
+        pending = waiting
+        guard on != isThinking || arrived else { return }
+        isThinking = on
+        answers?.think(on, arrived)
     }
 
     private func show(in answers: MeetingWindowAnswers) {

@@ -62,11 +62,13 @@ final class EdgeDock {
         let escaped = PassthroughSubject<Void, Never>()
         /// 自分で窓を閉じた
         let closed = PassthroughSubject<Void, Never>()
+        /// 考えている間に縁を回る光。変わるのは、回り始めと終わりだけ
+        @Published fileprivate(set) var light = EdgeLight()
 
         init() {}
         /// `--snapshot` で、決まった状態を描く
-        init(side: EdgeSide, shown: EdgeHover.Stage, isPinned: Bool = false, isExpanded: Bool = false, touch: Touch = .none) {
-            (self.side, self.shown, self.isPinned, self.isExpanded, self.touch) = (side, shown, isPinned, isExpanded, touch)
+        init(side: EdgeSide, shown: EdgeHover.Stage, isPinned: Bool = false, isExpanded: Bool = false, touch: Touch = .none, light: EdgeLight = EdgeLight()) {
+            (self.side, self.shown, self.isPinned, self.isExpanded, self.touch, self.light) = (side, shown, isPinned, isExpanded, touch, light)
         }
     }
 
@@ -86,31 +88,40 @@ final class EdgeDock {
     private(set) var tabFrame = CGRect.zero
     /// 端から離れている間の場所。つかんでいる間と、離してから端に着くまで
     private var loose: CGRect?
-    /// 離したつまみが、端へ動いている。始めの場所と時刻
-    private var settling: (from: CGRect, began: Double)?
-    /// 取っ手をしまう動きの間。つまみのウインドウは、しまい終わってから縮める
-    private var isFolding = false
+    /// 離したつまみが、端へ動いている。始めの場所と時刻、手の速さ、端に当たったか
+    private var settling: (from: CGRect, began: Double, speed: Double, hasHit: Bool)?
     /// 窓を開いたときの、上の端
     private var windowTop: CGFloat?
     /// 開いたまま中身を替えたときの、前の中身の大きさ。新しい中身が並ぶまでは前の大きさが返るので、変わってから上の端を決め直す
     private var staleSize: CGSize?
     /// 押したときの、ポインタの位置と、つまみの左上の角までの長さ
     private var press: (pointer: CGPoint, grab: CGVector, moved: Bool)?
-    /// 窓が出てくる動きで、つまみの側へずらす長さ
-    private var slide: CGFloat = 0
+    /// つまみと窓の形。中身を描く SwiftUI には poses で渡す
+    private(set) var tabMotion = EdgeTabMotion()
+    private var windowMotion = EdgeWindowMotion()
+    private let poses = EdgePoses(), windowPoses = EdgeWindowPoses()
+    /// 窓が落ち着く範囲と、もう落ち着いたか
+    private(set) var windowFrame = CGRect.zero
+    private(set) var isWindowSettled = true
+    /// 前のコマの、つまみの場所。手の速さを測る
+    private var lastTab = CGPoint.zero
+    /// 止めた後、窓が閉じてからチェックを出すまでの残りの秒数
+    private var finishing: Double?
+    private var isThinking = false
+    /// 形が変わっている間だけ動く時計
+    private let clock = EdgeClock()
+    /// 1 コマを作るのにかかった秒数を受け取る（`--edge-demo --measure frames`）
+    var onFrame: ((Double) -> Void)?
     private var timer: Timer?
     private var watch: Timer?
-    private var slideTimer: Timer?
-    private var settleTimer: Timer?
-    private var shadowTimer: Timer?
     private var endEscape: (@MainActor () -> Void)?
     private var cancellables: Set<AnyCancellable> = []
 
     init(_ environment: Environment = Environment()) {
         self.environment = environment
         position = environment.load()
-        tabHosting = FirstMouseHostingView(rootView: EdgeTabRoot(state: state, content: content))
-        windowHosting = FirstMouseHostingView(rootView: EdgeWindowRoot(state: state, content: content))
+        tabHosting = FirstMouseHostingView(rootView: EdgeTabRoot(state: state, content: content, poses: poses))
+        windowHosting = FirstMouseHostingView(rootView: EdgeWindowRoot(state: state, content: content, poses: windowPoses))
         for panel in panels {
             // 影は、透明な余白を持たないウインドウの影にする。自分で描くと、影の上のクリックが下のアプリに届かない
             panel.hasShadow = true
@@ -125,8 +136,20 @@ final class EdgeDock {
         tabPanel.ignoresMouseEvents = false
         // 大きさは layout が決める。取っ手をしまっている間は、その分の場所を覆わない
         tabHosting.sizingOptions = []
-        tabPanel.contentView = tabHosting
-        windowPanel.contentView = windowHosting
+        // 伸びたり行き過ぎたりする間はウインドウを広げるので、中身の場所は自分で決める
+        for (panel, hosting) in [(tabPanel, tabHosting as NSView), (windowPanel, windowHosting)] {
+            let place = NSView()
+            place.addSubview(hosting)
+            panel.contentView = place
+        }
+        windowPanel.isShowing = { [weak self] in self?.visibleWindow.contains($0) ?? false }
+        clock.tick = { [weak self] dt in
+            guard let self else { return false }
+            let start = CACurrentMediaTime()
+            step(dt)
+            onFrame?(CACurrentMediaTime() - start)
+            return true
+        }
         tabHosting.rootView.handle = EdgeHandle(down: { [weak self] in self?.pressed() }, dragged: { [weak self] in self?.dragged() },
                                                 up: { [weak self] in self?.released() }, hover: { [weak self] in self?.pointerMoved() })
         windowHosting.rootView.onHover = { [weak self] in self?.pointerMoved() }
@@ -165,20 +188,20 @@ final class EdgeDock {
         guard !isShown else { return }
         isShown = true
         loose = nil
-        if !tabPanel.isVisible {
-            tabPanel.alphaValue = 0
-            substitute = nil
-        }
+        if !tabPanel.isVisible { substitute = nil }
+        finishing = nil
+        tabMotion.appear()
+        if isThinking { light { $0.turn() } }
         layout()
+        run()
         tabPanel.orderFrontRegardless()
-        fade(tabPanel, to: 1, Motion.fade.duration)
-        refreshShadow()
         // 出た所に、もうポインタがあることがある
         pointerMoved()
     }
 
-    /// 開いている窓ごと消す。固定も外し、次に出すときは閉じた所から始める
-    func hide() {
+    /// 開いている窓ごと消す。固定も外し、次に出すときは閉じた所から始める。
+    /// isDone なら、窓が閉じた後に、棒がチェックに変わってから消える（消えるのを待たずに、次を出せる）
+    func hide(isDone: Bool = false) {
         guard isShown else { return }
         isShown = false
         // つかんでいる途中や、端へ動いている途中なら、その場で消す。次は、動かした先の端に出す
@@ -186,13 +209,46 @@ final class EdgeDock {
         press = nil
         stopSettling()
         windowPanel.endTyping()
+        let wasOpen = state.shown != .closed
         hover = EdgeHover()
+        tabMotion.hold(false)
+        light { $0.fade() }
         apply()
-        fade(tabPanel, to: 0, Motion.fade.duration) { [weak self] in
-            guard let self, !isShown else { return }
-            tabPanel.orderOut(nil)
-            loose = nil
+        if isDone { finishing = wasOpen ? 0.3 : 0 } else { tabMotion.leave() }
+        run()
+    }
+
+    /// 質問に答えを考えている間、縁に光を回す。arrived は、答えが届いて終わったか
+    func think(_ on: Bool, arrived: Bool = false) {
+        guard on != isThinking else {
+            // 次の質問を考えている間に、前の答えが届いた
+            if on, arrived { pulse(10) }
+            return
         }
+        isThinking = on
+        guard isShown else { return }
+        if on {
+            tabMotion.kick(.nod, -340)
+            tabMotion.shut()
+            light { $0.turn() }
+        } else {
+            light { arrived ? $0.land() : $0.fade() }
+            if arrived { tabMotion.kick(.pop, 10) }
+        }
+        run()
+    }
+
+    /// つまみを小さく脈打たせる
+    private func pulse(_ speed: Double) {
+        guard isShown else { return }
+        tabMotion.kick(.pop, speed)
+        run()
+    }
+
+    private func light(_ change: (inout EdgeLight) -> Void) {
+        var new = state.light
+        change(&new)
+        if new != state.light { state.light = new }
     }
 
     /// 窓を開いたままにするか。つまみを押すのと同じ
@@ -249,7 +305,7 @@ final class EdgeDock {
 
     private func readPointer() {
         // 閉じかけの窓には、載らない
-        let pointer = environment.pointer(), window = state.shown == .closed || isClosing ? .null : windowPanel.frame
+        let pointer = environment.pointer(), window = state.shown == .closed || isClosing ? .null : windowFrame
         let inTab = tabReach.contains(pointer)
         var inside = window.contains(pointer) || inTab
         // つまみと窓の間を、ゆっくり通る間も、離れたことにしない
@@ -271,7 +327,9 @@ final class EdgeDock {
         let pointer = environment.pointer()
         // 端へ動いている途中でつかんだら、そこから続ける
         press = (pointer, CGVector(dx: pointer.x - tabFrame.minX, dy: tabFrame.maxY - pointer.y), settling != nil)
+        if settling != nil { (tabMotion.isLoose, lastTab) = (true, tabFrame.origin) }
         stopSettling()
+        if press?.moved == true { tabMotion.hold(true) }
         apply()
     }
 
@@ -283,10 +341,14 @@ final class EdgeDock {
             press?.moved = true
             windowPanel.endTyping()
             hover.beginDrag()
+            tabMotion.hold(true)
+            tabMotion.isLoose = true
+            lastTab = tabFrame.origin
             apply()
         }
         loose = CGRect(x: pointer.x - start.grab.dx, y: pointer.y + start.grab.dy - tabFrame.height, width: tabFrame.width, height: tabFrame.height)
         layout()
+        run()
     }
 
     func released() {
@@ -301,9 +363,10 @@ final class EdgeDock {
             return pointerMoved()
         }
         remember()
+        tabMotion.hold(false)
         guard !environment.isMotionReduced() else { return land() }
-        settling = (tabFrame, environment.now())
-        settleTimer = schedule(after: 1 / 120, repeats: true) { $0.settle() }
+        settling = (tabFrame, environment.now(), tabMotion.speed.dx, false)
+        run()
     }
 
     /// つまみを離した場所を覚える
@@ -316,25 +379,30 @@ final class EdgeDock {
     /// 離したつまみを、端へ進める。着いたら窓を開く
     func settle() {
         guard let settling, let screen else { return }
-        let time = environment.now() - settling.began
+        let time = environment.now() - settling.began, home = EdgePlacement.tab(tabFrame.size, at: position, in: screen.visible)
+        let impact = EdgePlacement.impact(from: settling.from, to: home, speed: settling.speed)
+        if !settling.hasHit, time >= impact.time {
+            self.settling?.hasHit = true
+            tabMotion.isLoose = false
+            tabMotion.hit(impact.speed)
+        }
         guard time < EdgePlacement.settleTime else { return land() }
-        loose = EdgePlacement.settling(from: settling.from, to: EdgePlacement.tab(tabFrame.size, at: position, in: screen.visible), after: time, in: screen.visible)
+        loose = EdgePlacement.settling(from: settling.from, to: home, after: time, speed: settling.speed)
         layout()
     }
 
     private func land() {
         stopSettling()
         loose = nil
+        tabMotion.isLoose = false
         layout()
+        run()
         hover.endDrag(at: environment.now())
         apply()
         pointerMoved()
     }
 
-    private func stopSettling() {
-        settleTimer?.invalidate()
-        (settleTimer, settling) = (nil, nil)
-    }
+    private func stopSettling() { settling = nil }
 
     /// 決めた時刻が来たか
     func tick() {
@@ -362,9 +430,11 @@ final class EdgeDock {
         let expanded = isShown && (hover.isInside || hover.isDragging || hover.stage == .open)
         if state.isExpanded != expanded {
             state.isExpanded = expanded
-            isFolding = !expanded
+            tabMotion.expand(expanded)
+            // 乗せたことに気付いて、まばたきする
+            if expanded, isOverTab { tabMotion.shut(after: 0.1) }
             layout()
-            refreshShadow()
+            run()
         }
         let touch: State.Touch = !isShown ? .none : press?.moved == false ? .pressed : isOverTab || hover.isDragging ? .over : .none
         if state.touch != touch { state.touch = touch }
@@ -374,8 +444,6 @@ final class EdgeDock {
     }
 
     private var isClosing = false
-    /// 濃くなる時間と、薄くなる時間。消えるほうを短くする
-    private static let appearing = 0.16, leaving = 0.12
 
     private func openWindow(_ stage: EdgeHover.Stage) {
         let isNew = state.shown == .closed
@@ -387,13 +455,17 @@ final class EdgeDock {
             windowTop = nil
         }
         if isNew {
-            windowPanel.alphaValue = 0
-            startSlide()
+            // つまみは窓の反対側へ少し押され、鳥がうなずく
+            tabMotion.kick(.push, -260)
+            tabMotion.kick(.nod, stage == .peek ? -300 : -190)
         }
+        windowMotion.open()
+        isWindowSettled = false
         layout()
+        run()
         windowPanel.orderFrontRegardless()
-        fade(windowPanel, to: 1, Self.appearing)
-        refreshShadow()
+        // 窓は、つまみの陰から出て、陰へ戻る
+        tabPanel.orderFrontRegardless()
     }
 
     private func closeWindow() {
@@ -404,41 +476,77 @@ final class EdgeDock {
         windowPanel.endTyping()
         if state.isPointerInside { state.isPointerInside = false }
         // 動かしている間は、つまみだけにする
-        let end: @MainActor () -> Void = { [weak self] in
-            guard let self, isClosing else { return }
-            isClosing = false
-            windowPanel.orderOut(nil)
-            windowTop = nil
-            state.shown = .closed
+        guard !hover.isDragging else { return finishClosing() }
+        windowMotion.close()
+        isWindowSettled = false
+        if tabPanel.isVisible { tabPanel.orderFrontRegardless() }
+        run()
+    }
+
+    private func finishClosing() {
+        isClosing = false
+        isWindowSettled = true
+        windowMotion.vanish()
+        windowPanel.orderOut(nil)
+        windowTop = nil
+        state.shown = .closed
+        // つまみにしまわれた
+        if !hover.isDragging { pulse(22) }
+    }
+
+    // MARK: 動き
+
+    /// 形が変わっている途中か
+    var isMoving: Bool { clock.isRunning }
+
+    /// 形が変わり始めた。落ち着くまで時計を回す
+    private func run() {
+        (tabMotion.isReduced, windowMotion.isReduced) = (environment.isMotionReduced(), environment.isMotionReduced())
+        show(tabMotion.pose(state.side))
+        clock.run(on: screen?.id)
+    }
+
+    /// dt 秒進めて、ウインドウと影に写す
+    private func step(_ dt: Double) {
+        if settling != nil { settle() }
+        if let left = finishing {
+            finishing = left > dt ? left - dt : nil
+            if finishing == nil { tabMotion.finish() }
         }
-        if hover.isDragging {
-            windowPanel.alphaValue = 0
-            end()
-        } else {
-            fade(windowPanel, to: 0, Self.leaving, then: end)
+        // 端から離れている間だけ、手の速さを測る。画面の座標は上が大きい
+        tabMotion.track(loose == nil ? .zero : CGVector(dx: tabFrame.minX - lastTab.x, dy: lastTab.y - tabFrame.minY), dt)
+        lastTab = tabFrame.origin
+        tabMotion.advance(dt)
+        if tabMotion.isGone, !isShown, tabPanel.isVisible {
+            tabPanel.orderOut(nil)
+            loose = nil
+            light { $0 = EdgeLight() }
+        }
+        if state.shown != .closed {
+            windowMotion.advance(dt)
+            if windowMotion.isGone { finishClosing() } else if windowMotion.rest() { isWindowSettled = true }
+        }
+        let isTabResting = tabMotion.rest()
+        layout()
+        if isTabResting, isWindowSettled, settling == nil, finishing == nil {
+            clock.stop()
+            // 最後の形が画面に出た後の影にする
+            DispatchQueue.main.async { [weak self] in self?.panels.forEach { if $0.isVisible { $0.invalidateShadow() } } }
         }
     }
 
-    private func fade(_ panel: NSPanel, to alpha: CGFloat, _ duration: Double, then end: @escaping @MainActor () -> Void = {}) {
-        NSAnimationContext.runAnimationGroup({ context in
-            context.duration = duration
-            panel.animator().alphaValue = alpha
-        }, completionHandler: { MainActor.assumeIsolated { end() } })
+    /// つまみの形を渡す
+    private func show(_ pose: EdgeTabPose) {
+        if poses.side != state.side { poses.side = state.side }
+        if poses.tab != pose { poses.tab = pose }
     }
 
-    /// つまみの側から 8pt だけ滑らせて出す。大きさは変えない（ウインドウの影が遅れ、字がにじむ）。位置は layout がいつも計算するので、途中で中身の大きさが変わってもずれない
-    private func startSlide() {
-        slideTimer?.invalidate()
-        guard !environment.isMotionReduced() else { return slide = 0 }
-        slide = 8
-        let began = ContinuousClock.now
-        slideTimer = schedule(after: 1 / 120, repeats: true) { dock in
-            let left = max(0, 1 - (.now - began) / .seconds(0.22))
-            dock.slide = 8 * left * left * left
-            if left == 0 { dock.slideTimer?.invalidate() }
-            dock.layout()
-        }
+    /// 今見えている窓の範囲（画面の座標）
+    private var visibleWindow: CGRect {
+        state.shown == .closed ? .null : isWindowSettled ? windowFrame : windowMotion.shape(windowFrame, anchor: anchor, side: position?.side ?? .right)
     }
+    /// 取っ手をしまったつまみの、真ん中の高さ
+    private var anchor: Double { tabFrame.maxY - EdgeTabMetrics.height / 2 }
 
     private func schedule(after interval: Double, repeats: Bool, _ body: @escaping @MainActor (EdgeDock) -> Void) -> Timer {
         let timer = Timer(timeInterval: interval, repeats: repeats) { [weak self] timer in
@@ -451,21 +559,6 @@ final class EdgeDock {
         return timer
     }
 
-    /// ウインドウの影は、中身の形が変わっても作り直されない。取っ手が伸び縮みする間は続けて作り直し、動き終わった後にも作り直す
-    private func refreshShadow() {
-        shadowTimer?.invalidate()
-        let began = ContinuousClock.now
-        shadowTimer = schedule(after: 1 / 30, repeats: true) { dock in
-            for panel in dock.panels where panel.isVisible { panel.invalidateShadow() }
-            guard .now - began > .seconds(0.35) else { return }
-            dock.shadowTimer?.invalidate()
-            if dock.isFolding {
-                dock.isFolding = false
-                dock.layout()
-            }
-        }
-    }
-
     // MARK: 場所
 
     private func screensChanged() {
@@ -473,6 +566,10 @@ final class EdgeDock {
         windowTop = nil
         // 動かしている間に画面が変わったら、すぐ端に置く
         if settling != nil { land() } else { layout() }
+        lastTab = tabFrame.origin
+        // 窓は、新しい場所へ滑らせずに置き直す
+        if state.shown != .closed { windowMotion.aim(windowFrame, at: true) }
+        run()
     }
 
     /// 覚えた画面が外れていれば、ある画面に出す。覚えた場所は消さず、つなぎ直したら戻る
@@ -491,9 +588,7 @@ final class EdgeDock {
         let side = position?.side ?? .right
         if loose == nil, state.side != side { state.side = side }
         tabFrame = loose ?? EdgePlacement.tab(CGSize(width: EdgeTabMetrics.width, height: EdgeTabMetrics.height + EdgeTabMetrics.grip), at: position, in: screen.visible)
-        var tab = tabFrame
-        if !state.isExpanded, !isFolding { tab.origin.y += EdgeTabMetrics.grip; tab.size.height -= EdgeTabMetrics.grip }
-        move(tabPanel, tab.insetBy(dx: -EdgeTabMetrics.reach, dy: -EdgeTabMetrics.reach))
+        placeTab()
 
         guard state.shown != .closed else { return }
         windowHosting.layoutSubtreeIfNeeded()
@@ -503,20 +598,116 @@ final class EdgeDock {
             windowTop = nil
             if size != stale { staleSize = nil }
         }
-        var frame = EdgePlacement.window(size, tab: tabFrame, side: side, in: screen.visible, top: windowTop)
+        let frame = EdgePlacement.window(size, tab: tabFrame, side: side, in: screen.visible, top: windowTop)
         // 小さい中身では、つまみから離れないように端が動くことがある。計算した高さではなく、置いた高さを保つ
         windowTop = frame.maxY
-        frame.origin.x += side == .right ? slide : -slide
-        let grew = windowPanel.frame.size != frame.size
-        move(windowPanel, frame)
-        if grew { refreshShadow() }
+        let goal = Self.snap(frame)
+        if goal != windowFrame || windowMotion.isUnplaced {
+            windowFrame = goal
+            windowMotion.aim(goal)
+            if isWindowSettled {
+                isWindowSettled = false
+                run()
+            }
+        }
+        placeWindow(side)
+    }
+
+    private func placeTab() {
+        let pose = tabMotion.pose(state.side), box = Self.snap(tabFrame), reach = EdgeTabMetrics.reach
+        var frame = box
+        if !state.isExpanded, pose.body.height <= EdgeTabMetrics.height { frame.origin.y += EdgeTabMetrics.grip; frame.size.height -= EdgeTabMetrics.grip }
+        frame = frame.insetBy(dx: -reach, dy: -reach)
+        if loose != nil {
+            // 伸びる分。つかんでいる間なので、下のアプリのクリックは取らない
+            frame = box.insetBy(dx: -16, dy: -16)
+        } else {
+            // 行き過ぎた分だけ広げる。画面の端の側は広げず、そこから出入りして見えるようにする
+            let seen = pose.bounds.insetBy(dx: -1, dy: -1), shape = CGRect(x: box.minX + seen.minX, y: box.maxY - seen.maxY, width: seen.width, height: seen.height)
+            let low = state.side == .left ? frame.minX : min(frame.minX, shape.minX.rounded(.down)), high = state.side == .right ? frame.maxX : max(frame.maxX, shape.maxX.rounded(.up))
+            let bottom = min(frame.minY, frame.minY - (frame.minY - shape.minY).rounded(.up)), top = max(frame.maxY, frame.maxY + (shape.maxY - frame.maxY).rounded(.up))
+            frame = CGRect(x: low, y: bottom, width: high - low, height: top - bottom)
+        }
+        let isChanged = poses.tab != pose || tabPanel.frame.size != frame.size
+        show(pose)
+        put(tabPanel, tabHosting, at: box.insetBy(dx: -reach, dy: -reach), in: frame, redraws: isChanged)
+    }
+
+    private func placeWindow(_ side: EdgeSide) {
+        var frame = windowFrame
+        if !isWindowSettled {
+            let room = windowMotion.room(windowFrame, anchor: anchor, side: side)
+            // 動いている間に何度も変えないように、広げるだけにする
+            frame = windowRoom.map { $0.contains(room) ? $0 : $0.union(room).integral } ?? room.integral
+        }
+        windowRoom = isWindowSettled ? nil : frame
+        let pose = isWindowSettled ? .rest : windowMotion.pose(windowFrame, anchor: anchor, side: side), isChanged = windowPoses.pose != pose || windowPanel.frame.size != frame.size
+        if isChanged { windowPoses.pose = pose }
+        put(windowPanel, windowHosting, at: windowFrame, in: frame, redraws: isChanged)
+    }
+
+    /// 動いている間の、窓のウインドウの範囲
+    private var windowRoom: CGRect?
+
+    /// ウインドウを frame に、中身を place に置く（どちらも画面の座標）。
+    /// ウインドウの影は、中身の形が変わっても作り直されない。中身を描き終えてから作り直すと、影が 1 コマ遅れない
+    private func put(_ panel: FloatingPanel, _ hosting: NSView, at place: CGRect, in frame: CGRect, redraws: Bool) {
+        let inside = CGRect(origin: CGPoint(x: place.minX - frame.minX, y: place.minY - frame.minY), size: place.size)
+        if panel.frame != frame { panel.place(frame) }
+        if hosting.frame != inside { hosting.frame = inside }
+        guard redraws, panel.isVisible else { return }
+        hosting.layoutSubtreeIfNeeded()
+        CATransaction.flush()
+        panel.invalidateShadow()
     }
 
     /// 高さは割合で覚えるので、場所に端数が出る。字がにじまないように、0.5 pt の刻みにそろえる
-    private func move(_ panel: FloatingPanel, _ exact: CGRect) {
+    private static func snap(_ exact: CGRect) -> CGRect {
         func snap(_ value: CGFloat) -> CGFloat { (value * 2).rounded() / 2 }
-        let height = snap(exact.height), frame = CGRect(x: snap(exact.minX), y: snap(exact.maxY) - height, width: snap(exact.width), height: height)
-        if panel.frame != frame { panel.place(frame) }
+        let height = snap(exact.height)
+        return CGRect(x: snap(exact.minX), y: snap(exact.maxY) - height, width: snap(exact.width), height: height)
+    }
+}
+
+/// 形が変わっている間だけ動く時計。画面の書き換えに合わせて呼ぶ。
+/// 画面が外れたり消えたりして呼ばれなくなっても、動きが途中で止まらないように、タイマーが代わりに進める
+@MainActor
+final class EdgeClock: NSObject {
+    /// 進める秒数を渡す。false を返したら止める
+    var tick: (Double) -> Bool = { _ in false }
+    private var timer: Timer?
+    private var link: CADisplayLink?
+    private var last = 0.0
+    var isRunning: Bool { timer != nil }
+
+    func run(on screen: String?) {
+        guard timer == nil else { return }
+        last = CACurrentMediaTime()
+        link = NSScreen.screens.first { EdgeScreen.id($0) == screen }?.displayLink(target: self, selector: #selector(drawn))
+        link?.add(to: .main, forMode: .common)
+        let timer = Timer(timeInterval: 1 / 120, repeats: true) { [weak self] timer in
+            MainActor.assumeIsolated {
+                guard let self else { return timer.invalidate() }
+                if self.link == nil || CACurrentMediaTime() - self.last > 0.034 { self.fire() }
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        self.timer = timer
+    }
+
+    func stop() {
+        timer?.invalidate()
+        link?.invalidate()
+        (timer, link) = (nil, nil)
+    }
+
+    @objc private func drawn() { fire() }
+
+    private func fire() {
+        let now = CACurrentMediaTime(), dt = now - last
+        guard dt > 0.001 else { return }
+        last = now
+        if !tick(dt) { stop() }
     }
 }
 
@@ -535,7 +726,11 @@ final class EdgeWindowPanel: FloatingPanel {
 
     override var canBecomeKey: Bool { isTyping && takesKeyboard }
 
+    /// 画面のその点に、窓が見えているか。枠が広がる途中では、まだ見えていないボタンを押せなくする
+    var isShowing: @MainActor (NSPoint) -> Bool = { _ in true }
+
     override func sendEvent(_ event: NSEvent) {
+        if event.type == .leftMouseDown, !isShowing(convertPoint(toScreen: event.locationInWindow)) { return }
         if isLeaving, [.leftMouseDown, .rightMouseDown, .otherMouseDown].contains(event.type) { return }
         super.sendEvent(event)
     }

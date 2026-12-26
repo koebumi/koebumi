@@ -543,7 +543,7 @@ import Testing
         }
         dock.setPinned(false)
         await read(bench, indicator, for: 12, into: &seconds)
-        #expect(dock.state.shown == .closed)
+        #expect(await EdgeBench.wait { dock.state.shown == .closed })
         seconds = [:]
         stage.answers.answer(0, .answered("できます。\n" + String(repeating: "ただし条件があります。", count: 6)))
         try await settle()
@@ -614,7 +614,7 @@ import Testing
         stage.cues.ask("月額は")
         try await stage.sent(1)
         dock.setPinned(true)
-        try await Task.sleep(for: .milliseconds(400))
+        #expect(await dock.rest())
         let plain = dock.windowPanel.frame.height
         stage.answers.answer(0, .failed("通信が切れました", isQuestion: true))
         #expect(await EdgeBench.wait { dock.windowPanel.frame.height > plain + 40 })
@@ -623,7 +623,7 @@ import Testing
         dock.close()
         #expect(await EdgeBench.wait { !dock.windowPanel.isVisible })
         dock.setPinned(true)
-        try await Task.sleep(for: .milliseconds(400))
+        #expect(await dock.rest())
         #expect(dock.windowPanel.frame.height == plain)
         // 送り直して、また失敗したら知らせる
         stage.cues.retry(try #require(stage.cues.shown.first).id)

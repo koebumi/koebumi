@@ -3,7 +3,8 @@ import SwiftUI
 
 /// 開発用: `Koebumi --edge-demo [秒数] [--en] [--light|--dark]` で、録音をせずに、画面の端のつまみと窓を試す。
 /// 作り物の会話を流し、秒数（初めは 120）が過ぎたら自分で終わる。マイク・許可・設定ファイル・ネットワークは使わない。
-/// `--measure closed|open|peek [--utterances 1000] [--voice]` を付けると、画面の外に出し、使った CPU を測って終わる。--voice は、ずっと声が続く場合
+/// `--measure closed|light|open|peek [--utterances 1000] [--voice]` を付けると、画面の外に出し、使った CPU を測って終わる。--voice は、ずっと声が続く場合、light は、光が回り続ける場合。
+/// `--measure frames` は、窓を何度も開け閉めして、1 コマを作るのにかかる時間を測る
 @MainActor
 enum EdgeDemo {
     private static var parts: [Any] = []
@@ -63,6 +64,8 @@ enum EdgeDemo {
         switch measured {
         case "open": dock.setPinned(true)
         case "peek": cues.ask("パンフレット")
+        case "light": dock.think(true)
+        case "frames": return frames(dock)
         default: break
         }
         // 出てくる動きが終わってから測る
@@ -73,6 +76,25 @@ enum EdgeDemo {
                 print(measured, args.contains("--voice") ? "声あり" : "静か", "\(count) 発言", String(format: "%.0f 秒で CPU %.2f 秒（1 コアの %.1f%%）", seconds, used, used / seconds * 100))
                 exit(0)
             }
+        }
+    }
+
+    /// 開け閉めを繰り返して、1 コマごとの時間（形の計算・並べ直し・描画・影の作り直し）を出す
+    private static func frames(_ dock: EdgeDock) {
+        var times: [Double] = []
+        Task {
+            try? await Task.sleep(for: .seconds(1.5))
+            dock.onFrame = { times.append($0) }
+            for _ in 0..<12 {
+                dock.setPinned(true)
+                try? await Task.sleep(for: .seconds(0.9))
+                dock.close()
+                try? await Task.sleep(for: .seconds(0.7))
+            }
+            times.sort()
+            func at(_ share: Double) -> Double { times[min(times.count - 1, Int(Double(times.count) * share))] * 1000 }
+            print(String(format: "%d コマ: 真ん中 %.1f ms、95%% %.1f ms、99%% %.1f ms、最大 %.1f ms、16.7 ms を超えたコマ %d", times.count, at(0.5), at(0.95), at(0.99), at(1), times.filter { $0 > 1.0 / 60 }.count))
+            exit(0)
         }
     }
 

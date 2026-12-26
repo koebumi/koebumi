@@ -205,6 +205,30 @@ private final class SilentCapture: MeetingCapture, @unchecked Sendable {
         #expect(await wait { !indicator.dock.tabPanel.isVisible })
     }
 
+    /// チェックは、自分で止めたときだけ見せる。勝手に止まったときは、理由の窓を出す
+    @Test(arguments: [true, false]) func theCheckShowsOnlyWhenStoppedByHand(_ isByHand: Bool) async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("koebumi-check-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = MeetingStore(root: root), settings = SettingsStore(preview: AppSettings())
+        var dependencies = MeetingController.Dependencies()
+        dependencies.store = { store }
+        dependencies.settings = { settings }
+        dependencies.makeCapture = { SilentCapture() }
+        dependencies.obstacle = { _ in "まだ" }
+        dependencies.isDictating = { false }
+        dependencies.requestMicrophone = { true }
+        dependencies.freeSpace = { _ in 10_000_000_000 }
+        dependencies.onFinished = { _, _ in }
+        let controller = MeetingController(dependencies), indicator = indicator(controller, Navigation()) { false }
+        defer { indicator.dock.removeFromScreen() }
+        controller.start(.online)
+        #expect(await wait { indicator.dock.tabMotion.phase == .recording && !indicator.dock.isMoving })
+        if isByHand { controller.stop() } else { controller.stop(because: "理由") }
+        #expect(await wait { indicator.dock.tabMotion.phase != .recording })
+        #expect(indicator.dock.tabMotion.phase == (isByHand ? .done : .leaving))
+        #expect(await wait { !indicator.dock.tabPanel.isVisible })
+    }
+
     // MARK: 名前
 
     @Test func theNameIsKeptWhenLeavingButNotErased() {

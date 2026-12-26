@@ -14,7 +14,12 @@ enum Snapshot {
         if args.contains("--en") { L10n.current = .en }
         let width = args.firstIndex(of: "--width").flatMap { $0 + 1 < args.count ? Double(args[$0 + 1]) : nil } ?? 1100
 
+        // `--share 0/3` なら、描く画面を 3 つに分けた 1 つ目だけを書き出す。同時に流して早く終える
+        let share = args.firstIndex(of: "--share").flatMap { $0 + 1 < args.count ? args[$0 + 1].split(separator: "/").compactMap { Int($0) } : nil } ?? [0, 1]
+        var drawn = 0
         func render<V: View>(_ view: V, _ name: String, size: NSSize, titled: Bool = false) async {
+            drawn += 1
+            guard drawn % share[1] == share[0] else { return }
             let hosting = NSHostingView(rootView: view.environment(\.isSnapshot, true))
             hosting.frame = NSRect(origin: .zero, size: size)
             let window = NSWindow(contentRect: hosting.frame, styleMask: titled ? [.titled, .fullSizeContentView] : [.borderless], backing: .buffered, defer: false)
@@ -589,7 +594,23 @@ enum Snapshot {
                              name, size: NSSize(width: 380, height: 170))
             }
 
-            // 録音中のつまみと窓、メニューバーの印
+            await renderEdge()
+            Navigation.shared.go(.meetings)
+        }
+
+        /// 録音中のつまみと窓、メニューバーの印
+        func renderEdge() async {
+            typealias Samples = SnapshotSamples.Meetings
+            let plain = Samples.content(minutes: false), started = Date().addingTimeInterval(-754), live = Samples.meeting(stage: .recording)
+            var room = live
+            room.kind = .inPerson
+            let reason = t("Mac がスリープしたので録音を止めました。ここまでの録音は残っています。", "Recording stopped because the Mac went to sleep. What was recorded so far is kept.")
+            func recorder(_ meeting: Meeting, since: Date = started, _ warnings: [MeetingController.Warning] = []) -> MeetingController {
+                let controller = MeetingController(preview: .recording, meetingID: meeting.id, startedAt: since, warnings: warnings)
+                controller.levels.me = 0.18
+                controller.levels.others = 0.62
+                return controller
+            }
             /// つまみの下に敷く地
             enum Ground { case wallpaper, white, black }
             typealias Cues = SnapshotCues
@@ -749,6 +770,11 @@ enum Snapshot {
         }
         if only == "cues" {
             await renderCues()
+            return 0
+        }
+        // 端のつまみと窓だけと、その動きの途中の形
+        if only == "edge" || only == "motion" {
+            if only == "edge" { await renderEdge() } else { await EdgeMotionSnapshot.run { await render($0, $1, size: $2) } }
             return 0
         }
 

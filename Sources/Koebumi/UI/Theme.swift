@@ -248,10 +248,16 @@ struct KoebumiMark: View {
 
     var size: CGFloat = 18
     var color: Color = Palette.text
+    /// 目の開き。1 で開いている。まばたきに使う
+    var lid = 1.0
 
     var body: some View {
         ParrotShape()
             .fill(color)
+            .overlay {
+                // 目はくり抜いた穴なので、閉じた分だけ、頭と同じ色で埋める
+                if lid < 1 { EyelidShape(lid: lid).fill(color, style: FillStyle(eoFill: true)) }
+            }
             .frame(width: size, height: size)
     }
 
@@ -269,6 +275,19 @@ struct KoebumiMark: View {
         image.isTemplate = true
         image.accessibilityDescription = recordsMeeting ? t("Koebumi、会議を録音中", "Koebumi, recording a meeting") : "Koebumi"
         return image
+    }
+}
+
+/// 目の穴のうち、まぶたが隠す所
+private struct EyelidShape: Shape {
+    var lid: Double
+
+    func path(in rect: CGRect) -> Path {
+        // ParrotShape の目と同じ場所と大きさ
+        let unit = rect.width / 762, center = CGPoint(x: rect.minX + 400 * unit, y: rect.minY + 354 * unit), r = 46 * unit
+        var path = Path(ellipseIn: CGRect(x: center.x - r, y: center.y - r, width: r * 2, height: r * 2))
+        path.addEllipse(in: CGRect(x: center.x - r, y: center.y - r * lid, width: r * 2, height: r * 2 * lid))
+        return path
     }
 }
 

@@ -31,16 +31,32 @@ final class EdgeContent: ObservableObject {
     @Published var window = AnyView(EmptyView())
 }
 
+/// 動いている間の形。毎回変わるので、つまみの状態（EdgeDock.State）とは別にし、形を使う部品だけを描き直す
+@MainActor
+final class EdgePoses: ObservableObject {
+    @Published var tab = EdgeTabPose()
+    @Published var side = EdgeSide.right
+}
+
+@MainActor
+final class EdgeWindowPoses: ObservableObject {
+    @Published var pose = EdgeWindowPose.rest
+}
+
+extension EnvironmentValues {
+    /// つまみの、今の形。中身（鳥・棒）は、これに合わせて置く
+    @Entry var edgeTabPose = EdgeTabPose()
+}
+
 struct EdgeTabRoot: View {
     @ObservedObject var state: EdgeDock.State
     @ObservedObject var content: EdgeContent
+    @ObservedObject var poses: EdgePoses
     var handle = EdgeHandle()
 
     var body: some View {
-        EdgeTab(state: state) { content.tab }
+        EdgeTab(state: state, pose: poses.tab, side: poses.side) { content.tab }
             .padding(EdgeTabMetrics.reach)
-            // ウインドウは、しまっている取っ手の分だけ短い。上の端をそろえる
-            .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .top)
             .overlay(handle.accessibilityHidden(true))
             .environmentObject(state)
     }
@@ -49,41 +65,70 @@ struct EdgeTabRoot: View {
 struct EdgeWindowRoot: View {
     @ObservedObject var state: EdgeDock.State
     @ObservedObject var content: EdgeContent
+    let poses: EdgeWindowPoses
     var onHover: @MainActor () -> Void = {}
     var onResize: @MainActor () -> Void = {}
 
     var body: some View {
         // 閉じている間は、中身を作らない
         if state.shown != .closed {
-            EdgeWindow { content.window }
+            Posed(poses: poses, content: AnyView(content.window))
                 .background(PointerTracker { _ in onHover() }.accessibilityHidden(true))
                 .environmentObject(state)
                 .onGeometryChange(for: CGSize.self, of: \.size) { _ in onResize() }
         }
+    }
+
+    /// 枠が動く間は、ここだけを描き直す。中身は作り直さない
+    private struct Posed: View {
+        @ObservedObject var poses: EdgeWindowPoses
+        let content: AnyView
+
+        var body: some View { EdgeWindow(pose: poses.pose) { content } }
     }
 }
 
 /// つまみ。取っ手の分の場所はいつも取っておき、形だけを下へ伸ばす。content は 36 × 66 に置く
 struct EdgeTab<Content: View>: View {
     @ObservedObject var state: EdgeDock.State
+    var pose: EdgeTabPose
+    var side = EdgeSide.right
     @ViewBuilder var content: Content
 
+    /// 落ち着いた形で描く
+    init(state: EdgeDock.State, @ViewBuilder content: () -> Content) {
+        self.init(state: state, pose: .rest(isExpanded: state.isExpanded, side: state.side), side: state.side, content: content)
+    }
+
+    init(state: EdgeDock.State, pose: EdgeTabPose, side: EdgeSide, @ViewBuilder content: () -> Content) {
+        (self.state, self.pose, self.side, self.content) = (state, pose, side, content())
+    }
+
     var body: some View {
-        let height = EdgeTabMetrics.height + (state.isExpanded ? EdgeTabMetrics.grip : 0)
         content
             .frame(width: EdgeTabMetrics.width, height: EdgeTabMetrics.height)
-            .overlay(alignment: .top) {
-                EdgeGrip().padding(.top, 60).opacity(state.isExpanded ? 1 : 0).accessibilityHidden(true)
-            }
-            .frame(height: height, alignment: .top)
-            .background {
+            .overlay(alignment: .top) { EdgeGrip(shown: pose.dots).padding(.top, 60).accessibilityHidden(true) }
+            // 中身は、伸び縮みする地の上の真ん中に付いていく
+            .offset(x: pose.body.midX - EdgeTabMetrics.width / 2, y: pose.body.minY)
+            .frame(height: EdgeTabMetrics.height + EdgeTabMetrics.grip, alignment: .top)
+            .background(alignment: .topLeading) {
                 EdgeSurface(shape: Capsule(style: .circular), fill: fill)
                     // 白い画面に白いつまみ、黒い画面に黒いつまみを置いても、形が分かるようにする
                     .background(Capsule(style: .circular).fill(.black.opacity(0.3)).padding(-0.5))
+                    .frame(width: pose.body.width, height: pose.body.height)
+                    .offset(x: pose.body.minX, y: pose.body.minY)
+                    .motion(.hover, value: state.touch)
             }
-            .motion(.reveal, value: state.isExpanded)
-            .motion(.hover, value: state.touch)
-            .frame(height: EdgeTabMetrics.height + EdgeTabMetrics.grip, alignment: .top)
+            .overlay(alignment: .topLeading) {
+                EdgeLightRing(light: state.light, side: side)
+                    .frame(width: pose.body.width, height: pose.body.height)
+                    .offset(x: pose.body.minX, y: pose.body.minY)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+            .transformEffect(pose.transform)
+            .opacity(pose.opacity)
+            .environment(\.edgeTabPose, pose)
     }
 
     private var fill: Color {
@@ -96,38 +141,68 @@ struct EdgeTab<Content: View>: View {
 }
 
 private struct EdgeGrip: View {
+    /// 左から順に出す、6 つの点の割合
+    var shown: [Double]
+
     var body: some View {
         VStack(spacing: 3) {
-            ForEach(0..<2, id: \.self) { _ in
-                HStack(spacing: 3) { ForEach(0..<3, id: \.self) { _ in Circle().frame(width: 2.5, height: 2.5) } }
+            ForEach(0..<2, id: \.self) { row in
+                HStack(spacing: 3) {
+                    ForEach(0..<3, id: \.self) { column in
+                        let v = shown[row * 3 + column]
+                        Circle().frame(width: 2.5, height: 2.5).scaleEffect(max(0.01, v)).offset(y: (v - 1) * 3).opacity(v)
+                    }
+                }
             }
         }
         .foregroundStyle(Palette.textSecondary)
     }
 }
 
-/// 窓。幅は中身が決める（ふつうは EdgeWindowMetrics.width）
+/// 窓。幅は中身が決める（ふつうは EdgeWindowMetrics.width）。中身は動かさず、枠の見えている所だけを変える
 struct EdgeWindow<Content: View>: View {
+    var pose = EdgeWindowPose.rest
     @ViewBuilder var content: Content
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: EdgeWindowMetrics.radius, style: .continuous)
+        let shape = EdgeFrame(rect: pose.shape, radius: pose.radius)
         content
             .fixedSize()
+            .opacity(pose.ink)
             .clipShape(shape)
-            .background(EdgeSurface(shape: shape))
+            .background(EdgeSurface(shape: shape, hasRim: false))
+            // 中身の地が端まであっても、縁を隠さない
+            .overlay(shape.strokeBorder(EdgeSurface<EdgeFrame>.rim, lineWidth: 1).allowsHitTesting(false).accessibilityHidden(true))
+            .opacity(pose.opacity)
     }
+}
+
+/// 窓の枠。rect が nil なら、置かれた場所の全部
+struct EdgeFrame: InsettableShape {
+    var rect: CGRect?
+    var radius: Double
+    var inset = 0.0
+
+    func path(in bounds: CGRect) -> Path {
+        let frame = (rect.map { $0.offsetBy(dx: bounds.minX, dy: bounds.minY) } ?? bounds).insetBy(dx: inset, dy: inset)
+        return Path(roundedRect: frame, cornerRadius: max(0, radius - inset), style: .continuous)
+    }
+
+    func inset(by amount: CGFloat) -> EdgeFrame { EdgeFrame(rect: rect, radius: radius, inset: inset + amount) }
 }
 
 /// 透けない地と、細い縁。影はウインドウが付ける
 struct EdgeSurface<S: InsettableShape>: View {
     var shape: S
     var fill = Palette.panel
+    var hasRim = true
     @Environment(\.isSnapshot) private var isSnapshot
+
+    static var rim: Color { .dynamic(0x000000, 0xffffff, lightAlpha: 0.12, darkAlpha: 0.26) }
 
     var body: some View {
         shape.fill(fill)
-            .overlay(shape.strokeBorder(Color.dynamic(0x000000, 0xffffff, lightAlpha: 0.12, darkAlpha: 0.26), lineWidth: 1))
+            .overlay(shape.strokeBorder(hasRim ? Self.rim : .clear, lineWidth: 1))
             // ウインドウの影は画像に写らない
             .shadow(color: .black.opacity(isSnapshot ? 0.26 : 0), radius: isSnapshot ? 6 : 0, y: 3)
     }
@@ -210,6 +285,22 @@ struct EdgeAlertBadge: View {
     }
 }
 
+/// 記録を止めて、保存に回ったことを示すチェック。drawn は、左から描いた割合
+struct EdgeCheck: View {
+    var drawn: Double
+
+    var body: some View {
+        Path { path in
+            path.move(to: CGPoint(x: 1.5, y: 7))
+            path.addLine(to: CGPoint(x: 6, y: 11.2))
+            path.addLine(to: CGPoint(x: 14.5, y: 1.8))
+        }
+        .trimmedPath(from: 0, to: drawn)
+        .stroke(Palette.success, style: StrokeStyle(lineWidth: 2.3, lineCap: .round, lineJoin: .round))
+        .frame(width: 16, height: 13)
+    }
+}
+
 /// 音の大きさで伸び縮みする、3 本の縦棒。まん中が今の大きさで、両わきは少し遅れて、低く動く
 enum EdgeBars {
     static let width: CGFloat = 3, spacing: CGFloat = 3, height: CGFloat = 16
@@ -228,19 +319,34 @@ enum EdgeBars {
     static func calmHeights(_ past: [Float]) -> [CGFloat] { Array(repeating: past.contains { $0 > 0.3 } ? 10 : 4, count: 3) }
 }
 
+extension EdgeBars {
+    /// i 番目の棒の、まん中からのずれ（下が大きい）と濃さ。立ち上がるときは下から、チェックに変わるときはまん中へ集まる
+    static func place(_ i: Int, _ pose: EdgeTabPose, height: CGFloat) -> (x: CGFloat, y: CGFloat, height: CGFloat, opacity: Double) {
+        let rise = pose.bars[i], join = pose.gather
+        return (CGFloat(i - 1) * (width + spacing) * (1 - join), (1 - rise) * 7, 4 + (height - 4) * (1 - join), rise * pose.barOpacity)
+    }
+}
+
 /// つまみは会議の間ずっと出ているので、SwiftUI の描き直しを通さず、Core Animation の層の高さだけを変える
 struct EdgeLevelBars: NSViewRepresentable {
     /// 音の大きさ（0…1）
     var level: AnyPublisher<Float, Never>
+    var pose = EdgeTabPose()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func makeNSView(context: Context) -> Bars { Bars(level) }
-    func updateNSView(_ bars: Bars, context: Context) { bars.isCalm = reduceMotion }
+    func updateNSView(_ bars: Bars, context: Context) {
+        bars.isCalm = reduceMotion
+        bars.pose = pose
+    }
 
     final class Bars: NSView {
         private let bars = (0..<3).map { _ in CALayer() }
         private(set) var heights: [CGFloat] = [4, 4, 4]
         var isCalm = false
+        var pose = EdgeTabPose() {
+            didSet { if (pose.bars, pose.gather, pose.barOpacity) != (oldValue.bars, oldValue.gather, oldValue.barOpacity) { place() } }
+        }
         private var level: Float = 0
         /// 新しい順
         private var past = [Float](repeating: 0, count: 5)
@@ -265,10 +371,18 @@ struct EdgeLevelBars: NSViewRepresentable {
 
         override func layout() {
             super.layout()
+            place()
+        }
+
+        /// つまみの形に合わせて置く
+        private func place() {
             CATransaction.begin()
             CATransaction.setDisableActions(true)
             for (i, bar) in bars.enumerated() {
-                bar.position = CGPoint(x: bounds.midX + CGFloat(i - 1) * (EdgeBars.width + EdgeBars.spacing), y: bounds.midY)
+                let place = EdgeBars.place(i, pose, height: heights[i])
+                bar.position = CGPoint(x: bounds.midX + place.x, y: bounds.midY - place.y)
+                bar.opacity = Float(place.opacity)
+                if bar.bounds.height != place.height, pose.gather > 0 { bar.bounds.size.height = place.height }
             }
             CATransaction.commit()
         }
@@ -318,14 +432,175 @@ struct EdgeLevelBars: NSViewRepresentable {
             let new = isCalm ? EdgeBars.calmHeights(past) : EdgeBars.heights(past)
             if new != heights {
                 CATransaction.begin()
-                CATransaction.setAnimationDuration(isCalm ? 0 : 0.1)
-                CATransaction.setDisableActions(isCalm)
-                CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(name: .linear))
-                for (bar, (old, height)) in zip(bars, zip(heights, new)) where old != height { bar.bounds.size.height = height }
+                CATransaction.setDisableActions(true)
+                for (bar, (old, height)) in zip(bars, zip(heights, new)) where old != height {
+                    if !isCalm { bar.add(Self.spring(from: bar.presentation()?.bounds.height ?? old, to: height), forKey: "height") }
+                    bar.bounds.size.height = height
+                }
                 CATransaction.commit()
                 heights = new
             }
             if past.allSatisfy({ $0 <= EdgeBars.quiet }) { stop() }
+        }
+
+        /// 今の高さから、ばねで次の高さへ（0.16 秒、戻りの強さ 0.62）。動かすのは Core Animation なので、アプリは何もしない
+        private static func spring(from: CGFloat, to: CGFloat) -> CASpringAnimation {
+            let spring = CASpringAnimation(keyPath: "bounds.size.height"), w = 2 * Double.pi / 0.16
+            (spring.mass, spring.stiffness, spring.damping) = (1, w * w, 2 * 0.62 * w)
+            (spring.fromValue, spring.toValue) = (from, to)
+            spring.duration = spring.settlingDuration
+            return spring
+        }
+    }
+}
+
+/// つまみの縁を回る光。回るのは Core Animation なので、長く待っても、アプリは描き直さない。画像では、同じ計算から描く
+struct EdgeLightRing: View {
+    var light: EdgeLight
+    var side: EdgeSide
+    @Environment(\.isSnapshot) private var isSnapshot
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        if isSnapshot {
+            GeometryReader { place in
+                let path = Path(EdgeLight.path(in: place.size, side: side, laps: Layers.laps))
+                ForEach(Array(light.segments.enumerated()), id: \.offset) { _, part in
+                    if light.tail > 0.004 {
+                        path.trimmedPath(from: Layers.share(part.from), to: Layers.share(part.to)).stroke(Palette.text, lineWidth: 1.8).opacity(part.opacity)
+                    }
+                }
+            }
+        } else {
+            Layers.Host(phase: light.phase, side: side, isCalm: reduceMotion)
+        }
+    }
+
+    final class Layers: NSView {
+        struct Host: NSViewRepresentable {
+            var phase: EdgeLight.Phase
+            var side: EdgeSide
+            var isCalm: Bool
+
+            func makeNSView(context: Context) -> Layers { Layers() }
+            func updateNSView(_ view: Layers, context: Context) {
+                view.isCalm = isCalm
+                if view.side != side { view.side = side }
+                view.follow(phase)
+            }
+        }
+
+        /// 消える動きは次の周まで進むので、道を何周分かつなげておく
+        static let laps = 4
+        /// 光の場所（0 が 1 周目の始まり）を、つなげた道の中の割合にする
+        static func share(_ at: Double) -> Double { min(1, max(0, (at + 1) / Double(laps))) }
+
+        private let parts = (0..<EdgeLight.parts).map { _ in CAShapeLayer() }
+        private var light = EdgeLight(), since = CACurrentMediaTime()
+        var isCalm = false
+        var side = EdgeSide.right { didSet { needsLayout = true } }
+        var isTurning: Bool { parts[0].animationKeys()?.isEmpty == false }
+
+        init() {
+            super.init(frame: .zero)
+            wantsLayer = true
+            for (part, segment) in zip(parts, EdgeLight().segments) {
+                (part.fillColor, part.lineWidth, part.strokeStart, part.strokeEnd, part.opacity) = (nil, 1.8, 0, 0, Float(segment.opacity))
+                layer?.addSublayer(part)
+            }
+        }
+
+        @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func layout() {
+            super.layout()
+            guard bounds.width > 4, bounds.height > bounds.width else { return }
+            var flip = CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: bounds.height)
+            let path = EdgeLight.path(in: bounds.size, side: side, laps: Self.laps).copy(using: &flip)
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            for part in parts { (part.frame, part.path) = (bounds, path) }
+            CATransaction.commit()
+        }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            tint()
+        }
+
+        override func viewDidChangeEffectiveAppearance() {
+            super.viewDidChangeEffectiveAppearance()
+            tint()
+        }
+
+        private func tint() {
+            effectiveAppearance.performAsCurrentDrawingAppearance {
+                let color = NSColor(Palette.text).cgColor
+                for part in parts { part.strokeColor = color }
+            }
+        }
+
+        private var followed = EdgeLight.Phase.off
+
+        /// 光の様子が変わったときだけ、続きの動きを Core Animation に渡す
+        func follow(_ phase: EdgeLight.Phase) {
+            guard phase != followed else { return }
+            followed = phase
+            // 前に渡した動きが、今どこまで進んだか
+            let now = CACurrentMediaTime()
+            EdgeEase.whole(now - since) { light.advance($0) }
+            since = now
+            switch phase {
+            case .turning: light.turn()
+            case .landing: light.land()
+            case .fading: light.fade()
+            case .off: light = EdgeLight()
+            }
+            isCalm ? glow() : play()
+        }
+
+        /// 動きを減らす設定では、回さずに縁を明るくする
+        private func glow() {
+            let isOn = light.phase == .turning
+            for (i, part) in parts.enumerated() {
+                part.removeAllAnimations()
+                (part.strokeStart, part.strokeEnd) = i == 0 ? (Self.share(0), Self.share(1)) : (0, 0)
+                part.opacity = i == 0 ? (isOn ? 0.55 : 0) : part.opacity
+            }
+        }
+
+        private func play() {
+            for (part, segment) in zip(parts, EdgeLight().segments) {
+                part.removeAllAnimations()
+                (part.strokeStart, part.strokeEnd, part.opacity) = (0, 0, Float(segment.opacity))
+            }
+            guard light.isOn else { return }
+            // 今の様子が落ち着くまで（尾が伸びきるか、消えるまで）を、1/60 秒ごとに書き出す
+            var next = light, frames = [next.segments], step = 1.0 / 60
+            let shift = -next.head.rounded(.down)
+            while next.isOn, frames.count < 120, next.phase != .turning || next.tail < EdgeLight.longest {
+                next.advance(step)
+                if next.isOn { frames.append(next.segments) }
+            }
+            step *= Double(frames.count - 1)
+            let start = (layer?.convertTime(CACurrentMediaTime(), from: nil) ?? 0)
+            for (i, part) in parts.enumerated() {
+                for (key, value) in [("strokeStart", \EdgeLight.Segment.from), ("strokeEnd", \.to)] {
+                    let intro = CAKeyframeAnimation(keyPath: key)
+                    intro.values = frames.map { Self.share($0[i][keyPath: value] + shift) }
+                    intro.duration = max(step, 0.001)
+                    (intro.beginTime, intro.fillMode) = (start, .both)
+                    intro.isRemovedOnCompletion = next.phase != .turning
+                    part.add(intro, forKey: key + "-intro")
+                    guard next.phase == .turning, let last = frames.last?[i][keyPath: value] else { continue }
+                    let from = last - next.head.rounded(.down), loop = CABasicAnimation(keyPath: key)
+                    (loop.fromValue, loop.toValue) = (Self.share(from), Self.share(from + 1))
+                    (loop.duration, loop.repeatCount, loop.beginTime) = (1 / EdgeLight.speed, .infinity, start + step)
+                    part.add(loop, forKey: key + "-loop")
+                }
+            }
         }
     }
 }
