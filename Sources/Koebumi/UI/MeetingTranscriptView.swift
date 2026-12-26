@@ -67,7 +67,6 @@ struct LiveTranscriptView: View {
     @Environment(\.isCompactTranscript) private var isCompact
     @Environment(\.transcriptTop) private var top
     @Environment(\.transcriptFade) private var fade
-    @Environment(\.askedQuestions) private var asked
     @Environment(\.edgeOpening) private var opening
     @Environment(\.meetingsPreview) private var preview
 

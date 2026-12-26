@@ -19,6 +19,7 @@ enum EdgeMotionSnapshot {
             await render(confirming(side), "motion-confirm" + suffix, windowsSize(4))
         }
         await render(writing(), "motion-text", windowsSize(6))
+        await render(marking(), "motion-question", windowsSize(4))
     }
 
     // MARK: 窓
@@ -31,6 +32,8 @@ enum EdgeMotionSnapshot {
         var cues: [MeetingCue] = []
         /// 話している文と、その前の文
         var draft: (old: String, new: String)?
+        /// 最後の発言。質問の印を見るとき
+        var last: String?
     }
 
     private static let cell = NSSize(width: 446, height: 470)
@@ -45,7 +48,11 @@ enum EdgeMotionSnapshot {
     }
 
     private static func window(_ frame: WindowFrame, _ side: EdgeSide) -> some View {
-        let live = Samples.meeting(stage: .recording), content = Samples.content(minutes: false), store = MeetingStore(preview: [(live, content)])
+        let live = Samples.meeting(stage: .recording), store = {
+            var content = Samples.content(minutes: false)
+            if let last = frame.last { content.utterances.append(Utterance(id: 9000, speaker: .others, start: 9000, end: 9006, text: last)) }
+            return MeetingStore(preview: [(live, content)])
+        }()
         let controller = MeetingController(preview: .recording, meetingID: live.id, startedAt: Date().addingTimeInterval(-754)), model = MeetingWindowModel(), answers = MeetingWindowAnswers()
         (controller.levels.me, controller.levels.others) = (0.1, 0.62)
         model.start = controller.startedAt
@@ -107,6 +114,12 @@ enum EdgeMotionSnapshot {
     private static func writing() -> AnyView {
         let old = t("では、来週の月曜までに", "Then by next Monday"), new = t("では、来週の月曜までに原稿をまとめて、火曜に印刷所へ", "Then by next Monday I’ll finish the copy and send it to")
         return windows([0.03, 0.09, 0.15, 0.24, 0.35, 0.6].map { WindowFrame(time: $0, moments: [.ink: $0], draft: (old, new)) }, .right)
+    }
+
+    /// 答えた質問に、緑の地が付くまで
+    private static func marking() -> AnyView {
+        let question = SnapshotCues.brochures.question, said = t("ありがとうございます。" + question, "Thank you. " + question)
+        return windows([0.05, 0.12, 0.25, 0.5].map { WindowFrame(time: $0, moments: [.answer: $0], cues: [SnapshotCues.brochures], last: said) }, .right)
     }
 
     // MARK: つまみ

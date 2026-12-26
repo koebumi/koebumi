@@ -277,14 +277,14 @@ struct FreshInkVeil: View {
             if isSnapshot {
                 let moment = moments[.ink] ?? .infinity, ink = { var ink = FreshInk(old ?? text); ink.set(text, at: 0); return ink }()
                 let last = min(max(0, ink.markIndex(at: moment)), marks.count - 1)
-                if marks.indices.contains(last) {
-                    RoundedRectangle(cornerRadius: 1.25).fill(Palette.success).frame(width: Self.mark.width, height: Self.mark.height).opacity(losesMark ? 0 : 1).offset(x: marks[last].x, y: marks[last].y)
-                }
                 if old != nil {
                     ForEach(ink.fresh(at: moment).filter { $0.index < rects.count }, id: \.index) { letter in
                         ground.opacity(1 - ink.opacity(letter.index, at: moment)).frame(width: rects[letter.index].width, height: rects[letter.index].height)
                             .offset(x: rects[letter.index].minX, y: rects[letter.index].minY)
                     }
+                }
+                if marks.indices.contains(last) {
+                    RoundedRectangle(cornerRadius: 1.25).fill(Palette.success).frame(width: Self.mark.width, height: Self.mark.height).opacity(losesMark ? 0 : 1).offset(x: marks[last].x, y: marks[last].y)
                 }
             } else {
                 Host(text: text, rects: rects, marks: marks, losesMark: losesMark, ground: NSColor(ground), old: old, isStill: isStill || reduceMotion || Motion.isReduced)
@@ -313,6 +313,8 @@ struct FreshInkVeil: View {
             super.init(frame: .zero)
             wantsLayer = true
             mark.cornerRadius = FreshInkVeil.mark.width / 2
+            // まだ出ていない字の覆いに、隠れないようにする
+            mark.zPosition = 1
             layer?.addSublayer(mark)
         }
 
