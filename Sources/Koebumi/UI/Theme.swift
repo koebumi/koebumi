@@ -244,7 +244,7 @@ struct SnapshotWallpaper: View {
 /// オウムの横顔のモノクロのマーク（アプリアイコンと同じ形）
 struct KoebumiMark: View {
     /// くちばしの開き方。アプリ内のロゴはアプリアイコンと同じ .open、メニューバーは話しているかどうかで変える。
-    enum Mouth { case closed, open, wideOpen }
+    enum Mouth: CaseIterable { case closed, open, wideOpen }
 
     var size: CGFloat = 18
     var color: Color = Palette.text
@@ -299,6 +299,16 @@ private struct ParrotShape: Shape {
     func path(in rect: CGRect) -> Path {
         // SVG の中で鳥が収まる正方形
         let origin = CGPoint(x: 140, y: 122), side: CGFloat = 762
+        return Self.shapes[mouth, default: Path()]
+            .applying(CGAffineTransform(translationX: rect.minX, y: rect.minY)
+                .scaledBy(x: rect.width / side, y: rect.height / side)
+                .translatedBy(x: -origin.x, y: -origin.y))
+    }
+
+    /// 形の足し引きは、Path のままだと描くたびに計算し直される。画面の端のつまみは動く間ずっと描くので、CGPath にして 1 回で済ませる
+    private static let shapes = Dictionary(uniqueKeysWithValues: KoebumiMark.Mouth.allCases.map { ($0, Path(shape($0).cgPath)) })
+
+    private static func shape(_ mouth: KoebumiMark.Mouth) -> Path {
         let head = Self.crest.reduce(Self.head) { $0.union($1) }
         // 閉じた形では上下が重なる。1 つの Path に足すと、向きの違う重なりが穴になるので union で合わせる
         let beak = Self.upperBeak.union(Self.lowerBeak(mouth))
@@ -307,9 +317,6 @@ private struct ParrotShape: Shape {
         // 小さく出すので、目はアイコン（半径 38）より少し大きくする
         let eye = Path(ellipseIn: CGRect(x: 540, y: 476, width: 0, height: 0).insetBy(dx: -44, dy: -44))
         return head.union(rounded).subtracting(eye)
-            .applying(CGAffineTransform(translationX: rect.minX, y: rect.minY)
-                .scaledBy(x: rect.width / side, y: rect.height / side)
-                .translatedBy(x: -origin.x, y: -origin.y))
     }
 
     private static func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: x, y: y) }

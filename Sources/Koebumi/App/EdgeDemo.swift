@@ -4,7 +4,7 @@ import SwiftUI
 /// 開発用: `Koebumi --edge-demo [秒数] [--en] [--light|--dark]` で、録音をせずに、画面の端のつまみと窓を試す。
 /// 作り物の会話を流し、秒数（初めは 120）が過ぎたら自分で終わる。マイク・許可・設定ファイル・ネットワークは使わない。
 /// `--measure closed|light|open|peek [--utterances 1000] [--voice]` を付けると、画面の外に出し、使った CPU を測って終わる。--voice は、ずっと声が続く場合、light は、光が回り続ける場合。
-/// `--measure frames` は、窓を何度も開け閉めして、1 コマを作るのにかかる時間を測る
+/// `--measure frames` は、窓を何度も開け閉めして、1 コマを作るのにかかる時間を測るのと、コマとコマの間隔を測る。`--onscreen` を付けると、実際の画面に出す（ポインタは動かさない）。`--times` は、開け閉めの回数（初めは 12）
 @MainActor
 enum EdgeDemo {
     private static var parts: [Any] = []
@@ -38,7 +38,7 @@ enum EdgeDemo {
         var environment = EdgeDock.Environment()
         let hand = Hand()
         if measured != nil {
-            environment.screens = { [EdgeScreen(id: "offscreen", frame: offscreen, visible: offscreen)] }
+            if !args.contains("--onscreen") { environment.screens = { [EdgeScreen(id: NSScreen.main.map(EdgeScreen.id) ?? "offscreen", frame: offscreen, visible: offscreen)] } }
             environment.pointer = { hand.place }
             environment.now = { hand.now }
             environment.isButtonDown = { false }
@@ -69,7 +69,7 @@ enum EdgeDemo {
         case "light": dock.think(true)
         case "frames":
             cues.ask("パンフレット")
-            return frames(dock, hand)
+            return frames(dock, hand, value("--times").flatMap(Int.init) ?? 12)
         default: break
         }
         // 出てくる動きが終わってから測る
@@ -89,34 +89,47 @@ enum EdgeDemo {
     }
 
     /// つまみに載せて開け閉めを繰り返し、1 コマごとの時間（形の計算・並べ直し・描画・影の作り直し）を出す
-    private static func frames(_ dock: EdgeDock, _ hand: Hand) {
-        var times: [Double] = [], touches: [Double] = [], opens: [Double] = []
+    private static func frames(_ dock: EdgeDock, _ hand: Hand, _ count: Int) {
+        var times: [Double] = [], stamps: [Double] = [], marks: [(name: String, at: Double)] = [], touches: [Double] = [], opens: [Double] = []
         func time(_ body: () -> Void) -> Double {
             let start = CACurrentMediaTime()
             body()
             return (CACurrentMediaTime() - start) * 1000
         }
         Task {
-            try? await Task.sleep(for: .seconds(3))
+            try? await Task.sleep(for: .seconds(1.5))
             dock.close()
             try? await Task.sleep(for: .seconds(1))
-            dock.onFrame = { times.append($0) }
-            for _ in 0..<12 {
+            dock.onFrame = { times.append($0); stamps.append(CACurrentMediaTime() - $0) }
+            for _ in 0..<count {
                 hand.place = CGPoint(x: dock.tabFrame.midX, y: dock.tabFrame.midY)
+                marks.append(("載せる", CACurrentMediaTime()))
                 touches.append(time { dock.pointerMoved() })
                 try? await Task.sleep(for: .seconds(EdgeHover.openDelay))
                 hand.now += EdgeHover.openDelay + 0.01
+                marks.append(("開く", CACurrentMediaTime()))
                 opens.append(time { dock.tick() })
                 if dock.state.shown != .open { print("開いていません") }
                 try? await Task.sleep(for: .seconds(0.9))
                 hand.place = CGPoint(x: offscreen.midX, y: offscreen.midY)
+                marks.append(("閉じる", CACurrentMediaTime()))
                 dock.pointerMoved()
                 dock.close()
                 try? await Task.sleep(for: .seconds(0.7))
             }
+            let made = times
             times.sort()
             func at(_ share: Double) -> Double { times[min(times.count - 1, Int(Double(times.count) * share))] * 1000 }
             print(String(format: "%d コマ: 真ん中 %.1f ms、95%% %.1f ms、99%% %.1f ms、最大 %.1f ms、16.7 ms を超えたコマ %d", times.count, at(0.5), at(0.95), at(0.99), at(1), times.filter { $0 > 1.0 / 60 }.count))
+            // 0.2 秒より長い間隔は、動きと動きの間の休み
+            let gaps = zip(zip(stamps, stamps.dropFirst()), made).map { (at: $0.0, ms: ($0.1 - $0.0) * 1000, made: $1 * 1000) }, moving = gaps.filter { $0.ms <= 200 }
+            let sorted = moving.map(\.ms).sorted()
+            print(String(format: "コマの間隔: 真ん中 %.1f ms、99%% %.1f ms、休み %d 回", sorted[sorted.count / 2], sorted[sorted.count * 99 / 100], gaps.count - moving.count))
+            // 25 ms を超えた間隔が、どの操作の何秒後に終わったか。（）は、そのうち、コマを作っていた時間
+            for name in ["載せる", "開く", "閉じる"] {
+                let late = moving.filter { $0.ms > 25 }.compactMap { gap in marks.last { $0.at < gap.at + gap.ms / 1000 }.flatMap { $0.name == name ? (gap.at + gap.ms / 1000 - $0.at, gap.ms, gap.made) : nil } }
+                print("\(name) \(late.count) 回:", late.map { String(format: "%.2f 秒 %.0f ms（%.0f）", $0.0, $0.1, $0.2) }.joined(separator: "、"))
+            }
             // 中身を作って並べる時間は、上のコマに入らない
             for (name, list) in [("載せたとき", touches), ("開くとき", opens)] { print(name + ":", list.map { String(format: "%.1f", $0) }.joined(separator: " "), "ms") }
             exit(0)
@@ -133,7 +146,7 @@ enum EdgeDemo {
         }
     }
 
-    private static let offscreen = CGRect(x: -30000, y: -30000, width: 1440, height: 900)
+    private nonisolated static let offscreen = CGRect(x: -30000, y: -30000, width: 1440, height: 900)
 
     private static func cpu() -> Double {
         var usage = rusage()
