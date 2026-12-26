@@ -14,7 +14,7 @@ enum EdgeTabMetrics {
 }
 
 enum EdgeWindowMetrics {
-    static let width: CGFloat = 340
+    static let width: CGFloat = 360
     static let radius: CGFloat = 18
     /// 窓の縁と、ボタンや欄との間
     static let inset: CGFloat = 8
@@ -23,6 +23,22 @@ enum EdgeWindowMetrics {
     /// 見出しなどのボタンの高さと角
     static let button: CGFloat = 28
     static let buttonRadius: CGFloat = 9
+    /// 質問の欄と、その横のボタンの高さ
+    static let field: CGFloat = 36
+}
+
+/// 窓の中だけの色。小さい字と広い地が隣り合うので、ほかの画面より差を付ける
+enum EdgePalette {
+    /// 見出しと答えの場所の地
+    static let zone = Color.dynamic(0xf4f5f7, 0x26272b)
+    static let line = Color.dynamic(0xe6e8ec, 0x2f3136)
+    /// 相手の発言と、答えの補足。いちばん目立たせる答えの 1 行目（Palette.text）より、少しだけ弱い
+    static let say = Color.dynamic(0x2b3036, 0xdcdfe3)
+    /// 自分の発言。読み返す必要が少ない
+    static let mine = Color.dynamic(0x565d65, 0xb4b9c1)
+    static let border = Color.dynamic(0xd3d7dd, 0x45474e)
+    static let hover = Color.dynamic(0x0b0f19, 0xffffff, lightAlpha: 0.05, darkAlpha: 0.075)
+    static let selection = Color.dynamic(0x0b0f19, 0xffffff, lightAlpha: 0.085, darkAlpha: 0.13)
 }
 
 @MainActor
@@ -212,8 +228,8 @@ struct EdgeSurface<S: InsettableShape>: View {
 
 /// 窓の中のボタン
 struct EdgeButtonStyle: ButtonStyle {
-    /// strong は、枠を持たず、字の色だけ濃い
-    enum Kind { case plain, strong, primary, outline }
+    /// field は、質問の欄の横に並べるボタン。small は、文の行の中に置くボタン
+    enum Kind { case plain, primary, outline, field, small }
     var kind = Kind.plain
 
     func makeBody(configuration: Configuration) -> some View { Label(configuration: configuration, kind: kind) }
@@ -225,16 +241,16 @@ struct EdgeButtonStyle: ButtonStyle {
         @Environment(\.isEnabled) private var isEnabled
 
         var body: some View {
-            let shape = RoundedRectangle(cornerRadius: EdgeWindowMetrics.buttonRadius, style: .continuous)
+            let isField = kind == .field, isSolid = isField || kind == .small, shape = RoundedRectangle(cornerRadius: isField ? EdgeWindowMetrics.innerRadius : EdgeWindowMetrics.buttonRadius, style: .continuous)
             configuration.label
                 .font(.ui(12.5, .medium))
                 .lineLimit(1)
-                .foregroundStyle(kind == .primary ? Palette.inverseText : kind != .plain || hovering ? Palette.text : Palette.textSecondary)
-                .padding(.horizontal, 10)
-                .frame(height: EdgeWindowMetrics.button)
-                .background(shape.fill(configuration.isPressed ? Palette.selection : hovering ? Palette.hover : .clear))
+                .foregroundStyle(kind == .primary ? Palette.inverseText : kind != .plain || hovering ? Palette.text : EdgePalette.say)
+                .padding(.horizontal, isField ? 12 : 10)
+                .frame(height: isField ? EdgeWindowMetrics.field : kind == .small ? 26 : EdgeWindowMetrics.button)
+                .background(shape.fill(configuration.isPressed || isSolid && hovering ? EdgePalette.selection : hovering || isSolid ? EdgePalette.hover : .clear))
                 .background(shape.fill(kind == .primary ? Palette.inverse : .clear))
-                .overlay(shape.strokeBorder(kind == .outline ? Palette.controlBorder : .clear, lineWidth: 1))
+                .overlay(shape.strokeBorder(kind == .outline || isSolid ? EdgePalette.border : .clear, lineWidth: 1))
                 .contentShape(shape)
                 .opacity(isEnabled ? 1 : 0.4)
                 .onHover { hovering = $0 && isEnabled }
@@ -257,10 +273,10 @@ struct EdgeIconButton: View {
         Button(action: action) {
             Image(systemName: symbol)
                 .font(.system(size: size > 24 ? 13 : 11, weight: .medium))
-                .foregroundStyle(isOn || hovering ? Palette.text : Palette.textSecondary)
+                .foregroundStyle(isOn || hovering ? Palette.text : size > 24 ? EdgePalette.say : Palette.textSecondary)
                 .frame(width: size, height: size)
                 .background(RoundedRectangle(cornerRadius: size > 24 ? EdgeWindowMetrics.buttonRadius : 7, style: .continuous)
-                    .fill(isOn ? Palette.selection : hovering ? Palette.hover : .clear))
+                    .fill(isOn ? EdgePalette.selection : hovering ? EdgePalette.hover : .clear))
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -607,8 +623,8 @@ struct EdgeLightRing: View {
 
 // MARK: - 1 行の欄
 
-/// 1 行の欄。端の窓では、押したときだけ、窓がキー入力を受ける。空の間は右に accessory を、文があれば送るボタンを出す
-struct EdgeTextField<Accessory: View>: View {
+/// 1 行の欄。端の窓では、押したときだけ、窓がキー入力を受ける。文があれば、右に送るボタンを出す
+struct EdgeTextField: View {
     var placeholder: String
     /// 送るボタンの名前
     var sendTitle: String
@@ -616,20 +632,15 @@ struct EdgeTextField<Accessory: View>: View {
     var canSend = true
     /// 渡した文を受け取ったら true。受け取られなければ、打った文を残す
     var submit: @MainActor (String) -> Bool
-    @ViewBuilder var accessory: Accessory
     @State private var focused = false
     @State private var link = EdgeFieldLink()
 
-    private var isBlank: Bool { text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: EdgeWindowMetrics.innerRadius, style: .continuous)
+        let isBlank = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, shape = RoundedRectangle(cornerRadius: EdgeWindowMetrics.innerRadius, style: .continuous)
         HStack(spacing: 4) {
             EdgeField(placeholder: placeholder, text: $text, focused: $focused, link: link, submit: submit)
-            // 入れ替わりを動かすと、消えていく途中のボタンが 0.1 秒ほど押せて、送るつもりの 1 回がそちらに渡る
-            if isBlank {
-                accessory.transition(.identity)
-            } else {
+            // 出入りを動かすと、消えていく途中のボタンが 0.1 秒ほど押せる
+            if !isBlank {
                 Button { link.send() } label: {
                     Image(systemName: "arrow.up")
                         .font(.system(size: 12.5, weight: .bold))
@@ -643,16 +654,15 @@ struct EdgeTextField<Accessory: View>: View {
                 .opacity(canSend ? 1 : 0.35)
                 .help(sendTitle)
                 .accessibilityLabel(sendTitle)
-                .padding(.trailing, 1)
                 .transition(.identity)
             }
         }
         .animation(nil, value: isBlank)
         .padding(.leading, 9)
-        .padding(.trailing, 4)
-        .frame(height: 36)
+        .padding(.trailing, 5)
+        .frame(height: EdgeWindowMetrics.field)
         .background(shape.fill(Palette.control))
-        .overlay(shape.strokeBorder(focused ? Palette.textSecondary : Palette.controlBorder, lineWidth: focused ? 1.5 : 1))
+        .overlay(shape.strokeBorder(focused ? Palette.textSecondary : EdgePalette.border, lineWidth: focused ? 1.5 : 1))
         .contentShape(shape)
         // 字の上下の余白を押しても打ち始められる
         .onTapGesture { link.begin() }

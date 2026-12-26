@@ -105,18 +105,16 @@ enum EdgePlacement {
         return screens.first { NSMouseInRect(point, $0.frame, false) } ?? screens.min { distance($0.frame) < distance($1.frame) }
     }
 
-    /// 窓の場所。真ん中をつまみにそろえ、画面からはみ出す分は窓だけをずらす。
-    /// top を渡すと、上の端をそこにそろえる（文が増えても、読んでいる所を動かさない）
-    static func window(_ size: CGSize, tab: CGRect, side: EdgeSide, in visible: CGRect, top: CGFloat? = nil) -> CGRect {
+    /// 窓の場所。画面からはみ出す分は、窓だけをずらす。
+    /// lead は、窓の上の端を、つまみの上の端よりどれだけ高く置くか（文が増えても、読んでいる所が動かない）。nil なら、真ん中をつまみにそろえる
+    static func window(_ size: CGSize, tab: CGRect, side: EdgeSide, in visible: CGRect, lead: CGFloat? = nil) -> CGRect {
         let anchor = tab.maxY - min(tab.height, EdgeTabMetrics.height) / 2
         let highest = visible.maxY - windowMargin, lowest = visible.minY + windowMargin + size.height
         // 画面より高い窓は、上をそろえる
-        var maxY = min(highest, max(top ?? anchor + size.height / 2, lowest))
-        // つまみの横から離さない
+        var maxY = min(highest, max(lead.map { tab.maxY + $0 } ?? anchor + size.height / 2, lowest))
+        // つまみの横から離さない。上の端をつまみに合わせた窓は、低くても横にある
         let inset = min(overlap, size.height / 2)
-        // 1 行の答えは高さの半分しか重ならない。伸びたときに重なりを広げると上の端が動くので、保つ端があればその重なりでよい
-        let least = min(inset, max(top.map { $0 - anchor } ?? inset, inset / 2))
-        maxY = min(max(maxY, anchor + least), anchor + size.height - inset)
+        if lead == nil { maxY = min(max(maxY, anchor + inset), anchor + size.height - inset) }
         var frame = CGRect(x: side == .right ? tab.minX - gap - size.width : tab.maxX + gap, y: maxY - size.height, width: size.width, height: size.height)
         // 狭い画面では、下中央の音声バーと重なる。つまみの横にいられる範囲で、上へずらす
         let bar = MeetingNoticePlacement.voiceBarArea(in: visible)

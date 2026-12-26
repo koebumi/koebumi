@@ -31,6 +31,16 @@ extension MeetingCues {
     }
 }
 
+extension MeetingCue {
+    /// 書き終わるまでに出す文
+    var progress: String {
+        if outcome.isRetrying { return t("返事が遅いので、送り直しています", "Slow to respond. Sending again") }
+        if state == .waiting { return t("順番を待っています", "Waiting to be sent") }
+        // 根拠は最後に届く。それまでは、資料にある答えだと思わせない
+        return answer == nil ? t("答えを考えています", "Working on an answer") : t("続きと出典を待っています", "Waiting for the rest and its source")
+    }
+}
+
 extension MeetingCues {
     /// 答えられない理由か失敗があり、利用者に見てほしい
     var needsAttention: Bool {
@@ -152,7 +162,7 @@ struct MeetingCueColumn: View {
                     CueNotices(cues: cues, materials: materials, showMaterials: { showsMaterials = true })
                     MeetingAskBox(asking: MeetingWindowAnswers.Asking(cues, note: cues.askingProblem),
                                   // 狭い列では、欄の中の案内とボタンが 1 行に入らない
-                                  isNarrow: width < (L10n.current == .en ? 325 : 265))
+                                  isNarrow: width < (L10n.current == .en ? 345 : 300))
                 }
             } else {
                 introduction
@@ -284,16 +294,17 @@ struct CueFacts: View {
 struct CueNotices: View {
     @ObservedObject var cues: MeetingCues
     @ObservedObject var materials: CueMaterialStore
-    /// 端の窓では、議事録の画面を開く。資料やキーは、そこで直す
+    /// 端の窓では、議事録の画面を開く。資料やキーは、そこで直す。札の地を付けず、質問は答えと同じ所に出す
     var openPage: (@MainActor () -> Void)?
     var showMaterials: @MainActor () -> Void = {}
+    private var isEdge: Bool { openPage != nil }
     @EnvironmentObject private var navigation: Navigation
 
     var body: some View {
         if cues.preparation == .noMaterials {
-            CueNotice(text: (openPage == nil ? materials.unreadable.map { $0 + "\n" } ?? "" : "") + CueMaterialStore.needed) {
+            CueNotice(text: (isEdge ? "" : materials.unreadable.map { $0 + "\n" } ?? "") + CueMaterialStore.needed, isEdge: isEdge) {
                 page ?? AnyView(Button(t("資料を足す", "Add documents")) { CueMaterialsList.choose(materials) }.buttonStyle(.aside(compact: true)))
-                if openPage == nil {
+                if !isEdge {
                     Button(t("設定を開く", "Open Settings")) {
                         navigation.go(.engines, to: .setting(t("資料にないことは、一般的な知識で答える", "Use general knowledge when documents don’t have it")))
                     }
@@ -302,7 +313,7 @@ struct CueNotices: View {
                 if !materials.items.isEmpty { again }
             }
         } else if case .blocked(let reason) = cues.preparation {
-            CueNotice(text: reason) {
+            CueNotice(text: reason, isEdge: isEdge) {
                 if let page {
                     page
                 } else if reason == CueKey.missing {
@@ -313,30 +324,34 @@ struct CueNotices: View {
                 again
             }
         } else if let pause = cues.pause {
-            CueNotice(text: pause.reason) {
-                if let link = pause.link { Link(t("OpenAI のページを開く", "Open OpenAI"), destination: link).buttonStyle(.aside(compact: true)) }
-                if pause.isSpending { Button(t("続ける", "Continue")) { cues.keepSpending() }.buttonStyle(.aside(compact: true)) }
+            CueNotice(text: pause.reason, isEdge: isEdge) {
+                if let link = pause.link { Link(t("OpenAI のページを開く", "Open OpenAI"), destination: link).cueNoticeStyle(isEdge) }
+                if pause.isSpending { Button(t("続ける", "Continue")) { cues.keepSpending() }.cueNoticeStyle(isEdge) }
                 if pause.canResume { again }
             }
         } else if let problem = cues.hearingProblem {
-            CueNotice(text: t("発言を聞き取れないので、自動では答えられません。", "Can’t hear what’s said, so nothing is answered automatically. ") + problem, lines: 4) { page }
+            CueNotice(text: t("発言を聞き取れないので、自動では答えられません。", "Can’t hear what’s said, so nothing is answered automatically. ") + problem, lines: 4, isEdge: isEdge) { page }
         } else if let failure = cues.failure {
-            CueNotice(text: t("「\(failure.question)」を確かめられませんでした。", "Couldn’t check “\(failure.question)”. ") + failure.reason, lines: 4) {
-                Button(t("送り直す", "Send again")) { cues.retry(failure.cue) }.buttonStyle(.aside(compact: true))
-                Button(t("閉じる", "Dismiss")) { cues.failure = nil }.buttonStyle(.aside(.ghost, compact: true))
+            CueNotice(text: (isEdge ? t("確かめられませんでした。", "Couldn’t check this. ") : t("「\(failure.question)」を確かめられませんでした。", "Couldn’t check “\(failure.question)”. ")) + failure.reason,
+                      question: failure.question, lines: 4, isEdge: isEdge) {
+                Button(t("送り直す", "Send again")) { cues.retry(failure.cue) }.cueNoticeStyle(isEdge)
+                Button(t("閉じる", "Dismiss")) { cues.failure = nil }.cueNoticeStyle(isEdge, isGhost: true)
             }
-        } else if openPage != nil, let cue = cues.unseenFailure, let error = cue.outcome.error {
+        } else if isEdge, let cue = cues.unseenFailure, let error = cue.outcome.error {
             // 右の列では、失敗は札の中に出る
-            CueNotice(text: t("「\(cue.question)」に答えられませんでした。", "Couldn’t answer “\(cue.question)”. ") + error, lines: 4) {
-                if cues.canAsk { Button(t("送り直す", "Send again")) { cues.retry(cue.id) }.buttonStyle(.aside(compact: true)) }
-                Button(t("閉じる", "Dismiss")) { cues.dismissFailure(cue.id) }.buttonStyle(.aside(.ghost, compact: true))
+            CueNotice(text: t("答えられませんでした。", "Couldn’t answer this. ") + error, question: cue.question, lines: 4, isEdge: true) {
+                if cues.canAsk { Button(t("送り直す", "Send again")) { cues.retry(cue.id) }.cueNoticeStyle(true) }
+                Button(t("閉じる", "Dismiss")) { cues.dismissFailure(cue.id) }.cueNoticeStyle(true, isGhost: true)
             }
+        } else if isEdge, let problem = cues.askingProblem {
+            // 右の列では、欄の下に出る
+            CueNotice(text: problem, isEdge: true) {}
         }
     }
 
-    private var again: some View { Button(t("もう一度", "Try again")) { cues.resume() }.buttonStyle(.aside(.ghost, compact: true)) }
+    private var again: some View { Button(t("もう一度", "Try again")) { cues.resume() }.cueNoticeStyle(isEdge, isGhost: true) }
     private var page: AnyView? {
-        openPage.map { AnyView(Button(t("議事録の画面を開く", "Open the meeting"), action: $0).buttonStyle(.aside(compact: true))) }
+        openPage.map { AnyView(Button(t("議事録の画面を開く", "Open the meeting"), action: $0).cueNoticeStyle(true)) }
     }
 }
 
@@ -526,18 +541,11 @@ struct MeetingCueCard: View {
         } else if !cue.isComplete {
             HStack(spacing: 7) {
                 StatusDot(color: Palette.textSecondary, pulsing: true)
-                Text(waiting).font(.ui(12.5)).foregroundStyle(Palette.textSecondary)
+                Text(cue.progress + "…").font(.ui(12.5)).foregroundStyle(Palette.textSecondary)
             }
         } else if let answer = cue.answer, answer.kind == .answer {
             basis
         }
-    }
-
-    private var waiting: String {
-        if cue.outcome.isRetrying { return t("返事が遅いので、送り直しています…", "Slow to respond. Sending again…") }
-        if cue.state == .waiting { return t("順番を待っています…", "Waiting to be sent…") }
-        // 根拠は最後に届く。それまでは、資料にある答えだと思わせない
-        return cue.answer == nil ? t("答えを考えています…", "Working on an answer…") : t("続きと出典を待っています…", "Waiting for the rest and its source…")
     }
 
     @ViewBuilder
@@ -600,47 +608,10 @@ private struct CueBasisNote: View {
     }
 }
 
-/// 端の窓に出す、最新の答え 1 つ。いつ替えるかは CueGlance が決める
-struct CueGlanceView: View {
-    @ObservedObject var glance: CueGlance
-
-    var body: some View {
-        if let cue = glance.shown, let answer = cue.answer {
-            HStack(alignment: .top, spacing: 4) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(t("「\(cue.question)」", "“\(cue.question)”")).font(.ui(12)).foregroundStyle(Palette.textSecondary).lineLimit(1).help(cue.question)
-                    CueAnswerText(answer: answer, headline: .ui(15, .semibold), isBrief: true)
-                    basis(cue, answer)
-                    if glance.hasNext {
-                        Button { glance.showNext() } label: { Label(t("次の答えがあります", "There’s another answer"), systemImage: "arrow.right") }
-                            .buttonStyle(.aside(compact: true))
-                            .padding(.top, 4)
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                EdgeIconButton(symbol: "xmark", help: glance.hasNext ? t("次の答えに替える", "Show the next answer") : t("この答えを閉じる", "Close this answer"), size: 24) { glance.close() }.padding(.top, -5).padding(.trailing, -7)
-            }
-        }
-    }
-
-    @ViewBuilder
-    private func basis(_ cue: MeetingCue, _ answer: CueAnswer) -> some View {
-        if !cue.isComplete {
-            note(cue.state == .finished ? t("答えはここまでです", "The answer stops here") : t("続きと出典を待っています…", "Waiting for the rest and its source…"))
-        } else if answer.kind == .answer {
-            if cue.outcome.basis == .materials { note(t("出典: ", "Source: ") + (cue.outcome.citations.first?.source ?? "")) } else { CueBasisNote(basis: cue.outcome.basis) }
-        }
-    }
-
-    private func note(_ text: String) -> some View { Text(text).font(.ui(12)).foregroundStyle(Palette.textSecondary).lineLimit(1) }
-}
-
 /// 答えの文。1 行目を大きく出し、補足を下に並べる
 struct CueAnswerText: View {
     var answer: CueAnswer
     var headline: Font
-    /// 端の窓では、長い答えを途中で切る
-    var isBrief = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
@@ -651,33 +622,31 @@ struct CueAnswerText: View {
                     .font(headline)
                     .foregroundStyle(Palette.text)
                     .lineSpacing(2)
-                    .lineLimit(isBrief ? 4 : nil)
                     .fixedSize(horizontal: false, vertical: true)
-                ForEach(Array(answer.points.prefix(isBrief ? 3 : .max).enumerated()), id: \.offset) { _, point in
-                    HStack(alignment: .firstTextBaseline, spacing: 7) {
-                        Text(verbatim: "・").frame(width: 9).accessibilityHidden(true)
-                        Text(point).lineLimit(isBrief ? 2 : nil).fixedSize(horizontal: false, vertical: true)
-                    }
-                    .font(.ui(13))
-                    .foregroundStyle(Palette.text)
+                ForEach(Array(answer.points.enumerated()), id: \.offset) { _, point in
+                    CuePoint(text: point, isOnly: answer.points.count == 1).font(.ui(13)).foregroundStyle(Palette.text)
                 }
                 if let missing = answer.missing {
                     Text(t("資料にないこと: ", "Not in your documents: ") + missing)
                         .font(.ui(12.5))
                         .foregroundStyle(Palette.textSecondary)
-                        .lineLimit(isBrief ? 2 : nil)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
         }
-        .modifier(Selectable(isOn: !isBrief))
+        .textSelection(.enabled)
     }
+}
 
-    /// 端の窓はキー入力を受けないので、選んでもコピーできない
-    private struct Selectable: ViewModifier {
-        var isOn: Bool
-        func body(content: Content) -> some View {
-            if isOn { content.textSelection(.enabled) } else { content }
+/// 答えの補足。1 つだけなら「・」を付けない
+struct CuePoint: View {
+    var text: String
+    var isOnly: Bool
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 7) {
+            if !isOnly { Text(verbatim: "・").frame(width: 9).accessibilityHidden(true) }
+            Text(text).fixedSize(horizontal: false, vertical: true)
         }
     }
 }
@@ -696,13 +665,36 @@ struct CueMark: View {
     }
 }
 
+private extension View {
+    /// 案内のボタン。端の窓では、見出しのボタンと同じ形にする
+    @ViewBuilder func cueNoticeStyle(_ isEdge: Bool, isGhost: Bool = false) -> some View {
+        if isEdge { buttonStyle(EdgeButtonStyle(kind: isGhost ? .plain : .outline)) } else { buttonStyle(.aside(isGhost ? .ghost : .secondary, compact: true)) }
+    }
+}
+
 /// 列の中に置く案内。幅が狭いので、ボタンは文の下に置く
 private struct CueNotice<Buttons: View>: View {
     var text: String
+    /// 失敗した質問。端の窓だけで、文の上に出す
+    var question: String? = nil
     var lines: Int? = nil
+    var isEdge = false
     @ViewBuilder var buttons: Buttons
 
     var body: some View {
+        if isEdge {
+            VStack(alignment: .leading, spacing: 0) {
+                if let question { CueQuestion(text: question).padding(.bottom, 6) }
+                EdgeAlertLine(text: text, lines: lines)
+                FlowLayout(spacing: 6) { buttons.padding(.top, 9) }.padding(.leading, 23)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        } else {
+            card
+        }
+    }
+
+    private var card: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 EdgeAlertBadge(size: 16).alignmentGuide(.firstTextBaseline) { $0[.bottom] - 3.5 }.accessibilityHidden(true)

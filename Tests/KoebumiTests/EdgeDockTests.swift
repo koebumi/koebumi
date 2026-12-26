@@ -149,13 +149,21 @@ extension EdgeDock {
         }
     }
 
-    /// 答えが伸びても、読んでいる所の上の端は動かない。下に入らなくなった分だけ上がる
+    /// 答えの場所の上の端は、答えだけの窓でも全体の窓でも、つまみの上の端にそろう。下に入らなくなった分だけ上がる
     @Test func theTopStaysWhileTheWindowGrows() {
         let tab = EdgePlacement.tab(tab, at: EdgePosition(side: .right, height: 0.4, screen: ""), in: visible)
-        let first = EdgePlacement.window(CGSize(width: 340, height: 280), tab: tab, side: .right, in: visible)
-        let grown = EdgePlacement.window(CGSize(width: 340, height: 360), tab: tab, side: .right, in: visible, top: first.maxY)
-        #expect(grown.maxY == first.maxY && grown.height == 360)
-        #expect(visible.contains(EdgePlacement.window(CGSize(width: 340, height: 700), tab: tab, side: .right, in: visible, top: first.maxY)))
+        func window(_ height: CGFloat, lead: CGFloat) -> CGRect { EdgePlacement.window(CGSize(width: 360, height: height), tab: tab, side: .right, in: visible, lead: lead) }
+        for height in [38.0, 97, 240] { #expect(window(height, lead: 0).maxY == tab.maxY) }
+        #expect(window(420, lead: 44).maxY == tab.maxY + 44)
+        #expect(visible.contains(window(700, lead: 44)))
+        // 画面の隅でも、窓は画面の中にあり、つまみの横にある
+        for height in stride(from: 0.0, through: 1, by: 0.05) {
+            let tab = EdgePlacement.tab(self.tab, at: EdgePosition(side: .right, height: height, screen: ""), in: visible)
+            for (size, lead) in [(38.0, 0.0), (240, 0), (300, 44), (420, 44)] {
+                let frame = EdgePlacement.window(CGSize(width: 360, height: size), tab: tab, side: .right, in: visible, lead: lead)
+                #expect(visible.contains(frame) && frame.minY < tab.maxY && frame.maxY > tab.minY, "\(height) \(size)")
+            }
+        }
     }
 
     @Test func theWindowAvoidsTheVoiceBarOnNarrowScreens() {
@@ -360,7 +368,7 @@ extension EdgeDock {
         // 広がって出てくる動きが終わるまで待つ
         #expect(await dock.rest() && dock.windowPanel.frame.maxX < dock.tabFrame.minX)
         let window = dock.windowPanel.frame
-        #expect(window.width == 340 && dock.tabFrame.minX - window.maxX == 8)
+        #expect(window.width == EdgeWindowMetrics.width && dock.tabFrame.minX - window.maxX == 8)
         // 窓の中と、つまみとの間では閉じない
         bench.point(dock, at: CGPoint(x: window.minX + 5, y: window.minY + 5), for: 2)
         #expect(dock.state.isPointerInside)
@@ -749,7 +757,7 @@ extension EdgeDock {
         defer { indicator.dock.removeFromScreen() }
         try await open(indicator)
         let window = indicator.dock.windowPanel, model = indicator.dock
-        // 「記録を止める」がある、つまみから遠い側の 130pt
+        // 「止める」がある、つまみから遠い側の 130pt
         for offset in stride(from: 12.0, through: 130, by: 14) {
             let x = side == .right ? offset : window.frame.width - offset
             try await click(window, x, top: 22)
@@ -836,16 +844,27 @@ extension EdgeDock {
         let dock = indicator.dock, answers = indicator.answers
         defer { dock.removeFromScreen() }
         try await open(indicator)
-        let plain = dock.windowPanel.frame.height
+        // 録音だけのときは、答えの場所も欄も出さない分、低い
+        let plain = dock.windowPanel.frame
+        #expect(plain.height == MeetingWindowView.plainHeight && plain.maxY == dock.tabFrame.maxY + MeetingWindowView.header)
         #expect(!views(dock).contains { $0 is NSTextField })
+        answers.asking = .init(ask: { _ in true }, answerNow: {})
+        #expect(await EdgeBench.wait { views(dock).contains { $0 is NSTextField } && dock.windowPanel.frame.height == MeetingWindowView.height })
+        #expect(await dock.rest())
+        let whole = dock.windowPanel.frame
+        #expect(whole.maxY == plain.maxY)
+        // 答えが届いても伸びても、窓の大きさは変わらない
         answers.show(Text("500 部の予定です。"))
-        #expect(await EdgeBench.wait { dock.windowPanel.frame.height > plain + 20 })
-        #expect(dock.state.shown == .open)
+        try await Task.sleep(for: .milliseconds(80))
+        answers.answer = AnyView(Text(String(repeating: "長い答えです。", count: 100)).fixedSize(horizontal: false, vertical: true))
+        try await Task.sleep(for: .milliseconds(80))
+        #expect(dock.windowPanel.frame == whole && dock.state.shown == .open)
         dock.close()
         #expect(await EdgeBench.wait { !dock.windowPanel.isVisible })
         answers.show(Text("電源は 4 つです。"))
         #expect(dock.state.shown == .peek)
         #expect(await EdgeBench.wait { dock.windowPanel.frame.height < 80 })
+        #expect(dock.windowPanel.frame.maxY == dock.tabFrame.maxY)
         bench.pointer = CGPoint(x: dock.windowPanel.frame.midX, y: dock.windowPanel.frame.midY)
         dock.pointerMoved()
         #expect(answers.isPointerInside)
@@ -862,6 +881,73 @@ extension EdgeDock {
         answers.lower()
         #expect(await EdgeBench.wait { !dock.windowPanel.isVisible })
         #expect(answers.answer != nil, "開いた窓には残る")
+    }
+
+    /// 答えの場所を知る印
+    private struct Marker: NSViewRepresentable {
+        let view = NSView()
+        func makeNSView(context: Context) -> NSView { view }
+        func updateNSView(_ view: NSView, context: Context) {}
+        /// 画面の上での、左上の角
+        @MainActor var corner: CGPoint? {
+            guard let window = view.window else { return nil }
+            let frame = window.convertToScreen(view.convert(view.bounds, to: nil))
+            return CGPoint(x: frame.minX, y: frame.maxY)
+        }
+    }
+
+    /// 答えだけの窓から全体へ開いても、読んでいる答えは、途中のコマでも動かない。警告が出ていても同じ
+    @Test(arguments: [EdgeSide.right, .left], [false, true])
+    func theAnswerStaysPutWhileTheWindowOpens(_ side: EdgeSide, _ warns: Bool) async throws {
+        let bench = EdgeBench()
+        bench.saved = EdgePosition(side: side, height: 0.4, screen: "main")
+        let warned = warns ? MeetingController(preview: .recording, meetingID: UUID(), startedAt: Date(), warnings: [.lowDisk]) : nil
+        let (indicator, _) = make(bench, Log(), controller: warned)
+        let dock = indicator.dock, marker = Marker()
+        defer { dock.removeFromScreen() }
+        indicator.answers.asking = .init(ask: { _ in true }, answerNow: {})
+        indicator.answers.show(marker.frame(height: 80))
+        #expect(await dock.rest())
+        let before = try #require(marker.corner)
+        #expect(warns || before.y == dock.tabFrame.maxY)
+        dock.setPinned(true)
+        var corners: Set<String> = [], frames = 0
+        for _ in 0..<60 {
+            if let corner = marker.corner { corners.insert("\(corner)"); frames += 1 }
+            try await Task.sleep(for: .milliseconds(12))
+        }
+        #expect(frames > 40 && corners == ["\(before)"], "\(corners)")
+        #expect(dock.state.shown == .open)
+    }
+
+    /// 答えの場所が伸び縮みしても、下に見えている発言も、読み返している発言も動かない
+    @Test(arguments: [false, true])
+    func theTranscriptStaysPutWhileTheAnswerGrows(_ isReadingBack: Bool) async throws {
+        let bench = EdgeBench(), (indicator, _) = make(bench, Log(), utterances: 60), dock = indicator.dock
+        defer { dock.removeFromScreen() }
+        indicator.answers.asking = .init(ask: { _ in true }, answerNow: {})
+        try await open(indicator)
+        /// 書き起こしは、いちばん背の高い中身を持つスクロール
+        func transcript() throws -> NSScrollView {
+            try #require(views(dock).compactMap { $0 as? NSScrollView }.max { ($0.documentView?.frame.height ?? 0) < ($1.documentView?.frame.height ?? 0) })
+        }
+        let scroll = try transcript()
+        if isReadingBack {
+            scroll.contentView.scroll(to: NSPoint(x: 0, y: scroll.contentView.bounds.minY - 700))
+            scroll.reflectScrolledClipView(scroll.contentView)
+            try await Task.sleep(for: .milliseconds(200))
+        }
+        let before = scroll.contentView.bounds.minY
+        for height in [90.0, 200, 60, 140] {
+            indicator.answers.answer = AnyView(Color.clear.frame(height: height))
+            for _ in 0..<12 {
+                try await Task.sleep(for: .milliseconds(15))
+                #expect(abs(scroll.contentView.bounds.minY - before) < 1, "\(height) \(before) → \(scroll.contentView.bounds.minY) \(scroll.documentView!.frame.height) \(scroll.contentInsets.top)")
+            }
+        }
+        indicator.answers.answer = nil
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(abs(try transcript().contentView.bounds.minY - before) < 1)
     }
 
     /// 質問を送った後、窓が閉じるのを待つ間に「考えています」が出て、続きが後から届く

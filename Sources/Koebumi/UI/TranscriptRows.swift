@@ -57,11 +57,14 @@ enum TranscriptStyle {
     static let radius: CGFloat = 12
     /// 狭い窓
     static let compactRadius: CGFloat = 13, compactInset: CGFloat = 14
+    /// 13.5 pt の字を、21 pt の行に置く
+    static let compactLeading: CGFloat = 5
 }
 
-/// 文。仮の文も確定した文も、同じ字と行の間で置く
+/// 文。仮の文も確定した文も、同じ字・行の間・色で置く。仮の文は、終わりの印で見分ける（薄い字は、いちばん読みたい今の話が読みにくい）
 private struct TranscriptText: View {
     var text: String
+    var isMine: Bool
     var isDraft = false
     var mark: TranscriptMark?
     @Environment(\.isCompactTranscript) private var isCompact
@@ -69,16 +72,40 @@ private struct TranscriptText: View {
     var body: some View {
         (mark.map { Text($0.highlighted(text)) } ?? Text(verbatim: text))
             .font(.ui(isCompact ? 13.5 : 14.5))
-            .lineSpacing(isCompact ? 4.5 : 6)
-            .foregroundStyle(isDraft ? Palette.textSecondary : Palette.text)
+            .lineSpacing(isCompact ? TranscriptStyle.compactLeading : 6)
+            .foregroundStyle(!isCompact ? Palette.text : isMine ? EdgePalette.mine : EdgePalette.say)
             .fixedSize(horizontal: false, vertical: true)
+            .overlayPreferenceValue(Text.LayoutKey.self) { layouts in
+                if isDraft, let text = layouts.first { DraftMark(text: text) }
+            }
+            .padding(.vertical, isCompact ? TranscriptStyle.compactLeading / 2 : 0)
+    }
+}
+
+/// まだ途中の文であることを示す、文の終わりの緑の縦棒。文の上に重ねるだけなので、付いても消えても、折り返しは変わらない
+private struct DraftMark: View {
+    var text: Text.LayoutKey.Value.Element
+
+    var body: some View {
+        GeometryReader { place in
+            if let line = text.layout.last {
+                let origin = place[text.origin], end = line.typographicBounds
+                RoundedRectangle(cornerRadius: 1.25)
+                    .fill(Palette.success)
+                    .frame(width: 2.5, height: 13)
+                    .offset(x: origin.x + end.rect.maxX + 4, y: origin.y + end.origin.y - 11.5)
+            }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }
 
 /// 文が変わったときは、ここだけを描き直す
 private struct DraftLineText: View {
     @ObservedObject var line: MeetingDrafts.Line
-    var body: some View { TranscriptText(text: line.text, isDraft: true) }
+    var isMine: Bool
+    var body: some View { TranscriptText(text: line.text, isMine: isMine, isDraft: true) }
 }
 
 /// 書き起こしの 1 行。発言、仮の文、書き起こせなかったところ
@@ -91,7 +118,7 @@ struct TranscriptItemView: View {
         switch place.item {
         case .row(let row):
             line(TranscriptVoice(row.utterance.speaker), row.utterance.start, id: row.id, copies: row.utterance.text) {
-                TranscriptText(text: row.utterance.text, mark: mark).textSelection(.enabled)
+                TranscriptText(text: row.utterance.text, isMine: row.utterance.speaker == .me, mark: mark).textSelection(.enabled)
             }
             .accessibilityElement(children: .ignore)
             // 名前を省いた行でも、読み上げでは話し手を付ける
@@ -99,13 +126,13 @@ struct TranscriptItemView: View {
             .accessibilityValue(playbackTime(row.utterance.start))
             .accessibilityAction(named: t("この発言をコピー", "Copy this remark")) { TranscriptCopyButton.copy(row.utterance.text) }
         case .draft(let row, _):
-            line(TranscriptVoice(row.speaker), row.start, id: nil, copies: nil) { DraftLineText(line: row.line) }
+            line(TranscriptVoice(row.speaker), row.start, id: nil, copies: nil) { DraftLineText(line: row.line, isMine: row.speaker == .me) }
                 // 1 秒に何度も変わる文は読み上げない。確定した発言だけを読める
                 .accessibilityHidden(true)
         case .missed(_, let missed):
             MissedRowView(missed: missed)
                 .padding(.leading, isCompact ? 0 : TranscriptStyle.time + TranscriptStyle.gutter + TranscriptStyle.inset)
-                .padding(.top, isCompact ? 9 : 14)
+                .padding(.top, isCompact ? 12 : 14)
         }
     }
 
@@ -205,14 +232,14 @@ private struct CompactTranscriptLine<Content: View>: View {
                     .padding(.horizontal, 11)
                     .padding(.vertical, 6)
                     .background(shape.fill(TranscriptStyle.mine))
-                    .padding(.leading, Self.width * 0.18)
+                    .padding(.leading, Self.width * 0.2)
             } else {
                 content.padding(.trailing, Self.width * 0.08)
             }
         }
         .frame(maxWidth: .infinity, alignment: isMine ? .trailing : .leading)
-        // 地のない文は、続きの発言と行の折り返しを見分けられるだけ空ける
-        .padding(.top, starts ? 11 : isMine ? 3 : 9)
+        // 同じ人の続きは寄せて、話し手が替わる所で空ける
+        .padding(.top, starts ? 12 : 5)
     }
 
     /// 続けて話した発言は、右の角を小さくしてつなげる

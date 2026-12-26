@@ -64,6 +64,8 @@ final class EdgeDock {
         let closed = PassthroughSubject<Void, Never>()
         /// 考えている間に縁を回る光。変わるのは、回り始めと終わりだけ
         @Published fileprivate(set) var light = EdgeLight()
+        /// 今の画面で、窓に使える高さ
+        @Published fileprivate(set) var room = CGFloat.infinity
 
         init() {}
         /// `--snapshot` で、決まった状態を描く
@@ -90,10 +92,8 @@ final class EdgeDock {
     private var loose: CGRect?
     /// 離したつまみが、端へ動いている。始めの場所と時刻、手の速さ、端に当たったか
     private var settling: (from: CGRect, began: Double, speed: Double, hasHit: Bool)?
-    /// 窓を開いたときの、上の端
-    private var windowTop: CGFloat?
-    /// 開いたまま中身を替えたときの、前の中身の大きさ。新しい中身が並ぶまでは前の大きさが返るので、変わってから上の端を決め直す
-    private var staleSize: CGSize?
+    /// 窓の上の端を、つまみの上の端よりどれだけ高く置くか。nil なら、真ん中をつまみにそろえる
+    var lead: @MainActor (EdgeHover.Stage) -> CGFloat? = { _ in nil }
     /// 押したときの、ポインタの位置と、つまみの左上の角までの長さ
     private var press: (pointer: CGPoint, grab: CGVector, moved: Bool)?
     /// つまみと窓の形。中身を描く SwiftUI には poses で渡す
@@ -450,9 +450,9 @@ final class EdgeDock {
         isClosing = false
         windowPanel.isLeaving = false
         if state.shown != stage {
-            staleSize = isNew ? nil : windowHosting.fittingSize
             state.shown = stage
-            windowTop = nil
+            // 入れ直すと、次の描画を待たずに、新しい中身で並ぶ。待つと、前の中身の大きさで置き、読んでいる答えが 1 コマ跳ねる
+            windowHosting.rootView = windowHosting.rootView
         }
         if isNew {
             // つまみは窓の反対側へ少し押され、鳥がうなずく
@@ -488,7 +488,6 @@ final class EdgeDock {
         isWindowSettled = true
         windowMotion.vanish()
         windowPanel.orderOut(nil)
-        windowTop = nil
         state.shown = .closed
         // つまみにしまわれた
         if !hover.isDragging { pulse(22) }
@@ -563,7 +562,6 @@ final class EdgeDock {
 
     private func screensChanged() {
         guard isShown else { return }
-        windowTop = nil
         // 動かしている間に画面が変わったら、すぐ端に置く
         if settling != nil { land() } else { layout() }
         lastTab = tabFrame.origin
@@ -591,17 +589,12 @@ final class EdgeDock {
         placeTab()
 
         guard state.shown != .closed else { return }
+        let room = screen.visible.height - EdgePlacement.windowMargin * 2
+        if state.room != room { state.room = room }
         windowHosting.layoutSubtreeIfNeeded()
         let size = windowHosting.fittingSize
         guard size.width > 0, size.height > 0 else { return }
-        if let stale = staleSize {
-            windowTop = nil
-            if size != stale { staleSize = nil }
-        }
-        let frame = EdgePlacement.window(size, tab: tabFrame, side: side, in: screen.visible, top: windowTop)
-        // 小さい中身では、つまみから離れないように端が動くことがある。計算した高さではなく、置いた高さを保つ
-        windowTop = frame.maxY
-        let goal = Self.snap(frame)
+        let goal = Self.snap(EdgePlacement.window(size, tab: tabFrame, side: side, in: screen.visible, lead: lead(state.shown)))
         if goal != windowFrame || windowMotion.isUnplaced {
             windowFrame = goal
             windowMotion.aim(goal)

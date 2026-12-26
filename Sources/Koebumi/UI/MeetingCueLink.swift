@@ -3,7 +3,7 @@ import SwiftUI
 
 extension MeetingWindowAnswers.Asking {
     @MainActor
-    init(_ cues: MeetingCues, note: String?) {
+    init(_ cues: MeetingCues, note: String? = nil) {
         self.init(desk: cues.desk, problem: cues.canAsk ? nil : cues.askingProblem ?? cues.status, note: note, canAnswerNow: cues.hasTalk && !cues.isCatchingUp, isCatchingUp: cues.isCatchingUp,
                   ask: { [weak cues] question in
                       guard let cues, cues.canAsk else { return false }
@@ -16,6 +16,36 @@ extension MeetingWindowAnswers.Asking {
     func looks(like other: Self) -> Bool {
         (problem, note, canAnswerNow, isCatchingUp) == (other.problem, other.note, other.canAnswerNow, other.isCatchingUp)
     }
+}
+
+extension MeetingWindowAnswers.Waiting {
+    @MainActor
+    init(_ cues: MeetingCues) {
+        if let thinking = cues.thinking {
+            self = thinking
+        } else if cues.preparation != .ready, !cues.preparation.isBlocked {
+            self.init(text: t("資料を読んでいます", "Reading your documents"))
+        } else if cues.kind == .inPerson {
+            self.init(text: t("「直前の話に答える」を押すと、ここに答えます", "Press “Answer the last remark” for an answer here"))
+        } else {
+            // 質問かを確かめているだけのときは、文を替えない。相づちのたびにちらつく
+            self.init(text: t("質問が出ると、ここに答えます", "Answers appear here when a question comes up"))
+        }
+    }
+}
+
+extension MeetingCues {
+    /// 答えを待っている質問。書き始めた答えは含まない
+    var thinking: MeetingWindowAnswers.Waiting? {
+        guard isOn, isActive else { return nil }
+        if isCatchingUp { return .init(text: t("直前の話を聞き取っています", "Catching the last remark"), isThinking: true) }
+        return shown.first { $0.state != .finished && $0.answer == nil }.map { .init(question: $0.question, text: $0.progress, isThinking: true) }
+    }
+
+    /// 相手の発言を送っているか。対面の会議では、頼んだときだけ送る
+    var isSending: Bool { isAutomatic && preparation == .ready && hearingProblem == nil }
+    /// 端の窓の答えの場所に、案内を出すか
+    var hasEdgeNotice: Bool { needsAttention || isOn && askingProblem != nil }
 }
 
 /// 質問に答える部品（MeetingCues）を、端の窓（MeetingWindowAnswers）につなぐ。
@@ -48,18 +78,21 @@ final class MeetingCueLink {
         // 録音を止めた後は、窓が消えていく間、中身をそのまま見せる。前の会議の答えは、次の会議が始まるときに CueGlance から消える
         guard let answers, cues.isActive || glance.shown == nil else { return }
         guard cues.isOn, cues.isActive else {
-            if cues.isActive { (answers.asking, answers.notice) = (nil, nil) }
+            if cues.isActive { (answers.asking, answers.notice, answers.waiting, answers.isSending) = (nil, nil, nil, false) }
             if answers.answer != nil { answers.clear() }
             // オンに戻したときに、前の答えをまた出さない
             if glance.shown != nil { glance.dismiss() }
             return
         }
-        let asking = MeetingWindowAnswers.Asking(cues, note: cues.askingProblem ?? cues.status)
+        let asking = MeetingWindowAnswers.Asking(cues)
         if answers.asking.map({ !$0.looks(like: asking) }) ?? true { answers.asking = asking }
-        if answers.notice == nil {
-            answers.notice = AnyView(CueNotices(cues: cues, materials: cues.materials, openPage: openPage).padding(.horizontal, EdgeWindowMetrics.inset).padding(.top, EdgeWindowMetrics.inset)
-                .environmentObject(Navigation.shared))
+        // CueNotices は自分で中身を替えるので、出すか出さないかが変わるときだけ渡す
+        if (answers.notice != nil) != cues.hasEdgeNotice {
+            answers.notice = cues.hasEdgeNotice ? AnyView(CueNotices(cues: cues, materials: cues.materials, openPage: openPage).environmentObject(Navigation.shared)) : nil
         }
+        let waiting = MeetingWindowAnswers.Waiting(cues)
+        if answers.waiting != waiting { answers.waiting = waiting }
+        if answers.isSending != cues.isSending { answers.isSending = cues.isSending }
         show(in: answers)
     }
 
@@ -80,7 +113,7 @@ final class MeetingCueLink {
             return
         }
         // CueGlanceView は自分で中身を替える。入れ直すと、答えの続きが届くたびに窓全体を描き直す
-        if answers.answer == nil { answers.answer = AnyView(CueGlanceView(glance: glance)) }
+        if answers.answer == nil { answers.answer = AnyView(CueGlanceView(glance: glance, cues: cues)) }
         if !cues.settings.settings.meetingCueGlance {
             answers.lower()
         } else if glance.remaining > 0 {

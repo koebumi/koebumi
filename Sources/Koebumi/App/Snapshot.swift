@@ -630,16 +630,16 @@ enum Snapshot {
                 }
                 let state = EdgeDock.State(side: side, shown: shown, isPinned: isPinned, isExpanded: shown == .open || touch != .none, touch: touch)
                 let store = MeetingStore(preview: [(live, content ?? plain)])
-                let tab = EdgeTab(state: state) { MeetingTabContent(controller: controller, model: model) }.padding(.top, shown == .open && reason == nil ? 60 : 18)
+                let tab = EdgeTab(state: state) { MeetingTabContent(controller: controller, model: model) }.padding(.top, shown == .open && reason == nil ? MeetingWindowView.header : shown == .peek && !guides ? 0 : 18)
                 let window = EdgeWindow { MeetingWindowView(controller: controller, model: model, answers: answers, store: { store }) }
                 let scene = HStack(alignment: .top, spacing: EdgePlacement.gap) {
                     if side == .left { tab }
-                    if shown != .closed { window.padding(.top, shown == .peek ? 14 : 0) }
+                    if shown != .closed { window.padding(.top, guides ? 14 : 0) }
                     if side == .right { tab }
                 }
                 .environmentObject(state)
                 .environment(\.meetingsPreview, unread.map { MeetingsPreview(store: store, controller: controller, minutes: MinutesCoordinator(preview: [:]), unread: $0) })
-                let size = NSSize(width: shown == .closed ? 100 : 430, height: shown == .open && reason == nil ? 560 : 200)
+                let size = NSSize(width: shown == .closed ? 100 : 446, height: shown == .open && reason == nil ? 462 : shown == .peek ? 262 : 200)
                 await render(scene.padding(.top, 12).padding(.horizontal, EdgePlacement.edge).frame(width: size.width, height: size.height, alignment: side == .right ? .topTrailing : .topLeading)
                     .background {
                         switch ground {
@@ -683,6 +683,17 @@ enum Snapshot {
             await edge("stopped", .open, MeetingController(preview: .idle), reason: reason)
             await edge("answer", .peek, recorder(live), cues: brochures)
             await edge("answer-left", .peek, recorder(live), side: .left, cues: brochures)
+            await edge("open-warning-answer", .open, recorder(live, [.noSystemAudio]), cues: brochures)
+            await edge("answer-warning", .peek, recorder(live, [.noSystemAudio]), cues: brochures)
+            await edge("open-warnings-long", .open, recorder(live, [.noMicrophone, .noSystemAudio, .lowDisk]), cues: Cues.cues(live, [Cues.long]))
+            await edge("open-long", .open, drafting, cues: Cues.cues(live, [Cues.long]))
+            await edge("answer-long", .peek, recorder(live), cues: Cues.cues(live, [Cues.long]))
+            await edge("open-next-thinking", .open, drafting, cues: Cues.cues(live, [Cues.brochures, Cues.thinking]))
+            await edge("answer-next-thinking", .peek, recorder(live), cues: Cues.cues(live, [Cues.brochures, Cues.thinking]))
+            await edge("open-only-thinking", .open, drafting, cues: Cues.cues(live, [Cues.thinking]))
+            await edge("open-only-failed", .open, drafting, cues: Cues.cues(live, [Cues.failed]))
+            await edge("open-outside", .open, drafting, cues: Cues.cues(live, [Cues.invoice]))
+            await edge("open-missing", .open, drafting, cues: Cues.cues(live, [Cues.missing]))
             // 質問に答える部品の、ほかの状態
             for (name, cues) in [
                 ("off", Cues.cues(live, Cues.answers, isOn: false)), ("reading", Cues.cues(live, preparation: .reading)), ("thinking", Cues.cues(live, [Cues.booth, Cues.thinking])),
@@ -696,6 +707,7 @@ enum Snapshot {
             // 読んでいる間に、次の答えが届いた
             let next = Cues.cues(live, [Cues.brochures])
             await edge("answer-next", .peek, recorder(live), cues: next, then: Cues.invoice)
+            await edge("open-next", .open, drafting, cues: next, then: Cues.invoice)
             let icons = HStack(spacing: 24) {
                 ForEach([false, true], id: \.self) { records in
                     Image(nsImage: KoebumiMark.menuBarImage(mouth: .closed, recordsMeeting: records))

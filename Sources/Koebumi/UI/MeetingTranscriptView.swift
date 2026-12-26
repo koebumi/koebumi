@@ -3,6 +3,8 @@ import SwiftUI
 extension EnvironmentValues {
     /// 端の窓に出す書き起こし。時刻と名前を省き、文に幅を使う
     @Entry var isCompactTranscript = false
+    /// 端の窓で、上に重なる答えの場所の高さ。書き起こしは、この下から見せる
+    @Entry var transcriptTop: CGFloat = 0
 }
 
 /// 終わった会議の書き起こし。議事録の根拠から、その発言へ飛べる
@@ -52,6 +54,7 @@ struct LiveTranscriptView: View {
     /// 仮の文を必要としている所としての、この画面の番号
     @State private var place = UUID()
     @Environment(\.isCompactTranscript) private var isCompact
+    @Environment(\.transcriptTop) private var top
     @Environment(\.meetingsPreview) private var preview
 
     /// 画像の書き出しでは、読み返している途中を描ける
@@ -67,14 +70,19 @@ struct LiveTranscriptView: View {
             .padding(.leading, isCompact ? TranscriptStyle.compactInset : 0)
             .padding(.trailing, isCompact ? TranscriptStyle.compactInset : 20)
         }
+        // 答えの場所が伸び縮みしても、下にそろえた発言も、読み返している発言も動かさない。見える高さではなく、上の余白を変える
+        .contentMargins(.top, top, for: .scrollContent)
         .scrollIndicators(isCompact ? .never : .automatic)
         .scrollPosition($position)
         .defaultScrollAnchor(preview?.unread == nil ? .bottom : .center, for: .initialOffset)
         // 狭い窓では、発言が少ないうちも、下の欄の近くに置く
         .defaultScrollAnchor(isCompact ? .bottom : nil, for: .alignment)
         .onScrollGeometryChange(for: TranscriptFollow.Geometry.self) {
-            TranscriptFollow.Geometry(offset: $0.contentOffset.y + $0.contentInsets.top, contentHeight: $0.contentSize.height, viewHeight: $0.containerSize.height)
+            // containerSize は上の余白を除いた高さ。足し戻さないと、答えの場所が伸びただけで、上へ動かしたように見える
+            TranscriptFollow.Geometry(offset: $0.contentOffset.y, contentHeight: $0.contentSize.height, viewHeight: $0.containerSize.height + $0.contentInsets.top, top: $0.contentInsets.top)
         } action: { old, new in
+            // 上の余白が変わると、読んでいる発言がその分ずれる。元の位置に戻す（scrollTo は、余白の下の端に合わせる位置で受ける）
+            if !follow.isFollowing, old.top != new.top, old.contentHeight > 0 { return position.scrollTo(y: old.offset + new.top) }
             follow.scrolled(from: old, to: new)
             // 警告が出るなどして見える高さが変わっても、いちばん下を見せ続ける
             if follow.isFollowing, old.viewHeight != new.viewHeight { position.scrollTo(edge: .bottom) }
@@ -89,9 +97,11 @@ struct LiveTranscriptView: View {
             try? await Task.sleep(for: .seconds(Motion.page.duration + 0.12))
             if !Task.isCancelled, follow.isFollowing { position.scrollTo(edge: .bottom) }
         }
-        .mask(EdgeFade(top: isCompact ? 22 : 14, bottom: isCompact ? 12 : 18))
+        .mask {
+            if isCompact { CompactTranscriptFade(top: top) } else { EdgeFade(top: 14, bottom: 18) }
+        }
         .overlay {
-            if document.rows.isEmpty, missed.isEmpty, drafts.rows.isEmpty { waiting }
+            if document.rows.isEmpty, missed.isEmpty, drafts.rows.isEmpty { waiting.padding(.top, top) }
         }
         .overlay(alignment: .bottom) {
             if !shown.isFollowing {
@@ -112,8 +122,8 @@ struct LiveTranscriptView: View {
     private var waiting: some View {
         VStack(spacing: 6) {
             Text(t("声を待っています", "Waiting for speech")).font(.ui(13.5, .medium)).foregroundStyle(Palette.text)
-            Text(t("話した言葉がここに出ます。\n薄い字は途中の文で、話し終わってから数秒〜20 秒ほどで確定します。",
-                   "What people say appears here.\nLighter text is a draft. It becomes final a few to about 20 seconds after someone finishes speaking."))
+            Text(t("話した言葉がここに出ます。\n緑の印が付いた文は途中で、話し終わってから数秒〜20 秒ほどで確定します。",
+                   "What people say appears here.\nText with a green mark is a draft. It becomes final a few to about 20 seconds after someone finishes speaking."))
                 .font(.ui(12.5))
                 .lineSpacing(2)
                 .foregroundStyle(Palette.textSecondary)
@@ -121,6 +131,21 @@ struct LiveTranscriptView: View {
         }
         .padding(24)
         .allowsHitTesting(false)
+    }
+}
+
+/// 端の窓の、上の端のぼかし。答えの場所との境目に、切れた字の濃い線を残さない
+private struct CompactTranscriptFade: View {
+    var top: CGFloat
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Color.clear.frame(height: top)
+            LinearGradient(stops: [.init(color: .clear, location: 0.08), .init(color: .black.opacity(0.18), location: 0.32), .init(color: .black.opacity(0.72), location: 0.68),
+                                   .init(color: .black, location: 1)], startPoint: .top, endPoint: .bottom).frame(height: 50)
+            Rectangle().fill(.black)
+            LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: 8)
+        }
     }
 }
 

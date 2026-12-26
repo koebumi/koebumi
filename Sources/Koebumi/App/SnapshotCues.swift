@@ -28,6 +28,10 @@ enum SnapshotCues {
                               at: 812, "", state: .running)
     static let writing = cue(4, t("印刷の締め切りはいつですか", "When is the print deadline?"), at: 790, t("来週の金曜です。\n- 印刷に", "Next Friday.\n- Printing"), state: .running)
     static let missing = cue(6, t("会場の Wi-Fi のパスワードは", "What’s the venue’s Wi-Fi password?"), at: 830, "資料にありません")
+    static let long = cue(2, t("来週の展示会の準備って、いまどこまで進んでいて、あと何が残っていますか", "How far along are we with next week’s exhibition, and what is still left to do before it starts?"), at: 747,
+                           t("ブースと担当の割り振りは終わり、残りは印刷と電源の確認、それに会場への搬入の手配です。\n- パンフレットは月曜までに原稿をまとめ、火曜に印刷所へ送ります。届くのは金曜の午後です\n- 電源の数は、これから会場に確かめます。デモ機 2 台とモニター 1 台で、少なくとも 4 口要ります\n- 搬入は前日の 15 時から 18 時です。車は 1 台だけ入れます\n資料にないこと: 搬入の車を誰が出すか\n出典: 1",
+                             "The booth and shifts are settled; printing, power and delivery to the venue remain.\n- The brochure copy is due Monday and goes to the printer on Tuesday. It arrives Friday afternoon\n- We still need to confirm the outlets with the venue. Two demo units and a monitor need at least four\n- Delivery is from 3 to 6 pm the day before, one vehicle only\n資料にないこと: Who is bringing the vehicle\n出典: 1"),
+                           [CueCitation(document: t("準備メモ.pdf", "Prep notes.pdf"), place: .page(2), quote: t("残りは印刷と電源", "Printing and power remain"), number: 1)])
     static let failed = cue(8, t("受付は何人でしたか", "How many people at reception?"), at: 899, "") {
         $0.error = t("OpenAI から 10 秒返事がありませんでした。", "No response from OpenAI for 10 seconds.")
         $0.completed = nil

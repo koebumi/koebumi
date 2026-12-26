@@ -247,6 +247,8 @@ struct TranscriptFollow: Equatable {
         var offset: CGFloat
         var contentHeight: CGFloat
         var viewHeight: CGFloat
+        /// 上の余白。端の窓で、答えの場所が重なる高さ
+        var top: CGFloat = 0
         /// いちばん下までの残り
         var remaining: CGFloat { contentHeight - viewHeight - offset }
     }

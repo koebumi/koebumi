@@ -33,9 +33,11 @@ import Testing
         stage.say("月額はいくらですか", at: 0)
         try await settle()
         #expect(answers.asking == nil && answers.notice == nil && answers.answer == nil && stage.answers.requests.isEmpty, "オフなら書き起こしだけ")
+        #expect(answers.waiting == nil && !answers.isSending)
 
         stage.cues.setOn(true)
         await MeetingCuesTests.wait { stage.cues.preparation == .ready && answers.asking?.problem == nil && answers.asking != nil }
+        #expect(await EdgeBench.wait { answers.isSending && answers.waiting?.isThinking == false }, "送っていることと、待っていることを出す")
         stage.say("月額はいくらですか", at: 10)
         try await stage.sent(1)
         stage.answers.answer(0, .answered("1,200 円です。"))
@@ -43,6 +45,7 @@ import Testing
 
         stage.cues.setOn(false)
         #expect(await EdgeBench.wait { answers.asking == nil && answers.answer == nil && indicator.dock.state.shown == .closed })
+        #expect(!answers.isSending)
         stage.say("初期費用はいくらですか", at: 20)
         try await settle()
         #expect(stage.answers.requests.count == 1, "オフにした後は送らない")
@@ -252,6 +255,34 @@ import Testing
         now += .seconds(60)
         glance.refresh()
         #expect(glance.shown == nil && !glance.hasNext, "閉じた答えも、飛ばした答えも出さない")
+    }
+
+    @Test func 閉じるボタンを続けて押しても替わった答えは残る() async throws {
+        let cues = SnapshotCues.cues(Meeting(start: Date(), kind: .online, stage: .recording), [SnapshotCues.booth])
+        let glance = CueGlance(cues)
+        glance.window = .peek
+        glance.receive([SnapshotCues.booth, SnapshotCues.brochures])
+        let window = NSWindow(contentRect: NSRect(x: -30000, y: -30000, width: EdgeWindowMetrics.width, height: 200), styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = NSHostingView(rootView: CueGlanceView(glance: glance, cues: cues).frame(maxHeight: .infinity, alignment: .top))
+        window.alphaValue = 0
+        window.orderFrontRegardless()
+        defer { window.orderOut(nil) }
+        window.contentView?.layoutSubtreeIfNeeded()
+        func press() async throws {
+            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                window.sendEvent(try #require(NSEvent.mouseEvent(with: type, location: NSPoint(x: EdgeWindowMetrics.width - 20, y: 181), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                                                 windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)))
+            }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        try await press()
+        #expect(glance.shown?.id == SnapshotCues.brochures.id)
+        try await press()
+        #expect(glance.shown?.id == SnapshotCues.brochures.id, "2 度目は、替わったばかりの答えに効かせない")
+        try await Task.sleep(for: .seconds(max(0.6, NSEvent.doubleClickInterval) + 0.1))
+        try await press()
+        #expect(glance.shown == nil)
     }
 
     @Test func 答えられないときはメモを見ていても分かる() async throws {
@@ -557,6 +588,8 @@ import Testing
         stage.cues.ask("何部")
         stage.cues.ask("いつ")
         try await stage.sent(2)
+        let waiting = MeetingWindowAnswers.Waiting(stage.cues)
+        #expect(waiting.isThinking && waiting.question == "いつ")
         for index in 0..<2 { stage.answers.answer(index, .failed("通信が切れました", isQuestion: true)) }
         await MeetingCuesTests.wait { stage.cues.shown.count == 2 && stage.cues.shown.allSatisfy { $0.outcome.error != nil } }
         #expect(stage.cues.unseenFailure?.question == "いつ")
@@ -615,21 +648,22 @@ import Testing
         try await stage.sent(1)
         dock.setPinned(true)
         #expect(await dock.rest())
-        let plain = dock.windowPanel.frame.height
+        let size = dock.windowPanel.frame.size
         stage.answers.answer(0, .failed("通信が切れました", isQuestion: true))
-        #expect(await EdgeBench.wait { dock.windowPanel.frame.height > plain + 40 })
+        #expect(await EdgeBench.wait { indicator.answers.notice != nil })
         stage.cues.dismissFailures()
-        #expect(await EdgeBench.wait { dock.windowPanel.frame.height == plain })
+        #expect(await EdgeBench.wait { indicator.answers.notice == nil })
         dock.close()
         #expect(await EdgeBench.wait { !dock.windowPanel.isVisible })
         dock.setPinned(true)
         #expect(await dock.rest())
-        #expect(dock.windowPanel.frame.height == plain)
+        // 案内が出ても消えても、窓の大きさは変わらない
+        #expect(indicator.answers.notice == nil && dock.windowPanel.frame.size == size)
         // 送り直して、また失敗したら知らせる
         stage.cues.retry(try #require(stage.cues.shown.first).id)
         try await stage.sent(2)
         stage.answers.answer(1, .failed("通信が切れました", isQuestion: true))
-        #expect(await EdgeBench.wait { dock.windowPanel.frame.height > plain + 40 })
+        #expect(await EdgeBench.wait { indicator.answers.notice != nil })
     }
 
     /// 右の列で打ちかけた文は、別のページへ移って戻っても、端の窓でも続けられる。次の会議には持ち越さない
@@ -673,7 +707,7 @@ import Testing
         await stage.begin()
         #expect(await EdgeBench.wait { indicator.answers.asking?.problem != nil })
         let asking = try #require(indicator.answers.asking)
-        #expect(!asking.ask("月額は") && asking.note == stage.cues.status && indicator.answers.notice != nil)
+        #expect(!asking.ask("月額は") && asking.note == nil && indicator.answers.notice != nil && !indicator.answers.isSending)
         #expect(stage.answers.requests.isEmpty)
     }
 
