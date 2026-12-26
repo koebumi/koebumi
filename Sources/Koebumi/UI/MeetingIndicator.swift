@@ -682,7 +682,7 @@ struct MeetingWindowHeader: View {
             .accessibilityLabel(t("記録を止める", "Stop recording"))
             .fixedSize()
             .padding(.trailing, 0.5)
-            MenuButton(trailing: true, entries: { entries }, isPresenting: { model.actions.keep(.menu, $0) }) { Image(systemName: "ellipsis") }
+            MenuButton(trailing: true, entries: { Self.entries(model: model, answers: answers, isPinned: dock.isPinned) }, isPresenting: { model.actions.keep(.menu, $0) }) { Image(systemName: "ellipsis") }
                 .buttonStyle(EdgeIconStyle(size: 24) { model.actions.keep(.press, $0) })
                 .help(t("その他", "More"))
                 .accessibilityLabel(t("その他", "More"))
@@ -771,6 +771,7 @@ struct MeetingWindowHeader: View {
     @ViewBuilder
     private var elapsed: some View {
         if let start = model.start {
+            let sent = Sent(answers, model)
             HStack(spacing: 7) {
                 Circle().fill(EdgePalette.recording).frame(width: 7, height: 7)
                 ElapsedTime(start: start)
@@ -780,33 +781,36 @@ struct MeetingWindowHeader: View {
             .fixedSize()
             // 空きより先に場所を取る
             .layoutPriority(1)
-            .help((answers.isSending ? sending : t("録音しています。", "Recording. ") + idle) + audio)
+            .help((sent.isSending ? "" : t("録音しています。", "Recording. ")) + sent.text + sent.audio)
             // 経過時間は、つまみの値として読み上げる
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel(answers.isSending ? t("録音中。発言を送信中", "Recording. Sending speech") : t("録音中。", "Recording. ") + idle + audio)
-            .accessibilityHint(answers.isSending ? sending + audio : "")
+            .accessibilityLabel(sent.isSending ? t("録音中。発言を送信中", "Recording. Sending speech") : t("録音中。", "Recording. ") + sent.text + sent.audio)
+            .accessibilityHint(sent.isSending ? sent.text + sent.audio : "")
         }
     }
 
-    var entries: [MenuEntry] {
+    static func entries(model: MeetingWindowModel, answers: MeetingWindowAnswers, isPinned: Bool) -> [MenuEntry] {
         var entries: [MenuEntry] = [.item(t("議事録の画面を開く", "Open the meeting"), action: model.actions.open)]
         if answers.hasPrevious { entries.append(.item(t("前の答えを見る", "Show the previous answer"), action: answers.actions.previous)) }
-        return entries + [.item(t("開いたままにする", "Keep open"), checked: dock.isPinned) { model.actions.pin(!dock.isPinned) }, .separator,
-                          .note(answers.isSending ? sending : idle), .note(audio)]
+        let sent = Sent(answers, model)
+        return entries + [.item(t("開いたままにする", "Keep open"), checked: isPinned) { model.actions.pin(!isPinned) }, .separator, .note(sent.text), .note(sent.audio)]
     }
+}
 
-    // どちらの文でも、書き起こしにクラウドを選んでいるときは、音を送っていることを書く
-    private var sending: String {
-        t("相手の発言の文字を OpenAI に送って、質問に答えています。", "What the other side says is sent to OpenAI as text to answer questions. ")
-    }
+/// 会議の文字と音を、どこに送っているか
+@MainActor
+private struct Sent {
+    /// 相手の発言を、自動で送っているか
+    var isSending: Bool
+    var text: String, audio: String
 
-    private var idle: String {
-        answers.asking != nil ? t("会議の文字は、答えを頼んだときに OpenAI に送ります。", "Meeting text is sent to OpenAI when you ask for an answer. ")
+    init(_ answers: MeetingWindowAnswers, _ model: MeetingWindowModel) {
+        isSending = answers.isSending
+        text = answers.isSending ? t("相手の発言の文字を OpenAI に送って、質問に答えています。", "What the other side says is sent to OpenAI as text to answer questions. ")
+            : answers.asking != nil ? t("会議の文字は、答えを頼んだときに OpenAI に送ります。", "Meeting text is sent to OpenAI when you ask for an answer. ")
             : t("質問に答える機能はオフです。", "Answering questions is off. ")
-    }
-
-    private var audio: String {
-        model.audioDestination.map { t("音は、書き起こしのために \($0) に送ります。", "Audio is sent to \($0) for transcription.") } ?? t("音は送りません。", "Audio is never sent.")
+        // 書き起こしにクラウドを選んでいるときは、いつも、音を送っていることを書く
+        audio = model.audioDestination.map { t("音は、書き起こしのために \($0) に送ります。", "Audio is sent to \($0) for transcription.") } ?? t("音は送りません。", "Audio is never sent.")
     }
 }
 

@@ -785,34 +785,64 @@ extension EdgeDock {
         try await Task.sleep(for: .milliseconds(60))
     }
 
-    /// 続けて 2 回押しても止まらない。日本語でも英語でも、左右のどちらの端でも
-    @Test(arguments: [(UILanguage.ja, EdgeSide.right), (.en, .right), (.ja, .left), (.en, .left)])
+    /// 「止める」のある所。日本語でも英語でも、左右のどちらの端でも同じ
+    private static let stopX: CGFloat = 295
+
+    /// 1 回目に押す「止める」の範囲と、確認のボタンの範囲が重ならないので、続けて何回押しても止まらない
+    @Test(arguments: [(UILanguage.ja, EdgeSide.right), (.en, .left)])
     func pressingStopTwiceInTheSamePlaceNeverStops(_ language: UILanguage, _ side: EdgeSide) async throws {
         let old = L10n.current
         L10n.current = language
         defer { L10n.current = old }
         let bench = EdgeBench(), log = Log()
         bench.saved = EdgePosition(side: side, height: 0.4, screen: "main")
-        let (indicator, _) = make(bench, log)
+        let (indicator, _) = make(bench, log), window = indicator.dock.windowPanel
         defer { indicator.dock.removeFromScreen() }
         try await open(indicator)
-        let window = indicator.dock.windowPanel, model = indicator.dock
-        // 「止める」がある、つまみから遠い側の 130pt
-        for offset in stride(from: 12.0, through: 130, by: 14) {
-            let x = side == .right ? offset : window.frame.width - offset
-            try await click(window, x, top: 22)
-            try await click(window, x, top: 22)
-            #expect(log.stops == 0, "\(offset)")
-            model.state.escaped.send()
-            try await Task.sleep(for: .milliseconds(30))
+        func cancel() async throws {
+            indicator.dock.state.escaped.send()
+            // 元の行を押せるようになるまで
+            try await Task.sleep(for: .milliseconds(120))
         }
+        // 右の端の「…」は、押すとメニューが出るので押さない
+        let places = Array(stride(from: CGFloat(10), to: EdgeWindowMetrics.width - 36, by: 11))
+        var stops: [CGFloat] = [], choices: [CGFloat] = [], ends: [CGFloat] = []
+        for x in places {
+            try await click(window, x, top: 22)
+            // 確かめている間だけ、Esc を待つ
+            if bench.escapes == 1 { stops.append(x) }
+            try await cancel()
+            try await click(window, Self.stopX, top: 22)
+            #expect(bench.escapes == 1)
+            let before = log.stops
+            try await click(window, x, top: 22)
+            if bench.escapes == 0 { choices.append(x) }
+            if log.stops > before { ends.append(x) }
+            try await cancel()
+        }
+        #expect(stops.contains { abs($0 - Self.stopX) < 11 } && stops.count >= 4 && ends.count >= 4 && choices.count >= ends.count + 4, "\(stops) \(choices) \(ends)")
+        #expect(try #require(choices.max()) + 60 < #require(stops.min()), "\(stops) \(choices)")
         #expect(log.opens == 0)
-        // 確かめた後の「止める」で止まる
-        try await click(window, side == .right ? 40 : window.frame.width - 40, top: 22)
-        for offset in stride(from: 14.0, through: 60, by: 8) where log.stops == 0 {
-            try await click(window, side == .right ? window.frame.width - 8 - offset : 8 + offset, top: 22)
+    }
+
+    /// 確かめている間に、会話と答えが入れ替わっても、見出しが変わっても、確認の行は変わらない
+    @Test func aNewAnswerDoesNotTouchTheQuestion() async throws {
+        let bench = EdgeBench(), log = Log(), (indicator, _) = make(bench, log), window = indicator.dock.windowPanel, answers = indicator.answers
+        defer { indicator.dock.removeFromScreen() }
+        answers.asking = .init(ask: { _ in true }, answerNow: {})
+        try await open(indicator)
+        try await click(window, Self.stopX, top: 22)
+        answers.show(Text("500 部の予定です。"))
+        for status in [CueFace.Status.next, .thinking, nil] {
+            answers.status = status
+            try await Task.sleep(for: .milliseconds(60))
+            #expect(bench.escapes == 1)
         }
-        #expect(log.stops == 1)
+        try await click(window, Self.stopX, top: 22)
+        #expect(log.stops == 0 && bench.escapes == 1)
+        // 「続ける」の隣の「止める」で止まる
+        for x in stride(from: CGFloat(80), to: 170, by: 10) where log.stops == 0 { try await click(window, x, top: 22) }
+        #expect(log.stops == 1 && bench.escapes == 0)
     }
 
     /// 確かめている間にポインタが離れるか Esc を押すと、元に戻る
@@ -821,25 +851,97 @@ extension EdgeDock {
         let dock = indicator.dock, window = dock.windowPanel
         defer { dock.removeFromScreen() }
         try await open(indicator)
-        /// 「止める」のある所を押しても止まらなければ、元に戻っている（元の所には「議事録の画面を開く」がある）
-        func isBack() async throws -> Bool {
-            let (stops, opens) = (log.stops, log.opens)
-            try await click(window, window.frame.width - 8 - 14, top: 22)
-            return log.stops == stops && log.opens == opens + 1
-        }
         let inside = CGPoint(x: window.frame.midX, y: window.frame.midY)
         bench.point(dock, at: inside)
-        try await click(window, 40, top: 22)
+        try await click(window, Self.stopX, top: 22)
+        #expect(bench.escapes == 1)
         bench.point(dock, at: CGPoint(x: inside.x - 500, y: inside.y))
-        try await Task.sleep(for: .milliseconds(60))
-        #expect(try await isBack())
-        try await open(indicator)
-        bench.point(dock, at: CGPoint(x: window.frame.midX, y: window.frame.midY))
-        try await click(window, 40, top: 22)
+        #expect(await EdgeBench.wait { bench.escapes == 0 })
+        try await Task.sleep(for: .milliseconds(120))
+        bench.point(dock, at: inside)
+        try await click(window, Self.stopX, top: 22)
+        #expect(bench.escapes == 1, "元に戻っているので、また確かめるところから始まる")
         window.cancelOperation(nil)
-        try await Task.sleep(for: .milliseconds(60))
-        #expect(try await isBack())
+        #expect(await EdgeBench.wait { bench.escapes == 0 })
         #expect(log.stops == 0)
+    }
+
+    /// 見出しの 1 か所に出るボタンは、続けて押しても 1 回しか効かない。「続ける」を続けて押しても、そこに出るボタンを押さない
+    @Test func theHeaderButtonIgnoresTheSecondPress() async throws {
+        let bench = EdgeBench(), (indicator, _) = make(bench, Log()), window = indicator.dock.windowPanel, answers = indicator.answers
+        defer { indicator.dock.removeFromScreen() }
+        var looks = 0, nexts = 0
+        answers.actions.look = { looks += 1; answers.status = .next }
+        answers.actions.next = { nexts += 1 }
+        answers.status = .answer
+        try await open(indicator)
+        let settled = Duration.seconds(EdgeSettling.length + 0.1), x: CGFloat = 110
+        try await Task.sleep(for: settled)
+        try await click(window, x, top: 22)
+        try await click(window, x, top: 22)
+        #expect(looks == 1 && nexts == 0)
+        try await Task.sleep(for: settled)
+        try await click(window, x, top: 22)
+        #expect(nexts == 1)
+        try await Task.sleep(for: settled)
+        try await click(window, Self.stopX, top: 22)
+        try await click(window, 45, top: 22)
+        #expect(bench.escapes == 0)
+        for place in stride(from: CGFloat(20), through: 160, by: 20) { try await click(window, place, top: 22) }
+        #expect(looks == 1 && nexts == 1)
+    }
+
+    private func titles(_ entries: [MenuEntry]) -> [String] {
+        entries.map {
+            switch $0 {
+            case let .item(title, _, checked, _, _, _): (checked ? "✓" : "") + title
+            case .header(let title), .note(let title): title
+            case .separator: "-"
+            }
+        }
+    }
+
+    /// 「…」の中身。前の答えは、あるときだけ。送っていることは、いつも確かめられる
+    @Test func theMenuTellsWhatIsSent() async throws {
+        let old = L10n.current
+        L10n.current = .ja
+        defer { L10n.current = old }
+        let model = MeetingWindowModel(), answers = MeetingWindowAnswers()
+        func menu(isPinned: Bool = false) -> [String] {
+            titles(MeetingWindowHeader.entries(model: model, answers: answers, isPinned: isPinned))
+        }
+        #expect(menu() == ["議事録の画面を開く", "開いたままにする", "-", "質問に答える機能はオフです。", "音は送りません。"])
+        answers.asking = .init(ask: { _ in true }, answerNow: {})
+        #expect(menu()[3] == "会議の文字は、答えを頼んだときに OpenAI に送ります。")
+        (answers.isSending, answers.hasPrevious, model.audioDestination) = (true, true, "Groq")
+        #expect(menu(isPinned: true) == ["議事録の画面を開く", "前の答えを見る", "✓開いたままにする", "-", "相手の発言の文字を OpenAI に送って、質問に答えています。", "音は、書き起こしのために Groq に送ります。"])
+    }
+
+    /// 押せない説明は、メニューの幅で折り返す。読み上げは 1 つの文のまま
+    @Test func menuNotesWrap() {
+        for text in ["相手の発言の文字を OpenAI に送って、質問に答えています。", "Meeting text is sent to OpenAI when you ask for an answer. "] {
+            let item = MenuPresenter.note(text), title = item.attributedTitle!
+            #expect(title.string.contains("\n") && title.size().width <= 232 && !item.isEnabled)
+            #expect(title.string.filter { !$0.isWhitespace } == text.filter { !$0.isWhitespace } && item.accessibilityLabel() == text)
+        }
+        #expect(MenuPresenter.note("音は送りません。").attributedTitle?.string == "音は送りません。")
+    }
+
+    /// 「…」を押している間とメニューが出ている間は、ポインタが窓の外へ出ても閉じない
+    @Test func theWindowStaysOpenUnderItsMenu() async throws {
+        let bench = EdgeBench(), (indicator, _) = make(bench, Log()), dock = indicator.dock
+        defer { dock.removeFromScreen() }
+        try await open(indicator)
+        dock.setPinned(false)
+        bench.point(dock, at: CGPoint(x: dock.windowPanel.frame.midX, y: dock.windowPanel.frame.midY))
+        dock.keepOpen(.press, true)
+        dock.keepOpen(.menu, true)
+        dock.keepOpen(.press, false)
+        bench.point(dock, at: .zero, for: 60)
+        #expect(dock.hover.stage == .open)
+        dock.keepOpen(.menu, false)
+        bench.point(dock, at: .zero, for: 0.6)
+        #expect(dock.hover.stage == .closed)
     }
 
     /// 閉じている間は、書き起こしの画面を作らない
@@ -916,15 +1018,15 @@ extension EdgeDock {
         let dock = indicator.dock, answers = indicator.answers
         defer { dock.removeFromScreen() }
         try await open(indicator)
-        // 録音だけのときは、答えの場所も欄も出さない分、低い
+        // 質問の欄がなくても、窓の大きさは同じ。その分、会話を多く見せる
         let plain = dock.windowPanel.frame
-        #expect(plain.height == MeetingWindowView.plainHeight && plain.maxY == dock.tabFrame.maxY + MeetingWindowView.header)
+        #expect(plain.height == MeetingWindowView.height && plain.maxY == dock.tabFrame.maxY + MeetingWindowView.header)
         #expect(!views(dock).contains { $0 is NSTextField })
         answers.asking = .init(ask: { _ in true }, answerNow: {})
         #expect(await EdgeBench.wait { views(dock).contains { $0 is NSTextField } && dock.windowPanel.frame.height == MeetingWindowView.height })
         #expect(await dock.rest())
         let whole = dock.windowPanel.frame
-        #expect(whole.maxY == plain.maxY)
+        #expect(whole == plain)
         // 答えが届いても伸びても、窓の大きさは変わらない
         answers.show(Text("500 部の予定です。"))
         try await Task.sleep(for: .milliseconds(80))
@@ -1009,15 +1111,19 @@ extension EdgeDock {
             scroll.reflectScrolledClipView(scroll.contentView)
             try await Task.sleep(for: .milliseconds(200))
         }
-        let before = scroll.contentView.bounds.minY
+        let before = scroll.contentView.bounds.minY, field = try #require(views(dock).compactMap { $0 as? NSTextField }.first { $0.isEditable })
+        func place() -> CGRect { field.convert(field.bounds, to: nil) }
+        let box = place()
         for height in [90.0, 200, 60, 140] {
+            indicator.answers.face = .answer
             indicator.answers.answer = AnyView(Color.clear.frame(height: height))
             for _ in 0..<12 {
                 try await Task.sleep(for: .milliseconds(15))
                 #expect(abs(scroll.contentView.bounds.minY - before) < 1, "\(height) \(before) → \(scroll.contentView.bounds.minY) \(scroll.documentView!.frame.height) \(scroll.contentInsets.top)")
+                #expect(place() == box, "欄も動かない")
             }
         }
-        indicator.answers.answer = nil
+        (indicator.answers.face, indicator.answers.answer) = (.talk, nil)
         try await Task.sleep(for: .milliseconds(200))
         #expect(abs(try transcript().contentView.bounds.minY - before) < 1)
     }
@@ -1054,13 +1160,13 @@ extension EdgeDock {
         let dock = indicator.dock, window = dock.windowPanel
         defer { dock.removeFromScreen() }
         try await open(indicator)
-        try await click(window, 40, top: 22)
+        try await click(window, Self.stopX, top: 22)
         #expect(bench.escapes == 1)
         dock.state.escaped.send()
         try await Task.sleep(for: .milliseconds(60))
         #expect(bench.escapes == 0)
         dock.close()
-        try await click(window, 40, top: 22)
+        try await click(window, Self.stopX, top: 22)
         #expect(bench.escapes == 0)
         #expect(await EdgeBench.wait { !window.isVisible })
         try await Task.sleep(for: .milliseconds(100))
@@ -1182,6 +1288,23 @@ extension EdgeDock {
         }
         let field = try #require(views(dock).compactMap { $0 as? NSTextField }.first { $0.isEditable })
         #expect(!field.acceptsFirstResponder)
+        // 「直前の話に答える」より左なら、行のどこを押しても打ち始められる。欄そのものに当たる所は、押すとマウスを離すまで戻らないので、当たることだけを見る
+        let content = try #require(panel.contentView), box = field.convert(field.bounds, to: nil)
+        #expect(box.maxX > 200)
+        for x in [3, 8, box.minX + 4, box.midX, box.maxX - 4] {
+            for y in [4.0, 24, 44] {
+                let point = NSPoint(x: x, y: y)
+                if box.contains(point), let hit = content.hitTest(content.superview?.convert(point, from: nil) ?? point) {
+                    #expect(hit === field || hit.isDescendant(of: field), "\(point) \(hit)")
+                } else {
+                    try await click(panel, x, top: panel.frame.height - y)
+                    #expect(panel.isTyping && field.currentEditor() != nil, "\(point)")
+                    panel.cancelOperation(nil)
+                    panel.endTyping()
+                    #expect(!panel.isTyping)
+                }
+            }
+        }
         dock.setPinned(false)
         panel.beginTyping()
         panel.makeFirstResponder(field)
@@ -1364,6 +1487,7 @@ private final class QuietCapture: MeetingCapture, @unchecked Sendable {
 
 private extension MeetingWindowAnswers {
     func show(_ view: some View) {
+        face = .answer
         answer = AnyView(view)
         peek(9)
     }

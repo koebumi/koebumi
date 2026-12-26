@@ -11,7 +11,7 @@ import Testing
 
     private typealias Stage = MeetingCuesTests.Stage
 
-    fileprivate static func make(_ bench: EdgeBench, _ cues: MeetingCues, front: @escaping @MainActor () -> Bool = { false }) -> (MeetingIndicatorController, MeetingController) {
+    static func make(_ bench: EdgeBench, _ cues: MeetingCues, front: @escaping @MainActor () -> Bool = { false }) -> (MeetingIndicatorController, MeetingController) {
         let meeting = Meeting(start: Date().addingTimeInterval(-60), kind: .online, stage: .recording)
         let store = MeetingStore(preview: [(meeting, MeetingContent(utterances: EdgeDemo.utterances(3)))])
         let controller = MeetingController(preview: .recording, meetingID: meeting.id, startedAt: meeting.start)
@@ -37,7 +37,7 @@ import Testing
 
         stage.cues.setOn(true)
         await MeetingCuesTests.wait { stage.cues.preparation == .ready && answers.asking?.problem == nil && answers.asking != nil }
-        #expect(await EdgeBench.wait { answers.isSending && answers.waiting?.isThinking == false }, "送っていることと、待っていることを出す")
+        #expect(await EdgeBench.wait { answers.isSending && answers.waiting == nil && answers.status == nil }, "送っているだけの間は、待っているとは出さない")
         stage.say("月額はいくらですか", at: 10)
         try await stage.sent(1)
         stage.answers.answer(0, .answered("1,200 円です。"))
@@ -88,7 +88,7 @@ import Testing
         #expect(indicator.dock.state.shown == .closed, "開いた窓でだけ読める")
     }
 
-    fileprivate static func partial(_ text: String, error: String? = nil) -> CueOutcome {
+    static func partial(_ text: String, error: String? = nil) -> CueOutcome {
         CueOutcome(isQuestion: true, text: text, firstLine: 0.5, completed: error == nil ? nil : 1, error: error)
     }
 
@@ -264,14 +264,14 @@ import Testing
         glance.receive([SnapshotCues.booth, SnapshotCues.brochures])
         let window = NSWindow(contentRect: NSRect(x: -30000, y: -30000, width: EdgeWindowMetrics.width, height: 200), styleMask: .borderless, backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        window.contentView = NSHostingView(rootView: CueGlanceView(glance: glance, cues: cues).frame(maxHeight: .infinity, alignment: .top))
+        window.contentView = NSHostingView(rootView: CueGlanceView(glance: glance) { glance.close() }.environment(\.isAnswerAlone, true).frame(maxHeight: .infinity, alignment: .top))
         window.alphaValue = 0
         window.orderFrontRegardless()
         defer { window.orderOut(nil) }
         window.contentView?.layoutSubtreeIfNeeded()
         func press() async throws {
             for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-                window.sendEvent(try #require(NSEvent.mouseEvent(with: type, location: NSPoint(x: EdgeWindowMetrics.width - 20, y: 181), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                window.sendEvent(try #require(NSEvent.mouseEvent(with: type, location: NSPoint(x: 338.5, y: 200 - 17.6), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
                                                                  windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)))
             }
             try await Task.sleep(for: .milliseconds(100))
@@ -588,8 +588,7 @@ import Testing
         stage.cues.ask("何部")
         stage.cues.ask("いつ")
         try await stage.sent(2)
-        let waiting = MeetingWindowAnswers.Waiting(stage.cues)
-        #expect(waiting.isThinking && waiting.question == "いつ")
+        #expect(stage.cues.asking?.question == "いつ")
         for index in 0..<2 { stage.answers.answer(index, .failed("通信が切れました", isQuestion: true)) }
         await MeetingCuesTests.wait { stage.cues.shown.count == 2 && stage.cues.shown.allSatisfy { $0.outcome.error != nil } }
         #expect(stage.cues.unseenFailure?.question == "いつ")
@@ -851,8 +850,13 @@ import Testing
             wasShown = window
             previous = shown
             check((answers.asking != nil) == cues.isOn, "オンと質問の欄が合わない")
-            check((answers.answer != nil) == (shown != nil), "窓の答えと CueGlance が合わない")
-            if !cues.isOn { check(answers.answer == nil && answers.notice == nil, "オフなのに残る") }
+            // 答えだけの窓が消えていく間は、中身を残す
+            // 窓が閉じ終わってから片付けるまで、1 回分遅れる
+            if (answers.answer != nil) != (shown != nil) { try? await Task.sleep(for: .milliseconds(30)) }
+            let isFading = shown == nil && window == .peek && dock.hover.stage != .peek
+            check((answers.answer != nil) == (glance.shown != nil) || isFading, "窓の答えと CueGlance が合わない")
+            check(shown == nil || glance.isCovered == (answers.face != .answer), "面と、隠れているかが合わない")
+            if !cues.isOn { check((answers.answer == nil || isFading) && answers.notice == nil && answers.face == .talk, "オフなのに残る") }
             if let shown { check(cues.cues.contains { $0.id == shown }, "前の会議の答え") }
             if dock.hover.stage == .peek { check(answers.answer != nil, "空の答えだけの窓") }
             check(glance.window == dock.state.shown, "窓の状態のつなぎ")
@@ -862,7 +866,7 @@ import Testing
         func credit(_ seconds: Double) {
             guard let shown = glance.shown else { return }
             // 答えだけの窓に載せている間は、時間を止める。右の列に答えが並んでいても、読めるのは 1 つずつ
-            guard dock.state.shown == .closed ? shown.id <= cues.desk.listed ?? -1 : dock.state.shown == .open || !answers.isPointerInside else { return }
+            guard dock.state.shown == .closed ? shown.id <= cues.desk.listed ?? -1 : dock.state.shown == .open ? !glance.isCovered : !answers.isPointerInside else { return }
             // 今の文が長く出ていても、後から伸びる分は読めていない。自分で閉じたもの（100）は、伸びても出さない
             let old = readable[shown.id, default: 0]
             readable[shown.id] = max(old, min(old + seconds, CueGlance.holding(shown.answer)))
@@ -896,7 +900,7 @@ import Testing
         for _ in 0..<60 {
             time += 5
             // オフのままや、答えるものがないままの時間を長くしない
-            var move = Int.random(in: 0..<33, using: &g)
+            var move = Int.random(in: 0..<36, using: &g)
             if Int.random(in: 0..<3, using: &g) == 0 {
                 if !cues.isOn { move = 8 } else if dock.hover.isDragging { move = 17 } else if cues.shown.first?.outcome.error != nil { move = 13 } else if pick() == nil { move = 0 }
             }
@@ -923,6 +927,12 @@ import Testing
                     dock.pressed()
                     dock.released()
                 }
+            case 33:
+                // 最新の 1 行を押す。読み終わりとみなす
+                trail.append("talk")
+                if answers.face == .answer, dock.state.shown == .open, let id = glance.shown?.id { excused.insert(id); readable[id] = 100; answers.actions.talk() }
+            case 34: trail.append("look"); if answers.status == .answer { answers.actions.look() }
+            case 35: trail.append("back"); if answers.hasPrevious, dock.state.shown == .open { answers.actions.previous() }
             case 32: trail.append("read"); if dock.state.shown != .closed { bench.point(dock, at: CGPoint(x: dock.windowPanel.frame.midX, y: dock.windowPanel.frame.midY)) }
             case 5, 22, 23: if let i = pick() { trail.append("progress\(i)"); stage.answers.progress(i, MeetingCueLinkTests.partial("答え\(i)です。\n続き")) }
             case 6:

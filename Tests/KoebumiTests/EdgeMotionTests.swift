@@ -494,12 +494,11 @@ private extension EdgeWindowMotion { var rested: Self? { var copy = self; return
         #expect(EdgeReveal.openingRow(5, EdgeReveal.openingTime) == EdgeLook())
         #expect(EdgeReveal.opening(1, 0) == 0 && EdgeReveal.opening(EdgeReveal.rowOrder(9), EdgeReveal.openingTime) == 1)
         for delay in [0.1, 0.2, 0.3] { #expect(EdgeReveal.wipe(delay + EdgeReveal.wipeTime, after: delay).wipe > 0.999 && EdgeReveal.wipe(delay, after: delay).wipe == 0) }
-        #expect(EdgeReveal.pop(0.3) == EdgeLook())
         #expect(EdgeReveal.flight(0).share == 0 && EdgeReveal.flight(0.38).share == 1 && EdgeReveal.flight(0.19).lift > 9)
-        #expect(EdgeReveal.header(0, dir: 1) == EdgeLook() && EdgeReveal.header(1, dir: 1).opacity == 0)
-        for order in 0..<2 { #expect(EdgeReveal.confirmButton(0, order, dir: 1).opacity == 0 && EdgeReveal.confirmButton(1, order, dir: 1).opacity == 1) }
+        #expect(EdgeReveal.header(0) == EdgeLook() && EdgeReveal.header(1).opacity == 0)
+        for order in 0..<2 { #expect(EdgeReveal.confirmButton(0, order).opacity == 0 && EdgeReveal.confirmButton(1, order).opacity == 1) }
         // 動きを減らす設定では、位置と大きさを変えない
-        #expect(EdgeReveal.pop(0.1).calm.scale == 1 && EdgeReveal.openingRow(0, 0.1).calm.y == 0)
+        #expect(EdgeReveal.confirmButton(0.5, 0).calm.scale == 1 && EdgeReveal.openingRow(0, 0.1).calm.y == 0)
     }
 
     @Test func 前の行を並べ直しても動かさない() {
@@ -526,10 +525,10 @@ private extension EdgeWindowMotion { var rested: Self? { var copy = self; return
 
     /// 話している途中の文が出ていなかった発言には、途中の印を出さない
     @Test func 仮の文がなかった発言に途中の印を出さない() {
-        func hasMark(after draft: String) -> Bool {
+        func hasMark(after draft: String, isCompact: Bool = false) -> Bool {
             func veils(_ view: NSView) -> [FreshInkVeil.Veil] { ((view as? FreshInkVeil.Veil).map { [$0] } ?? []) + view.subviews.flatMap(veils) }
             let row = TranscriptRow(utterance: Utterance(id: 9, speaker: .others, start: 1, end: 2, text: "来週の火曜です。"), showsSpeaker: true)
-            let host = NSHostingView(rootView: TranscriptItemView(place: TranscriptPlace(item: .row(row)), draft: draft).frame(width: 360).environment(\.isCompactTranscript, true))
+            let host = NSHostingView(rootView: TranscriptItemView(place: TranscriptPlace(item: .row(row)), draft: draft).frame(width: 360).environment(\.isCompactTranscript, isCompact))
             let window = NSWindow(contentRect: NSRect(x: -30000, y: -30000, width: 360, height: 100), styleMask: .borderless, backing: .buffered, defer: false)
             window.isReleasedWhenClosed = false
             window.contentView = host
@@ -540,9 +539,10 @@ private extension EdgeWindowMotion { var rested: Self? { var copy = self; return
             return veils(host).contains { $0.layer?.sublayers?.contains { $0.zPosition == 1 && !$0.isHidden } == true }
         }
         #expect(!hasMark(after: "") && hasMark(after: "来週の"))
+        #expect(!hasMark(after: "来週の", isCompact: true), "端の窓では、印を出さない")
     }
 
-    /// 場所が足りないときは高いものから縮め、縮めない部品と、決めた 1 行目は残す
+    /// 場所が足りないときは下のものから縮め、縮めない部品と、決めた 1 行目は残す
     @Test func 答えの元は長い答えと警告の下でも隠れない() {
         final class Heights { var all: [String: CGFloat] = [:] }
         func heights(warnings: CGFloat, answer: CGFloat, next: CGFloat = 0) -> [String: CGFloat] {
