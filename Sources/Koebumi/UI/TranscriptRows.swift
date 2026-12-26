@@ -101,34 +101,13 @@ private struct TranscriptText: View {
             .fixedSize(horizontal: false, vertical: true)
             .overlayPreferenceValue(Text.LayoutKey.self) { layouts in
                 if let layout = layouts.first, isDraft || start != nil {
-                    FreshInkVeil(text: text, layout: layout, ground: ground, old: isDraft ? old : start, isStill: isStill, hasMark: isDraft)
-                    // 文が決まったら、印だけが薄れて消える
-                    if !isDraft { DraftMark(text: layout).edgePlays(.ink, 0.3, onAppear: true) { EdgeLook(opacity: 1 - EdgeEase.out($0 / 0.3)) } }
+                    FreshInkVeil(text: text, layout: layout, ground: ground, old: isDraft ? old : start, isStill: isStill, hasMark: isDraft, losesMark: !isDraft)
                 }
             }
             .backgroundPreferenceValue(Text.LayoutKey.self) { layouts in
                 if let layout = layouts.first, let question { QuestionMark(text: layout, range: question) }
             }
             .padding(.vertical, isCompact ? TranscriptStyle.compactLeading / 2 : 0)
-    }
-}
-
-/// まだ途中の文であることを示す、文の終わりの緑の縦棒。文の上に重ねるだけなので、付いても消えても、折り返しは変わらない
-private struct DraftMark: View {
-    var text: Text.LayoutKey.Value.Element
-
-    var body: some View {
-        GeometryReader { place in
-            if let line = text.layout.last {
-                let origin = place[text.origin], end = line.typographicBounds
-                RoundedRectangle(cornerRadius: 1.25)
-                    .fill(Palette.success)
-                    .frame(width: 2.5, height: 13)
-                    .offset(x: origin.x + end.rect.maxX + 4, y: origin.y + end.origin.y - 11.5)
-            }
-        }
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
     }
 }
 
@@ -157,17 +136,18 @@ private struct QuestionMark: View {
 private struct DraftLineText: View {
     @ObservedObject var line: MeetingDrafts.Line
     var isMine: Bool
+    /// 前に出ていた文。空なら、全部の字が新しい。nil なら、今の文を初めから出ていたものとする
+    var old: String?
     var isStill: Bool
-    /// 出たばかりの行は行ごと濃くするので、字は初めから出ていたことにする
     @Environment(\.draftBefore) private var before
-    var body: some View { TranscriptText(text: line.text, isMine: isMine, isDraft: true, old: before, isStill: isStill) }
+    var body: some View { TranscriptText(text: line.text, isMine: isMine, isDraft: true, old: old ?? before, isStill: isStill) }
 }
 
 /// 書き起こしの 1 行。発言、仮の文、書き起こせなかったところ
 struct TranscriptItemView: View {
     var place: TranscriptPlace
     var mark: TranscriptMark?
-    /// 替わる前の仮の文
+    /// 替わる前の仮の文。新しい行では空
     var draft: String?
     var isStill = false
     @Environment(\.isCompactTranscript) private var isCompact
@@ -184,7 +164,7 @@ struct TranscriptItemView: View {
             .accessibilityValue(playbackTime(row.utterance.start))
             .accessibilityAction(named: t("この発言をコピー", "Copy this remark")) { TranscriptCopyButton.copy(row.utterance.text) }
         case .draft(let row, _):
-            line(TranscriptVoice(row.speaker), row.start, id: nil, copies: nil) { DraftLineText(line: row.line, isMine: row.speaker == .me, isStill: isStill) }
+            line(TranscriptVoice(row.speaker), row.start, id: nil, copies: nil) { DraftLineText(line: row.line, isMine: row.speaker == .me, old: draft, isStill: isStill) }
                 // 1 秒に何度も変わる文は読み上げない。確定した発言だけを読める
                 .accessibilityHidden(true)
         case .missed(_, let missed):

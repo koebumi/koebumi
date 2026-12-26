@@ -82,10 +82,10 @@ struct LiveTranscriptView: View {
         return ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
                 ForEach(places) { place in
-                    let distance = distances[place.id] ?? 12, isMine = place.item.voice?.isMine == true
-                    TranscriptItemView(place: place, draft: arrivals.draft(of: place.id), isStill: isStill)
-                        .edgePlays(.line, EdgeReveal.lineTime, onAppear: arrivals.isNew(place.id), anchor: .bottomTrailing) { EdgeReveal.line(isMine: isMine && isCompact, $0) }
-                        .edgePlays(.opening, EdgeReveal.openingTime, trigger: opening?.count ?? 0, onAppear: opening?.isNow == true) { EdgeReveal.openingRow(distance, $0) }
+                    let distance = distances[place.id] ?? 12, pops = isCompact && place.item.voice?.isMine == true, isNew = arrivals.isNew(place.id)
+                    // 自分の発言は地ごと大きくなって出る。ほかの行は、字だけを濃くする（行ごと動かすと、行が出るたびに窓を 20 コマほど描き直す）
+                    TranscriptItemView(place: place, draft: arrivals.draft(of: place.id) ?? (isNew && !pops ? "" : nil), isStill: isStill)
+                        .modifier(TranscriptRowPlays(distance: distance, opening: opening, pops: isNew && pops))
                 }
             }
             .background(TranscriptSlide.Anchor(slide: slide).accessibilityHidden(true))

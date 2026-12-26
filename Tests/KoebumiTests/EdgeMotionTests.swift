@@ -479,12 +479,12 @@ private extension EdgeWindowMotion { var rested: Self? { var copy = self; return
         #expect(EdgeReveal.openingRow(5, EdgeReveal.openingTime) == EdgeLook())
         #expect(EdgeReveal.opening(1, 0) == 0 && EdgeReveal.opening(EdgeReveal.rowOrder(9), EdgeReveal.openingTime) == 1)
         for delay in [0.1, 0.2, 0.3] { #expect(EdgeReveal.wipe(delay + EdgeReveal.wipeTime, after: delay).wipe > 0.999 && EdgeReveal.wipe(delay, after: delay).wipe == 0) }
-        for isMine in [true, false] { #expect(EdgeReveal.line(isMine: isMine, 0.3) == EdgeLook()) }
+        #expect(EdgeReveal.pop(0.3) == EdgeLook())
         #expect(EdgeReveal.flight(0).share == 0 && EdgeReveal.flight(0.38).share == 1 && EdgeReveal.flight(0.19).lift > 9)
         #expect(EdgeReveal.header(0, dir: 1) == EdgeLook() && EdgeReveal.header(1, dir: 1).opacity == 0)
         for order in 0..<2 { #expect(EdgeReveal.confirmButton(0, order, dir: 1).opacity == 0 && EdgeReveal.confirmButton(1, order, dir: 1).opacity == 1) }
         // 動きを減らす設定では、位置と大きさを変えない
-        #expect(EdgeReveal.line(isMine: true, 0.1).calm.scale == 1 && EdgeReveal.openingRow(0, 0.1).calm.y == 0)
+        #expect(EdgeReveal.pop(0.1).calm.scale == 1 && EdgeReveal.openingRow(0, 0.1).calm.y == 0)
     }
 
     @Test func 前の行を並べ直しても動かさない() {

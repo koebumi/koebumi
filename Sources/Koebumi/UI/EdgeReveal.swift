@@ -16,7 +16,7 @@ struct EdgeLook: Equatable {
 
 enum EdgeReveal {
     /// 何の動きか。画像では、種類ごとに決めた時刻で止める
-    enum Kind: Hashable { case opening, answer, thinking, line, ink, sending, confirming, place }
+    enum Kind: Hashable { case opening, answer, thinking, ink, sending, confirming, place }
 
     /// 窓が出るとき。order の小さい順に出す（答え 0、見出しと欄 1、発言は新しいほど先）
     static let openingTime = 0.36
@@ -35,11 +35,11 @@ enum EdgeReveal {
     static let wipeTime = 0.42, wipeDelays = (headline: 0.1, points: 0.2, source: 0.3)
     static func wipe(_ time: Double, after delay: Double) -> EdgeLook { EdgeLook(wipe: EdgeEase.clamp((time - delay) / wipeTime)) }
 
-    /// 新しい発言。自分のものは右下から大きくなり、ほかは左から寄る
+    /// 自分の新しい発言。右下から大きくなる
     static let lineTime = 0.3
-    static func line(isMine: Bool, _ time: Double) -> EdgeLook {
+    static func pop(_ time: Double) -> EdgeLook {
         let v = EdgeEase.out(time / lineTime)
-        return isMine ? EdgeLook(opacity: v, scale: 0.86 + 0.14 * v) : EdgeLook(opacity: v, x: (v - 1) * 8)
+        return EdgeLook(opacity: v, scale: 0.86 + 0.14 * v)
     }
 
     /// 送った質問が、欄から答えの場所へ飛ぶ。share は進んだ割合、lift は弧の高さ
@@ -263,6 +263,8 @@ struct FreshInkVeil: View {
     var isStill = false
     /// 話している途中の文か。終わりに緑の縦棒を置き、出ていく字と一緒に進める
     var hasMark = false
+    /// 文が決まったところか。印だけが薄れて消える
+    var losesMark = false
     static let mark = CGSize(width: 2.5, height: 13)
     @Environment(\.isSnapshot) private var isSnapshot
     @Environment(\.edgeMoments) private var moments
@@ -271,12 +273,12 @@ struct FreshInkVeil: View {
     var body: some View {
         GeometryReader { place in
             let origin = place[layout.origin], rects = layout.layout.letterRects.map { $0.offsetBy(dx: origin.x, dy: origin.y) }
-            let marks = hasMark ? layout.layout.markPlaces.map { CGPoint(x: $0.x + origin.x, y: $0.y + origin.y) } : []
+            let marks = hasMark || losesMark ? layout.layout.markPlaces.map { CGPoint(x: $0.x + origin.x, y: $0.y + origin.y) } : []
             if isSnapshot {
                 let moment = moments[.ink] ?? .infinity, ink = { var ink = FreshInk(old ?? text); ink.set(text, at: 0); return ink }()
                 let last = min(max(0, ink.markIndex(at: moment)), marks.count - 1)
                 if marks.indices.contains(last) {
-                    RoundedRectangle(cornerRadius: 1.25).fill(Palette.success).frame(width: Self.mark.width, height: Self.mark.height).offset(x: marks[last].x, y: marks[last].y)
+                    RoundedRectangle(cornerRadius: 1.25).fill(Palette.success).frame(width: Self.mark.width, height: Self.mark.height).opacity(losesMark ? 0 : 1).offset(x: marks[last].x, y: marks[last].y)
                 }
                 if old != nil {
                     ForEach(ink.fresh(at: moment).filter { $0.index < rects.count }, id: \.index) { letter in
@@ -285,7 +287,7 @@ struct FreshInkVeil: View {
                     }
                 }
             } else {
-                Host(text: text, rects: rects, marks: marks, ground: NSColor(ground), old: old, isStill: isStill || reduceMotion || Motion.isReduced)
+                Host(text: text, rects: rects, marks: marks, losesMark: losesMark, ground: NSColor(ground), old: old, isStill: isStill || reduceMotion || Motion.isReduced)
             }
         }
         .allowsHitTesting(false)
@@ -293,9 +295,10 @@ struct FreshInkVeil: View {
     }
 
     private struct Host: NSViewRepresentable {
-        var text: String, rects: [CGRect], marks: [CGPoint], ground: NSColor, old: String?, isStill: Bool
+        var text: String, rects: [CGRect], marks: [CGPoint], losesMark: Bool, ground: NSColor, old: String?, isStill: Bool
         func makeNSView(context: Context) -> Veil { Veil(old ?? text) }
-        func updateNSView(_ view: Veil, context: Context) { view.show(text, rects, marks, ground, isStill: isStill) }
+        func updateNSView(_ view: Veil, context: Context) { view.show(text, rects, marks, ground, isStill: isStill)
+            if losesMark { view.loseMark() } }
     }
 
     final class Veil: NSView {
@@ -344,10 +347,26 @@ struct FreshInkVeil: View {
             CATransaction.commit()
         }
 
+        private var hasLost = false
+        /// 緑の印を薄くして消す。SwiftUI で動かすと、確定のたびに窓全体を 20 コマほど描き直す
+        func loseMark() {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            mark.opacity = 0
+            if !hasLost {
+                let fade = CAKeyframeAnimation(keyPath: "opacity")
+                fade.values = (0...6).map { 1 - EdgeEase.out(Double($0) / 6) }
+                fade.duration = 0.3
+                mark.add(fade, forKey: "fade")
+            }
+            hasLost = true
+            CATransaction.commit()
+        }
+
         /// 緑の印を、字が出るのに合わせて進める
         private func move(_ marks: [CGPoint], at now: Double) {
             mark.isHidden = marks.isEmpty
-            mark.removeAllAnimations()
+            mark.removeAnimation(forKey: "move")
             guard let end = marks.last else { return }
             let size = FreshInkVeil.mark
             mark.frame = CGRect(origin: end, size: size)
@@ -371,6 +390,64 @@ struct FreshInkVeil: View {
 }
 
 // MARK: - 書き起こしの行の出方
+
+/// 書き起こしの行の出方。新しく出たときと、窓が出たとき。
+/// 行の数だけ並ぶので、2 つの動きを 1 つの部品にまとめ、動く行だけを withAnimation で動かす
+/// （全部の行に `.animation(_:body:)` を付けると、話が続く間、開いた窓の CPU が 15% ほど増えた）
+struct TranscriptRowPlays: ViewModifier {
+    /// 下から何番目か
+    var distance: Int
+    var opening: EdgeOpening?
+    /// 新しく出たときの秒数と、窓が出たときの秒数。窓が出るたびに、戻さずに続きの区間へ進める
+    @State private var line: Double
+    @State private var entry: Double
+    @Environment(\.edgeMoments) private var moments
+    @Environment(\.isSnapshot) private var isSnapshot
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private static let length = EdgeReveal.openingTime
+
+    init(distance: Int, opening: EdgeOpening?, pops: Bool) {
+        (self.distance, self.opening) = (distance, opening)
+        _line = State(initialValue: pops ? 0 : Self.length)
+        _entry = State(initialValue: Self.start(opening) + (opening?.isNow == true ? 0 : Self.length))
+    }
+
+    private static func start(_ opening: EdgeOpening?) -> Double { Double(opening?.count ?? 0) * length }
+
+    func body(content: Content) -> some View {
+        let start = Self.start(opening)
+        content
+            .modifier(Looks(line: isSnapshot ? Self.length : line, opening: isSnapshot ? start + (moments[.opening] ?? Self.length) : entry, start: start,
+                            distance: distance, isCalm: reduceMotion || Motion.isReduced))
+            .onAppear(perform: play)
+            .onChange(of: opening?.count) { play() }
+    }
+
+    private func play() {
+        let end = Self.start(opening) + Self.length
+        guard !isSnapshot, line < Self.length || entry < end else { return }
+        withAnimation(.linear(duration: Self.length)) { (line, entry) = (Self.length, end) }
+    }
+
+    private struct Looks: ViewModifier, Animatable {
+        var line: Double, opening: Double
+        var start: Double
+        var distance: Int, isCalm: Bool
+
+        var animatableData: AnimatablePair<Double, Double> {
+            get { AnimatablePair(line, opening) }
+            set { (line, opening) = (newValue.first, newValue.second) }
+        }
+
+        func body(content: Content) -> some View {
+            var look = EdgeReveal.pop(line)
+            let entry = EdgeReveal.openingRow(distance, opening - start)
+            (look.opacity, look.y) = (look.opacity * entry.opacity, entry.y)
+            if isCalm { look = look.calm }
+            return content.scaleEffect(look.scale, anchor: .bottomTrailing).offset(x: look.x, y: look.y).opacity(look.opacity)
+        }
+    }
+}
 
 /// 今、新しく出た行。並べ直したときや、上へ読み返したときに出てくる前の行は、動かさない
 @MainActor
