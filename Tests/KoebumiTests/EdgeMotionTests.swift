@@ -493,7 +493,7 @@ private extension EdgeWindowMotion { var rested: Self? { var copy = self; return
     @Test func どの動きも終わりには落ち着いた形になる() {
         #expect(EdgeReveal.openingRow(5, EdgeReveal.openingTime) == EdgeLook())
         #expect(EdgeReveal.opening(1, 0) == 0 && EdgeReveal.opening(EdgeReveal.rowOrder(9), EdgeReveal.openingTime) == 1)
-        for delay in [0.1, 0.2, 0.3] { #expect(EdgeReveal.wipe(delay + EdgeReveal.wipeTime, after: delay).wipe > 0.999 && EdgeReveal.wipe(delay, after: delay).wipe == 0) }
+        for delay in [EdgeReveal.wipeDelays.headline, EdgeReveal.wipeDelays.points] { #expect(EdgeReveal.wipe(delay + EdgeReveal.wipeTime, after: delay).wipe > 0.999 && EdgeReveal.wipe(delay, after: delay).wipe == 0) }
         #expect(EdgeReveal.flight(0).share == 0 && EdgeReveal.flight(0.38).share == 1 && EdgeReveal.flight(0.19).lift > 9)
         #expect(EdgeReveal.header(0) == EdgeLook() && EdgeReveal.header(1).opacity == 0)
         for order in 0..<2 { #expect(EdgeReveal.confirmButton(0, order).opacity == 0 && EdgeReveal.confirmButton(1, order).opacity == 1) }

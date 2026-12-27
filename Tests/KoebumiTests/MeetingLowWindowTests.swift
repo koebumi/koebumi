@@ -1,0 +1,84 @@
+import AppKit
+import SwiftUI
+import Testing
+@testable import Koebumi
+
+/// 描いた画像の、字のある行の並びで、答えの場所を確かめる
+@MainActor
+@Suite(.serialized) struct MeetingAnswerInkTests {
+    init() { TestHome.use() }
+
+    private struct Ink {
+        /// 字のある範囲（上から、pt）と、その中に注意の色があるか
+        var rows: [(top: Double, height: Double, warns: Bool)] = []
+        /// 答えの 1 行目の高さ。ほかの行は 15pt までなので、欠けていれば 0
+        var headline: Double { rows.first { $0.height > 16 }?.height ?? 0 }
+    }
+
+    /// 端の窓を、画面の外で描く。time は、答えが届いてからの秒数
+    private func ink(_ cue: MeetingCue, room: CGFloat, shown: EdgeHover.Stage = .open, warnings: [MeetingController.Warning] = [.noMicrophone], notice: Bool = false, next: MeetingCue? = nil,
+                     time: Double = 5) async throws -> Ink {
+        let meeting = Meeting(start: Date().addingTimeInterval(-60), kind: .online, stage: .recording)
+        let store = MeetingStore(preview: [(meeting, MeetingContent(utterances: [Utterance(id: 1, speaker: .others, start: 1, end: 2, text: "OK")]))])
+        let controller = MeetingController(preview: .recording, meetingID: meeting.id, startedAt: meeting.start, warnings: warnings)
+        let model = MeetingWindowModel(), answers = MeetingWindowAnswers(), cues = SnapshotCues.cues(meeting, [cue]), link = MeetingCueLink(cues, to: answers) {}
+        model.start = meeting.start
+        link.glance.window = shown
+        if let next { link.glance.receive([cue, next]) }
+        link.update()
+        let state = EdgeDock.State(side: .right, shown: shown, room: room)
+        let host = NSHostingView(rootView: MeetingWindowView(controller: controller, model: model, answers: answers, store: { store }).environmentObject(state)
+            .environment(\.isSnapshot, true).environment(\.edgeMoments, [.answer: time]).frame(height: 320, alignment: .top).background(Color.white))
+        host.frame = CGRect(x: 0, y: 0, width: EdgeWindowMetrics.width, height: 320)
+        let window = NSWindow(contentRect: NSRect(x: -30000, y: -30000, width: host.frame.width, height: 320), styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.appearance = NSAppearance(named: .aqua)
+        window.contentView = host
+        window.orderBack(nil)
+        defer { window.orderOut(nil) }
+        // 高さを測ってから並べ直すので、何回か回す
+        for _ in 0..<4 {
+            // つないだ部品が、送れる状態に合わせて消すので、入れ直す
+            if notice { answers.notice = AnyView(EdgeAlertLine(text: "OpenAI")) }
+            host.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(60))
+        }
+        let rep = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+        host.cacheDisplay(in: host.bounds, to: rep)
+        withExtendedLifetime(link) {}
+        let image = try #require(rep.cgImage), width = image.width, height = image.height, scale = Double(height) / 320
+        let context = try #require(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        let pixels = try #require(context.data).assumingMemoryBound(to: UInt8.self)
+        var ink = Ink(), start: Int?, warns = false
+        for y in 0..<height {
+            var hasInk = false
+            // 右の × は見ない
+            for x in Int(14 * scale)..<Int(325 * scale) {
+                let at = (y * width + x) * 4, (r, g, b) = (Int(pixels[at]), Int(pixels[at + 1]), Int(pixels[at + 2]))
+                if min(r, g, b) < 150 { hasInk = true }
+                // 録音中の赤い丸（緑が 100 より小さい）は数えない
+                if r > 170, r - b > 100, g > 110 { warns = true }
+            }
+            if hasInk {
+                if start == nil { start = y }
+            } else {
+                if let from = start { ink.rows.append((Double(from) / scale, Double(y - from) / scale, warns)) }
+                (start, warns) = (nil, false)
+            }
+        }
+        return ink
+    }
+
+    /// 口に出す前に知らないと困ることは、答えと同じときから見せる
+    @Test(arguments: [0.05, 0.12, 0.28]) func 注意の文は答えの動きを待たない(time: Double) async throws {
+        let ended = try await ink(SnapshotCues.invoice, room: .infinity, warnings: []), playing = try await ink(SnapshotCues.invoice, room: .infinity, warnings: [], time: time)
+        let first = ended.rows.first { $0.warns }, mark = try #require(first)
+        #expect(playing.rows.contains { $0.warns && $0.top == mark.top && $0.height == mark.height }, "\(playing.rows)")
+        let writing = try await ink(SnapshotCues.writing, room: .infinity, warnings: []), early = try await ink(SnapshotCues.writing, room: .infinity, warnings: [], time: time)
+        // 下から、欄・最新の 1 行・待っている文
+        let words = writing.rows[writing.rows.count - 3]
+        #expect(early.rows.contains { $0.top == words.top && $0.height == words.height }, "\(early.rows) \(writing.rows)")
+    }
+}

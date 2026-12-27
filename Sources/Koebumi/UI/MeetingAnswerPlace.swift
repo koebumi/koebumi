@@ -208,8 +208,6 @@ struct CueGlanceView: View {
                 .squeezes(least: EdgeAnswerMetrics.headline)
                 // 答えが長くても、資料にない答えと書きかけの答えを見分けられるように、スクロールの外に置く
                 caution(cue, answer)
-                    .edgeWipes(!glance.played.contains(cue.id), after: EdgeReveal.wipeDelays.source)
-                    .id(Seen(id: cue.id, isDone: cue.isComplete))
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, EdgeAnswerMetrics.inset)
                 if showsSource, let source {
@@ -281,7 +279,7 @@ struct CueGlanceView: View {
         }
     }
 
-    /// 口に出す前に知らないと困ること。いつも出す
+    /// 口に出す前に知らないと困ること。答えの動きを待たず、いつも出す
     @ViewBuilder
     private func caution(_ cue: MeetingCue, _ answer: CueAnswer) -> some View {
         if !cue.isComplete {
@@ -378,7 +376,7 @@ struct SqueezedScroll<Content: View>: View {
         ScrollView { content.frame(maxWidth: .infinity, alignment: .leading) }
             .scrollIndicators(.never)
             .scrollBounceBehavior(.basedOnSize)
-            .onScrollGeometryChange(for: Cut.self) { Cut(top: $0.contentOffset.y > 1, 
+            .onScrollGeometryChange(for: Cut.self) { Cut(top: $0.contentOffset.y > 1,
                     // 1 行目しか見えない高さでは、その行を薄くしない
                     bottom: $0.contentSize.height - $0.containerSize.height - $0.contentOffset.y > 1 ? min(22, $0.containerSize.height / 4) : 0) } action: { cut = $1 }
             .mask(EdgeFade(top: cut.top ? 12 : 0, bottom: cut.bottom))

@@ -32,7 +32,7 @@ enum EdgeReveal {
     static func fade(_ time: Double, after delay: Double = 0, _ length: Double = 0.25) -> Double { EdgeEase.out((time - delay) / length) }
 
     /// 答えが、左から見えてくる
-    static let wipeTime = 0.42, wipeDelays = (headline: 0.1, points: 0.2, source: 0.3)
+    static let wipeTime = 0.42, wipeDelays = (headline: 0.1, points: 0.2)
     static func wipe(_ time: Double, after delay: Double) -> EdgeLook { EdgeLook(wipe: EdgeEase.clamp((time - delay) / wipeTime)) }
 
     /// 送った質問が、欄から答えの面へ飛ぶ。share は進んだ割合、lift は弧の高さ
