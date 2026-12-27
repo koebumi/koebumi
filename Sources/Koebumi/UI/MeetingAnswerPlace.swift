@@ -191,6 +191,7 @@ struct CueGlanceView: View {
     @State private var hovering = false
     @Environment(\.isAnswerAlone) private var isAlone
     @Environment(\.hoversAnswer) private var hovers
+    @Environment(\.isSnapshot) private var isSnapshot
 
     var body: some View {
         if let cue = glance.shown ?? last, let answer = cue.answer {
@@ -232,7 +233,8 @@ struct CueGlanceView: View {
                     .padding(.trailing, 9.5)
             }
             .contentShape(Rectangle())
-            .onHover { hovering = $0 }
+            // 画像の書き出しでは、本物のポインタに左右されないようにする
+            .onHover { hovering = $0 && !isSnapshot }
             .allowsHitTesting(glance.shown != nil)
             .onReceive(glance.$shown) { if let shown = $0 { last = shown } }
             .onChange(of: cue.id) { changed.start() }

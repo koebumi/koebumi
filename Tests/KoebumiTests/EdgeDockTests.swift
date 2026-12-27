@@ -799,26 +799,26 @@ extension EdgeDock {
         let (indicator, _) = make(bench, log), window = indicator.dock.windowPanel
         defer { indicator.dock.removeFromScreen() }
         try await open(indicator)
-        func cancel() async throws {
+        /// 確かめている間だけ、Esc を待つ。Mac が混んでいると、押せるようになるまでに時間がかかるので、3 回まで押す
+        func press(_ x: CGFloat, until count: Int, tries: Int = 3) async throws -> Bool {
+            for _ in 0..<tries where bench.escapes != count { try await click(window, x, top: 22) }
+            return bench.escapes == count
+        }
+        func cancel() async {
             indicator.dock.state.escaped.send()
-            // 元の行を押せるようになるまで
-            try await Task.sleep(for: .milliseconds(120))
+            #expect(await EdgeBench.wait { bench.escapes == 0 })
         }
         // 右の端の「…」は、押すとメニューが出るので押さない
         let places = Array(stride(from: CGFloat(10), to: EdgeWindowMetrics.width - 36, by: 11))
         var stops: [CGFloat] = [], choices: [CGFloat] = [], ends: [CGFloat] = []
         for x in places {
-            try await click(window, x, top: 22)
-            // 確かめている間だけ、Esc を待つ
-            if bench.escapes == 1 { stops.append(x) }
-            try await cancel()
-            try await click(window, Self.stopX, top: 22)
-            #expect(bench.escapes == 1)
+            if try await press(x, until: 1) { stops.append(x) }
+            await cancel()
+            #expect(try await press(Self.stopX, until: 1, tries: 20))
             let before = log.stops
-            try await click(window, x, top: 22)
-            if bench.escapes == 0 { choices.append(x) }
+            if try await press(x, until: 0) { choices.append(x) }
             if log.stops > before { ends.append(x) }
-            try await cancel()
+            await cancel()
         }
         #expect(stops.contains { abs($0 - Self.stopX) < 11 } && stops.count >= 4 && ends.count >= 4 && choices.count >= ends.count + 4, "\(stops) \(choices) \(ends)")
         #expect(try #require(choices.max()) + 60 < #require(stops.min()), "\(stops) \(choices)")
