@@ -14,13 +14,25 @@ final class CueGlance: ObservableObject {
     /// 答えかつまみに、ポインタを載せているか
     var isHovering = false { didSet { if isHovering != oldValue { changed() } } }
     /// 端の窓に、今出ているもの
-    var window = EdgeHover.Stage.closed { didSet { if window != oldValue { changed() } } }
+    var window = EdgeHover.Stage.closed {
+        didSet {
+            guard window != oldValue else { return }
+            // 答えだけの窓で今まで見えていた答えは、古くない
+            if oldValue == .peek, let shown { arrived[shown.id] = now() }
+            changed()
+        }
+    }
     /// 開いた窓で会話を読み返していて、答えが隠れているか
     var isCovered = false { didSet { if isCovered != oldValue { changed() } } }
     /// 右の列で読める中で、いちばん新しい答え
     var listed: Int? { didSet { if listed != oldValue { changed() } } }
 
+    /// 届いてからこれより長くたった答えへは、開いた窓でも飛ばない（秒）
+    static let fresh = 60.0
+
     private let now: () -> ContinuousClock.Instant
+    /// 答えが届いた時刻
+    private var arrived: [Int: ContinuousClock.Instant] = [:]
     private var answers: [MeetingCue] = []
     /// ほかの答えに替えた答えの、読めた秒数。もう出さない答えは .infinity。残りは今の長さで決めるので、譲った答えも、後から伸びた答えも、また出る
     private var read: [Int: Double] = [:]
@@ -58,6 +70,7 @@ final class CueGlance: ObservableObject {
         answers = cues.filter { $0.isShown && $0.answer != nil }
         // 送り直して答えが消えた札は、答えが届いたらまた出す
         read = read.filter { id, _ in answers.contains { $0.id == id } }
+        arrived = Dictionary(uniqueKeysWithValues: answers.map { ($0.id, arrived[$0.id] ?? now()) })
         if let id = shown?.id {
             // 書いている途中の答えは、同じ札の中で続きを足す。次の会議が始まって消えた答えは下げる
             if let same = answers.first(where: { $0.id == id }) {
@@ -96,6 +109,8 @@ final class CueGlance: ObservableObject {
         refresh()
     }
 
+    private func isOld(_ cue: MeetingCue) -> Bool { arrived[cue.id].map { (now() - $0) / .seconds(1) > Self.fresh } ?? false }
+
     private func tally() {
         // 答えだけの窓は、載せている間、窓の時間も止まる。開いた窓は、載せて読むのがふつうなので数える
         let runs = isVisible && !(window == .peek && isHovering)
@@ -106,6 +121,14 @@ final class CueGlance: ObservableObject {
 
     func refresh() {
         timer?.cancel()
+        // 開いた窓では、答えは会話の中に残っている。古い答えと、新しい答えに譲った前の答えへは戻らない
+        if window == .open {
+            for cue in answers where cue.id != shown?.id && (isOld(cue) || read[cue.id] != nil && cue.id < shown?.id ?? 0) {
+                // 今の文は読み終わったとみなす。窓を閉じた後に続きが届いたら、その分は読める
+                read[cue.id] = max(read[cue.id, default: 0], Self.holding(cue.answer))
+            }
+            if let shown, reading != shown.id, isOld(shown) { used = .infinity }
+        }
         if let next, !mustWait(next) {
             // 右の列では、前の答えも見えたまま。見えないうちに、もっと新しい答えが来たら、前の自動の答えはもう出さない
             let isDropped = isVisible ? window == .closed : remaining > 0 && shown?.isAutomatic == true

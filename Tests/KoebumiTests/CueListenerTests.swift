@@ -492,10 +492,10 @@ private final class FakeEars: @unchecked Sendable {
         var made = 0
         var recorded = [Utterance(id: 1, speaker: .others, start: 0, end: 2, text: "前の話"), Utterance(id: 2, speaker: .me, start: 3, end: 4, text: "はい")]
         try bench.feed(silence(5))
-        stage.cues.begin(meeting: UUID(), kind: .online, recorded: { recorded }) { onHeard, onProblem in
+        stage.cues.begin(meeting: UUID(), kind: .online, recorded: { recorded }, listen: { onHeard, onProblem in
             made += 1
             return try bench.listen(onHeard, onProblem)
-        }
+        })
         await settle()
         #expect(made == 0, "オフの間は、音も読まない")
         stage.cues.setOn(true)

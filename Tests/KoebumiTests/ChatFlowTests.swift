@@ -96,9 +96,8 @@ import Testing
         #expect(rig.reading == "1,200 円です。" && rig.looks.last == .thinking, "頼んだ答えが届くまで、読んでいる答えで止めておく")
         try await rig.answer(second, "月末までです。")
         #expect(rig.reading == "月末までです。" && rig.newest == "月末までです。" && rig.answers.chat.map(\.typed) == ["月額は", "解約は"])
-        // 譲った答えは、読み終わっていなければ、後でまた止める
-        try await rig.pass(9)
-        #expect(rig.reading == "1,200 円です。" && rig.newest == "月末までです。")
+        // 譲った答えは会話の中に残っているので、読み終わっていなくても、もう戻らない
+        #expect(!rig.answers.hasNext)
         try await rig.pass(9)
         #expect(rig.reading == nil && rig.looks.count == 2, "読む時間が過ぎても、会話の中には残る")
     }
@@ -171,15 +170,17 @@ import Testing
         #expect(rig.reading == nil)
     }
 
-    @Test func 一度も見えていない答えは後でも止めて見せる() async throws {
+    /// 古い答えへは飛ばない。会話の中には残っている
+    @Test(arguments: [(55.0, true), (300, false)]) func 一度も見えていない答えは一分以内に開いたときだけ止めて見せる(after: Double, stops: Bool) async throws {
         let rig = try await Rig(isOpen: false)
         defer { rig.dock.removeFromScreen() }
         rig.stage.settings.settings.meetingCueGlance = false
         try await rig.answer(try await rig.question("月額はいくらですか"), "1,200 円です。")
         #expect(rig.dock.state.shown == .closed)
-        try await rig.pass(300)
+        try await rig.pass(after)
         rig.dock.setPinned(true)
-        #expect(rig.reading == "1,200 円です。", "次の描画までに決める")
+        #expect(rig.reading == (stops ? "1,200 円です。" : nil), "次の描画までに決める")
+        #expect(rig.looks.count == 1)
     }
 
     @Test func 相手の質問が資料にないことは1行だけ出し会話を止めない() async throws {

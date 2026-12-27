@@ -407,10 +407,11 @@ import Testing
         stage.cues.ask("電源はありますか")
         try await stage.sent(4)
         stage.answers.answer(3, .answered("4 つあります。"))
-        #expect(await EdgeBench.wait { glance.shown?.answer?.headline == "4 つあります。" && glance.hasNext })
+        #expect(await EdgeBench.wait { glance.shown?.answer?.headline == "4 つあります。" })
+        #expect(!glance.hasNext, "開いた窓では、譲った答えは会話の中に残っているので、戻らない")
         bench.now += 9
         glance.refresh()
-        #expect(glance.shown?.answer?.headline == "3 台です。" && glance.remaining == 8 && !glance.hasNext)
+        #expect(glance.shown?.answer?.headline == "4 つあります。" && glance.reading == nil)
     }
 
     /// 答えだけの窓で、答えごとに読めた秒数
@@ -520,7 +521,10 @@ import Testing
         }
         try await settle()
         await read(bench, indicator, for: 40, into: &seconds)
-        #expect((0..<2).allSatisfy { seconds[$0, default: 0] >= 8 }, "\(seconds)")
+        // 会話の窓が開いた後は、先に頼んだ答えへは戻らない。会話の中に並んでいる
+        let isPassed = order == "qq" && hiding != "一覧"
+        #expect(((isPassed ? 1 : 0)..<2).allSatisfy { seconds[$0, default: 0] >= 8 }, "\(seconds)")
+        #expect(indicator.answers.chat.count == 2)
     }
 
     /// 1 行目だけが長く出ていても、後から届いた続きは、まだ読めていない
