@@ -329,19 +329,26 @@ struct ChatPeek: View {
     var height: CGFloat, notice: CGFloat, isLow: Bool
     /// 最後に出した答え。消えていく間も見せる
     @State private var last: ChatCard?
-    static let inset = ChatMetrics.inset
+    /// 答えの上下の余白。低い画面では、会話の窓と同じ高さの答えが収まるように詰める
+    static func inset(isLow: Bool) -> CGFloat { isLow ? 8 : ChatMetrics.inset }
     /// 「次の答えがあります」の高さ
     static let next: CGFloat = 26
 
     /// 答えの高さの上限。会話の窓の中と同じにして、開いても折り返しや長さを変えない
     static func limit(_ height: CGFloat, notice: CGFloat, isLow: Bool, hasNext: Bool) -> CGFloat {
-        min(ChatFollow.limit(height - notice, isLow: isLow), height - inset * 2 - (hasNext ? next : 0))
+        let inset = inset(isLow: isLow)
+        // 低い画面では、会話の窓より、画面の端の近くまで使う
+        let room = isLow ? height - notice - ChatFollow.lowTop + inset + EdgePlacement.windowMargin - EdgePlacement.peekMargin : height
+        return max(0, min(ChatFollow.limit(height - notice, isLow: isLow), room - inset * 2 - (hasNext ? next : 0)))
     }
 
     /// 会話の窓の下の端より、どれだけ上に置くか。answer は答えの高さ。開いたときに、答えの字の場所が変わらない
     static func lift(_ height: CGFloat, answer: CGFloat, notice: CGFloat, isLow: Bool, hasNext: Bool) -> CGFloat {
-        let isTight = isLow && height - notice - ChatFollow.below - answer < ChatFollow.leastFade
-        return (isTight ? ChatFollow.lowBelow : ChatFollow.below) - inset - (hasNext ? next : 0)
+        // 「次の答えがあります」の分だけ短くした答えは、開くと下へ伸びる
+        let isCut = answer >= limit(height, notice: notice, isLow: isLow, hasNext: hasNext) - 0.5
+        let whole = isCut ? max(answer, ChatFollow.limit(height - notice, isLow: isLow)) : answer
+        let isTight = isLow && height - notice - ChatFollow.below - whole < ChatFollow.leastFade
+        return (isTight ? ChatFollow.lowBelow : ChatFollow.below) + whole - answer - inset(isLow: isLow) - (hasNext ? next : 0)
     }
 
     var body: some View {
@@ -353,7 +360,8 @@ struct ChatPeek: View {
                 Text(t("次の答えがあります", "There’s another answer")).edgeText(12.5, height: 18).foregroundStyle(ChatPalette.note).padding(.top, 8).padding(.leading, 4)
             }
         }
-        .padding(Self.inset)
+        .padding(.horizontal, ChatMetrics.inset)
+        .padding(.vertical, Self.inset(isLow: isLow))
         .frame(width: EdgeWindowMetrics.width, alignment: .leading)
         .onReceive(answers.$answer) { if let card = $0 { last = card } }
     }

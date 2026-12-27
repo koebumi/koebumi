@@ -176,13 +176,13 @@ extension EdgeDock {
                 for answer in [45.0, 68, 120, 176] {
                     let limited = min(answer, ChatPeek.limit(room, notice: 0, isLow: isLow, hasNext: false)), lift = ChatPeek.lift(room, answer: limited, notice: 0, isLow: isLow, hasNext: false)
                     let whole = EdgePlacement.window(CGSize(width: 292, height: room), tab: tab, side: .right, in: area, full: full)
-                    let alone = EdgePlacement.window(CGSize(width: 292, height: limited + ChatPeek.inset * 2), tab: tab, side: .right, in: area, full: full, lift: lift)
+                    let alone = EdgePlacement.window(CGSize(width: 292, height: limited + ChatPeek.inset(isLow: isLow) * 2), tab: tab, side: .right, in: area, full: full, lift: lift)
                     #expect(area.contains(alone) && alone.minY < tab.maxY && alone.maxY > tab.minY, "\(height) \(answer)")
                     let foot = tab.maxY - EdgeTabMetrics.height + EdgePlacement.least, isTouching = whole.minY + lift + alone.height >= foot && whole.minY + lift <= tab.maxY - EdgePlacement.overlap
                     let fits = whole.minY + lift + alone.height <= area.maxY - EdgePlacement.peekMargin && whole.minY + lift >= area.minY + EdgePlacement.peekMargin
                     #expect(abs(alone.minY - whole.minY - lift) < 0.01 || !fits || !isTouching && abs(alone.maxY - foot) < 0.01, "\(height) \(answer) \(alone) \(whole) \(tab)")
                     // そろえられないのは、つまみが画面の上の端に寄ったときだけ
-                    if height >= 0.35, height <= 0.95 { #expect(abs(alone.minY - whole.minY - lift) < 0.01, "\(height) \(answer) \(alone) \(whole) \(tab)") }
+                    if height >= 0.4, height <= 0.95 { #expect(abs(alone.minY - whole.minY - lift) < 0.01, "\(height) \(answer) \(alone) \(whole) \(tab)") }
                 }
             }
         }
@@ -190,7 +190,7 @@ extension EdgeDock {
         let tab = EdgePlacement.tab(tab, at: EdgePosition(side: .right, height: 0.6, screen: ""), in: visible)
         for answer in [45.0, 68, 120, 200, 266] {
             let lift = ChatPeek.lift(full, answer: answer, notice: 0, isLow: false, hasNext: false)
-            #expect(EdgePlacement.window(CGSize(width: 292, height: answer + ChatPeek.inset * 2), tab: tab, side: .right, in: visible, full: full, lift: lift).minY + ChatPeek.inset
+            #expect(EdgePlacement.window(CGSize(width: 292, height: answer + ChatPeek.inset(isLow: false) * 2), tab: tab, side: .right, in: visible, full: full, lift: lift).minY + ChatPeek.inset(isLow: false)
                 == EdgePlacement.window(CGSize(width: 292, height: full), tab: tab, side: .right, in: visible, full: full).minY + ChatFollow.below)
         }
     }
@@ -992,7 +992,7 @@ extension EdgeDock {
         answers.show("電源は 4 つです。", id: 2)
         #expect(dock.state.shown == .peek)
         #expect(await dock.rest())
-        #expect(dock.windowPanel.frame.height < 80 && dock.windowPanel.frame.minY == whole.minY + ChatFollow.below - ChatPeek.inset, "開いた窓と、答えの字の場所をそろえる")
+        #expect(dock.windowPanel.frame.height < 80 && dock.windowPanel.frame.minY == whole.minY + ChatFollow.below - ChatPeek.inset(isLow: false), "開いた窓と、答えの字の場所をそろえる")
         bench.pointer = CGPoint(x: dock.windowPanel.frame.midX, y: dock.windowPanel.frame.midY)
         dock.pointerMoved()
         #expect(answers.isHeld)

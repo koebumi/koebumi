@@ -153,7 +153,7 @@ import Testing
         let whole = try await ink(SnapshotCues.invoice)
         for cue in [SnapshotCues.invoice, long(missing: Self.wordy)] {
             let alone = try await ink(cue, room: 210, shown: .peek, next: SnapshotCues.booth)
-            #expect(alone.rows.dropLast().last?.warns == true && alone.rows.suffix(2).map(\.height) == whole.rows.suffix(2).map(\.height) && alone.bottom <= 210 - ChatPeek.inset, "\(alone.rows)")
+            #expect(alone.rows.dropLast().last?.warns == true && alone.rows.suffix(2).map(\.height) == whole.rows.suffix(2).map(\.height) && alone.bottom <= ChatPeek.inset(isLow: true) + ChatFollow.limit(210, isLow: true), "\(alone.rows)")
         }
     }
 }

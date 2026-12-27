@@ -624,7 +624,7 @@ final class EdgeDock {
         guard state.shown != .closed else { return }
         let size = measureWindow(in: screen)
         guard size.width > 0, size.height > 0 else { return }
-        let goal = Self.snap(EdgePlacement.window(size, tab: tabFrame, side: side, in: screen.visible, full: height(state.shown), lift: state.shown == .peek ? lift(size) : 0))
+        let goal = Self.snap(EdgePlacement.window(size, tab: tabFrame, side: side, in: screen.visible, full: height(state.shown), lift: state.shown == .peek ? lift(size) : nil))
         if goal != windowFrame || windowMotion.isUnplaced {
             windowFrame = goal
             windowMotion.aim(goal)

@@ -113,8 +113,8 @@ enum EdgePlacement {
 
     /// 窓の場所。画面からはみ出す分は、窓だけをずらす。
     /// full は、会話の窓の高さ。その高さの窓を、下の端がつまみより少し下に来るように置く。nil なら、真ん中をつまみにそろえる。
-    /// lift は、会話の窓の下の端より、どれだけ上に置くか。答えだけの窓が、答えの字の場所をそろえるのに使う
-    static func window(_ size: CGSize, tab: CGRect, side: EdgeSide, in visible: CGRect, full: CGFloat? = nil, lift: CGFloat = 0) -> CGRect {
+    /// lift は、会話の窓の下の端より、どれだけ上に置くか。答えだけの窓が、答えの字の場所をそろえるのに使う。会話の窓では nil
+    static func window(_ size: CGSize, tab: CGRect, side: EdgeSide, in visible: CGRect, full: CGFloat? = nil, lift: CGFloat? = nil) -> CGRect {
         let anchor = tab.maxY - min(tab.height, EdgeTabMetrics.height) / 2
         let highest = visible.maxY - windowMargin, lowest = visible.minY + windowMargin + size.height
         // 画面より高い窓は、上をそろえる
@@ -122,12 +122,12 @@ enum EdgePlacement {
         if var full {
             full = min(full, highest - visible.minY - windowMargin)
             let foot = tab.maxY - min(tab.height, EdgeTabMetrics.height) - drop
-            maxY = min(max(foot, visible.minY + windowMargin), highest - full) + lift + size.height
-            if lift != 0 { maxY = max(min(maxY, visible.maxY - peekMargin), visible.minY + peekMargin + size.height) }
+            maxY = min(max(foot, visible.minY + windowMargin), highest - full) + (lift ?? 0) + size.height
+            if lift != nil { maxY = max(min(maxY, visible.maxY - peekMargin), visible.minY + peekMargin + size.height) }
         }
         // つまみの横から離さない。答えだけの窓は、横から外れるときだけ動かす
         let inset = min(full == nil ? overlap : least, size.height / 2)
-        let (low, high) = lift == 0 ? (anchor, anchor) : (tab.maxY - min(tab.height, EdgeTabMetrics.height), tab.maxY - overlap + inset)
+        let (low, high) = lift == nil ? (anchor, anchor) : (tab.maxY - min(tab.height, EdgeTabMetrics.height), tab.maxY - overlap + inset)
         maxY = min(max(maxY, low + inset), high + size.height - inset)
         var frame = CGRect(x: side == .right ? tab.minX - gap - size.width : tab.maxX + gap, y: maxY - size.height, width: size.width, height: size.height)
         // 狭い画面では、下中央の音声バーと重なる。つまみの横にいられる範囲で、上へずらす

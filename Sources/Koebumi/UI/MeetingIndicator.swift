@@ -73,8 +73,8 @@ final class MeetingIndicatorController {
         }
         dock.lift = { [weak dock, model, answers] size in
             guard let dock, !model.isGuiding, model.reason == nil else { return 0 }
-            let room = dock.state.room, height = min(MeetingWindowView.height, room), next = answers.hasNext ? ChatPeek.next : 0
-            return ChatPeek.lift(height, answer: size.height - ChatPeek.inset * 2 - next, notice: answers.notices(controller).isEmpty ? 0 : ChatMetrics.notice, isLow: room < MeetingWindowView.height, hasNext: answers.hasNext)
+            let room = dock.state.room, height = min(MeetingWindowView.height, room), isLow = room < MeetingWindowView.height, next = answers.hasNext ? ChatPeek.next : 0
+            return ChatPeek.lift(height, answer: size.height - ChatPeek.inset(isLow: isLow) * 2 - next, notice: answers.notices(controller).isEmpty ? 0 : ChatMetrics.notice, isLow: isLow, hasNext: answers.hasNext)
         }
         dock.arranged = { [answers] in answers.arranged?() }
         dock.setContent(tab: MeetingTabContent(controller: controller, model: model, answers: answers),
@@ -125,7 +125,7 @@ final class MeetingIndicatorController {
         let old = answers.window
         answers.window = stage
         // 答えだけの窓から開くなら、その字の場所を、開いた窓の中での場所にする
-        let top = old == .peek && !model.isGuiding ? dock.openFrame.map { $0.maxY - (dock.windowFrame.maxY - ChatPeek.inset) } : nil
+        let top = old == .peek && !model.isGuiding ? dock.openFrame.map { $0.maxY - (dock.windowFrame.maxY - ChatPeek.inset(isLow: dock.state.room < MeetingWindowView.height)) } : nil
         let entry = stage == .open ? answers.reading.map { MeetingWindowAnswers.Entry(cue: $0, top: top) } : nil
         if answers.entry != entry { answers.entry = entry }
     }

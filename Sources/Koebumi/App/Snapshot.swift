@@ -634,7 +634,7 @@ enum Snapshot {
                 let tab = EdgeTab(state: state) { MeetingTabContent(controller: controller, model: model, answers: answers) }, isCentered = guides || reason != nil
                 let window = EdgeWindow { MeetingWindowView(controller: controller, model: model, answers: answers, store: { store }) }
                 // 答えだけの窓は、会話の窓を開いたときと同じ所に、答えの字が来る
-                let lift = shown == .peek && !guides && height == .infinity ? ChatFollow.below - ChatPeek.inset - (answers.hasNext ? ChatPeek.next : 0) : 0
+                let lift = shown == .peek && !guides && height == .infinity ? ChatFollow.below - ChatPeek.inset(isLow: false) - (answers.hasNext ? ChatPeek.next : 0) : 0
                 let scene = HStack(alignment: isCentered ? .center : .bottom, spacing: EdgePlacement.gap) {
                     if side == .right, shown != .closed { window.padding(.bottom, lift) }
                     tab.padding(.bottom, isCentered || shown == .closed ? 0 : EdgePlacement.drop)
