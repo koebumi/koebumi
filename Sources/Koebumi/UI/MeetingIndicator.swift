@@ -390,8 +390,8 @@ struct MeetingWindowView: View {
     @State private var flight: Flight?
     @Environment(\.edgeMoments) private var moments
 
-    /// 窓の高さと、見出し、上の線を含めた質問の欄、最新の 1 行の高さ。中身が変わっても変えない
-    static let height: CGFloat = 300, header: CGFloat = 44, field: CGFloat = 49, last: CGFloat = 38
+    /// 窓の高さと、見出しの高さ。中身が変わっても変えない
+    static let height: CGFloat = 300, header: CGFloat = 44
     /// お知らせが長くても、会話をこれより低くしない
     static let leastTranscript: CGFloat = 72
 
@@ -421,14 +421,17 @@ struct MeetingWindowView: View {
     /// 答えだけの窓は、全体の窓から見出し・会話・欄を除いたもの。答えの場所は同じ部品のままにし、開いても字が動かないようにする
     private var recording: some View {
         let isOpen = dock.shown != .peek, asking = answers.asking, confirming = model.isConfirming
-        let height = min(Self.height, dock.room), area = max(0, height - Self.header - (asking == nil ? 0 : Self.field))
-        let showsAnswer = !isOpen || answers.face != .talk, warnings = controller.warnings.map(\.message), hasNotes = !warnings.isEmpty || answers.notice != nil
+        let warnings = controller.warnings.map(\.message), notes = (warnings.isEmpty ? 0 : 1) + (answers.notice == nil ? 0 : 1)
+        let height = min(Self.height, dock.room), fit = EdgeFit(height: height, notes: notes, hasField: asking != nil)
+        let area = max(0, height - Self.header - (asking == nil ? 0 : fit.field)), showsAnswer = !isOpen || answers.face != .talk
+        // 低い画面の答えだけの窓は、「次の答えがあります」の行の分だけ伸ばす。答えの 1 行目を縮めない
+        let next = !isOpen && fit != .regular && answers.status == .next ? EdgeAnswerMetrics.next : 0
         return VStack(spacing: 0) {
             if isOpen { MeetingWindowHeader(model: model, answers: answers).edgeOpens(1).accessibilitySortPriority(1) }
             ZStack(alignment: .top) {
                 if isOpen {
                     transcript(isCovered: showsAnswer)
-                        .environment(\.transcriptTop, hasNotes ? notesHeight : 0)
+                        .environment(\.transcriptTop, notes > 0 ? notesHeight : 0)
                         .environment(\.askedQuestions, answers.questions)
                         .frame(height: area)
                         .edgeConfirms(confirming, Self.dim)
@@ -436,20 +439,21 @@ struct MeetingWindowView: View {
                 }
                 MeetingAnswerPlace(warnings: warnings, notice: answers.notice, answer: isOpen && answers.face != .answer ? nil : answers.answer,
                                    waiting: isOpen && answers.face == .thinking ? answers.waiting : nil, isAlone: !isOpen, isDimmed: confirming && isOpen,
-                                   limit: max(60, area - (showsAnswer ? Self.last : Self.leastTranscript)), notesHeight: $notesHeight)
+                                   limit: max(60, area - (showsAnswer ? fit.last : Self.leastTranscript)) + next, notesHeight: $notesHeight)
                     .environment(\.isQuestionFlying, (flight ?? stillFlight) != nil)
                     .accessibilitySortPriority(4)
             }
             if isOpen, let asking {
                 VStack(spacing: 0) {
                     EdgeLine()
-                    MeetingAskBox(asking: asking, place: .edge, sent: { fly($0) })
+                    MeetingAskBox(asking: asking, place: .edge, sent: { if fit != .tightest { fly($0) } })
                 }
                 .edgeOpens(1).edgeConfirms(confirming, Self.dim).accessibilitySortPriority(2)
             }
         }
         .environment(\.edgeOpening, dock.opening)
-        .overlay(alignment: .topLeading) { if isOpen, let flight = flight ?? stillFlight { FlyingQuestion(text: flight.text, from: height - (Self.field - 1) / 2).id(flight.id) } }
+        .overlay(alignment: .topLeading) { if isOpen, let flight = flight ?? stillFlight { FlyingQuestion(text: flight.text, from: height - (fit.field - 1) / 2).id(flight.id) } }
+        .environment(\.edgeFit, fit)
     }
 
     /// 止めるかを確かめている間の、見出しの下
@@ -519,14 +523,16 @@ struct FlyingQuestion: View {
     var from: CGFloat
     @State private var hasStarted = false
     @Environment(\.edgeMoments) private var moments
+    @Environment(\.edgeFit) private var fit
 
     /// 字の左の端と、質問の行の真ん中の高さ
-    private static let inset = EdgeAnswerMetrics.inset, end = MeetingWindowView.header + EdgeAnswerMetrics.top + EdgeAnswerMetrics.question / 2
+    private static let inset = EdgeAnswerMetrics.inset
+    private var end: CGFloat { MeetingWindowView.header + fit.top + EdgeAnswerMetrics.question / 2 }
 
     var body: some View {
         Color.clear.frame(width: 0, height: 0)
             .animation(.linear(duration: EdgeReveal.flightTime)) {
-                $0.modifier(Path(time: moments[.sending] ?? (hasStarted ? EdgeReveal.flightTime : 0), text: text, start: CGPoint(x: Self.inset, y: from), end: CGPoint(x: Self.inset, y: Self.end)))
+                $0.modifier(Path(time: moments[.sending] ?? (hasStarted ? EdgeReveal.flightTime : 0), text: text, start: CGPoint(x: Self.inset, y: from), end: CGPoint(x: Self.inset, y: end)))
             }
             .onAppear { hasStarted = true }
             .allowsHitTesting(false)
@@ -866,6 +872,7 @@ private struct MeetingLastLine: View {
     @ObservedObject var document: MeetingDocument
     @ObservedObject var drafts: MeetingDrafts
     var action: @MainActor () -> Void
+    @Environment(\.edgeFit) private var fit
 
     var body: some View {
         let row = document.rows.last { $0.utterance.speaker != .me }, draft = drafts.rows.filter { $0.speaker != .me }.max { $0.start < $1.start }
@@ -874,7 +881,7 @@ private struct MeetingLastLine: View {
         } else if let row {
             Line(text: row.utterance.text, action: action)
         } else {
-            Color.clear.frame(height: MeetingWindowView.last)
+            Color.clear.frame(height: fit.last)
         }
     }
 
@@ -889,6 +896,7 @@ private struct MeetingLastLine: View {
         var text: String
         var action: @MainActor () -> Void
         @State private var hovering = false
+        @Environment(\.edgeFit) private var fit
 
         var body: some View {
             Button(action: action) {
@@ -897,7 +905,7 @@ private struct MeetingLastLine: View {
                     .foregroundStyle(hovering ? Palette.text : Palette.textSecondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .frame(height: 20)
-                    .padding(EdgeInsets(top: 7, leading: 14, bottom: 11, trailing: 14))
+                    .padding(EdgeInsets(top: fit == .regular ? 7 : 2, leading: 14, bottom: fit == .regular ? 11 : 2, trailing: 14))
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)

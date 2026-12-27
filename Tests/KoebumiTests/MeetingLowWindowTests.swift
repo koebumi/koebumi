@@ -71,6 +71,32 @@ import Testing
         return ink
     }
 
+    /// 低い画面で録音の警告が出ていても、答えの 1 行目・注意・最新の 1 行・質問の欄が、欠けずに別々の行で見える
+    @Test(arguments: ["資料にない", "書きかけ", "ふつう"]) func 低い画面で警告が出ても答えの1行目が切れない(kind: String) async throws {
+        let cue = kind == "ふつう" ? SnapshotCues.brochures : kind == "資料にない" ? SnapshotCues.invoice : SnapshotCues.writing
+        let whole = try await ink(cue, room: .infinity, warnings: []), low = try await ink(cue, room: 210)
+        #expect(low.headline == whole.headline, "\(low.rows) \(whole.rows)")
+        // 見出し・警告・質問・答えの 1 行目・注意か要点・最新の 1 行・欄
+        #expect(low.rows.count == 7, "\(low.rows)")
+        // 警告の長さと答えの中身が違っても、答えの場所は同じ
+        #expect(low.rows.first { $0.height > 16 }.map (\.top) == 95.5, "\(low.rows)")
+        #expect(low.rows.filter(\.warns).count == (kind == "資料にない" ? 2 : 1), "\(low.rows)")
+        #expect(low.rows.allSatisfy { $0.height >= 6 } && (low.rows.last.map { $0.top + $0.height } ?? 300) < 208, "\(low.rows)")
+    }
+
+    @Test func 低い画面でも足りなければ質問の行だけを省く() async throws {
+        let whole = try await ink(SnapshotCues.invoice, room: .infinity, warnings: [])
+        let both = try await ink(SnapshotCues.invoice, room: 210, notice: true)
+        #expect(both.headline == whole.headline && both.rows.count == 7 && both.rows.filter(\.warns).count == 3, "\(both.rows)")
+        let alone = try await ink(SnapshotCues.invoice, room: 210, shown: .peek, next: SnapshotCues.long)
+        #expect(alone.headline == whole.headline && alone.rows.filter(\.warns).count == 2, "\(alone.rows)")
+    }
+
+    @Test func ふだんの高さでは余白を詰めない() {
+        for notes in 0...2 { #expect(EdgeFit(height: MeetingWindowView.height, notes: notes, hasField: true) == .regular) }
+        #expect((0...2).map { EdgeFit(height: 210, notes: $0, hasField: true) } == [.tight, .tight, .tightest])
+    }
+
     /// 口に出す前に知らないと困ることは、答えと同じときから見せる
     @Test(arguments: [0.05, 0.12, 0.28]) func 注意の文は答えの動きを待たない(time: Double) async throws {
         let ended = try await ink(SnapshotCues.invoice, room: .infinity, warnings: []), playing = try await ink(SnapshotCues.invoice, room: .infinity, warnings: [], time: time)

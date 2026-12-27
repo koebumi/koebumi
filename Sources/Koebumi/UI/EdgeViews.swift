@@ -661,6 +661,7 @@ struct EdgeTextField: View {
     @State private var link = EdgeFieldLink()
     /// 送った回数
     @State private var sent = 0
+    @Environment(\.edgeFit) private var fit
 
     var body: some View {
         let isBlank = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, shape = RoundedRectangle(cornerRadius: EdgeWindowMetrics.innerRadius, style: .continuous)
@@ -693,7 +694,7 @@ struct EdgeTextField: View {
         .animation(nil, value: isBlank)
         .padding(.leading, isBare ? 14 : 9)
         .padding(.trailing, isBare ? (isBlank ? 0 : 10) : 5)
-        .frame(height: isBare ? MeetingWindowView.field - 1 : EdgeWindowMetrics.field)
+        .frame(height: isBare ? fit.field - 1 : EdgeWindowMetrics.field)
         .background(shape.fill(isBare ? .clear : Palette.control))
         .overlay { if !isBare { shape.strokeBorder(focused ? Palette.textSecondary : EdgePalette.border, lineWidth: focused ? 1.5 : 1) } }
         .contentShape(Rectangle())
