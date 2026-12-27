@@ -167,6 +167,8 @@ struct SettingEntry {
                   keywords: ["議事録", "検知", "自動", "通知", "Zoom", "Meet", "Teams", "detect", "notify", "auto stop"]),
             .init(page: .meetingSettings, ja: "会議で出た質問に答える", en: "Answer questions asked in meetings",
                   keywords: ["会議", "資料", "カンペ", "回答", "OpenAI", "meeting", "documents", "cue"], isShown: state.answersInMeetings),
+            .init(page: .meetingSettings, ja: "OpenAI の API キー", en: "OpenAI API key",
+                  keywords: ["会議", "質問", "meeting", "question"], isShown: state.answersInMeetings && CueKey.place(state.settings) == .shared),
             .init(page: .meetingSettings, ja: "資料にないことは、一般的な知識で答える", en: "Use general knowledge when documents don’t have it",
                   keywords: ["会議", "質問", "meeting", "question"], isShown: state.answersInMeetings),
             .init(page: .meetingSettings, ja: "つまみの横に、最新の答えを出す", en: "Show the latest answer beside the edge tab",

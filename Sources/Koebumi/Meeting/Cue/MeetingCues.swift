@@ -497,7 +497,7 @@ final class MeetingCues: ObservableObject {
         }
     }
 
-    private var keyPlace: CueKey.Place { CueKey.place(settings.settings, read: settings.apiKey) }
+    private var keyPlace: CueKey.Place { CueKey.place(settings.settings) }
 
     /// 今の設定と資料で録音を始めたら、どうなるか。何も送らない。オンで、資料を読み終わっているときだけ、キーを読む
     func foresee() -> Preparation {

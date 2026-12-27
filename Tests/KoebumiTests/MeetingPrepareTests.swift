@@ -35,6 +35,8 @@ import Testing
             (Samples.beforeRecording(materials: ready), .ready, t("オン・資料 2 件", "On · 2 documents"), change),
             (Samples.beforeRecording(), .ready, t("オン・資料 2 件（ほかの 1 件は読めません）", "On · 2 documents (can’t read 1 more)"), change),
             (Samples.beforeRecording(isGeneral: true, materials: Samples.noMaterials), .ready, t("オン・一般的な知識と会話から答えます", "On · Answers from general knowledge and the conversation"), change),
+            (Samples.beforeRecording(isGeneral: true, materials: Samples.unreadable), .ready,
+             t("オン・一般的な知識と会話から答えます（資料 1 件は読めません）", "On · Answers from general knowledge and the conversation (can’t read 1 document)"), change),
             (Samples.beforeRecording(materials: Samples.unread), .reading, t("オン・資料を読んでいます…", "On · Reading your documents…"), change),
             (Samples.beforeRecording(materials: Samples.noMaterials), .noMaterials, t("資料がないので、まだ答えられません", "Can’t answer yet: no documents"), set),
             (Samples.beforeRecording(materials: Samples.unreadable), .noMaterials, t("資料を読めないので、まだ答えられません", "Can’t answer yet: documents can’t be read"), set),
@@ -106,20 +108,98 @@ import Testing
 
     // MARK: キーの案内
 
-    @Test func 直す所は使うキーで決まる() {
-        let shared = CompatService.openai.keyAccount
-        var minutes = AppSettings()
-        isOpenAI(&minutes)
-        let own = minutes.minutesKeyAccount(.openai)
-        func place(_ settings: AppSettings, _ keys: [String: String]) -> CueKey.Place { CueKey.place(settings) { keys[$0] ?? "" } }
-        #expect(place(AppSettings(), [:]) == .shared && place(AppSettings(), [shared: "a"]) == .shared)
-        #expect(place(minutes, [:]) == .minutes && place(minutes, [own: "a", shared: "b"]) == .minutes)
+    private let proxy = "https://proxy.example/v1"
+
+    @Test func 直す所は設定で決まる() {
+        func place(_ change: (inout AppSettings) -> Void) -> CueKey.Place {
+            var settings = AppSettings()
+            change(&settings)
+            return CueKey.place(settings)
+        }
+        let openai = CompatService.openai.rawValue
+        #expect(place { _ in } == .shared && place { $0.minutesProvider = .claudeCode } == .shared && place(isOpenAI) == .minutes)
         // 議事録の接続先が OpenAI でなければ、議事録のキーは使わない
-        var proxy = minutes
-        proxy.minutesCompatBaseURLs[CompatService.openai.rawValue] = "https://proxy.example/v1"
-        #expect(place(proxy, [own: "a"]) == .shared)
-        for text in [CueKey.missing(.minutes), CueKey.rejected(.minutes)] { #expect(text.contains(SidebarItem.meetingSettings.title) && !text.contains(SidebarItem.engines.title)) }
-        for text in [CueKey.missing(.shared), CueKey.rejected(.shared)] { #expect(text.contains(SidebarItem.engines.title) && !text.contains(SidebarItem.meetingSettings.title)) }
+        #expect(place { isOpenAI(&$0); $0.minutesCompatBaseURLs[openai] = proxy } == .shared)
+        // 共通のキーを別の接続先に使っているときは、ここで入れてもらわない
+        #expect(place { $0.sttBaseURLs = [STTProvider.openai.rawValue: proxy] } == .choosesMinutes)
+        #expect(place { $0.compatBaseURLs[openai] = proxy } == .choosesMinutes)
+        #expect(place { $0.apiKeyOrigins[CueKey.shared] = AppSettings.origin(proxy) } == .choosesMinutes)
+        #expect(place { $0.sttBaseURLs = [STTProvider.openai.rawValue: proxy]; isOpenAI(&$0) } == .minutes)
+        // どの案内も「会議」の、欄がある行の名前を書く
+        let minutes = t("議事録を書く AI", "minutes"), row = t("OpenAI の API キー」に", "“OpenAI API key”")
+        for text in [CueKey.missing, CueKey.rejected] {
+            for place in [CueKey.Place.minutes, .shared, .choosesMinutes] {
+                #expect(text(place).contains(SidebarItem.meetingSettings.title) && !text(place).contains(SidebarItem.engines.title))
+                #expect(text(place).contains(row) == (place == .shared) && text(place).contains(minutes) == (place != .shared))
+            }
+        }
+    }
+
+    /// 直す所に出る欄で入れたキーは、答えに使え、別の接続先には送られない
+    @Test func 案内のとおりに入れるとキーを使える() {
+        let shared = Keys(), first = shared.store(AppSettings())
+        first.setAPIKey("sk-shared", for: CueKey.shared)
+        #expect(CueKey.resolve(first.settings, read: first.apiKey) == "sk-shared")
+
+        var other = AppSettings()
+        other.compatBaseURLs[CompatService.openai.rawValue] = proxy
+        let keys = Keys(), settings = keys.store(other)
+        settings.setAPIKey("proxy-key", for: CueKey.shared)
+        #expect(CueKey.resolve(settings.settings, read: settings.apiKey) == nil && CueKey.place(settings.settings) == .choosesMinutes)
+        isOpenAI(&settings.settings)
+        settings.settings.minutesCompatBaseURLs[CompatService.openai.rawValue] = ""
+        #expect(CueKey.place(settings.settings) == .minutes)
+        settings.setAPIKey("sk-minutes", for: AppSettings.minutesAccount(.openai))
+        #expect(CueKey.resolve(settings.settings, read: settings.apiKey) == "sk-minutes" && keys.saved[CueKey.shared] == "proxy-key")
+    }
+
+    @Test(arguments: [CueKey.Place.minutes, .shared, .choosesMinutes]) func キーのボタンは欄のある行へ移る(place: CueKey.Place) async throws {
+        readsAloud(true)
+        defer { readsAloud(false); Navigation.shared.go(.home) }
+        Navigation.shared.go(.meetings)
+        let window = window(CueKeyButton(place: place), cues: nil)
+        defer { window.orderOut(nil) }
+        try await Task.sleep(for: .milliseconds(200))
+        try #require(parts(window).first { $0.role == "AXButton" && $0.label == t("会議の設定を開く", "Open Meeting settings") }).press()
+        let row = place == .shared ? t("OpenAI の API キー", "OpenAI API key") : t("議事録を書く AI", "AI for meeting minutes")
+        #expect(Navigation.shared.selection == .meetingSettings && Navigation.shared.target?.place == .setting(row))
+    }
+
+    // MARK: 読み直し
+
+    /// 画面を開いたときと、ほかのアプリから戻ったときに、消えたか書き直した資料に気付く。オフの間は読まない
+    @Test func 開いたときと戻ったときに資料を読み直す() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("prepare-\(UUID().uuidString)"), file = folder.appendingPathComponent("a.md")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        func write() throws { try "月額は 1,200 円。".write(to: file, atomically: true, encoding: .utf8) }
+        func comesBack() { NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp) }
+        try write()
+        let keys = Keys(), settings = keys.store(Samples.settings(isOn: true)), materials = CueMaterialStore(file: folder.appendingPathComponent("list.json"), reader: MeetingCuesTests.Stage.read)
+        await materials.add([file]).value
+        await materials.load()
+        #expect(materials.usableCount == 1)
+
+        try FileManager.default.removeItem(at: file)
+        let window = window(MeetingPrepareRow(), cues: MeetingCues(.init(settings: settings, materials: materials, announce: { _ in })))
+        defer { window.orderOut(nil) }
+        await MeetingCuesTests.wait(10) { materials.usableCount == 0 }
+        #expect(materials.usableCount == 0, "画面を開いたときに読み直していない")
+
+        try write()
+        comesBack()
+        await MeetingCuesTests.wait(10) { materials.usableCount == 1 }
+        #expect(materials.usableCount == 1, "アプリに戻ったときに読み直していない")
+
+        settings.settings.meetingCueOn = false
+        try await Task.sleep(for: .milliseconds(200))
+        try FileManager.default.removeItem(at: file)
+        comesBack()
+        try await Task.sleep(for: .milliseconds(400))
+        #expect(materials.usableCount == 1, "オフの間は読まない")
+        settings.settings.meetingCueOn = true
+        await MeetingCuesTests.wait(10) { materials.usableCount == 0 }
+        #expect(materials.usableCount == 0, "オンにしたときに読み直していない")
     }
 
     // MARK: 画面
@@ -187,7 +267,7 @@ import Testing
     @Test func シートはキーの場所へ移ると閉じる() async throws {
         readsAloud(true)
         defer { readsAloud(false) }
-        for (change, expected) in [({ _ in }, SidebarItem.engines), (isOpenAI, .meetingSettings)] as [((inout AppSettings) -> Void, SidebarItem)] {
+        for change in [isOpenAI, { $0.sttBaseURLs = [STTProvider.openai.rawValue: self.proxy] }] as [(inout AppSettings) -> Void] {
             let cues = Samples.beforeRecording(key: nil, change: change), before = cues.settings.settings
             Navigation.shared.go(.meetings)
             let window = window(MeetingPrepareRow(), cues: cues)
@@ -198,12 +278,38 @@ import Testing
             let sheet = try #require(window.attachedSheet)
             try await Task.sleep(for: .milliseconds(200))
             #expect(cues.settings.settings == before)
-            let title = expected == .engines ? t("AI エンジンを開く", "Open AI engines") : t("会議の設定を開く", "Open Meeting settings")
-            try #require(parts(sheet).first { $0.role == "AXButton" && $0.label == title }).press()
+            #expect(field(sheet) == nil, "ここで入れても使えない欄は出さない")
+            try #require(parts(sheet).first { $0.role == "AXButton" && $0.label == t("会議の設定を開く", "Open Meeting settings") }).press()
             await MeetingCuesTests.wait(10) { window.attachedSheet == nil }
-            #expect(window.attachedSheet == nil && Navigation.shared.selection == expected)
+            #expect(window.attachedSheet == nil && Navigation.shared.selection == .meetingSettings)
         }
         Navigation.shared.go(.home)
+    }
+
+    /// キーを入れる欄
+    private func field(_ window: NSWindow) -> NSSecureTextField? {
+        func find(_ view: NSView) -> NSSecureTextField? { view as? NSSecureTextField ?? view.subviews.lazy.compactMap(find).first }
+        return window.contentView.flatMap(find)
+    }
+
+    /// 共通のキーは、画面を移らずにシートの中で入れられる
+    @Test func シートの中でキーを入れると使えるようになる() async throws {
+        readsAloud(true)
+        defer { readsAloud(false) }
+        let keys = Keys(), outlook = prepare(keys.store(Samples.settings(isOn: true)), Samples.materials()), sheet = window(MeetingPrepareSheet(outlook: outlook), cues: outlook.cues)
+        defer { sheet.orderOut(nil) }
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(outlook.preparation == .noKey(.shared))
+        let field = try #require(field(sheet))
+        #expect(sheet.makeFirstResponder(field))
+        try #require(sheet.fieldEditor(false, for: field) as? NSTextView).insertText("sk-typed", replacementRange: NSRange(location: 0, length: 0))
+        func save() -> Part? { parts(sheet).first { $0.role == "AXButton" && $0.label == t("保存", "Save") } }
+        try await Task.sleep(for: .milliseconds(100))
+        try #require(save()).press()
+        await MeetingCuesTests.wait(10) { outlook.preparation == .ready }
+        #expect(outlook.preparation == .ready && keys.saved == [CueKey.shared: "sk-typed"])
+        await MeetingCuesTests.wait(10) { self.field(sheet) == nil }
+        #expect(self.field(sheet) == nil)
     }
 
     @Test func Escと完了でシートを閉じる() async throws {
@@ -245,10 +351,31 @@ import Testing
         #expect(isOn(sheet) == false && outlook.preparation == .none)
     }
 
-    /// 資料が多くても、「資料を足す」と「完了」はシートの中に見えている
+    /// 画面の高さが 700pt でも、「資料を足す」と「完了」が見える。メニューバーと、シートの上の窓の枠の分を引いた高さに収める
     @Test func 資料が多くても足すと完了が見える() async throws {
-        let few = NSHostingView(rootView: MeetingPrepareSheet(outlook: CueOutlook(Samples.beforeRecording()))).fittingSize
-        let many = NSHostingView(rootView: MeetingPrepareSheet(outlook: CueOutlook(Samples.beforeRecording(materials: Samples.many())))).fittingSize
-        #expect(many.height <= few.height + 1 && many.height < 720)
+        func height(_ cues: MeetingCues) -> CGFloat { NSHostingView(rootView: MeetingPrepareSheet(outlook: CueOutlook(cues))).fittingSize.height }
+        func many(_ name: String, tokens: Int) -> CueMaterialStore { CueMaterialStore(preview: (1...CueMaterialStore.maxItems).map { ("\($0) " + name + ".docx", .ready(tokens: tokens)) }) }
+        let plain = String(repeating: "展示会の議事録", count: 4), endless = String(repeating: "展示会の議事録", count: 20), over = CueMaterials.limit / 5
+        let cases: [(String, MeetingCues)] = [
+            ("少し", Samples.beforeRecording()), ("多い", Samples.beforeRecording(materials: Samples.many())), ("50 件", Samples.beforeRecording(materials: many(plain, tokens: 100))),
+            ("上限を超える", Samples.beforeRecording(materials: many(plain, tokens: over))), ("名前がとても長い", Samples.beforeRecording(materials: many(endless, tokens: over))),
+            ("キーがない", Samples.beforeRecording(materials: many(plain, tokens: 100), key: nil)), ("議事録のキーがない", Samples.beforeRecording(materials: many(plain, tokens: 100), key: nil, change: isOpenAI)),
+            ("共通のキーは別の接続先", Samples.beforeRecording(materials: many(plain, tokens: 100), key: nil) { $0.sttBaseURLs = [STTProvider.openai.rawValue: self.proxy] }),
+        ]
+        for (name, cues) in cases {
+            let height = height(cues)
+            #expect(height <= 625, "\(name): \(height)")
+        }
+    }
+
+    /// 資料が多すぎるときは、外す資料から見せる。それ以外は、始めから見せる
+    @Test func 多すぎるときは資料の一覧から見せる() async throws {
+        for (tokens, moves) in [(100, false), (CueMaterials.limit / 5, true)] {
+            let cues = Samples.beforeRecording(materials: Samples.many(tokens: tokens)), sheet = window(MeetingPrepareSheet(outlook: CueOutlook(cues)), cues: cues)
+            defer { sheet.orderOut(nil) }
+            func offset(_ view: NSView) -> CGFloat? { (view as? NSScrollView)?.contentView.bounds.minY ?? view.subviews.lazy.compactMap(offset).first }
+            await MeetingCuesTests.wait(3) { sheet.contentView.flatMap(offset).map { $0 > 100 } == moves }
+            #expect(sheet.contentView.flatMap(offset).map { $0 > 100 } == moves, "\(tokens)")
+        }
     }
 }

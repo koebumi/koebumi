@@ -378,6 +378,38 @@ extension CueOutcome {
         #expect(stage.cues.pause?.reason.contains("API キー") == true && !stage.cues.isAutomatic)
     }
 
+    /// OpenAI がキーを断ったら、温めでも答えでも、今の設定で直せる所を案内する
+    @Test(arguments: [CueKey.Place.minutes, .shared, .choosesMinutes]) func 断られたキーは直す所を案内する(place: CueKey.Place) async throws {
+        func set(_ stage: Stage) {
+            switch place {
+            case .minutes: (stage.settings.settings.minutesProvider, stage.settings.settings.minutesCompatService) = (.openAICompatible, .openai)
+            case .shared: break
+            case .choosesMinutes: stage.settings.settings.sttBaseURLs = [STTProvider.openai.rawValue: "https://proxy.example/v1"]
+            }
+        }
+        let expected = MeetingCues.Pause(reason: CueKey.rejected(place), link: OpenAIFailure(kind: .invalidKey).link, keyPlace: place)
+
+        let answers = FakeCueAnswers()
+        answers.warming = OpenAIFailure(kind: .invalidKey)
+        let warmed = try await Stage(answers: answers)
+        set(warmed)
+        await warmed.begin()
+        warmed.say("よろしくお願いします", .me, at: 0)
+        await Self.wait(10) { warmed.cues.pause != nil }
+        #expect(warmed.cues.pause == expected)
+
+        let asked = try await Stage()
+        set(asked)
+        await asked.begin()
+        asked.cues.ask("料金は")
+        try await asked.sent(1)
+        var outcome = CueOutcome.failed("OpenAI の API キーが正しくありません", needsUser: true)
+        (outcome.isKeyRejected, outcome.link) = (true, expected.link)
+        asked.answers.answer(0, outcome)
+        await Self.wait(10) { asked.cues.pause != nil }
+        #expect(asked.cues.pause == expected && asked.cues.shown.first?.outcome.error == CueKey.rejected(place))
+    }
+
     // MARK: オフ・終わり・始め直し
 
     @Test func オフにしたら取り消し直後に届いた返事も出さない() async throws {

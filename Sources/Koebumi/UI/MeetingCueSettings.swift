@@ -21,6 +21,12 @@ private struct MeetingCueSettingRows: View {
         SectionLabel(t("会議中の質問への答え", "Answers during meetings"))
         SettingsGroup {
             CueSwitchRow(materials: materials)
+            // 普段の音声入力や整形を OpenAI に変えなくても、ここだけで入れられる
+            if CueKey.place(s) == .shared {
+                KeyRow(title: t("OpenAI の API キー", "OpenAI API key"), account: CueKey.shared, required: s.meetingCueOn,
+                       missing: t("キーが入っていません。整形・音声認識の OpenAI と共通です", "No key yet. Shared with OpenAI for cleanup and speech recognition"),
+                       note: t("整形・音声認識の OpenAI と共通です", "Shared with OpenAI for cleanup and speech recognition"))
+            }
             RowContent {
                 Text(t("答えに使う資料", "Documents for answers")).font(.ui(13.5, .medium)).foregroundStyle(Palette.text)
                 CueMaterialsList(materials: materials, isGeneral: s.meetingCueGeneral)

@@ -269,6 +269,16 @@ import Testing
         #expect(CueMaterialsOverflow([("a", 50)], limit: 50) == nil)
     }
 
+    @Test func 多すぎるときに書く資料の名前は3つまで() throws {
+        func text(_ count: Int, name: (Int) -> String = { "資料\($0)" }) throws -> String {
+            try #require(CueMaterialsOverflow((1...count).map { (name($0), 10) }, limit: 5)).localizedDescription
+        }
+        #expect(try text(3).contains(t("「資料1」「資料2」「資料3」を外すと", "Remove “資料1”, “資料2”, “資料3” to fit")))
+        #expect(try text(8).contains(t("「資料1」「資料2」「資料3」ほか 5 件を外すと", "Remove “資料1”, “資料2”, “資料3” and 5 more to fit")))
+        let long = try text(2) { "\($0)" + String(repeating: "長", count: 200) + "\($0).pdf" }
+        #expect(long.count < 200 && long.contains("「1長") && long.contains("長2.pdf」"), "長い名前は、始めと終わりだけを書く")
+    }
+
     @MainActor @Test func 件数の上限を超えた分は足さずに伝える() async throws {
         let folder = try Folder(), store = CueMaterialStore(file: nil)
         await store.add((0...CueMaterialStore.maxItems).map { folder.url.appendingPathComponent("\($0).md") }).value

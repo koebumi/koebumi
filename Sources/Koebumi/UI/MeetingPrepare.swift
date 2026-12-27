@@ -34,7 +34,8 @@ final class CueOutlook: ObservableObject {
         case .ready:
             let used = materials.usableCount, unread = materials.items.count - used
             let source = used > 0 ? t("資料 \(used) 件", "\(used) document\(used == 1 ? "" : "s")") : t("一般的な知識と会話から答えます", "Answers from general knowledge and the conversation")
-            return t("オン・", "On · ") + source + (unread > 0 ? t("（ほかの \(unread) 件は読めません）", " (can’t read \(unread) more)") : "")
+            let rest = used > 0 ? t("（ほかの \(unread) 件は読めません）", " (can’t read \(unread) more)") : t("（資料 \(unread) 件は読めません）", " (can’t read \(unread) document\(unread == 1 ? "" : "s"))")
+            return t("オン・", "On · ") + source + (unread > 0 ? rest : "")
         case .noMaterials:
             return materials.items.isEmpty ? t("資料がないので、まだ答えられません", "Can’t answer yet: no documents") : t("資料を読めないので、まだ答えられません", "Can’t answer yet: documents can’t be read")
         case .tooMany: return t("資料が多すぎるので、まだ答えられません", "Can’t answer yet: too many documents")
@@ -112,15 +113,22 @@ struct MeetingPrepareSheet: View {
         SheetLayout(title: t("質問への答え", "Answers"), width: 640) {
             if outlook.preparation.isBlocked { problem }
             // 資料が多くても、「資料を足す」から下は隠れない
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    SettingsGroup { CueSwitchRow(materials: materials) }
-                    SectionLabel(t("答えに使う資料", "Documents for answers"))
-                    SettingsGroup { RowContent { MaterialsList(outlook: outlook) } }
+            ScrollViewReader { scroll in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 16) {
+                        SettingsGroup { CueSwitchRow(materials: materials) }
+                        VStack(alignment: .leading, spacing: 16) {
+                            SectionLabel(t("答えに使う資料", "Documents for answers"))
+                            SettingsGroup { RowContent { MaterialsList(outlook: outlook) } }
+                        }
+                        .id(Self.list)
+                    }
                 }
+                .scrollBounceBehavior(.basedOnSize)
+                // 外す資料を選べるよう、一覧から見せる
+                .onChange(of: isOverflowing, initial: true) { if isOverflowing { scroll.scrollTo(Self.list, anchor: .top) } }
             }
-            .scrollBounceBehavior(.basedOnSize)
-            .frame(maxHeight: isExplained ? 320 : 370)
+            .frame(maxHeight: isExplained ? 255 : 340)
             CueMaterialsAdding(materials: materials).frame(maxWidth: .infinity, alignment: .leading)
             SettingsGroup { CueGeneralRow() }
         } buttons: {
@@ -131,6 +139,10 @@ struct MeetingPrepareSheet: View {
         // 変えたものはその場で効くので、Esc も「完了」と同じ
         .background { Button("") { dismiss() }.keyboardShortcut(.cancelAction).opacity(0).accessibilityHidden(true) }
     }
+
+    private static let list = "materials"
+
+    private var isOverflowing: Bool { if case .tooMany = outlook.preparation { true } else { false } }
 
     /// 直し方まで上に書いているか。その分、下を低くして、小さい画面にも収める
     private var isExplained: Bool {
@@ -144,6 +156,11 @@ struct MeetingPrepareSheet: View {
     @ViewBuilder
     private var problem: some View {
         switch outlook.preparation {
+        case .noKey(.shared):
+            CueNotice(text: t("OpenAI の API キーがありません。ここに入れて保存すると、答えられるようになります。整形・音声認識の OpenAI と共通のキーです。",
+                              "No OpenAI API key. Enter and save one here to get answers. It’s shared with OpenAI for cleanup and speech recognition.")) {
+                APIKeyField(account: CueKey.shared).accessibilityElement(children: .contain).accessibilityLabel(t("OpenAI の API キー", "OpenAI API key"))
+            }
         case .noKey(let place): CueNotice(text: CueKey.missing(place)) { CueKeyButton(place: place) { dismiss() } }
         case .tooMany(let reason): CueNotice(text: reason) {}
         default: CueNotice(text: outlook.text) {}

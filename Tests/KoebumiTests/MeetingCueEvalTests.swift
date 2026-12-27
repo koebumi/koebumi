@@ -78,7 +78,7 @@ import Testing
         let rows = Set(anchors(MeetingCueSettings().environment(\.meetingCues, MeetingCues(preview: [], settings: settings, materials: materials))).filter(\.value).keys)
         let hidden = SettingsScreenState(), shown = SettingsScreenState(answersInMeetings: true)
         let added = Set(SettingEntry.shown(shown).map(\.anchor)).subtracting(SettingEntry.shown(hidden).map(\.anchor))
-        #expect(rows.count == 3 && rows == added)
+        #expect(rows.count == 4 && rows == added)
     }
 
     /// 録音中の会議なら、オフでも「質問への答え」があることに気付ける

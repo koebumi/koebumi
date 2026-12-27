@@ -344,12 +344,13 @@ struct CueKeyButton: View {
     @EnvironmentObject private var navigation: Navigation
 
     var body: some View {
-        Button(place == .minutes ? t("会議の設定を開く", "Open Meeting settings") : t("AI エンジンを開く", "Open AI engines")) {
+        Button(t("会議の設定を開く", "Open Meeting settings")) {
             leave()
-            switch place {
-            case .minutes: navigation.go(.meetingSettings, to: .setting(t("議事録を書く AI", "AI for meeting minutes")))
-            case .shared: navigation.go(.engines)
+            let row = switch place {
+            case .minutes, .choosesMinutes: t("議事録を書く AI", "AI for meeting minutes")
+            case .shared: t("OpenAI の API キー", "OpenAI API key")
             }
+            navigation.go(.meetingSettings, to: .setting(row))
         }
         .buttonStyle(.aside(compact: true))
     }

@@ -379,12 +379,32 @@ struct TestHomeTests {
         }
     }
 
+    /// 「OpenAI の API キー」の行は、共通のキーをここで直せるときだけ、画面と候補の両方に出る
+    @Test func openAIKeyRowIsShownOnlyWhereItCanBeFixed() {
+        func has(_ note: String, _ change: (inout AppSettings) -> Void) -> Bool {
+            var settings = AppSettings()
+            change(&settings)
+            compare([.meetingSettings], settings, note)
+            let title = t("OpenAI の API キー", "OpenAI API key"), isOnScreen = anchors(.meetingSettings, settings, models: LocalModelStore(preview: [:]))[title] == true
+            #expect(isOnScreen == SettingEntry.shown(.current(settings)).contains { $0.anchor == title }, "\(note)")
+            return isOnScreen
+        }
+        let proxy = "https://proxy.example/v1"
+        #expect(has("初期設定") { _ in })
+        #expect(has("議事録は Claude Code") { $0.minutesProvider = .claudeCode })
+        #expect(has("議事録は Groq") { ($0.minutesProvider, $0.minutesCompatService) = (.openAICompatible, .groq) })
+        #expect(!has("議事録は OpenAI") { ($0.minutesProvider, $0.minutesCompatService) = (.openAICompatible, .openai) })
+        #expect(!has("音声認識の OpenAI が別の接続先") { $0.sttBaseURLs = [STTProvider.openai.rawValue: proxy] })
+        #expect(!has("整形の OpenAI も別の接続先") { $0.sttBaseURLs = [STTProvider.openai.rawValue: proxy]; $0.compatBaseURLs = [CompatService.openai.rawValue: proxy] })
+        #expect(!has("今あるキーが別の接続先のもの") { $0.apiKeyOrigins = [CueKey.shared: AppSettings.origin(proxy)] })
+    }
+
     /// 会議の行は「会議」だけにある
     @Test func meetingRowsAreOnlyOnTheMeetingPage() {
         let store = LocalModelStore(preview: [:])
         let meeting = anchors(.meetingSettings, AppSettings(), models: store)
         let titles = [t("会議の始まりと終わりを知らせる", "Tell me when meetings start and end"), t("会議で出た質問に答える", "Answer questions asked in meetings"),
-                      t("資料にないことは、一般的な知識で答える", "Use general knowledge when documents don’t have it"), t("つまみの横に、最新の答えを出す", "Show the latest answer beside the edge tab"),
+                      t("OpenAI の API キー", "OpenAI API key"), t("資料にないことは、一般的な知識で答える", "Use general knowledge when documents don’t have it"), t("つまみの横に、最新の答えを出す", "Show the latest answer beside the edge tab"),
                       t("議事録を書く AI", "AI for meeting minutes"), t("会議の録音を残す", "Keep meeting recordings")]
         for title in titles { #expect(meeting[title] == true, "\(title)") }
         for page in [SidebarItem.engines, .privacy] {

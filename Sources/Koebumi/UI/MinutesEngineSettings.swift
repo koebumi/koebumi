@@ -45,7 +45,7 @@ struct MinutesEngineSettings: View {
     private func detail(_ provider: LLMProvider) -> some View {
         switch provider {
         case .claude:
-            MinutesKeyRow(title: "Anthropic API key", account: "anthropic", required: true,
+            KeyRow(title: "Anthropic API key", account: "anthropic", required: true,
                           note: t("「文章の整形」と共通です。ここで消すと、整形でも使えなくなります", "Shared with Cleanup. Removing it here removes it there too"))
             claudeModelRow(provider, note: nil)
         case .claudeCode:
@@ -63,7 +63,7 @@ struct MinutesEngineSettings: View {
             SettingRow(title: t("ベース URL", "Base URL"), subtitle: t("空なら、サービスの既定を使います", "Leave empty for the service's default")) {
                 AsideTextField(placeholder: service.defaultBaseURL, text: baseURL(service)).frame(width: 260)
             }
-            MinutesKeyRow(title: service.requiresKey ? t("API キー", "API key") : t("API キー（任意）", "API key (optional)"),
+            KeyRow(title: service.requiresKey ? t("API キー", "API key") : t("API キー（任意）", "API key (optional)"),
                           account: AppSettings.minutesAccount(service), required: service.requiresKey,
                           note: t("接続先が同じなら、「文章の整形」や音声認識と共通です。ここで消すと、議事録でだけ使わなくなり、次に入れるキーは議事録だけのものになります。共通に戻すには、共通と同じキーを入れてください",
                                   "Shared with Cleanup and speech recognition when they use the same address. Removing it here only stops minutes from using it, and the next key you enter is for minutes only. To share again, enter the same key"))
@@ -204,11 +204,13 @@ private struct MinutesEngineRow: View {
     }
 }
 
-/// API キーの欄。入っていなければ、作る前にその場で分かるようにする
-private struct MinutesKeyRow: View {
+/// API キーの欄。入っていなければ、使う前にその場で分かるようにする
+struct KeyRow: View {
     let title: String
     let account: String
     let required: Bool
+    /// キーが入っていないときの文
+    var missing = t("キーが入っていません。入れて保存すると、議事録を作れます", "No key yet. Enter and save one to write minutes")
     var note: String?
     @EnvironmentObject private var settingsStore: SettingsStore
     @Environment(\.isSnapshot) private var isSnapshot
@@ -231,10 +233,11 @@ private struct MinutesKeyRow: View {
         .onAppear(perform: reload)
         // 保存する前に知らせが来るので、保存が終わってから読む
         .onReceive(settingsStore.objectWillChange) { _ in Task { reload() } }
+        .onChange(of: required) { reload() }
     }
 
     private var problem: String? {
-        isMissing ? t("キーが入っていません。入れて保存すると、議事録を作れます", "No key yet. Enter and save one to write minutes") : note
+        isMissing ? missing : note
     }
 
     @ViewBuilder
@@ -244,8 +247,8 @@ private struct MinutesKeyRow: View {
 
     private func reload() {
         // 見本やテストでは、本物のキーチェーンを読まない
-        guard required, !isSnapshot else { return }
-        isMissing = settingsStore.apiKey(account).isEmpty
+        guard !isSnapshot else { return }
+        isMissing = required && settingsStore.apiKey(account).isEmpty
     }
 }
 

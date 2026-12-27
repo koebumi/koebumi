@@ -143,7 +143,9 @@ struct CueMaterialsOverflow: LocalizedError, Equatable, Sendable {
     }
 
     var errorDescription: String? {
-        let ja = removable.map { "「\($0)」" }.joined(), en = removable.map { "“\($0)”" }.joined(separator: ", ")
+        // 資料が多いか名前が長いと、案内が画面からあふれるので、名前は 3 つまで、長い名前は途中を省く
+        let names = removable.prefix(3).map { $0.count > 40 ? $0.prefix(24) + "…" + $0.suffix(15) : $0 }, more = removable.count - names.count
+        let ja = names.map { "「\($0)」" }.joined() + (more > 0 ? "ほか \(more) 件" : ""), en = names.map { "“\($0)”" }.joined(separator: ", ") + (more > 0 ? " and \(more) more" : "")
         let size = MaterialsSize.characters(tokens, isOver: true), limit = MaterialsSize.characters(limit)
         return t("資料が多すぎるので、何も送っていません（合計\(size)、上限は\(limit)）。\(ja)を外すと収まります",
                  "Nothing was sent because the documents are too long (\(size) in total; the limit is \(limit)). Remove \(en) to fit")
