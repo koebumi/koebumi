@@ -366,6 +366,8 @@ private struct SeededRandom: RandomNumberGenerator {
 /// 「…」のメニュー。続けて押しても、録音が止まらない
 @MainActor @Suite struct ChatMenuTests {
     nonisolated static let screens = [CGRect(x: 0, y: 70, width: 1440, height: 800), CGRect(x: -1200, y: 0, width: 1200, height: 260)]
+    // アプリがないと、NSMenu は項目を選んでも何もしない
+    init() { _ = NSApplication.shared }
 
     private func entries(stopsFirst: Bool, answers: Bool = true, opened: EdgeSettling = EdgeSettling(), stop: @escaping @MainActor () -> Void = {}) -> [MenuEntry] {
         let window = MeetingWindowAnswers()
@@ -404,8 +406,10 @@ private struct SeededRandom: RandomNumberGenerator {
         opened.start()
         let menu = MenuPresenter.menu(entries(stopsFirst: false, opened: opened) { stops += 1 }), index = menu.items.count - 1
         menu.performActionForItem(at: index)
-        #expect(stops == 0)
-        try await Task.sleep(for: .seconds(EdgeSettling.length + 0.1))
+        #expect(stops == 0 && !menu.items[index].isEnabled, "選べない間は、薄く見せる")
+        #expect(ChatMenu.wait <= 0.6)
+        try await Task.sleep(for: .seconds(ChatMenu.wait + 0.1))
+        #expect(menu.items[index].isEnabled)
         menu.performActionForItem(at: index)
         #expect(stops == 1)
     }

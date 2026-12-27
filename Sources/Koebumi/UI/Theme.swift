@@ -544,7 +544,8 @@ struct CopyButton: View {
 
 /// AppKit のメニューを出すボタンの中身。SwiftUI の Menu はラベルの見た目を変えられないので NSMenu を使う。
 enum MenuEntry {
-    case item(String, symbol: String? = nil, checked: Bool = false, destructive: Bool = false, enabled: Bool = true, action: () -> Void)
+    /// after は、メニューを作ってから選べるようになるまでの秒数
+    case item(String, symbol: String? = nil, checked: Bool = false, destructive: Bool = false, enabled: Bool = true, after: Double = 0, action: () -> Void)
     case header(String)
     /// 押せない説明の文。長ければ折り返す
     case note(String)
@@ -617,10 +618,14 @@ enum MenuPresenter {
                 menu.addItem(.sectionHeader(title: title))
             case .note(let text):
                 menu.addItem(note(text))
-            case let .item(title, symbol, checked, destructive, enabled, action):
+            case let .item(title, symbol, checked, destructive, enabled, wait, action):
                 let item = ClosureMenuItem(title: title, handler: action)
                 item.state = checked ? .on : .off
-                item.isEnabled = enabled
+                item.isEnabled = enabled && wait <= 0
+                if enabled, wait > 0 {
+                    // メニューが出ている間も動くように、common に入れる
+                    RunLoop.main.add(Timer(timeInterval: wait, repeats: false) { [weak item] _ in MainActor.assumeIsolated { item?.isEnabled = true } }, forMode: .common)
+                }
                 if let symbol { item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil) }
                 if destructive {
                     item.attributedTitle = NSAttributedString(string: title, attributes: [.foregroundColor: NSColor.systemRed])

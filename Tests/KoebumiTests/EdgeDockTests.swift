@@ -843,7 +843,7 @@ extension EdgeDock {
     private func titles(_ entries: [MenuEntry]) -> [String] {
         entries.map {
             switch $0 {
-            case let .item(title, _, checked, _, _, _): (checked ? "✓" : "") + title
+            case let .item(title, _, checked, _, _, _, _): (checked ? "✓" : "") + title
             case .header(let title), .note(let title): title
             case .separator: "-"
             }

@@ -817,7 +817,7 @@ enum ChatMenu {
     static func entries(_ sent: ChatSent, isPinned: Bool, elapsed: TimeInterval?, stopsFirst: Bool, opened: EdgeSettling = EdgeSettling(), open: @escaping @MainActor () -> Void, pin: @escaping @MainActor (Bool) -> Void,
                         stop: @escaping @MainActor () -> Void) -> [MenuEntry] {
         let title = elapsed.map { t("記録を止める（\(playbackTime($0))）", "Stop recording (\(playbackTime($0)))") } ?? t("記録を止める", "Stop recording")
-        let stop = MenuEntry.item(title) { if opened.isDone { stop() } }
+        let stop = MenuEntry.item(title, after: opened.elapsed == nil ? 0 : wait) { if opened.elapsed ?? wait >= wait { stop() } }
         let rest: [MenuEntry] = [.item(t("議事録の画面を開く", "Open the meeting")) { open() }, .item(t("開いたままにする", "Keep open"), checked: isPinned) { pin(!isPinned) },
                                  .note(sent.text), .note(sent.audio)]
         return stopsFirst ? [stop, .separator] + rest : rest + [.separator, stop]
@@ -844,3 +844,6 @@ private struct ChatField: View {
         .onChange(of: desk.question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, initial: true) { _, isBlank in if isWriting == isBlank { isWriting = !isBlank } }
     }
 }
+    /// メニューを出してから、「記録を止める」を選べるようになるまでの秒数。それまでは薄く見せる
+    static let wait = 0.6
+
