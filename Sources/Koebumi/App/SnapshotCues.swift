@@ -52,6 +52,11 @@ enum SnapshotCues {
     /// 1 行に収まらない、切れ目のない語
     static let word = cue(2, t("申し込みのページはどこですか", "Where do we sign up?"), at: 747,
                           "https://example.com/exhibition/registration/2026-winter-tokyo-booth-application" + t(" で申し込みます。\n出典: 1", "\n出典: 1"), brochures.outcome.citations)
+    /// 書いている途中で、通信が切れた
+    static let stopped = cue(2, brochures.question, at: 747, t("500 部の予定です。\n- 去年は 300 部で", "We plan to print 500.\n- Last year we had")) {
+        $0.error = t("OpenAI から 10 秒返事がありませんでした。", "No response from OpenAI for 10 seconds.")
+        $0.completed = nil
+    }
     static let failed = cue(8, t("受付は何人でしたか", "How many people at reception?"), at: 899, "") {
         $0.error = t("OpenAI から 10 秒返事がありませんでした。", "No response from OpenAI for 10 seconds.")
         $0.completed = nil
@@ -77,6 +82,18 @@ enum SnapshotCues {
             content.utterances.append(Utterance(id: 9000 + cue.id, speaker: .others, start: time, end: time + 5, text: cue.question))
         }
         content.utterances.sort { $0.start < $1.start }
+        return content
+    }
+
+    /// 質問の後に、会話が count 件進んだところ
+    static func later(_ content: MeetingContent, _ cues: [MeetingCue], _ count: Int) -> MeetingContent {
+        var content = talk(content, cues)
+        let texts = [t("それから、受付の担当も決めておきたいです。", "We should also settle who runs the reception."), t("わたしは午前なら入れます。", "I can take the morning."),
+                     t("では、午後は交代で回しましょう。", "Then let’s take turns in the afternoon.")], start = (content.utterances.map(\.end).max() ?? 0) + 5
+        content.utterances.removeAll { utterance in cues.contains { ($0.time ?? .infinity) + 1 < utterance.start } }
+        for i in 0..<count {
+            content.utterances.append(Utterance(id: 9500 + i, speaker: i % 3 == 1 ? .me : .others, start: start + Double(i) * 6, end: start + Double(i) * 6 + 4, text: texts[i % 3]))
+        }
         return content
     }
 

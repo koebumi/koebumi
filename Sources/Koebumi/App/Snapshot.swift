@@ -633,10 +633,12 @@ enum Snapshot {
                 let store = MeetingStore(preview: [(isRoom ? room : live, content ?? Cues.talk(plain, cues?.cues ?? []))])
                 let tab = EdgeTab(state: state) { MeetingTabContent(controller: controller, model: model, answers: answers) }, isCentered = guides || reason != nil
                 let window = EdgeWindow { MeetingWindowView(controller: controller, model: model, answers: answers, store: { store }) }
+                // 答えだけの窓は、会話の窓を開いたときと同じ所に、答えの字が来る
+                let lift = shown == .peek && !guides && height == .infinity ? ChatFollow.below - ChatPeek.inset - (answers.hasNext ? ChatPeek.next : 0) : 0
                 let scene = HStack(alignment: isCentered ? .center : .bottom, spacing: EdgePlacement.gap) {
-                    if side == .right, shown != .closed { window }
+                    if side == .right, shown != .closed { window.padding(.bottom, lift) }
                     tab.padding(.bottom, isCentered || shown == .closed ? 0 : EdgePlacement.drop)
-                    if side == .left, shown != .closed { window }
+                    if side == .left, shown != .closed { window.padding(.bottom, lift) }
                 }
                 .environmentObject(state)
                 .environment(\.hoversAnswer, hovers)
@@ -697,13 +699,17 @@ enum Snapshot {
             await edge("open-waiting-off", .open, quiet(live), content: MeetingContent())
 
             // 会話の中の答え
-            for (name, list) in [("answer", [Cues.brochures]), ("long", [Cues.long]), ("lacking", [Cues.lacking]), ("thinking", [Cues.booth, Cues.pending]), ("writing", [Cues.writing]), ("cut-off", [Cues.cutOff]),
+            for (name, list) in [("answer", [Cues.brochures]), ("long", [Cues.long]), ("lacking", [Cues.lacking]), ("thinking", [Cues.booth, Cues.pending]), ("writing", [Cues.writing]), ("cut-off", [Cues.cutOff]), ("stopped", [Cues.stopped]),
                                  ("outside", [Cues.invoice]), ("outside-long", [Cues.taxes]), ("missing", [Cues.missing]), ("failed", [Cues.failed]), ("two", [Cues.booth, Cues.brochures]),
                                  ("asking", [Cues.brochures, Cues.asking]), ("asked", [Cues.askedAnswer]), ("asked-missing", [Cues.askedMissing]), ("asking-long", [Cues.askingLong]), ("word", [Cues.word])] {
                 await edge("open-" + name, .open, recorder(live), cues: Cues.cues(live, list))
             }
             await edge("open-answer-hover", .open, recorder(live), cues: brochures, pointer: .over, hovers: true)
             await edge("open-long-hover", .open, recorder(live), cues: Cues.cues(live, [Cues.long]), pointer: .over, hovers: true)
+            // 質問の後に会話が進んでから、答えが届いた
+            for count in [1, 4, 9] { await edge("open-late-\(count)", .open, recorder(live), content: Cues.later(plain, [Cues.brochures], count), cues: Cues.cues(live, [Cues.brochures])) }
+            await edge("open-late-long", .open, recorder(live), content: Cues.later(plain, [Cues.long], 6), cues: Cues.cues(live, [Cues.long]))
+            await edge("open-late-hover", .open, recorder(live), content: Cues.later(plain, [Cues.brochures], 4), cues: Cues.cues(live, [Cues.brochures]), pointer: .over)
             await edge("open-back-answer", .open, recorder(live), cues: Cues.cues(live, [Cues.booth, Cues.brochures]), unread: 2)
             await edge("open-unchecked", .open, recorder(live), cues: Cues.cues(live, [Cues.uncheckedCue], failure: Cues.unchecked))
             await edge("open-reading", .open, recorder(live), cues: Cues.cues(live, preparation: .reading))
@@ -720,6 +726,9 @@ enum Snapshot {
             }
             // 低い画面。答えが長くても、警告が重なっても、確かめてほしい印は見える
             await edge("open-low", .open, drafting, cues: brochures, height: 210)
+            await edge("open-low-hover", .open, drafting, cues: brochures, pointer: .over, height: 210)
+            await edge("open-low-plain", .open, recorder(live), cues: Cues.cues(live, [Cues.long]), height: 210)
+            await edge("open-low-plain-hover", .open, recorder(live), cues: Cues.cues(live, [Cues.long]), pointer: .over, height: 210)
             for (name, cue) in [("long", Cues.long), ("outside", Cues.taxes), ("writing", Cues.taxesWriting)] {
                 let cues = Cues.cues(live, [cue], pause: Cues.budget)
                 await edge("open-low-" + name, .open, recorder(live, [.noMicrophone]), cues: cues, height: 210)
@@ -727,7 +736,7 @@ enum Snapshot {
             }
 
             // 窓を閉じている間の答え
-            for (name, cue) in [("answer", Cues.brochures), ("answer-long", Cues.long), ("answer-lacking", Cues.lacking), ("answer-outside", Cues.invoice), ("answer-outside-long", Cues.taxes), ("answer-writing", Cues.writing),
+            for (name, cue) in [("answer", Cues.brochures), ("answer-long", Cues.long), ("answer-lacking", Cues.lacking), ("answer-outside", Cues.invoice), ("answer-outside-long", Cues.taxes), ("answer-writing", Cues.writing), ("answer-stopped", Cues.stopped),
                                 ("answer-missing", Cues.missing), ("answer-conversation", Cues.booth)] {
                 await edge(name, .peek, recorder(live), cues: Cues.cues(live, [cue]))
             }
