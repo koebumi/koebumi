@@ -297,6 +297,7 @@ struct TestHomeTests {
         case .audio: content = AnyView(AudioSettingsPage())
         case .language: content = AnyView(LanguageSettingsPage())
         case .engines: content = AnyView(EngineSettingsPage(models: models))
+        case .meetingSettings: content = AnyView(MeetingSettingsPage())
         case .privacy: content = AnyView(PrivacySettingsPage())
         case .style: content = AnyView(StyleView())
         case .dictionary: content = AnyView(DictionaryView())
@@ -304,7 +305,7 @@ struct TestHomeTests {
         }
         let view = content
             .onPreferenceChange(SettingAnchorsKey.self) { value in MainActor.assumeIsolated { box.found = value } }
-            .environmentObject(SettingsStore(preview: settings))
+            .environmentObject(SettingsStore(preview: settings, readKey: { _ in "" }, writeKey: { _, _ in }))
             .environmentObject(DictionaryStore(file: nil))
             .environmentObject(HistoryStore(preview: []))
             .environmentObject(PersonalizationStore(fileName: nil))
@@ -335,7 +336,7 @@ struct TestHomeTests {
         }
     }
 
-    private static let pages: [SidebarItem] = [.general, .shortcuts, .audio, .language, .engines, .privacy, .style, .dictionary]
+    private static let pages: [SidebarItem] = [.general, .shortcuts, .audio, .language, .engines, .meetingSettings, .privacy, .style, .dictionary]
 
     @Test func candidatesMatchTheRowsOnEveryPage() {
         compare(Self.pages, AppSettings(), "初期設定")
@@ -367,6 +368,47 @@ struct TestHomeTests {
             if case .local(let model) = choice { models[model] = .ready }
             compare([.engines], settings, models: models, choice.id)
         }
+    }
+
+    @Test func candidatesMatchTheRowsForEveryMinutesEngine() {
+        for provider in LLMProvider.allCases {
+            var settings = AppSettings()
+            settings.minutesProvider = provider
+            settings.silencedMeetingApps = ["com.example.call": "Call"]
+            compare([.meetingSettings], settings, "\(provider)")
+        }
+    }
+
+    /// 会議の行は「会議」だけにある
+    @Test func meetingRowsAreOnlyOnTheMeetingPage() {
+        let store = LocalModelStore(preview: [:])
+        let meeting = anchors(.meetingSettings, AppSettings(), models: store)
+        let titles = [t("会議の始まりと終わりを知らせる", "Tell me when meetings start and end"), t("会議で出た質問に答える", "Answer questions asked in meetings"),
+                      t("資料にないことは、一般的な知識で答える", "Use general knowledge when documents don’t have it"), t("つまみの横に、最新の答えを出す", "Show the latest answer beside the edge tab"),
+                      t("議事録を書く AI", "AI for meeting minutes"), t("会議の録音を残す", "Keep meeting recordings")]
+        for title in titles { #expect(meeting[title] == true, "\(title)") }
+        for page in [SidebarItem.engines, .privacy] {
+            let left = Set(anchors(page, AppSettings(), models: store).keys).intersection(meeting.keys)
+            #expect(left.isEmpty, "\(page) に残っている: \(left)")
+        }
+        let all = SettingEntry.all(SettingsScreenState())
+        for title in titles { #expect(all.filter { $0.anchor == title }.map(\.page) == [.meetingSettings], "\(title)") }
+    }
+
+    /// 前の版で「最近使ったもの」に残った会議の行は、移った先の行として読む
+    @Test func recentRowsFollowTheMove() {
+        let all = SettingEntry.all(SettingsScreenState())
+        func id(_ ja: String, on page: SidebarItem? = nil) throws -> String {
+            var entry = try #require(all.first { $0.ja == ja })
+            if let page { entry.page = page }
+            return entry.id
+        }
+        let engine = "page:engines"
+        do {
+            let old = [try id("会議の録音を残す", on: .privacy), engine, try id("会議で出た質問に答える", on: .engines), try id("会議の録音を残す")]
+            #expect(CommandCatalog.updated(old) == [try id("会議の録音を残す"), engine, try id("会議で出た質問に答える")])
+        } catch { Issue.record(error) }
+        #expect(SidebarItem(rawValue: "engines") == .engines && SidebarItem(rawValue: "privacy") == .privacy && SidebarItem(rawValue: "meetings") == .meetings)
     }
 
     @Test func rowsThatNeedAReleaseBuildFollowTheUpdater() {

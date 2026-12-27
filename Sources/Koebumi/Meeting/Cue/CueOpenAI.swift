@@ -128,7 +128,8 @@ struct OpenAIFailure: LocalizedError, Equatable, Sendable {
     var errorDescription: String? {
         switch kind {
         case .invalidKey:
-            return t("OpenAI の API キーが正しくありません。設定の「AI エンジン」で入れ直してください", "OpenAI rejected the API key. Enter it again in Settings > AI engines")
+            // どの設定で直すかは、キーを選んだ所しか知らないので、MeetingCues が CueKey.rejected に替える
+            return t("OpenAI の API キーが正しくありません", "OpenAI rejected the API key")
         case .noBalance:
             return t("OpenAI の残高がありません。請求の画面で残高を足してください", "Your OpenAI balance is empty. Add credit on the billing page")
         case .spendLimit:

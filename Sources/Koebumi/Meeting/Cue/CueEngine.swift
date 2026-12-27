@@ -86,6 +86,8 @@ struct CueOutcome: Sendable {
     var link: URL?
     /// 利用者が何かするまで続く失敗（キー・残高など）
     var needsUser = false
+    /// OpenAI がキーを断った
+    var isKeyRejected = false
     var isCancelled = false
     /// 上限超過や返事がないために、送り直している
     var isRetrying = false
@@ -227,6 +229,7 @@ final class CueEngine: CueAnswering {
                 $0.error = error.localizedDescription
                 $0.link = failure?.link
                 $0.needsUser = failure?.needsUser ?? false
+                $0.isKeyRejected = failure?.kind == .invalidKey
             }
         }
         var outcome = state.value

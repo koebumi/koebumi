@@ -107,12 +107,25 @@ enum SnapshotCues {
     /// 自分で打った質問が、順番を待っている
     static let asked = (10..<13).map { cue($0, t("質問 \($0 - 9) の答えは", "What about item \($0 - 9)?"), at: nil, "", state: .waiting) }
 
-    static func cues(_ meeting: Meeting, _ list: [MeetingCue] = [], isOn: Bool = true, isGeneral: Bool = false, materials: CueMaterialStore? = nil, isActive: Bool = true,
+    static func cues(_ meeting: Meeting, _ list: [MeetingCue] = [], isOn: Bool = true, isGeneral: Bool = false, materials: CueMaterialStore? = nil, isActive: Bool = true, key: String? = "sk-preview",
                      preparation: MeetingCues.Preparation = .ready, pause: MeetingCues.Pause? = nil, failure: MeetingCues.Failure? = nil,
                      isCatchingUp: Bool = false, hearingProblem: String? = nil) -> MeetingCues {
-        MeetingCues(preview: list, settings: SettingsStore(preview: settings(isOn: isOn, isGeneral: isGeneral)), materials: materials ?? self.materials(),
-                    kind: meeting.kind, meeting: meeting.id, isActive: isActive, preparation: preparation, pause: pause, failure: failure,
+        MeetingCues(preview: list, settings: store(settings(isOn: isOn, isGeneral: isGeneral)), materials: materials ?? self.materials(),
+                    key: key, kind: meeting.kind, meeting: meeting.id, isActive: isActive, preparation: preparation, pause: pause, failure: failure,
                     isCatchingUp: isCatchingUp, hearingProblem: hearingProblem)
+    }
+
+    /// 本物のキーチェーンを読まない設定
+    static func store(_ settings: AppSettings) -> SettingsStore { SettingsStore(preview: settings, readKey: { _ in "" }, writeKey: { _, _ in }) }
+
+    /// 録音を始める前の、質問に答える準備の具合。資料が多いときと、送れる量を超えたときも
+    static func beforeRecording(isOn: Bool = true, isGeneral: Bool = false, materials: CueMaterialStore? = nil, key: String? = "sk-preview", change: (inout AppSettings) -> Void = { _ in }) -> MeetingCues {
+        var settings = settings(isOn: isOn, isGeneral: isGeneral)
+        change(&settings)
+        return MeetingCues(preview: [], settings: store(settings), materials: materials ?? self.materials(), key: key, isActive: false, preparation: .none)
+    }
+    static func many(tokens: Int = 1200) -> CueMaterialStore {
+        CueMaterialStore(preview: (1...14).map { (t("第 \($0) 回の議事録.docx", "Minutes \($0).docx"), .ready(tokens: tokens)) })
     }
 
     static func settings(isOn: Bool, isGeneral: Bool = false) -> AppSettings {

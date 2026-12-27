@@ -1367,6 +1367,33 @@ struct ToggleRow: View {
     }
 }
 
+/// 押すと別の画面か窓が開く、1 行のカード。右の端に、することと矢印を置く
+struct LinkRow<Label: View>: View {
+    var action: String
+    var open: () -> Void
+    @ViewBuilder var label: Label
+
+    var body: some View {
+        Button(action: open) {
+            HStack(spacing: 12) {
+                label.frame(maxWidth: .infinity, alignment: .leading)
+                HStack(spacing: 6) {
+                    Text(action).font(.ui(13, .medium)).foregroundStyle(Palette.text)
+                    Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(Palette.textTertiary).accessibilityHidden(true)
+                }
+                .fixedSize()
+            }
+            .font(.ui(13))
+            .multilineTextAlignment(.leading)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .cardRow("link", first: true, last: true)
+    }
+}
+
 /// 自由な中身を行と同じ余白で並べる
 struct RowContent<Content: View>: View {
     @ViewBuilder var content: Content

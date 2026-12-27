@@ -302,15 +302,15 @@ struct CueNotices: View {
             CueNotice(text: (materials.unreadable.map { $0 + "\n" } ?? "") + CueMaterialStore.needed) {
                 Button(t("資料を足す", "Add documents")) { CueMaterialsList.choose(materials) }.buttonStyle(.aside(compact: true))
                 Button(t("設定を開く", "Open Settings")) {
-                    navigation.go(.engines, to: .setting(t("資料にないことは、一般的な知識で答える", "Use general knowledge when documents don’t have it")))
+                    navigation.go(.meetingSettings, to: .setting(t("資料にないことは、一般的な知識で答える", "Use general knowledge when documents don’t have it")))
                 }
                 .buttonStyle(.aside(compact: true))
                 if !materials.items.isEmpty { again }
             }
-        } else if case .blocked(let reason) = cues.preparation {
+        } else if let reason = cues.preparation.problem {
             CueNotice(text: reason) {
-                if reason == CueKey.missing {
-                    Button(t("AI エンジンを開く", "Open AI engines")) { navigation.go(.engines) }.buttonStyle(.aside(compact: true))
+                if case .noKey(let place) = cues.preparation {
+                    CueKeyButton(place: place)
                 } else {
                     Button(t("資料を見る", "Show documents"), action: showMaterials).buttonStyle(.aside(compact: true))
                 }
@@ -319,6 +319,7 @@ struct CueNotices: View {
         } else if let pause = cues.pause {
             CueNotice(text: pause.reason) {
                 if let link = pause.link { Link(t("OpenAI のページを開く", "Open OpenAI"), destination: link).buttonStyle(.aside(.secondary, compact: true)) }
+                if let place = pause.keyPlace { CueKeyButton(place: place) }
                 if pause.isSpending { Button(t("続ける", "Continue")) { cues.keepSpending() }.buttonStyle(.aside(.secondary, compact: true)) }
                 if pause.canResume { again }
             }
@@ -333,6 +334,25 @@ struct CueNotices: View {
     }
 
     private var again: some View { Button(t("もう一度", "Try again")) { cues.resume() }.buttonStyle(.aside(.ghost, compact: true)) }
+}
+
+/// キーを入れる所へ移るボタン。行き先は、CueKey の案内の文と同じ
+struct CueKeyButton: View {
+    var place: CueKey.Place
+    /// 移る前にすること（シートを閉じるなど）
+    var leave: @MainActor () -> Void = {}
+    @EnvironmentObject private var navigation: Navigation
+
+    var body: some View {
+        Button(place == .minutes ? t("会議の設定を開く", "Open Meeting settings") : t("AI エンジンを開く", "Open AI engines")) {
+            leave()
+            switch place {
+            case .minutes: navigation.go(.meetingSettings, to: .setting(t("議事録を書く AI", "AI for meeting minutes")))
+            case .shared: navigation.go(.engines)
+            }
+        }
+        .buttonStyle(.aside(compact: true))
+    }
 }
 
 /// 答えの一覧。読んでいる所を、新しい答えで動かさない。
@@ -646,7 +666,7 @@ struct CueMark: View {
 }
 
 /// 列の中に置く案内。幅が狭いので、ボタンは文の下に置く
-private struct CueNotice<Buttons: View>: View {
+struct CueNotice<Buttons: View>: View {
     var text: String
     var lines: Int? = nil
     @ViewBuilder var buttons: Buttons

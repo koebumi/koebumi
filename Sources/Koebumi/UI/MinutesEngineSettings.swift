@@ -5,6 +5,8 @@ import SwiftUI
 struct MinutesEngineSettings: View {
     /// 選んでいないときに「選んでください」の行を出すか。同じことを書いた見出しの下に置くときは false
     var asksToChoose = true
+    /// いちばん上に、何を選ぶ所かを書いた行を出すか。議事録の画面には、同じことを書いた見出しがある
+    var showsTitle = false
     @EnvironmentObject var settingsStore: SettingsStore
     /// Codex に自分のプロバイダーを設定しているか。確かめるまでは nil
     @State private var codexUsesOwnProvider: Bool?
@@ -12,7 +14,12 @@ struct MinutesEngineSettings: View {
     private var s: AppSettings { settingsStore.settings }
 
     var body: some View {
+        let title = t("議事録を書く AI", "AI for meeting minutes")
         SettingsGroup {
+            if showsTitle {
+                SettingRow(title: title, subtitle: t("会議が終わると、書き起こし・メモ・辞書の語をこの AI に送って議事録を作ります。選ぶまでは、どこにも送りません。",
+                                                     "When a meeting ends, the transcript, your notes and dictionary words are sent to this AI to write the minutes. Nothing is sent until you choose."))
+            }
             if s.minutesProvider == .appleOnDevice {
                 SettingRow(title: t("今は Apple オンデバイスが選ばれています", "Apple on-device is currently chosen"), subtitle: MinutesCoordinator.appleUnusable) { EmptyView() }
             } else if s.minutesProvider == nil, asksToChoose {
@@ -30,6 +37,8 @@ struct MinutesEngineSettings: View {
                 }
             }
         }
+        // 中の行は選んだ AI で変わるので、⌘K の窓からは題の行へ移る（中の行の目印を外に出さない）
+        .transformPreference(SettingAnchorsKey.self) { $0 = $0.filter { $0.key == title } }
     }
 
     @ViewBuilder

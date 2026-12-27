@@ -11,7 +11,7 @@ struct MeetingDetectionSettings: View {
     }
 
     var body: some View {
-        SectionLabel(t("会議の検知", "Meeting detection"))
+        SectionLabel(t("始まりと終わり", "Start and end"))
         SettingsGroup {
             ToggleRow(title: t("会議の始まりと終わりを知らせる", "Tell me when meetings start and end"),
                       subtitle: t("アプリがマイクと音の出力を同時に使い始めたら、記録するかを聞きます。録音中に会議のアプリが音を使わなくなったら、知らせてから 60 秒後に録音を止めます。その前から音を使っているほかのアプリがあれば、それが終わるまで止めません。調べるのは、どのアプリが音を使っているかだけです。この Mac の中で判断し、どこにも送りません。",

@@ -67,7 +67,7 @@ struct SettingEntry {
     static func shown(_ state: SettingsScreenState) -> [SettingEntry] { all(state).filter(\.isShown) }
 
     static func all(_ state: SettingsScreenState) -> [SettingEntry] {
-        general(state) + shortcuts + audio + language + engines(state) + privacy + style(state) + dictionary(state)
+        general(state) + shortcuts + audio + language + engines(state) + meetings(state) + privacy + style(state) + dictionary(state)
     }
 
     private static func general(_ state: SettingsScreenState) -> [SettingEntry] {
@@ -157,22 +157,28 @@ struct SettingEntry {
             cleanup("Ask anything で Web 検索を使う", "Use web search in Ask anything", ["インターネット", "ウェブ", "internet"], s.llmProvider == .claude),
             cleanup("簡易整形のみ", "Basic cleanup only", [], s.llmProvider == .none),
             cleanup("接続をテスト", "Test connection", ["確認", "check"]),
-            .init(page: .engines, ja: "議事録を書く AI", en: "AI for meeting minutes", keywords: ["会議", "モデル", "Claude", "ChatGPT", "meeting", "model"]),
-            .init(page: .engines, ja: "会議の始まりと終わりを知らせる", en: "Tell me when meetings start and end",
+        ]
+    }
+
+    /// 会議の設定。行の順は、画面と同じ（会議の進む順）
+    private static func meetings(_ state: SettingsScreenState) -> [SettingEntry] {
+        [
+            .init(page: .meetingSettings, ja: "会議の始まりと終わりを知らせる", en: "Tell me when meetings start and end",
                   keywords: ["議事録", "検知", "自動", "通知", "Zoom", "Meet", "Teams", "detect", "notify", "auto stop"]),
-            .init(page: .engines, ja: "会議で出た質問に答える", en: "Answer questions asked in meetings",
+            .init(page: .meetingSettings, ja: "会議で出た質問に答える", en: "Answer questions asked in meetings",
                   keywords: ["会議", "資料", "カンペ", "回答", "OpenAI", "meeting", "documents", "cue"], isShown: state.answersInMeetings),
-            .init(page: .engines, ja: "資料にないことは、一般的な知識で答える", en: "Use general knowledge when documents don’t have it",
+            .init(page: .meetingSettings, ja: "資料にないことは、一般的な知識で答える", en: "Use general knowledge when documents don’t have it",
                   keywords: ["会議", "質問", "meeting", "question"], isShown: state.answersInMeetings),
-            .init(page: .engines, ja: "つまみの横に、最新の答えを出す", en: "Show the latest answer beside the edge tab",
+            .init(page: .meetingSettings, ja: "つまみの横に、最新の答えを出す", en: "Show the latest answer beside the edge tab",
                   keywords: ["会議", "質問", "小さな窓", "meeting", "question"], isShown: state.answersInMeetings),
+            .init(page: .meetingSettings, ja: "議事録を書く AI", en: "AI for meeting minutes", keywords: ["会議", "モデル", "Claude", "ChatGPT", "meeting", "model"]),
+            .init(page: .meetingSettings, ja: "会議の録音を残す", en: "Keep meeting recordings", keywords: ["議事録", "音声", "削除", "audio", "delete"]),
         ]
     }
 
     private static let privacy: [SettingEntry] = [
         .init(page: .privacy, ja: "履歴の保存期間", en: "Keep history", keywords: ["削除", "無期限", "retention"]),
         .init(page: .privacy, ja: "音声を保存する", en: "Save audio", keywords: ["録音", "recording"]),
-        .init(page: .privacy, ja: "会議の録音を残す", en: "Keep meeting recordings", keywords: ["議事録", "音声", "削除", "audio", "delete"]),
         .init(page: .privacy, ja: "入力欄と画面の文章を読む", en: "Read the text field and window", keywords: ["画面の文脈", "人名", "context"]),
         .init(page: .privacy, ja: "ペンで描いた所の画像", en: "Images from the pen", keywords: ["画面収録", "スクリーンショット", "screen recording", "screenshot"]),
         .init(page: .privacy, ja: "データフォルダ", en: "Data folder", keywords: ["保存場所", "Finder"]),
@@ -297,7 +303,9 @@ enum CommandCatalog {
                                      symbol: action.symbol, keywords: action.keywords))
         }
         items += SidebarItem.allCases.map {
-            CommandItem(id: "page:\($0.rawValue)", kind: .page, title: $0.title, symbol: $0.symbol, keywords: $0.keywords)
+            CommandItem(id: "page:\($0.rawValue)", kind: .page, title: $0.title,
+                        // 「会議」だけでは、「議事録」の画面と見分けが付かない
+                        subtitle: $0 == .meetingSettings ? $0.section.title : nil, symbol: $0.symbol, keywords: $0.keywords)
         }
         items += SettingEntry.shown(state).map {
             CommandItem(id: $0.id, kind: .setting, title: $0.title,
@@ -324,6 +332,20 @@ enum CommandCatalog {
                                subtitle: item.appName.isEmpty ? nil : item.appName, symbol: item.mode.symbol,
                                keywords: item.rawTranscript.isEmpty ? [] : [String(item.rawTranscript.prefix(1000))], date: item.date)
         }
+    }
+
+    /// 前の版で覚えた、「AI エンジン」と「プライバシー」にあった会議の行を、移した先の行にする
+    static func updated(_ recent: [String]) -> [String] {
+        let moved = SettingEntry.all(SettingsScreenState()).filter { $0.page == .meetingSettings }.flatMap { entry in
+            [SidebarItem.engines, .privacy].map { page in
+                var old = entry
+                old.page = page
+                return (old.id, entry.id)
+            }
+        }
+        let current = Dictionary(uniqueKeysWithValues: moved)
+        var seen: Set<String> = []
+        return recent.map { current[$0] ?? $0 }.filter { seen.insert($0).inserted }
     }
 
     /// 最近使ったものに覚えるのは、操作・画面・設定だけ。履歴と辞書は中身なので覚えない

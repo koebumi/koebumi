@@ -99,15 +99,21 @@ final class MeetingCues: ObservableObject {
         case ready
         /// 使える資料がなく、一般的な知識で答えるのもオフ。送っても「資料にありません」しか返らないので、頼んでも送らない
         case noMaterials
-        /// 何も送れない理由
-        case blocked(String)
+        /// 資料が多すぎて送れない。多さと、外せば収まる資料を書いた文
+        case tooMany(String)
+        /// OpenAI のキーがない
+        case noKey(CueKey.Place)
 
-        var isBlocked: Bool {
+        /// 何も送れない理由と、直し方。送れるか、まだ分からなければ nil
+        var problem: String? {
             switch self {
-            case .noMaterials, .blocked: true
-            case .none, .reading, .ready: false
+            case .none, .reading, .ready: nil
+            case .noMaterials: CueMaterialStore.needed
+            case .tooMany(let reason): reason
+            case .noKey(let place): CueKey.missing(place)
             }
         }
+        var isBlocked: Bool { problem != nil }
     }
 
     /// 自動で答えるのを止めた理由
@@ -118,6 +124,8 @@ final class MeetingCues: ObservableObject {
         var canResume = true
         /// 金額の上限で止めた。「続ける」で、上限を足して始め直せる
         var isSpending = false
+        /// OpenAI がキーを断ったときの、キーを直す所
+        var keyPlace: CueKey.Place?
     }
 
     /// 質問か決まる前に失敗した発言。読んでいる答えの列には混ぜない
@@ -453,12 +461,13 @@ final class MeetingCues: ObservableObject {
         preparing = Task {
             let loaded = await materials.load()
             guard !Task.isCancelled, epoch == self.epoch else { return }
-            switch loaded {
-            case .failure(let overflow): block(.blocked(overflow.localizedDescription), overflow.localizedDescription)
-            case .success(let materials):
-                let isGeneral = isGeneral
-                guard isGeneral || !materials.documents.isEmpty else { return block(.noMaterials, CueMaterialStore.needed) }
-                guard let key = dependencies.key(settings) else { return block(.blocked(CueKey.missing), CueKey.missing) }
+            let isGeneral = isGeneral
+            switch decide(loaded.map(\.documents.count), isGeneral: isGeneral) {
+            case .failure(let problem):
+                giveUpWaiting(problem.preparation.problem ?? "")
+                preparation = problem.preparation
+            case .success(let key):
+                guard case .success(let materials) = loaded else { return }
                 let make = dependencies.makeEngine, spent = spent
                 let made = await Task.detached(priority: .userInitiated) {
                     make(materials, isGeneral ? .general : .materialsOnly, key) { dollars in spent.withLock { $0 += dollars } }
@@ -475,9 +484,29 @@ final class MeetingCues: ObservableObject {
         }
     }
 
-    private func block(_ preparation: Preparation, _ reason: String) {
-        giveUpWaiting(reason)
-        self.preparation = preparation
+    private struct Problem: Error { var preparation: Preparation }
+
+    /// 資料を読み終わった後に、答えられるかを決め、使うキーを返す。documents は、使える資料の数。キーは、資料で止まらないときだけ読む
+    private func decide(_ documents: Result<Int, CueMaterialsOverflow>, isGeneral: Bool) -> Result<String, Problem> {
+        switch documents {
+        case .failure(let overflow): return .failure(Problem(preparation: .tooMany(overflow.localizedDescription)))
+        case .success(let count):
+            guard isGeneral || count > 0 else { return .failure(Problem(preparation: .noMaterials)) }
+            guard let key = dependencies.key(settings) else { return .failure(Problem(preparation: .noKey(keyPlace))) }
+            return .success(key)
+        }
+    }
+
+    private var keyPlace: CueKey.Place { CueKey.place(settings.settings, read: settings.apiKey) }
+
+    /// 今の設定と資料で録音を始めたら、どうなるか。何も送らない。オンで、資料を読み終わっているときだけ、キーを読む
+    func foresee() -> Preparation {
+        guard settings.settings.meetingCueOn else { return .none }
+        guard materials.isMeasured else { return .reading }
+        switch decide(materials.overflow.map { .failure($0) } ?? .success(materials.usableCount), isGeneral: settings.settings.meetingCueGeneral) {
+        case .failure(let problem): return problem.preparation
+        case .success: return .ready
+        }
     }
 
     /// 資料をキャッシュに入れて、次の答えを早くする。前に使ってから声を聞いていて、キャッシュの期限が近いか、まだ入れていないときだけ。
@@ -494,7 +523,8 @@ final class MeetingCues: ObservableObject {
                 try await engine.warm()
             } catch let error as OpenAIFailure where error.needsUser {
                 guard !Task.isCancelled, epoch == self.epoch else { return }
-                stopAutomatic(error.localizedDescription, link: error.link)
+                let place = error.kind == .invalidKey ? keyPlace : nil
+                stopAutomatic(place.map(CueKey.rejected) ?? error.localizedDescription, link: error.link, keyPlace: place)
             } catch {
                 // 温められなくても、答えることはできる
             }
@@ -621,12 +651,15 @@ final class MeetingCues: ObservableObject {
             cues.remove(at: index)
             return
         }
+        var outcome = outcome
+        let place = outcome.isKeyRejected ? keyPlace : nil
+        if let place { outcome.error = CueKey.rejected(place) }
         let wasQuestion = cues[index].outcome.isQuestion
         (cues[index].state, cues[index].outcome) = (.finished, outcome)
         if outcome.error != nil { cues[index].outcome.isQuestion = outcome.isQuestion ?? wasQuestion }
         let cue = cues[index]
         if let error = outcome.error {
-            if outcome.needsUser { stopAutomatic(error, link: outcome.link) }
+            if outcome.needsUser { stopAutomatic(error, link: outcome.link, keyPlace: place) }
             // 質問かどうかも分からないまま失敗した。札にはせず、送り直せるように 1 件だけ残す
             if !cue.isShown {
                 cues.removeAll { $0.id != id && !$0.isShown && $0.state == .finished }
@@ -645,8 +678,8 @@ final class MeetingCues: ObservableObject {
     }
 
     /// 自動で答えるのを止める。待っている自動の発言は送らない
-    private func stopAutomatic(_ reason: String, link: URL? = nil, canResume: Bool = true, isSpending: Bool = false) {
-        pause = Pause(reason: reason, link: link, canResume: canResume, isSpending: isSpending)
+    private func stopAutomatic(_ reason: String, link: URL? = nil, canResume: Bool = true, isSpending: Bool = false, keyPlace: CueKey.Place? = nil) {
+        pause = Pause(reason: reason, link: link, canResume: canResume, isSpending: isSpending, keyPlace: keyPlace)
         giveUpWaiting(reason) { $0.isAutomatic }
         joined = []
     }
@@ -719,9 +752,9 @@ final class MeetingCues: ObservableObject {
     // MARK: 見本
 
     /// 画像の書き出しとテストの見本。何も送らない
-    init(preview cues: [MeetingCue], settings: SettingsStore, materials: CueMaterialStore, kind: Meeting.Kind = .online, meeting: UUID? = nil, isActive: Bool = true,
+    init(preview cues: [MeetingCue], settings: SettingsStore, materials: CueMaterialStore, key: String? = nil, kind: Meeting.Kind = .online, meeting: UUID? = nil, isActive: Bool = true,
          preparation: Preparation = .ready, pause: Pause? = nil, failure: Failure? = nil, isCatchingUp: Bool = false, hearingProblem: String? = nil) {
-        dependencies = Dependencies(settings: settings, materials: materials, key: { _ in nil }, announce: { _ in })
+        dependencies = Dependencies(settings: settings, materials: materials, key: { _ in key }, announce: { _ in })
         (self.settings, self.materials) = (settings, materials)
         isOn = settings.settings.meetingCueOn
         isGeneral = settings.settings.meetingCueGeneral

@@ -480,7 +480,7 @@ extension CueOutcome {
         let stage = try await Stage()
         stage.key = nil
         await stage.begin()
-        #expect(stage.cues.preparation == .blocked(CueKey.missing) && !stage.cues.canAsk && CueKey.missing.contains("設定"))
+        #expect(stage.cues.preparation == .noKey(.shared) && !stage.cues.canAsk)
         stage.say("料金は", at: 0)
         await settle()
         #expect(stage.answers.requests.isEmpty)

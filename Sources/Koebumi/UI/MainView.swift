@@ -15,7 +15,7 @@ enum SidebarSection: String, CaseIterable, Identifiable {
 
 enum SidebarItem: String, CaseIterable, Identifiable {
     case home, history, meetings, files, dictionary, style
-    case general, shortcuts, audio, language, engines, privacy
+    case general, shortcuts, audio, language, engines, meetingSettings, privacy
     var id: String { rawValue }
 
     /// メニューバーの「設定…」で開くページ
@@ -41,6 +41,8 @@ enum SidebarItem: String, CaseIterable, Identifiable {
         case .audio: return t("オーディオ", "Audio")
         case .language: return t("言語", "Languages")
         case .engines: return t("AI エンジン", "AI engines")
+        // 「議事録」のページ（英語は Meetings）と見分けが付くように、英語では Settings を付ける
+        case .meetingSettings: return t("会議", "Meeting settings")
         case .privacy: return t("プライバシー", "Privacy")
         }
     }
@@ -58,6 +60,7 @@ enum SidebarItem: String, CaseIterable, Identifiable {
         case .audio: return "mic"
         case .language: return "globe"
         case .engines: return "cube"
+        case .meetingSettings: return "bubble.left"
         case .privacy: return "lock"
         }
     }
@@ -77,6 +80,7 @@ enum SidebarItem: String, CaseIterable, Identifiable {
         case .language: return ["翻訳", "話す言語", "translation", "translate"]
         case .engines: return ["AI", "API", "キー", "Claude", "OpenAI", "Groq", "Gemini", "Ollama", "モデル", "音声認識", "model", "key", "speech",
                                "サブスク", "ChatGPT", "Codex", "Claude Code", "subscription"]
+        case .meetingSettings: return ["ミーティング", "議事録", "検知", "質問", "資料", "録音", "Zoom", "Meet", "Teams", "meeting", "minutes", "answers", "documents"]
         case .privacy: return ["データ", "保存", "削除", "音声", "data", "retention", "delete"]
         }
     }
@@ -634,6 +638,7 @@ private struct ContentPanel: View {
         case .audio: AudioSettingsPage()
         case .language: LanguageSettingsPage()
         case .engines: EngineSettingsPage()
+        case .meetingSettings: MeetingSettingsPage()
         case .privacy: PrivacySettingsPage()
         }
     }

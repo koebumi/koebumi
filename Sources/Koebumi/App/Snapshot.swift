@@ -363,7 +363,7 @@ enum Snapshot {
             Navigation.shared.showOnboarding = false
             Navigation.shared.showPalette = palette != nil
             let view = MainView()
-                .environmentObject(settings.map(SettingsStore.init(preview:)) ?? SettingsStore.shared)
+                .environmentObject(settings.map(SnapshotCues.store) ?? SettingsStore.shared)
                 .environmentObject(history ?? samples)
                 .environmentObject(words)
                 .environmentObject(PersonalizationStore.shared)
@@ -559,7 +559,7 @@ enum Snapshot {
             Navigation.shared.go(.home)
             await renderMain("meeting-recording-elsewhere", meetings: MeetingsPreview(
                 store: MeetingStore(preview: [(live, plain)]), controller: recorder(live), minutes: MinutesCoordinator(preview: [:])))
-            Navigation.shared.go(.engines, to: .setting(t("議事録を書く AI", "AI for meeting minutes")))
+            Navigation.shared.go(.meetingSettings, to: .setting(t("議事録を書く AI", "AI for meeting minutes")))
             await renderMain("meeting-engine-settings", settings: ready)
             await renderMain("meeting-engine-settings-undecided", settings: undecided)
             var compat = AppSettings()
@@ -579,7 +579,7 @@ enum Snapshot {
             var undetected = silenced
             undetected.detectMeetings = false
             for (name, settings) in [("meeting-detection-settings", ready), ("meeting-detection-settings-silenced", silenced), ("meeting-detection-settings-off", undetected)] {
-                Navigation.shared.go(.engines, to: .setting(detection))
+                Navigation.shared.go(.meetingSettings, to: .setting(detection))
                 await renderMain(name, settings: settings)
             }
             let zoom = MeetingApp(id: "com.apple.FaceTime", name: "Zoom")
@@ -672,7 +672,7 @@ enum Snapshot {
             }
             await edge("closed-pressed", .closed, recorder(live), touch: .pressed)
             await edge("closed-left", .closed, recorder(live), side: .left)
-            await edge("closed-notice", .closed, recorder(live), cues: Cues.cues(live, preparation: .blocked(CueKey.missing)))
+            await edge("closed-notice", .closed, recorder(live), cues: Cues.cues(live, preparation: .noKey(.shared)))
             await edge("guide", .peek, quiet(live), guides: true)
             await edge("guide-left", .peek, quiet(live), side: .left, guides: true)
             await edge("stopped", .open, MeetingController(preview: .idle), reason: reason)
@@ -719,7 +719,7 @@ enum Snapshot {
             await edge("open-warning", .open, recorder(live, [.noSystemAudio]), cues: idle)
             await edge("open-warning-whole", .open, recorder(live, [.noSystemAudio]), cues: idle, opensNotice: true)
             await edge("open-warning-answer", .open, recorder(live, [.noSystemAudio]), cues: Cues.cues(live, [Cues.long]))
-            for (name, cues) in [("no-key", Cues.cues(live, preparation: .blocked(CueKey.missing))), ("no-materials", Cues.cues(live, materials: Cues.noMaterials, preparation: .noMaterials)),
+            for (name, cues) in [("no-key", Cues.cues(live, preparation: .noKey(.shared))), ("no-materials", Cues.cues(live, materials: Cues.noMaterials, preparation: .noMaterials)),
                                  ("budget", Cues.cues(live, [Cues.booth], pause: Cues.budget)), ("deaf", Cues.cues(live, hearingProblem: Cues.deaf)), ("full", Cues.cues(live, Cues.asked))] {
                 await edge("open-" + name, .open, recorder(live), cues: cues)
                 await edge("open-\(name)-whole", .open, recorder(live, name == "budget" ? [.noMicrophone] : []), cues: cues, opensNotice: true)
@@ -772,7 +772,7 @@ enum Snapshot {
                 ("cue-thinking", live, Samples.cues(live, [Samples.brochures, Samples.writing, Samples.thinking]), answers),
                 ("cue-failed", live, Samples.cues(live, [Samples.missing, Samples.cutOff, Samples.failed]), answers),
                 ("cue-unchecked", live, Samples.cues(live, [Samples.booth], failure: Samples.unchecked), answers),
-                ("cue-no-key", live, Samples.cues(live, preparation: .blocked(CueKey.missing)), answers),
+                ("cue-no-key", live, Samples.cues(live, preparation: .noKey(.shared)), answers),
                 ("cue-paused", live, Samples.cues(live, [Samples.booth], pause: Samples.unpaid), answers),
                 ("cue-budget", live, Samples.cues(live, [Samples.booth], pause: Samples.budget), answers),
                 ("cue-no-materials", live, Samples.cues(live, materials: Samples.noMaterials, preparation: .noMaterials), answers),
@@ -810,7 +810,7 @@ enum Snapshot {
                              cues: Samples.cues(live, Samples.answers, isActive: false))
             let top = t("会議で出た質問に答える", "Answer questions asked in meetings"), bottom = t("つまみの横に、最新の答えを出す", "Show the latest answer beside the edge tab")
             for (name, materials, row) in [("cue-settings", Samples.materials(), top), ("cue-settings-more", Samples.materials(), bottom), ("cue-settings-empty", Samples.noMaterials, top)] {
-                Navigation.shared.go(.engines, to: .setting(row))
+                Navigation.shared.go(.meetingSettings, to: .setting(row))
                 await renderMain(name, settings: Samples.settings(isOn: true), cues: Samples.cues(live, materials: materials))
             }
             await render(CueMaterialsSheet(materials: Samples.materials(), isGeneral: false).background(Palette.panel), "cue-materials", size: NSSize(width: 480, height: 420))

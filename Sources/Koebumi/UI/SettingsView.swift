@@ -841,18 +841,8 @@ struct EngineSettingsPage: View {
             }
             .environment(\.settingScope, .cleanup)
 
-            SectionLabel(t("議事録を書く AI", "AI for meeting minutes"),
-                         subtitle: t("会議が終わると、書き起こし・メモ・辞書の語をこの AI に送って議事録を作ります。選ぶまでは、どこにも送りません。",
-                                     "When a meeting ends, the transcript, your notes and dictionary words are sent to this AI to write the minutes. Nothing is sent until you choose."))
-            // 中の行は議事録の画面にも出る部品なので、⌘K の窓からは見出しへ移る（行の目印を外に出さない）
-            MinutesEngineSettings()
-                .padding(.top, 4)
-                .transformPreference(SettingAnchorsKey.self) { $0 = [:] }
-            Footnote(text: t("API キーは macOS のキーチェーンに保存されます。音声とテキストは選んだサービスにだけ送られます。",
-                             "API keys are stored in the macOS Keychain. Audio and text are sent only to the services you choose."),
-                     symbol: "key")
-            MeetingDetectionSettings()
-            MeetingCueSettings()
+            KeychainNote()
+            MeetingSettingsLink(text: t("議事録を書く AI、会議の始まりと終わりの知らせ、質問への答えは、「会議」で設定します", "The minutes AI, meeting alerts and answers are in Meeting settings"))
         }
     }
 
@@ -1054,6 +1044,55 @@ struct APIKeyField: View {
     }
 }
 
+// MARK: - 会議
+
+/// 会議の設定。会議の進む順に並べる
+struct MeetingSettingsPage: View {
+    @EnvironmentObject var settingsStore: SettingsStore
+
+    var body: some View {
+        Page {
+            PageHeader(title: t("会議", "Meeting settings"),
+                       subtitle: t("会議を記録するときの設定です。記録を始めるのと、議事録を読むのは「議事録」の画面です。",
+                                   "Settings for recording meetings. To record one or read its minutes, go to Meetings."))
+            MeetingDetectionSettings()
+            MeetingCueSettings()
+
+            SectionLabel(t("会議の後", "After the meeting"))
+            MinutesEngineSettings(showsTitle: true)
+            KeychainNote()
+            SettingsGroup {
+                ToggleRow(title: t("会議の録音を残す", "Keep meeting recordings"),
+                          subtitle: t("オフなら、書き起こしが終わると録音を消します。書き起こせなかったところがある会議の録音は残します。すでに残した録音と、書き起こし・メモ・議事録は、会議を削除するまで残ります。",
+                                      "When off, the recording is deleted once it’s transcribed, unless part of it couldn’t be. Recordings already kept, transcripts, your notes and the minutes stay until you delete the meeting."),
+                          isOn: $settingsStore.settings.keepMeetingAudio)
+            }
+        }
+    }
+}
+
+/// 会議の設定を前に置いていたページから、「会議」へ移る 1 行
+private struct MeetingSettingsLink: View {
+    var text: String
+    /// 移った先で見せる行。なければ、ページの始めから見せる
+    var row: String?
+    @EnvironmentObject private var navigation: Navigation
+
+    var body: some View {
+        LinkRow(action: t("開く", "Open")) { navigation.go(.meetingSettings, to: row.map { .setting($0) }) } label: {
+            Text(text).foregroundStyle(Palette.textSecondary)
+        }
+    }
+}
+
+private struct KeychainNote: View {
+    var body: some View {
+        Footnote(text: t("API キーは macOS のキーチェーンに保存されます。音声とテキストは選んだサービスにだけ送られます。",
+                         "API keys are stored in the macOS Keychain. Audio and text are sent only to the services you choose."),
+                 symbol: "key")
+    }
+}
+
 // MARK: - プライバシー
 
 struct PrivacySettingsPage: View {
@@ -1081,13 +1120,8 @@ struct PrivacySettingsPage: View {
                 if new == .never { history.deleteAll() }
             }
 
-            SectionLabel(t("会議", "Meetings"))
-            SettingsGroup {
-                ToggleRow(title: t("会議の録音を残す", "Keep meeting recordings"),
-                          subtitle: t("オフなら、書き起こしが終わると録音を消します。書き起こせなかったところがある会議の録音は残します。すでに残した録音と、書き起こし・メモ・議事録は、会議を削除するまで残ります。",
-                                      "When off, the recording is deleted once it’s transcribed, unless part of it couldn’t be. Recordings already kept, transcripts, your notes and the minutes stay until you delete the meeting."),
-                          isOn: $settingsStore.settings.keepMeetingAudio)
-            }
+            MeetingSettingsLink(text: t("会議の録音を残すかは、「会議」で設定します", "Whether to keep meeting recordings is in Meeting settings"),
+                                row: t("会議の録音を残す", "Keep meeting recordings"))
 
             SectionLabel(t("画面の文脈", "Screen context"))
             SettingsGroup {

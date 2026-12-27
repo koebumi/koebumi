@@ -84,8 +84,8 @@ final class CueMaterialStore: ObservableObject {
     var isMeasured: Bool { items.allSatisfy { states[$0.id] != nil && states[$0.id] != .reading } }
 
     /// 使える資料がなく、一般的な知識で答えるのもオフのときの案内
-    static var needed: String {
-        t("資料を足すか、「資料にないことは、一般的な知識で答える」をオンにすると答えられます。", "To get answers, add documents, or turn on general knowledge in Settings.")
+    nonisolated static var needed: String {
+        t("資料を足すか、「資料にないことは、一般的な知識で答える」をオンにすると答えられます。", "To get answers, add documents or turn on “Use general knowledge when documents don’t have it”.")
     }
 
     /// 読めない資料と、その理由。長くならないよう、始めの 2 つだけ
@@ -182,6 +182,13 @@ final class CueMaterialStore: ObservableObject {
     /// 量を画面に出すために、まだ読んでいない資料があれば読む
     func loadIfNeeded() async {
         if file != nil, items.contains(where: { states[$0.id] == nil || states[$0.id] == .reading }) { await load() }
+    }
+
+    /// 録音を始めるときと同じように読み直す。前に見た後で、書き換えたか消したファイルにも気付ける
+    func refresh() async {
+        guard file != nil else { return }
+        forgetTemporary()
+        await load()
     }
 
     /// 時間切れのように、次は読めるかもしれない失敗を忘れて、次の load で読み直す

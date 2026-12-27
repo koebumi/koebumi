@@ -31,7 +31,7 @@ extension MeetingCues {
         guard isOn else { return nil }
         let page = Notice.Choice(title: t("議事録の画面を開く", "Open the meeting"), action: open), again = Notice.Choice(title: t("もう一度", "Try again")) { [weak self] in self?.resume() }
         if preparation == .noMaterials { return Notice(text: CueMaterialStore.needed, choices: materials.items.isEmpty ? [page] : [page, again]) }
-        if case .blocked(let reason) = preparation { return Notice(text: reason, choices: [page, again]) }
+        if let reason = preparation.problem { return Notice(text: reason, choices: [page, again]) }
         if let pause {
             let link = pause.link.map { link in Notice.Choice(title: t("OpenAI のページを開く", "Open OpenAI")) { NSWorkspace.shared.open(link) } }
             let more = pause.isSpending ? Notice.Choice(title: t("続ける", "Continue")) { [weak self] in self?.keepSpending() } : nil

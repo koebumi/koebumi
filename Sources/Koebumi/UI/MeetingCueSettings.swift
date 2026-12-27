@@ -18,27 +18,45 @@ private struct MeetingCueSettingRows: View {
     private var s: AppSettings { settingsStore.settings }
 
     var body: some View {
-        SectionLabel(t("会議の質問への答え", "Answers during meetings"))
+        SectionLabel(t("会議中の質問への答え", "Answers during meetings"))
         SettingsGroup {
-            VStack(alignment: .leading, spacing: 0) {
-                ToggleRow(title: t("会議で出た質問に答える", "Answer questions asked in meetings"),
-                          subtitle: t("相手が質問すると、資料と会話から答えを探して画面に出します。", "When someone asks a question, finds the answer in your documents and the conversation."),
-                          isOn: $settingsStore.settings.meetingCueOn)
-                CueFacts(materials: materials, isGeneral: s.meetingCueGeneral).padding(.horizontal, 16).padding(.top, 6).padding(.bottom, 14)
-            }
+            CueSwitchRow(materials: materials)
             RowContent {
                 Text(t("答えに使う資料", "Documents for answers")).font(.ui(13.5, .medium)).foregroundStyle(Palette.text)
                 CueMaterialsList(materials: materials, isGeneral: s.meetingCueGeneral)
                 CueMaterialsAdding(materials: materials)
             }
-            ToggleRow(title: t("資料にないことは、一般的な知識で答える", "Use general knowledge when documents don’t have it"),
-                      subtitle: t("「資料にない答え」の印を付けます。答えの正しさは、まだ測っていません。",
-                                  "Marked as not from your documents. How often these answers are right hasn’t been measured yet."),
-                      isOn: $settingsStore.settings.meetingCueGeneral)
+            CueGeneralRow()
             ToggleRow(title: t("つまみの横に、最新の答えを出す", "Show the latest answer beside the edge tab"),
                       subtitle: t("窓を閉じている間に答えが届くと、8〜20 秒だけ出します。", "When an answer arrives while the window is closed, it appears for 8 to 20 seconds."),
                       isOn: $settingsStore.settings.meetingCueGlance)
         }
+    }
+}
+
+/// 質問に答える機能のオン・オフと、オンにすると何が起きるか。設定と、準備の画面に置く
+struct CueSwitchRow: View {
+    var materials: CueMaterialStore
+    @EnvironmentObject var settingsStore: SettingsStore
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ToggleRow(title: t("会議で出た質問に答える", "Answer questions asked in meetings"),
+                      subtitle: t("相手が質問すると、資料と会話から答えを探して画面に出します。", "When someone asks a question, finds the answer in your documents and the conversation."),
+                      isOn: $settingsStore.settings.meetingCueOn)
+            CueFacts(materials: materials, isGeneral: settingsStore.settings.meetingCueGeneral).padding(.horizontal, 16).padding(.top, 6).padding(.bottom, 14)
+        }
+    }
+}
+
+struct CueGeneralRow: View {
+    @EnvironmentObject var settingsStore: SettingsStore
+
+    var body: some View {
+        ToggleRow(title: t("資料にないことは、一般的な知識で答える", "Use general knowledge when documents don’t have it"),
+                  subtitle: t("「資料にない答え」の印を付けます。答えの正しさは、まだ測っていません。",
+                              "Marked as not from your documents. How often these answers are right hasn’t been measured yet."),
+                  isOn: $settingsStore.settings.meetingCueGeneral)
     }
 }
 
@@ -110,7 +128,7 @@ struct CueMaterialsList: View {
 }
 
 /// 資料を足すボタン。一覧が長くても隠れないよう、スクロールの外に置く
-private struct CueMaterialsAdding: View {
+struct CueMaterialsAdding: View {
     @ObservedObject var materials: CueMaterialStore
 
     var body: some View {
