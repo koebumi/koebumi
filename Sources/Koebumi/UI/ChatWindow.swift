@@ -383,7 +383,11 @@ private struct ChatLog: View {
         if desk.isTouched || isLived || isStray && (hasVoiceOver || NSEvent.pressedMouseButtons != 0) {
             if desk.isTouched { stopMoving() }
             var old = old
-            if let slid = desk.slid { old.offset = slid }
+            if let slid = desk.slid {
+                // 自分で動いた分の知らせは、いくつも遅れて届く。実際の位置に追いつくまでは数えない
+                guard slide.geometry.map({ abs($0.offset - new.offset) < 1 }) ?? true else { return }
+                old.offset = slid
+            }
             desk.slid = nil
             change { $0.scrolled(from: old, to: new, rest: rest) }
             return cover()
@@ -517,6 +521,7 @@ private struct ChatLog: View {
     private func put(_ y: CGFloat) {
         // 画面に反映されるのは、次に並べるとき。それまでに決める位置も、ここから数える
         desk.expected = y
+        desk.slid = nil
         desk.now?.offset = y
         if isEntering { isEntering = false }
         position.scrollTo(y: y)
