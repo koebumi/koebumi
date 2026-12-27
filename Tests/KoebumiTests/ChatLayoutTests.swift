@@ -143,12 +143,15 @@ private func said(_ id: Int, _ speaker: Utterance.Speaker, _ text: String = "は
         var screen = Screen()
         screen.arrive(1)
         let place = screen.seen(1)
-        for rest in [ChatFollow.footRest, ChatFollow.typingRest, ChatFollow.footRest, ChatFollow.rest] {
+        for rest in [ChatFollow.footRest, ChatFollow.rest, ChatFollow.footRest] {
             screen.rest = rest
             screen.settle()
-            #expect(screen.seen(1).upperBound <= screen.height - rest, "答えに欄を重ねない")
+            #expect(screen.seen(1) == place, "載せても離しても、読んでいる字は動かない")
         }
-        // ずらすのは、「直前の話に答える」に隠れる分だけ
+        // 欄を押したら、「直前の話に答える」に隠れる分だけずらす
+        screen.rest = ChatFollow.typingRest
+        screen.settle()
+        #expect(screen.seen(1).upperBound <= screen.height - screen.rest, "答えに欄を重ねない")
         #expect(place.upperBound - screen.seen(1).upperBound <= ChatFollow.typingRest + ChatFollow.sourceRoom - ChatFollow.below)
     }
 

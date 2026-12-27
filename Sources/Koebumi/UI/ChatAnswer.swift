@@ -39,8 +39,14 @@ enum ChatMetrics {
     /// 会話の上に出す、知らせの 1 行の高さ
     static let notice: CGFloat = 34
 
-    @MainActor static func measureHeadline(_ text: String) -> CGFloat {
-        ceil((text as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: headline, weight: .semibold)]).width)
+    /// 補足が 2 つ以上のときに、頭に付ける点の幅
+    static let bullet: CGFloat = 14
+    /// 「資料にないこと」と注意の字
+    static let caution: CGFloat = 12.5
+
+    @MainActor static func measureHeadline(_ text: String) -> CGFloat { measure(text, headline, .semibold) }
+    @MainActor static func measure(_ text: String, _ size: CGFloat, _ weight: NSFont.Weight = .regular) -> CGFloat {
+        ceil((text as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: size, weight: weight)]).width)
     }
 }
 
@@ -68,13 +74,20 @@ final class ChatCard: ObservableObject, Identifiable {
     /// 口に出す前に知らないと困ること
     @Published private(set) var caution: Caution?
     @Published private(set) var source: CueSourceNote?
-    /// 言葉の切れ目で折った 1 行目。見せるためだけに使う
-    private(set) var lines: [String] = []
+    /// 言葉の切れ目で折った 1 行目・補足・資料にないこと。見せるためだけに使う
+    private(set) var headline = "", points: [String] = [], missing: String?
     /// もう見せ終わったか。窓を開き直しても、左から見せる動きを繰り返さない
     var hasPlayed = false
-    private(set) var isDone = false
+    /// 見た目が同じまま書き終わることもあるので、これだけが変わっても知らせる
+    @Published private(set) var isDone = false
+    /// 何番目に届いた答えか。まだ答えていなければ nil
+    var arrival: Int?
 
-    enum Caution: Equatable { case waiting, stopped, outside }
+    enum Caution: Equatable {
+        case waiting, outside
+        /// 途中で止まった。理由があれば、もう一度頼める
+        case stopped(String?)
+    }
 
     init(_ cue: MeetingCue, unchecked: String? = nil) {
         id = cue.id
@@ -85,16 +98,27 @@ final class ChatCard: ObservableObject, Identifiable {
     func show(_ cue: MeetingCue, unchecked: String?) {
         let look: Look = if let unchecked { .failed(unchecked) } else if let error = cue.outcome.error, cue.answer == nil { .failed(error) }
             else if let answer = cue.answer { answer.kind == .notInMaterials ? .missing : .answer(answer) } else { .thinking }
-        let caution: Caution? = !cue.isComplete ? (cue.state == .finished ? .stopped : .waiting) : cue.outcome.basis == .outside ? .outside : nil
+        let caution: Caution? = !cue.isComplete ? (cue.state == .finished ? .stopped(cue.outcome.error) : .waiting) : cue.outcome.basis == .outside ? .outside : nil
         let source = CueSourceNote(cue)
-        isDone = cue.state == .finished
-        if look != self.look || lines.isEmpty {
-            if case .answer(let answer) = look { lines = ChatHeadline.lines(answer.headline, width: ChatMetrics.answerWidth, measure: ChatMetrics.measureHeadline) }
-            if look != self.look { self.look = look }
+        if isDone != (cue.state == .finished) { isDone.toggle() }
+        if look != self.look {
+            if case .answer(let answer) = look { fold(answer) }
+            self.look = look
         }
         if caution != self.caution { self.caution = caution }
         if source != self.source { self.source = source }
     }
+
+    private func fold(_ answer: CueAnswer) {
+        func fold(_ text: String, _ size: CGFloat, _ weight: NSFont.Weight = .regular, inset: CGFloat = 0) -> String {
+            ChatHeadline.lines(text, width: ChatMetrics.answerWidth - inset) { ChatMetrics.measure($0, size, weight) }.joined(separator: "\n")
+        }
+        headline = fold(answer.headline, ChatMetrics.headline, .semibold)
+        points = answer.points.map { fold($0, ChatMetrics.size, inset: answer.points.count > 1 ? ChatMetrics.bullet : 0) }
+        missing = answer.missing.map { fold(Self.missing($0), ChatMetrics.caution) }
+    }
+
+    static func missing(_ text: String) -> String { t("資料にないこと: ", "Not in your documents: ") + text }
 }
 
 /// 答えの元。確かめたいときに、答えに載せると見える
@@ -159,7 +183,7 @@ struct ChatAnswer: View {
                 if let retry { Button(t("もう一度", "Try again"), action: retry).buttonStyle(ChatLinkStyle()).fixedSize() }
             }
         case .answer(let answer):
-            ChatAnswerBubble(card: card, answer: answer, ink: isNewest ? .newest : .older, limit: limit, point: point)
+            ChatAnswerBubble(card: card, answer: answer, ink: isNewest ? .newest : .older, limit: limit, retry: retry, point: point)
         }
     }
 
@@ -170,9 +194,13 @@ struct ChatAnswer: View {
 
 /// 小さな 1 行の中のボタン
 struct ChatLinkStyle: ButtonStyle {
+    /// 答えの吹き出しの中に置くときの、吹き出しの色
+    var ink: ChatInk?
+
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label.font(.ui(12.5, .semibold)).foregroundStyle(ChatPalette.text).padding(.horizontal, 7).padding(.vertical, 3)
-            .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(configuration.isPressed ? EdgePalette.selection : EdgePalette.hover))
+        let fill = ink.map { $0.text.opacity(configuration.isPressed ? 0.28 : 0.16) } ?? (configuration.isPressed ? EdgePalette.selection : EdgePalette.hover)
+        configuration.label.font(.ui(12.5, .semibold)).foregroundStyle(ink?.text ?? ChatPalette.text).padding(.horizontal, 7).padding(.vertical, 3)
+            .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(fill))
             .contentShape(Rectangle())
     }
 }
@@ -182,18 +210,19 @@ private struct ChatAnswerBubble: View {
     var answer: CueAnswer
     var ink: ChatInk
     var limit: CGFloat
+    var retry: (@MainActor () -> Void)?
     var point: @MainActor (Bool) -> Void
     @State private var hovering = false
     @Environment(\.hoversAnswer) private var hovers
     @Environment(\.isSnapshot) private var isSnapshot
 
     var body: some View {
-        let missing = answer.missing.map { t("資料にないこと: ", "Not in your documents: ") + $0 }, plays = !card.hasPlayed
+        let plays = !card.hasPlayed
         let shape = RoundedRectangle(cornerRadius: ChatMetrics.radius, style: .circular)
         Squeeze(limit: max(0, limit - ChatMetrics.answerInset.height * 2)) {
             SqueezedScroll {
                 // 折った行を並べるだけで、文に見えない字を混ぜない
-                Text(verbatim: card.lines.joined(separator: "\n"))
+                Text(verbatim: card.headline)
                     .edgeText(ChatMetrics.headline, .semibold, height: ChatMetrics.headlineLine)
                     .foregroundStyle(ink.text)
                     .fixedSize(horizontal: false, vertical: true)
@@ -208,11 +237,11 @@ private struct ChatAnswerBubble: View {
             if !answer.points.isEmpty {
                 SqueezedScroll {
                     VStack(alignment: .leading, spacing: 3) {
-                        ForEach(Array(answer.points.enumerated()), id: \.offset) { _, point in
+                        ForEach(Array(zip(answer.points, card.points).enumerated()), id: \.offset) { _, point in
                             HStack(alignment: .firstTextBaseline, spacing: 0) {
                                 // 1 つだけなら、並びではない
-                                if answer.points.count > 1 { Text(verbatim: "・").font(.ui(ChatMetrics.size)).accessibilityHidden(true) }
-                                Text(point).edgeText(ChatMetrics.size, height: ChatMetrics.line).fixedSize(horizontal: false, vertical: true)
+                                if answer.points.count > 1 { Text(verbatim: "・").font(.ui(ChatMetrics.size)).frame(width: ChatMetrics.bullet, alignment: .leading).accessibilityHidden(true) }
+                                Text(verbatim: point.1).edgeText(ChatMetrics.size, height: ChatMetrics.line).fixedSize(horizontal: false, vertical: true).accessibilityLabel(point.0)
                             }
                         }
                     }
@@ -222,12 +251,20 @@ private struct ChatAnswerBubble: View {
                 .edgeWipes(plays, after: 0.1)
                 .squeezes(order: 0)
             }
-            if let missing {
-                SqueezedScroll { line(missing).padding(.top, 5) }.squeezes(least: 24, order: 2)
+            if let missing = answer.missing, let folded = card.missing {
+                SqueezedScroll { line(folded).accessibilityLabel(ChatCard.missing(missing)).padding(.top, 5) }.squeezes(least: 24, order: 2)
             }
             switch card.caution {
             case .waiting: line(t("続きと出典を待っています", "Waiting for the rest and its source")).padding(.top, 5)
-            case .stopped: line(t("答えはここまでです", "The answer stops here")).padding(.top, 5)
+            case .stopped(let reason):
+                VStack(alignment: .leading, spacing: 4) {
+                    line(t("答えはここまでです", "The answer stops here"))
+                    if let reason {
+                        line(reason)
+                        if let retry { Button(t("もう一度", "Try again"), action: retry).buttonStyle(ChatLinkStyle(ink: ink)).padding(.bottom, 2) }
+                    }
+                }
+                .padding(.top, 5)
             case .outside:
                 HStack(alignment: .top, spacing: 6) {
                     EdgeAlertBadge(size: 14).padding(.top, 2.5).accessibilityHidden(true)
@@ -281,22 +318,36 @@ private struct ChatAnswerBubble: View {
     }
 
     private func line(_ text: String, _ color: Color? = nil) -> some View {
-        Text(text).edgeText(12.5, height: 19).foregroundStyle(color ?? ink.weak).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
+        Text(text).edgeText(ChatMetrics.caution, height: 19).foregroundStyle(color ?? ink.weak).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
 /// 窓を閉じている間に届いた答え。吹き出しを 1 つだけ出す
 struct ChatPeek: View {
     @ObservedObject var answers: MeetingWindowAnswers
-    var limit: CGFloat
+    /// 会話の窓を開いたときの高さと、その上の知らせの高さ、低い画面か
+    var height: CGFloat, notice: CGFloat, isLow: Bool
     /// 最後に出した答え。消えていく間も見せる
     @State private var last: ChatCard?
     static let inset = ChatMetrics.inset
+    /// 「次の答えがあります」の高さ
+    static let next: CGFloat = 26
+
+    /// 答えの高さの上限。会話の窓の中と同じにして、開いても折り返しや長さを変えない
+    static func limit(_ height: CGFloat, notice: CGFloat, isLow: Bool, hasNext: Bool) -> CGFloat {
+        min(ChatFollow.limit(height - notice, isLow: isLow), height - inset * 2 - (hasNext ? next : 0))
+    }
+
+    /// 会話の窓の下の端より、どれだけ上に置くか。answer は答えの高さ。開いたときに、答えの字の場所が変わらない
+    static func lift(_ height: CGFloat, answer: CGFloat, notice: CGFloat, isLow: Bool, hasNext: Bool) -> CGFloat {
+        let isTight = isLow && height - notice - ChatFollow.below - answer < ChatFollow.leastFade
+        return (isTight ? ChatFollow.lowBelow : ChatFollow.below) - inset - (hasNext ? next : 0)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             if let card = answers.answer ?? last {
-                ChatAnswer(card: card, isNewest: true, limit: limit - Self.inset * 2 - (answers.hasNext ? 26 : 0)).id(card.id)
+                ChatAnswer(card: card, isNewest: true, limit: Self.limit(height, notice: notice, isLow: isLow, hasNext: answers.hasNext)).id(card.id)
             }
             if answers.hasNext {
                 Text(t("次の答えがあります", "There’s another answer")).edgeText(12.5, height: 18).foregroundStyle(ChatPalette.note).padding(.top, 8).padding(.leading, 4)

@@ -44,8 +44,10 @@ enum EdgePlacement {
     static let overlap: CGFloat = 24
     /// 下の端をそろえる窓を、取っ手を除いたつまみの下の端より、どれだけ下まで出すか
     static let drop: CGFloat = 16
-    /// 下の端をそろえた低い窓を、つまみの真ん中より、これだけ上まで掛ける
+    /// 答えだけの低い窓を、つまみの真ん中より、これだけ上まで掛ける
     static let least: CGFloat = 10
+    /// 答えだけの窓は、答えの場所をそろえるために、画面の上と下の端へここまで近づけてよい
+    static let peekMargin: CGFloat = 4
     /// 離したつまみが、端に着くまでの時間
     static let settleTime = 0.42
 
@@ -110,8 +112,9 @@ enum EdgePlacement {
     }
 
     /// 窓の場所。画面からはみ出す分は、窓だけをずらす。
-    /// full は、下の端をそろえる窓の高さ。その高さの窓を、下の端がつまみより少し下に来るように置き、低い窓も同じ所にそろえる。nil なら、真ん中をつまみにそろえる
-    static func window(_ size: CGSize, tab: CGRect, side: EdgeSide, in visible: CGRect, full: CGFloat? = nil) -> CGRect {
+    /// full は、会話の窓の高さ。その高さの窓を、下の端がつまみより少し下に来るように置く。nil なら、真ん中をつまみにそろえる。
+    /// lift は、会話の窓の下の端より、どれだけ上に置くか。答えだけの窓が、答えの字の場所をそろえるのに使う
+    static func window(_ size: CGSize, tab: CGRect, side: EdgeSide, in visible: CGRect, full: CGFloat? = nil, lift: CGFloat = 0) -> CGRect {
         let anchor = tab.maxY - min(tab.height, EdgeTabMetrics.height) / 2
         let highest = visible.maxY - windowMargin, lowest = visible.minY + windowMargin + size.height
         // 画面より高い窓は、上をそろえる
@@ -119,11 +122,13 @@ enum EdgePlacement {
         if var full {
             full = min(full, highest - visible.minY - windowMargin)
             let foot = tab.maxY - min(tab.height, EdgeTabMetrics.height) - drop
-            maxY = min(max(foot, visible.minY + windowMargin), highest - full) + size.height
+            maxY = min(max(foot, visible.minY + windowMargin), highest - full) + lift + size.height
+            if lift != 0 { maxY = max(min(maxY, visible.maxY - peekMargin), visible.minY + peekMargin + size.height) }
         }
-        // つまみの横から離さない。下の端をそろえた低い窓は、横から外れるときだけ上げる
+        // つまみの横から離さない。答えだけの窓は、横から外れるときだけ動かす
         let inset = min(full == nil ? overlap : least, size.height / 2)
-        maxY = min(max(maxY, anchor + inset), anchor + size.height - inset)
+        let (low, high) = lift == 0 ? (anchor, anchor) : (tab.maxY - min(tab.height, EdgeTabMetrics.height), tab.maxY - overlap + inset)
+        maxY = min(max(maxY, low + inset), high + size.height - inset)
         var frame = CGRect(x: side == .right ? tab.minX - gap - size.width : tab.maxX + gap, y: maxY - size.height, width: size.width, height: size.height)
         // 狭い画面では、下中央の音声バーと重なる。つまみの横にいられる範囲で、上へずらす
         let bar = MeetingNoticePlacement.voiceBarArea(in: visible)

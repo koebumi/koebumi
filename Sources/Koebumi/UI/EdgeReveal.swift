@@ -446,6 +446,8 @@ final class TranscriptSlide {
         layer.add(spring, forKey: nil)
     }
 
+    func isIn(_ scroll: Any?) -> Bool { (scroll as? NSScrollView).map { $0 === view?.enclosingScrollView } ?? false }
+
     /// 実際に見せている所
     var geometry: ChatFollow.Geometry? {
         guard let scroll = view?.enclosingScrollView, let document = scroll.documentView else { return nil }

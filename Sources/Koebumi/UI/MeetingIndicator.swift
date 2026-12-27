@@ -29,7 +29,7 @@ final class MeetingIndicatorController {
     private var guiding: Task<Void, Never>?
     private let controller: MeetingController
     private let navigation: Navigation
-    private let model: MeetingWindowModel
+    let model: MeetingWindowModel
     /// 止まった理由を、まだ読んでいない
     private var hasNotice = false
     /// 前に確かめたとき、録音中だったか
@@ -62,7 +62,8 @@ final class MeetingIndicatorController {
                 dock?.released()
             },
             keep: { [weak dock] in dock?.keepOpen($0, $1) })
-        // 答えだけの窓と、会話の窓の、下の端をそろえる
+        model.actions.menu = { [weak self] in self?.presentMenu() }
+        // 答えだけの窓と、会話の窓の、答えの字の場所をそろえる
         dock.height = { [model] stage in
             switch stage {
             case .open: model.reason == nil ? MeetingWindowView.height : nil
@@ -70,6 +71,12 @@ final class MeetingIndicatorController {
             case .closed: nil
             }
         }
+        dock.lift = { [weak dock, model, answers] size in
+            guard let dock, !model.isGuiding, model.reason == nil else { return 0 }
+            let room = dock.state.room, height = min(MeetingWindowView.height, room), next = answers.hasNext ? ChatPeek.next : 0
+            return ChatPeek.lift(height, answer: size.height - ChatPeek.inset * 2 - next, notice: answers.notices(controller).isEmpty ? 0 : ChatMetrics.notice, isLow: room < MeetingWindowView.height, hasNext: answers.hasNext)
+        }
+        dock.arranged = { [answers] in answers.arranged?() }
         dock.setContent(tab: MeetingTabContent(controller: controller, model: model, answers: answers),
                         window: MeetingWindowView(controller: controller, model: model, answers: answers, store: store))
 
@@ -91,7 +98,7 @@ final class MeetingIndicatorController {
         dock.state.$isPointerInside.combineLatest(dock.state.$touch, answers.$pointed, dock.state.$shown)
             .map { inside, touch, pointed, shown in shown == .open ? pointed != nil || touch != .none : inside }.removeDuplicates()
             .sink { [answers] in answers.isHeld = $0 }.store(in: &cancellables)
-        dock.state.$shown.removeDuplicates().sink { [answers] in answers.window = $0 }.store(in: &cancellables)
+        dock.state.$shown.removeDuplicates().sink { [weak self] in self?.show($0) }.store(in: &cancellables)
         dock.state.closed.sink { [weak self] in self?.link?.glance.finish() }.store(in: &cancellables)
         // つまみに触れるか、窓を開いたら、案内はもう要らない
         dock.state.$isExpanded.filter { $0 }.sink { [weak self] _ in self?.endGuide() }.store(in: &cancellables)
@@ -111,6 +118,32 @@ final class MeetingIndicatorController {
             .receive(on: RunLoop.main)
             .sink { [weak self] in self?.update() }
             .store(in: &cancellables)
+    }
+
+    /// 窓に出るものが変わる。新しい中身で並ぶ前に呼ばれる
+    private func show(_ stage: EdgeHover.Stage) {
+        let old = answers.window
+        answers.window = stage
+        // 答えだけの窓から開くなら、その字の場所を、開いた窓の中での場所にする
+        let top = old == .peek && !model.isGuiding ? dock.openFrame.map { $0.maxY - (dock.windowFrame.maxY - ChatPeek.inset) } : nil
+        let entry = stage == .open ? answers.reading.map { MeetingWindowAnswers.Entry(cue: $0, top: top) } : nil
+        if answers.entry != entry { answers.entry = entry }
+    }
+
+    /// つまみの VoiceOver の操作から、「…」と同じメニューを出す。録音は、メニューの中で選んでから止める
+    private func presentMenu() {
+        // 操作の返事を先に返す。メニューが閉じるまで返さないと、VoiceOver が待たされる
+        DispatchQueue.main.async { [weak self] in
+            guard let self, dock.isShown else { return }
+            let tab = dock.tabFrame, visible = NSScreen.screens.first { $0.frame.intersects(tab) }?.visibleFrame ?? tab
+            popUp(tab, visible, ChatSent(answers, model))
+        }
+    }
+
+    /// メニューを出す。閉じるまで戻らないので、テストでは差し替える
+    lazy var popUp: @MainActor (_ button: CGRect, _ visible: CGRect, _ sent: ChatSent) -> Void = { [weak self] in
+        guard let self else { return }
+        ChatMenu.present(button: $0, visible: $1, sent: $2, isPinned: dock.state.isPinned, start: controller.startedAt ?? model.start, actions: model.actions)
     }
 
     /// 質問に答える部品を、窓につなぐ
@@ -249,6 +282,15 @@ final class MeetingWindowAnswers: ObservableObject {
     @Published var reading: Int?
     /// 開いた窓で、ポインタを載せている答え
     @Published var pointed: Int?
+    /// 窓を開いたときに、初めから見せる答え
+    struct Entry: Hashable {
+        var cue: Int
+        /// 開いた窓の上の端から、答えの上の端まで。答えだけの窓で読んでいた字の場所
+        var top: CGFloat?
+    }
+    @Published fileprivate(set) var entry: Entry?
+    /// 窓を画面に出す前に、entry の答えを決めた場所へ合わせる
+    var arranged: (@MainActor () -> Void)?
     var actions = Actions()
     /// 送れない理由。つまみの印と、窓の上の 1 行で知らせる
     @Published var notice: Notice?
@@ -263,6 +305,12 @@ final class MeetingWindowAnswers: ObservableObject {
     /// 端の窓に、今出ているもの
     @Published fileprivate(set) var window = EdgeHover.Stage.closed
 
+    /// 窓の上に出す知らせ。録音の警告が先
+    func notices(_ controller: MeetingController) -> [Notice] { controller.warnings.map { Notice(text: $0.message) } + [notice].compactMap { $0 } }
+
+    /// これまでに届いた答えの数
+    private var arrived = 0
+
     /// 会話の中に置く答えを渡す。古い順。unchecked は、質問か決まる前に失敗したもの
     func show(_ cues: [MeetingCue], unchecked: MeetingCues.Failure?) {
         for cue in cues {
@@ -276,7 +324,12 @@ final class MeetingWindowAnswers: ObservableObject {
             let ids = Set(list.map(\.id))
             cards = cards.filter { ids.contains($0.key) }
         }
-        let new = cues.last { $0.answer?.kind == .answer }?.id
+        // 目立たせるのは、最後に届いた答え。遅れて届いた、前の質問への答えでも同じ
+        for cue in cues {
+            guard let card = cards[cue.id] else { continue }
+            if case .answer = card.look { if card.arrival == nil { (card.arrival, arrived) = (arrived, arrived + 1) } } else { card.arrival = nil }
+        }
+        let new = cues.compactMap { cards[$0.id] }.filter { $0.arrival != nil }.max { $0.arrival! < $1.arrival! }?.id
         if newest != new { newest = new }
     }
 
@@ -310,6 +363,8 @@ final class MeetingWindowModel: ObservableObject {
         var press: @MainActor () -> Void = {}
         /// ポインタが離れても、窓を閉じない
         var keep: @MainActor (EdgeHover.Keep, Bool) -> Void = { _, _ in }
+        /// つまみの横に、「…」と同じメニューを出す
+        var menu: @MainActor () -> Void = {}
     }
 
     /// 録音が止まった理由
@@ -375,7 +430,8 @@ struct MeetingTabContent: View {
         .accessibilityAction { model.actions.press() }
         .accessibilityActions {
             if model.reason == nil {
-                Button(t("記録を止める", "Stop recording")) { model.actions.stop() }
+                // 押し間違えても、1 回では止めない
+                Button(t("メニューを開く（記録を止めるなど）", "Open the menu (stop recording and more)")) { model.actions.menu() }
             }
             Button(t("議事録の画面を開く", "Open the meeting")) { model.actions.open() }
         }
@@ -415,7 +471,7 @@ struct MeetingWindowView: View {
             if let reason = model.reason {
                 stopped(reason).frame(width: EdgeWindowMetrics.width)
             } else if dock.shown == .peek {
-                if model.isGuiding { MeetingGuideView() } else { ChatPeek(answers: answers, limit: min(Self.height, dock.room)) }
+                if model.isGuiding { MeetingGuideView() } else { ChatPeek(answers: answers, height: min(Self.height, dock.room), notice: answers.notices(controller).isEmpty ? 0 : ChatMetrics.notice, isLow: dock.room < Self.height) }
             } else {
                 ChatWindow(controller: controller, model: model, answers: answers, store: store()).frame(width: EdgeWindowMetrics.width, height: min(Self.height, dock.room))
             }

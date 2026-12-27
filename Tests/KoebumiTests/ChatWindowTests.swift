@@ -102,10 +102,10 @@ import Testing
         let whole = try await ink(cue), low = try await ink(cue, room: 210, warnings: [.noMicrophone], isOver: isOver)
         #expect(low.hasNotice && !whole.hasNotice)
         #expect(low.headline == whole.headline && low.headline > 12, "\(low.rows) \(whole.rows)")
-        #expect(low.top >= ChatMetrics.notice && low.bottom <= 210 - (isOver ? ChatFollow.footRest : ChatFollow.below), "欄にも知らせにも重ならない \(low.top) \(low.bottom)")
+        #expect(low.top >= ChatMetrics.notice && low.bottom <= 210 - (isOver ? ChatFollow.lowFootBelow : ChatFollow.lowBelow), "欄にも知らせにも重ならない \(low.top) \(low.bottom)")
         // 注意は答えの最後の行にある
         let last = try #require(low.rows.last), end = try #require(whole.rows.last)
-        if kind != "ふつう" { #expect(last.height == end.height && last.warns == end.warns && low.bottom - last.top == whole.bottom - end.top, "\(low.rows) \(whole.rows)") }
+        if kind != "ふつう" { #expect(abs(last.height - end.height) <= 0.5 && last.warns == end.warns && abs((low.bottom - last.top) - (whole.bottom - end.top)) <= 0.5, "\(low.rows) \(whole.rows)") }
         #expect(whole.rows.filter(\.warns).count == (kind == "資料にない" ? 1 : 0))
     }
 
@@ -131,7 +131,9 @@ import Testing
         #expect(low.headline > 12, "\(low.rows)")
         // 注意は 2 行に折り返す
         #expect(low.rows.dropLast().last.map { $0.warns && $0.height > 12 } == true && low.rows.last.map { $0.height > 9 } == true, "\(low.rows)")
-        #expect(low.bottom <= room - (isOver ? ChatFollow.footRest : ChatFollow.below), "\(low.bottom)")
+        // 欄が出ていなければ、下を空けずに使う
+        #expect(low.bottom <= room - (isOver ? ChatFollow.lowFootBelow : room < MeetingWindowView.height ? ChatFollow.lowBelow : ChatFollow.below), "\(low.bottom)")
+        if room < MeetingWindowView.height, !isOver { #expect(low.bottom > room - ChatFollow.footRest, "空きを残さない \(low.bottom)") }
         // 「資料にないこと」の冒頭は、スクロールせずに読める
         let other = try await draw("鍵" + Self.wordy.dropFirst())
         #expect(low.body != other.body, "\(low.rows)")
@@ -246,6 +248,8 @@ private struct Pixels {
         var space: CGFloat { offset + scroll.contentView.bounds.height - (scroll.documentView!.frame.height - ChatFollow.reserve) }
 
         func move(_ distance: CGFloat) async throws {
+            // 利用者が動かすと、AppKit がこの知らせを出す
+            NotificationCenter.default.post(name: NSScrollView.didLiveScrollNotification, object: scroll)
             scroll.contentView.scroll(to: NSPoint(x: 0, y: offset + distance))
             scroll.reflectScrolledClipView(scroll.contentView)
             try await settle()

@@ -83,8 +83,12 @@ final class EdgeDock {
     private var loose: CGRect?
     /// 離したつまみが、端へ動いている。始めの場所と時刻、手の速さ、端に当たったか
     private var settling: (from: CGRect, began: Double, speed: Double, hasHit: Bool)?
-    /// 高さの変わる窓の、下の端をそろえるための高さ。この高さの窓を置いたときの下の端に、ほかの高さの窓もそろえる。nil なら、真ん中をつまみにそろえる
+    /// 開いた窓の高さ。下の端がつまみより少し下に来るように置き、答えだけの窓も、それを元に置く。nil なら、真ん中をつまみにそろえる
     var height: @MainActor (EdgeHover.Stage) -> CGFloat? = { _ in nil }
+    /// その大きさの答えだけの窓を、開いた窓の下の端より、どれだけ上に置くか
+    var lift: @MainActor (CGSize) -> CGFloat = { _ in 0 }
+    /// 画面に出す前に、中身を並べるたびに呼ぶ
+    var arranged: @MainActor () -> Void = {}
     /// 押したときの、ポインタの位置と、つまみの左上の角までの長さ
     private var press: (pointer: CGPoint, grab: CGVector, moved: Bool)?
     /// つまみと窓の形。中身を描く SwiftUI には poses で渡す
@@ -461,6 +465,7 @@ final class EdgeDock {
             var root = windowHosting.rootView
             root.isPrepared = false
             windowHosting.rootView = root
+            arrange()
         }
         if isNew {
             // つまみは窓の反対側へ少し押され、鳥がうなずく
@@ -476,6 +481,19 @@ final class EdgeDock {
         // 窓は、つまみの陰から出て、陰へ戻る
         tabPanel.orderFrontRegardless()
     }
+
+    /// 画面に出す前に、中身を並べ終える。会話の行の高さは並べるまで分からず、読む答えの場所は、何度か並べて決まる
+    private func arrange() {
+        guard let screen else { return }
+        let size = measureWindow(in: screen)
+        if size.width > 0, size.height > 0 { windowHosting.setFrameSize(size) }
+        for _ in 0..<Self.passes {
+            windowHosting.needsLayout = true
+            windowHosting.layoutSubtreeIfNeeded()
+            arranged()
+        }
+    }
+    private static let passes = 6
 
     private func closeWindow() {
         // 閉じる途中でつかまれたら、続きを待たずに消す
@@ -606,7 +624,7 @@ final class EdgeDock {
         guard state.shown != .closed else { return }
         let size = measureWindow(in: screen)
         guard size.width > 0, size.height > 0 else { return }
-        let goal = Self.snap(EdgePlacement.window(size, tab: tabFrame, side: side, in: screen.visible, full: height(state.shown)))
+        let goal = Self.snap(EdgePlacement.window(size, tab: tabFrame, side: side, in: screen.visible, full: height(state.shown), lift: state.shown == .peek ? lift(size) : 0))
         if goal != windowFrame || windowMotion.isUnplaced {
             windowFrame = goal
             windowMotion.aim(goal)
@@ -616,6 +634,13 @@ final class EdgeDock {
             }
         }
         placeWindow(side)
+    }
+
+    /// 開いたときの、窓の範囲。開く前にも分かる
+    var openFrame: CGRect? {
+        guard let screen, let full = height(.open) else { return nil }
+        let size = CGSize(width: EdgeWindowMetrics.width, height: min(full, screen.visible.height - EdgePlacement.windowMargin * 2))
+        return Self.snap(EdgePlacement.window(size, tab: tabFrame, side: position?.side ?? .right, in: screen.visible, full: full))
     }
 
     /// 窓の中身を今の状態で並べて、大きさを測る

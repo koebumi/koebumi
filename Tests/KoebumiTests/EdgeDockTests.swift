@@ -167,6 +167,34 @@ extension EdgeDock {
         for size in [73.0, 200, full] { #expect(EdgePlacement.window(CGSize(width: 292, height: size), tab: tab, side: .right, in: visible, full: full).minY == tab.maxY - 66 - EdgePlacement.drop) }
     }
 
+    /// 答えだけの窓は、開いた窓の中と同じ高さに答えを置く。画面からはみ出すか、つまみの横から外れるときだけ、そろえるのをやめる
+    @Test func theAnswerStaysWhileTheWindowOpens() {
+        let full = MeetingWindowView.height, gap = EdgePlacement.windowMargin
+        for area in [visible, CGRect(x: 0, y: 0, width: 1440, height: 260)] {
+            for height in stride(from: 0.0, through: 1, by: 0.05) {
+                let tab = EdgePlacement.tab(self.tab, at: EdgePosition(side: .right, height: height, screen: ""), in: area), room = min(full, area.height - gap * 2), isLow = room < full
+                for answer in [45.0, 68, 120, 176] {
+                    let limited = min(answer, ChatPeek.limit(room, notice: 0, isLow: isLow, hasNext: false)), lift = ChatPeek.lift(room, answer: limited, notice: 0, isLow: isLow, hasNext: false)
+                    let whole = EdgePlacement.window(CGSize(width: 292, height: room), tab: tab, side: .right, in: area, full: full)
+                    let alone = EdgePlacement.window(CGSize(width: 292, height: limited + ChatPeek.inset * 2), tab: tab, side: .right, in: area, full: full, lift: lift)
+                    #expect(area.contains(alone) && alone.minY < tab.maxY && alone.maxY > tab.minY, "\(height) \(answer)")
+                    let foot = tab.maxY - EdgeTabMetrics.height + EdgePlacement.least, isTouching = whole.minY + lift + alone.height >= foot && whole.minY + lift <= tab.maxY - EdgePlacement.overlap
+                    let fits = whole.minY + lift + alone.height <= area.maxY - EdgePlacement.peekMargin && whole.minY + lift >= area.minY + EdgePlacement.peekMargin
+                    #expect(abs(alone.minY - whole.minY - lift) < 0.01 || !fits || !isTouching && abs(alone.maxY - foot) < 0.01, "\(height) \(answer) \(alone) \(whole) \(tab)")
+                    // そろえられないのは、つまみが画面の上の端に寄ったときだけ
+                    if height >= 0.35, height <= 0.95 { #expect(abs(alone.minY - whole.minY - lift) < 0.01, "\(height) \(answer) \(alone) \(whole) \(tab)") }
+                }
+            }
+        }
+        // ふだんの場所では、いつもそろう
+        let tab = EdgePlacement.tab(tab, at: EdgePosition(side: .right, height: 0.6, screen: ""), in: visible)
+        for answer in [45.0, 68, 120, 200, 266] {
+            let lift = ChatPeek.lift(full, answer: answer, notice: 0, isLow: false, hasNext: false)
+            #expect(EdgePlacement.window(CGSize(width: 292, height: answer + ChatPeek.inset * 2), tab: tab, side: .right, in: visible, full: full, lift: lift).minY + ChatPeek.inset
+                == EdgePlacement.window(CGSize(width: 292, height: full), tab: tab, side: .right, in: visible, full: full).minY + ChatFollow.below)
+        }
+    }
+
     @Test func theWindowAvoidsTheVoiceBarOnNarrowScreens() {
         let narrow = CGRect(x: 0, y: 0, width: 1100, height: 700), bar = CGRect(x: 290, y: 0, width: 520, height: 170)
         let tab = EdgePlacement.tab(tab, at: EdgePosition(side: .right, height: 0.75, screen: ""), in: narrow)
