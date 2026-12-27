@@ -257,7 +257,7 @@ final class MeetingController: ObservableObject {
     private func answerQuestions(_ cue: CueListener.Dependencies, in id: UUID, _ kind: Meeting.Kind, _ recorder: MeetingRecorder, _ presence: EchoPresence, now: @escaping () -> TimeInterval) {
         let cues = cue.cues()
         active?.cues = cues
-        cues.begin(meeting: id, kind: kind, recorded: { [store] in store.content(id).utterances }) { [turn, dependencies] onHeard, onProblem in
+        cues.begin(meeting: id, kind: kind, recorded: { [store] in store.content(id).utterances }, now: { now() }) { [turn, dependencies] onHeard, onProblem in
             try CueListener(microphone: recorder.microphone, system: recorder.system, dependencies: cue, settings: { dependencies.settings().settings }, turn: turn, presence: presence,
                             isDictating: dependencies.isDictating, now: now, onHeard: onHeard, onProblem: onProblem)
         }

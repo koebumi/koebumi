@@ -24,6 +24,8 @@ struct MeetingCue: Identifiable, Sendable {
     var question: String
     /// 質問の始まり（会議の始まりからの秒数）。打った質問では nil
     var time: TimeInterval?
+    /// 会話の中で、答えを置く所（会議の始まりからの秒数）。相手の質問なら、その終わり。自分で頼んだものなら、頼んだ時
+    var place: TimeInterval?
     var request: CueRequest
     var state = State.waiting
     var started: ContinuousClock.Instant?
@@ -202,6 +204,8 @@ final class MeetingCues: ObservableObject {
     private var makeListener: MakeListener?
     /// この会議の、確定の文
     private var recorded: () -> [Utterance] = { [] }
+    /// 会議の始まりからの秒数
+    private var now: () -> TimeInterval? = { nil }
     /// つないでいる途中の、相手の発言
     private var joined: [Int] = []
     private var nextTurn = 0
@@ -266,8 +270,8 @@ final class MeetingCues: ObservableObject {
     typealias MakeListener = (_ onHeard: @escaping (CueHeard) -> Void, _ onProblem: @escaping (String?) -> Void) throws -> CueListener
 
     /// 録音を始めた。前の会議の答えは、ここで消す。資料は手元で読むだけで、声が聞こえるまで送らない。
-    /// recorded はこの会議の確定の文、listen は録音から発言を取り出す所を作る（オンのときだけ呼ぶ）
-    func begin(meeting: UUID, kind: Meeting.Kind, recorded: @escaping () -> [Utterance] = { [] }, listen: MakeListener? = nil) {
+    /// recorded はこの会議の確定の文、now は会議の始まりからの秒数、listen は録音から発言を取り出す所を作る（オンのときだけ呼ぶ）
+    func begin(meeting: UUID, kind: Meeting.Kind, recorded: @escaping () -> [Utterance] = { [] }, now: @escaping () -> TimeInterval? = { nil }, listen: MakeListener? = nil) {
         cancelAll()
         forgetTalk()
         cues = []
@@ -280,7 +284,7 @@ final class MeetingCues: ObservableObject {
         meetingID = meeting
         self.kind = kind
         isActive = true
-        (self.recorded, makeListener) = (recorded, listen)
+        (self.recorded, self.now, makeListener) = (recorded, now, listen)
         startListening()
         prepare()
     }
@@ -295,7 +299,7 @@ final class MeetingCues: ObservableObject {
     }
 
     private func forgetTalk() {
-        (turns, recorded, makeListener) = ([], { [] }, nil)
+        (turns, recorded, now, makeListener) = ([], { [] }, { nil }, nil)
     }
 
     /// 途中でオンにしたときは、その時点から聞く
@@ -331,18 +335,20 @@ final class MeetingCues: ObservableObject {
     /// 「今の話から答える」。質問かどうかは判定しない。相手がまだ話していれば、ここまでの話を文にしてから送る
     func answerNow() {
         guard canAsk, !isCatchingUp else { return }
-        guard let listener else { return answerLast() }
+        // 答えは、押した時点の会話の下に置く
+        let place = now()
+        guard let listener else { return answerLast(at: place) }
         isCatchingUp = true
         let epoch = epoch
         Task {
             await listener.catchUp(within: dependencies.catchesUpWithin)
             guard epoch == self.epoch else { return }
             isCatchingUp = false
-            answerLast()
+            answerLast(at: place)
         }
     }
 
-    private func answerLast() {
+    private func answerLast(at place: TimeInterval?) {
         let said = said
         /// 聞いた発言を先に選ぶ。途中でオンにしたか、オフの間に話が進んだか、最後の話を聞き取れなければ、確定の文のほうが新しい
         func latest(mine: Bool) -> Turn? {
@@ -352,14 +358,14 @@ final class MeetingCues: ObservableObject {
         }
         guard canAsk, let last = latest(mine: false) ?? latest(mine: true) else { return }
         // 相手の最後の発言より後に自分が話したことも渡す
-        start(CueRequest(kind: .manual, context: context(answering: [last]), utterance: last.text, speaker: Self.name(last.speaker)), question: last.text, time: last.start)
+        start(CueRequest(kind: .manual, context: context(answering: [last]), utterance: last.text, speaker: Self.name(last.speaker)), question: last.text, time: last.start, place: place)
     }
 
     /// 自分で打った質問に答える
     func ask(_ question: String) {
         let question = question.trimmingCharacters(in: .whitespacesAndNewlines)
         guard canAsk, !question.isEmpty else { return }
-        start(CueRequest(kind: .typed, context: context(), utterance: String(question.prefix(2000))), question: question)
+        start(CueRequest(kind: .typed, context: context(), utterance: String(question.prefix(2000))), question: question, place: now())
     }
 
     /// 失敗したものを、同じ中身で送り直す。札は同じ場所に残す。送れないときは、何も変えない
@@ -531,11 +537,11 @@ final class MeetingCues: ObservableObject {
         }
         let parts = turns.filter { joined.contains($0.id) }
         let text = parts.map(\.text).joined(separator: " ")
-        start(CueRequest(context: context(answering: parts), utterance: text), question: text, time: parts.first?.start, utterances: joined)
+        start(CueRequest(context: context(answering: parts), utterance: text), question: text, time: parts.first?.start, place: parts.last?.end, utterances: joined)
     }
 
-    private func start(_ request: CueRequest, question: String, time: TimeInterval? = nil, utterances: [Int] = []) {
-        let cue = MeetingCue(id: nextCue, utterances: utterances, question: question, time: time, request: request)
+    private func start(_ request: CueRequest, question: String, time: TimeInterval? = nil, place: TimeInterval?, utterances: [Int] = []) {
+        let cue = MeetingCue(id: nextCue, utterances: utterances, question: question, time: time, place: place, request: request)
         nextCue += 1
         cues.append(cue)
         let waiting = cues.filter { $0.isAutomatic && !$0.isShown && $0.state == .waiting }
