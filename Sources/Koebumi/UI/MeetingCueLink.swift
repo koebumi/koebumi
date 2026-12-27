@@ -167,8 +167,9 @@ final class MeetingCueLink {
     private func look() {
         guard glance.shown != nil else { return }
         face.look()
-        glance.isCovered = false
+        // 隠した答えを先に読み直せるようにする。覆いを外すと、待っている答えに替えるかを判定する。
         glance.look()
+        glance.isCovered = false
         update()
     }
 

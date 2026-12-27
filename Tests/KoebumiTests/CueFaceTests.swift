@@ -179,6 +179,22 @@ import Testing
         #expect(rig.headline == "月末までです。")
     }
 
+    @Test func ポインタが外にあっても答えを見るで隠した答えに戻る() async throws {
+        let rig = try await Rig()
+        defer { rig.dock.removeFromScreen() }
+        try await rig.answer(try await rig.question("月額はいくらですか"), "1,200 円です。")
+        try await rig.answer(try await rig.question("解約はいつまでですか"), "月末までです。")
+        #expect(!rig.glance.isHovering && rig.answers.status == .next)
+        rig.answers.actions.talk()
+        #expect(rig.answers.face == .talk && rig.answers.status == .answer)
+        rig.answers.actions.look()
+        #expect(rig.headline == "1,200 円です。" && rig.answers.status == .next)
+        try await rig.pass(4)
+        #expect(rig.headline == "1,200 円です。")
+        rig.answers.actions.next()
+        #expect(rig.headline == "月末までです。")
+    }
+
     @Test func 閉じると待つ答えに替わりなければ会話に戻る() async throws {
         let rig = try await Rig()
         defer { rig.dock.removeFromScreen() }
