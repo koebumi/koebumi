@@ -56,13 +56,7 @@ final class MeetingCueLink {
         glance.isCovered = true
         answers.actions = .init(look: { [weak self] in self?.look() }, talk: { [weak self] in self?.talk() }, next: { [weak self] in self?.next() },
                                 previous: { [weak self] in self?.previous() }, readBack: { [weak self] in self?.face.isReadingBack = $0 })
-        answers.$isPointerInside.removeDuplicates().sink { [weak self] inside in
-            guard let self else { return }
-            // 窓の中身は、つまみに載せたときに作る。その前に、古い答えを下げる
-            if inside { age() }
-            if glance.isHovering != inside { glance.isHovering = inside }
-        }
-        .store(in: &cancellables)
+        answers.$isPointerInside.removeDuplicates().sink { [glance] in glance.isHovering = $0 }.store(in: &cancellables)
         cues.desk.$listed.sink { [glance] in glance.listed = $0 }.store(in: &cancellables)
         answers.$window.sink { [weak self] in self?.open($0) }.store(in: &cancellables)
         // 知らせは変わる直前に届くので、次の回で読む
@@ -150,16 +144,12 @@ final class MeetingCueLink {
     /// 窓に出るものが変わる。新しい中身で並ぶ前に、面を決める
     private func open(_ window: EdgeHover.Stage) {
         let isPeeking = glance.window == .peek
-        if window == .open, !isPeeking { age() }
+        // 古い答えを下げるのは閉じた窓を開くときだけ。固定した窓にポインタが戻っても、隠した答えは残す
+        if window == .open, glance.window == .closed { glance.age() }
         glance.window = window
         // 答えだけの窓から開いたら、読んでいる答えのまま開く
         if window == .open, isPeeking, glance.shown != nil { face.look() }
         showFace()
-    }
-
-    private func age() {
-        glance.age()
-        if glance.shown == nil { showFace() }
     }
 
     // MARK: 利用者が選ぶ。次の描画までに面を替える

@@ -179,7 +179,7 @@ import Testing
         #expect(rig.headline == "月末までです。")
     }
 
-    @Test func ポインタが外にあっても答えを見るで隠した答えに戻る() async throws {
+    @Test(arguments: [false, true]) func 固定中は答えを見るで隠した答えに戻る(returnsAfterMinute: Bool) async throws {
         let rig = try await Rig()
         defer { rig.dock.removeFromScreen() }
         try await rig.answer(try await rig.question("月額はいくらですか"), "1,200 円です。")
@@ -187,6 +187,13 @@ import Testing
         #expect(!rig.glance.isHovering && rig.answers.status == .next)
         rig.answers.actions.talk()
         #expect(rig.answers.face == .talk && rig.answers.status == .answer)
+        if returnsAfterMinute {
+            try await rig.pass(61)
+            let tab = rig.dock.tabFrame
+            rig.bench.point(rig.dock, at: CGPoint(x: tab.midX, y: tab.midY))
+            try await rig.settle()
+            #expect(rig.glance.isHovering && rig.dock.state.shown == .open)
+        }
         rig.answers.actions.look()
         #expect(rig.headline == "1,200 円です。" && rig.answers.status == .next)
         try await rig.pass(4)
