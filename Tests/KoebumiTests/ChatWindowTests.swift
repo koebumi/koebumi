@@ -108,7 +108,9 @@ import Testing
         let cue = kind == "ふつう" ? SnapshotCues.brochures : kind == "資料にない" ? SnapshotCues.invoice : SnapshotCues.writing
         let whole = try await ink(cue), low = try await ink(cue, room: 210, warnings: [.noMicrophone], isOver: isOver)
         #expect(low.hasNotice && !whole.hasNotice)
-        #expect(low.headline == whole.headline && low.headline > 12, "\(low.rows) \(whole.rows)")
+        // 窓の中での場所が半画素ずれると、縁のぼけ方で 0.5pt まで違って見える。上が欠けると、答えの上の端から字までの長さも変わる
+        let first = try #require(low.rows.first), start = try #require(whole.rows.first)
+        #expect(abs(low.headline - whole.headline) <= 0.5 && abs((first.top - low.top) - (start.top - whole.top)) <= 0.5 && low.headline > 12, "\(low.rows) \(whole.rows)")
         #expect(low.top >= ChatMetrics.notice && low.bottom <= 210 - (isOver ? ChatFollow.lowFootBelow : ChatFollow.lowBelow), "欄にも知らせにも重ならない \(low.top) \(low.bottom)")
         // 注意は答えの最後の行にある
         let last = try #require(low.rows.last), end = try #require(whole.rows.last)
@@ -293,12 +295,16 @@ private struct Pixels {
             #expect(abs(rig.offset - offset) < 1, "\(rig.offset) \(offset)")
         }
         // なめらかに戻る。行き過ぎて戻ることも、終わりに跳ぶこともない
-        var offsets = [rig.offset]
+        var offsets = [rig.offset], moves = 0
+        // 混むと、画面に出るコマは減る。動かした回数は減らないので、跳ばないことは回数で確かめる
+        let watch = NotificationCenter.default.addObserver(forName: NSView.boundsDidChangeNotification, object: rig.scroll.contentView, queue: nil) { _ in MainActor.assumeIsolated { moves += 1 } }
+        rig.scroll.contentView.postsBoundsChangedNotifications = true
+        defer { NotificationCenter.default.removeObserver(watch) }
         rig.answers.reading = nil
         try await eachFrame(for: 1.4) { if abs(rig.offset - offsets.last!) > 0.01 { offsets.append(rig.offset) } }
         try await rig.settle()
         #expect(abs(rig.space - ChatFollow.rest) < 1, "\(rig.space)")
-        #expect(offsets.count > 8 && zip(offsets, offsets.dropFirst()).allSatisfy { $1 - $0 > -4 }, "\(offsets)")
+        #expect(moves > 8 && zip(offsets, offsets.dropFirst()).allSatisfy { $1 - $0 > -4 }, "\(moves) \(offsets)")
     }
 
     /// 並ぶ前の行の高さは見積もりなので、窓が出た後に、会話の高さが大きく縮むことがある

@@ -141,6 +141,47 @@ import Testing
         #expect(rig.dock.state.shown == .closed)
     }
 
+    /// 自動の答えが待っている間に、頼んだ答えが届く。まだ見せていない答えは、頼んだ答えを読み終えた後に見せる。届いてから 60 秒を過ぎたら見せない
+    @Test(arguments: [true, false]) func 待っていた答えは頼んだ答えの後で一分以内なら見せる(isFresh: Bool) async throws {
+        let rig = try await Rig()
+        defer { rig.dock.removeFromScreen() }
+        try await rig.answer(try await rig.question("月額はいくらですか"), "1,200 円です。")
+        try await rig.answer(try await rig.question("解約はいつまでですか"), "月末までです。")
+        try await rig.answer(try await rig.question("電源は", isMine: true), "4 つあります。")
+        #expect(rig.reading == "4 つあります。" && rig.answers.hasNext)
+        if !isFresh {
+            // 頼んだ答えに載せたまま、待っている答えが古くなる
+            rig.answers.pointed = rig.answers.reading
+            try await rig.pass(61)
+            rig.answers.pointed = nil
+            try await rig.settle()
+        } else {
+            try await rig.pass(9)
+            #expect(rig.reading == "月末までです。", "まだ見せていない答えは、譲ったことにしない")
+        }
+        // 一度見せた「1,200 円です。」へは、どちらでも戻らない
+        for _ in 0..<3 {
+            try await rig.pass(9)
+            #expect(rig.reading == nil && !rig.answers.hasNext, "\(rig.reading ?? "")")
+        }
+        #expect(rig.looks.count == 3, "会話の中には残る")
+    }
+
+    /// 一度見せた答えは、読み終わっていなくても、後から届いた答えに譲ったら戻らない
+    @Test func 一度見せた答えへは戻らない() async throws {
+        let rig = try await Rig()
+        defer { rig.dock.removeFromScreen() }
+        try await rig.answer(try await rig.question("月額はいくらですか"), "1,200 円です。")
+        try await rig.pass(1)
+        #expect(rig.reading == "1,200 円です。")
+        try await rig.answer(try await rig.question("電源は", isMine: true), "4 つあります。")
+        #expect(rig.reading == "4 つあります。" && !rig.answers.hasNext)
+        for _ in 0..<3 {
+            try await rig.pass(9)
+            #expect(rig.reading == nil && !rig.answers.hasNext, "\(rig.reading ?? "")")
+        }
+    }
+
     @Test func 答えに載せている間は次の答えで止め直さない() async throws {
         let rig = try await Rig()
         defer { rig.dock.removeFromScreen() }
