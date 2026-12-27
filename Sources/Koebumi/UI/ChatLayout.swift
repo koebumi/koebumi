@@ -135,6 +135,10 @@ struct ChatFollow: Equatable {
     private var fits = true
     /// 読む時間が残っている答えと、そのうち自分で離れたもの。離れた答えへは引き戻さない
     private var reading: Int?, left: Int?
+    /// 一度、決めた所で見せた答え。まだ見せていない答えは、触っている間に届いても「離れた」とみなさず、動かし終えてから見せる
+    private var seen: Set<Int> = []
+    /// 止まっていた所から、利用者が上へ動かした長さ。会話が伸びて最新が遠のいた分は入らない
+    private var pulled: CGFloat = 0
     /// 止めたときに、答えの下にあった発言の数。nil なら、まだ数えていない
     private var known: Int? = 0
 
@@ -164,11 +168,16 @@ struct ChatFollow: Equatable {
             if reading == id, pointed != id { fits = true }
             return
         }
-        (place, gap, start, fits, known, unread) = (.answer(id), nil, nil, reading == id, below(id), 0)
+        (place, gap, start, fits, known, unread, pulled) = (.answer(id), nil, nil, reading == id, below(id), 0, 0)
     }
 
     /// 利用者が最新を選んだ。読む時間が残っている答えへは、もう戻さない
-    mutating func toLatest() { (place, unread, gap, start, left) = (.latest, 0, nil, nil, reading) }
+    mutating func toLatest() { (place, unread, gap, start, left, pulled) = (.latest, 0, nil, nil, reading, 0) }
+
+    /// 読み返している間に、答えの全体が見えた
+    mutating func saw(_ id: Int) { seen.insert(id) }
+    /// 読む時間があるのに、まだ見せていない答えがあるか
+    var owes: Bool { reading.map { !seen.contains($0) && $0 != left } ?? false }
 
     /// 見える高さが、上の端から lost だけ減った。画面の上での、答えの場所は変えない
     mutating func resized(_ lost: CGFloat) { gap = gap.map { $0 - lost } }
@@ -187,32 +196,49 @@ struct ChatFollow: Equatable {
         // 仮の文が消えて中身が縮むと、動かしていなくても、縮んだ分までは位置が戻る
         let isUp = new.offset < old.offset - max(0, old.contentHeight - new.contentHeight) - 0.5, isDown = new.offset > old.offset + 0.5
         let isLatest = new.latest(rest) - new.offset <= Self.slack
+        if isUp || isDown { pulled = max(0, pulled + old.offset - new.offset - (isUp ? max(0, old.contentHeight - new.contentHeight) : 0)) }
         switch place {
-        case .latest: if isUp, !isLatest { place = .back }
-        case .answer:
+        case .latest: if isUp, !isLatest, pulled > Self.slack { place = .back }
+        case .answer(let id):
             guard isUp || isDown else { return }
+            if reading == id, !seen.contains(id) {
+                // 上へ読み返し始めたときだけ、任せる
+                if pulled > Self.slack { (place, gap, start) = (.back, nil, nil) }
+                return
+            }
             if isLatest { toLatest() } else { (place, left, gap, start) = (.back, reading, nil, nil) }
-        case .back: if isLatest, !isUp { toLatest() }
+        case .back:
+            guard isLatest, !isUp else { return }
+            let isOwed = owes
+            toLatest()
+            if isOwed { left = nil }
         }
     }
 
     /// 見せる位置。answer は見せている答えの上下の端、rest は会話の下に空ける高さ。nil なら動かさない。
-    /// 送るだけでは届かなければ、足りない分を lead と tail に足す。並べ直した後に、もう一度決める
-    mutating func goal(_ now: Geometry, answer: ClosedRange<CGFloat>?, rest: CGFloat, isLow: Bool = false) -> CGFloat? {
+    /// 送るだけでは届かなければ、足りない分を lead と tail に足す。並べ直した後に、もう一度決める。
+    /// isOpening は、窓を画面に出す前。並びかけの場所で止めないように、毎回決め直す
+    mutating func goal(_ now: Geometry, answer: ClosedRange<CGFloat>?, rest: CGFloat, isLow: Bool = false, isOpening: Bool = false) -> CGFloat? {
         switch place {
-        case .latest: return now.latest(rest)
+        case .latest:
+            let goal = now.latest(rest)
+            if abs(goal - now.offset) <= 0.5 { pulled = 0 }
+            return goal
         case .back: return nil
         case .answer:
             guard let answer else { return nil }
+            if isOpening, start == nil { gap = nil }
             let hasFoot = rest > Self.rest, top = gap ?? start
-            var goal = top.map { answer.lowerBound - $0 } ?? now.offset
+            // 窓を開いた直後は、いちばん下に取っておいた空きまで見えていることがある。最新を見せる所より下からは始めない
+            var goal = top.map { answer.lowerBound - $0 } ?? (fits ? min(now.offset, now.latest(rest)) : now.offset)
             if fits {
                 // 欄が出入りした直後は、答えの高さがまだ変わっていない
                 let height = min(answer.upperBound - answer.lowerBound, Self.limit(now.viewHeight, isLow: isLow, hasFoot: hasFoot)), room = now.viewHeight - Self.below - height
                 // 低い画面の長い答えは、下を空けずに、上の端から見せる
                 let isTight = isLow && room < Self.leastFade
                 let clear = isTight && rest <= Self.footRest ? (hasFoot ? Self.lowFootBelow : Self.lowBelow) : max(Self.below, rest + Self.sourceRoom)
-                let least = isTight ? Self.lowTop : start == nil ? min(Self.fade, max(Self.leastFade, room)) : Self.leastFade
+                // 読み始めた後は、知らせの行が出て上の空きが減っても、字を動かさない
+                let least = isTight || gap ?? 0 >= Self.lowTop ? Self.lowTop : start == nil ? min(Self.fade, max(Self.leastFade, room)) : Self.leastFade
                 // 両方が入らなければ、下を優先する。注意は答えの下のほうにある
                 goal = max(min(goal, answer.lowerBound - least), answer.lowerBound + height + clear - now.viewHeight)
             }
@@ -224,6 +250,10 @@ struct ChatFollow: Equatable {
             gap = answer.lowerBound - (start == nil ? min(max(0, goal), now.end) : goal)
             goal = min(max(0, goal), now.end)
             hidesLatest = now.latest(rest) - goal > 1
+            if abs(goal - now.offset) <= 0.5 {
+                pulled = 0
+                if case .answer(let id) = place { seen.insert(id) }
+            }
             return goal
         }
     }

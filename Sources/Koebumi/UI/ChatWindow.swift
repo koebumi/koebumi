@@ -123,6 +123,7 @@ private struct ChatLog: View {
     /// 打ちかけの文があるか
     @State private var isWriting = false
     @Environment(\.meetingsPreview) private var preview
+    @Environment(\.isSnapshot) private var isSnapshot
     @Environment(\.chatSpeaks) private var speaks
     @Environment(\.accessibilityVoiceOverEnabled) private var hasVoiceOver
 
@@ -152,16 +153,26 @@ private struct ChatLog: View {
         var voice = ChatVoice()
         /// 最後に届いた音の大きさ
         var level: Float = 0
+        /// 窓を画面に出す前に、並べ終えるまでの間。並べ直すのは、続けて一度に済む
+        var isOpening = true
         /// 自分で置いた位置
         var expected: CGFloat?
         var isTouched = false
         /// 利用者の操作で動いた時刻。始まりと終わりの知らせがない、ふつうのマウスのホイールでも分かる
         var livedAt = -Double.infinity
         var isLive: Bool { CACurrentMediaTime() - livedAt < 0.2 }
+        /// そのときの位置
+        var lived: CGFloat?
+        /// 動かしている間に決まった、見せる所への動き。動かし終えてから動かす
+        var isOwed = false
+        /// ホイールが止まるのを待つ間
+        var resting: Task<Void, Never>?
         /// 今の答えの前に見せていた答え
         var from: Int?
         /// 遠くへ動いている間
         var moving: Task<Void, Never>?
+        /// その動きで、最後に置いた位置。知らせは遅れて届くので、利用者が動かした長さは、ここから数える
+        var slid: CGFloat?
         /// 置いた位置に着いたかを確かめるまでの間
         var checking: Task<Void, Never>?
         /// まだ並んでいない答えを、場所を見積もって探している間
@@ -274,10 +285,13 @@ private struct ChatLog: View {
                 .defaultScrollAnchor(preview?.unread != nil ? UnitPoint(x: 0.5, y: 0.42) : entered == nil ? .bottom : nil, for: .initialOffset)
                 .onScrollPhaseChange { _, phase in
                     desk.isTouched = phase == .interacting || phase == .tracking || phase == .decelerating
-                    if phase == .idle { settle(proxy, jumps: true) }
+                    guard phase == .idle else { return }
+                    if desk.resting == nil { desk.livedAt = -.infinity }
+                    hold()
+                    settle(proxy, jumps: !follow.owes)
                 }
                 .onReceive(NotificationCenter.default.publisher(for: NSScrollView.didLiveScrollNotification)) { note in
-                    if slide.isIn(note.object) { desk.livedAt = CACurrentMediaTime() }
+                    if slide.isIn(note.object) { lived(proxy) }
                 }
                 .onScrollGeometryChange(for: ChatFollow.Geometry.self) {
                     ChatFollow.Geometry(offset: $0.contentOffset.y, contentHeight: $0.contentSize.height, viewHeight: $0.containerSize.height, lead: follow.lead, tail: follow.tail)
@@ -291,7 +305,10 @@ private struct ChatLog: View {
                 }
                 .onAppear {
                     answers.arranged = { arranged() }
+                    Task { desk.isOpening = false }
                     hold()
+                    // 画像では、質問を送ったところから始まる。アプリでは、送ったときにいちばん下を見せる
+                    if isSnapshot, let last = answers.chat.last, !last.isHeard, answers.cards[last.id]?.look == .thinking { change { $0.toLatest() } }
                     settle(proxy, jumps: true)
                 }
                 .mask(EdgeFade(top: shown.topFade, bottom: 0))
@@ -313,6 +330,7 @@ private struct ChatLog: View {
             desk.checking?.cancel()
             desk.seeking?.cancel()
             desk.quieting?.cancel()
+            desk.resting?.cancel()
             answers.pointed = nil
             answers.actions.cover(false)
         }
@@ -344,6 +362,7 @@ private struct ChatLog: View {
         guard follow.place == .back, let id = answers.reading, let now = desk.now else { return answers.actions.cover(false) }
         let isSeen = desk.frame(id).map { $0.upperBound > now.offset && $0.lowerBound < now.offset + now.viewHeight } ?? false
         answers.actions.cover(!isSeen)
+        if let frame = desk.frame(id), frame.lowerBound >= now.offset, frame.upperBound <= now.offset + now.viewHeight { change { $0.saw(id) } }
     }
 
     private func moved(_ proxy: ScrollViewProxy, from old: ChatFollow.Geometry, to new: ChatFollow.Geometry) {
@@ -359,20 +378,45 @@ private struct ChatLog: View {
         let isMine = desk.expected.map { abs($0 - new.offset) < 1 } ?? false
         let isStray = desk.moving == nil && !desk.isSeeking && !isMine && old.contentHeight == new.contentHeight && old.contentHeight > 0
         // 自分で置いた位置も、並べ直しが混むと遅れて届く。利用者の操作だと分かるときだけ、任せる。VoiceOver は、操作の知らせを出さずに動かす
-        if desk.isTouched || desk.isLive || isStray && (hasVoiceOver || NSEvent.pressedMouseButtons != 0) {
+        // 会話が伸びただけなら、触った直後でも、最新か答えを見せる
+        let isLived = desk.isLive && old.offset != new.offset && (desk.lived.map { abs($0 - new.offset) < 1 } ?? false || !isMine && !desk.isSeeking && desk.moving == nil)
+        if desk.isTouched || isLived || isStray && (hasVoiceOver || NSEvent.pressedMouseButtons != 0) {
             if desk.isTouched { stopMoving() }
+            var old = old
+            if let slid = desk.slid { old.offset = slid }
+            desk.slid = nil
             change { $0.scrolled(from: old, to: new, rest: rest) }
             return cover()
         }
         // 答えが届いた知らせより先に、伸びた会話の位置が届く。最新を追ってから戻ると、行き過ぎて見える
         let isArriving = hold()
         guard desk.moving == nil else { return }
+        desk.slid = nil
         // 大きく増えたのは、並ぶ前の行の見積もりが変わったとき
         if old.contentHeight != new.contentHeight || isStray { settle(proxy, jumps: !isArriving && (isStray || abs(new.contentHeight - old.contentHeight) >= 120 || follow.place != .latest)) }
     }
 
+    /// 利用者が動かした。始まりと終わりの知らせがない、ふつうのマウスのホイールでは、止まるのを待ってから、見せる所へ動かす
+    private func lived(_ proxy: ScrollViewProxy) {
+        (desk.livedAt, desk.lived) = (CACurrentMediaTime(), slide.geometry?.offset)
+        if desk.moving != nil {
+            stopMoving()
+            desk.isOwed = true
+        }
+        guard desk.resting == nil, !desk.isTouched else { return }
+        desk.resting = Task {
+            while desk.isLive { guard (try? await Task.sleep(for: .milliseconds(20))) != nil else { return } }
+            desk.resting = nil
+            guard !desk.isTouched, follow.place != .back, desk.isOwed || follow.owes else { return }
+            hold()
+            settle(proxy)
+        }
+    }
+
     private func settle(_ proxy: ScrollViewProxy, jumps: Bool = false) {
         guard preview?.unread == nil, let now = desk.now, !desk.isTouched, desk.moving == nil else { return }
+        desk.isOwed = desk.isLive
+        guard !desk.isLive else { return }
         let jumps = jumps || Motion.isReduced || dock.opening.isNow
         // 並んでいない答えは、上にある。下にあるのは、前の答えから次の答えへ移るときだけ
         var blind: CGFloat = -1
@@ -407,6 +451,7 @@ private struct ChatLog: View {
                 // コマが遅れても、一度に飛ばない
                 let time = CACurrentMediaTime(), step = min(time - last, 1 / 30)
                 slide.move(to: goal + (now.offset - goal) * exp(-step * 4 / Motion.page.duration))
+                desk.slid = slide.geometry?.offset
                 last = time
             }
             guard !Task.isCancelled else { return }
@@ -433,7 +478,7 @@ private struct ChatLog: View {
 
     /// 窓を画面に出す前に、並べ終わった実際の位置から合わせる。次に並べるのを待つと、違う所が 1 コマ見える
     private func arranged() {
-        guard case .answer = follow.place, !desk.isTouched, desk.moving == nil, var real = slide.geometry else { return }
+        guard follow.place != .back, !desk.isTouched, desk.moving == nil, var real = slide.geometry else { return }
         (real.lead, real.tail) = (desk.now?.lead ?? 0, desk.now?.tail ?? 0)
         desk.now = real
         // 見積もりで通り過ぎて、並びから外れた答えは、並んでいたときの場所へ戻る
@@ -447,7 +492,7 @@ private struct ChatLog: View {
         guard let now = desk.now else { return nil }
         var frame: ClosedRange<CGFloat>?, goal: CGFloat?
         if case .answer(let id) = follow.place { frame = desk.frame(id, passed: passed) }
-        change { goal = $0.goal(now, answer: frame, rest: rest, isLow: isLow) }
+        change { goal = $0.goal(now, answer: frame, rest: rest, isLow: isLow, isOpening: desk.isOpening) }
         return goal
     }
 
@@ -481,7 +526,7 @@ private struct ChatLog: View {
             defer { desk.checking = nil }
             var last: CGFloat?
             for _ in 0..<50 {
-                guard (try? await Task.sleep(for: .milliseconds(20))) != nil, !desk.isTouched, desk.moving == nil, var real = slide.geometry else { return }
+                guard (try? await Task.sleep(for: .milliseconds(20))) != nil, !desk.isTouched, !desk.isLive, desk.moving == nil, var real = slide.geometry else { return }
                 // 高さが動いている途中で合わせると、揺れる
                 guard real.contentHeight == last else { last = real.contentHeight; continue }
                 (real.lead, real.tail) = (desk.now?.lead ?? 0, desk.now?.tail ?? 0)
@@ -546,7 +591,9 @@ private struct ChatLog: View {
 
     /// 答えが伸びた。上の端は動かさず、下が隠れるときだけ送る
     private func settleAnswer(_ id: Int) {
-        guard preview?.unread == nil, let now = desk.now, !desk.isTouched, desk.moving == nil, let goal = goal(), abs(goal - now.offset) > 0.5 else { return }
+        guard preview?.unread == nil, let now = desk.now, !desk.isTouched, desk.moving == nil else { return }
+        desk.isOwed = desk.isLive
+        guard !desk.isLive, let goal = goal(), abs(goal - now.offset) > 0.5 else { return }
         put(goal)
         if abs(goal - now.offset) <= 120 { slide.rise(goal - now.offset) }
     }
@@ -812,6 +859,9 @@ enum ChatMenu {
         actions.keep(.menu, false)
     }
 
+    /// メニューを出してから、「記録を止める」を選べるようになるまでの秒数。それまでは薄く見せる
+    static let wait = 0.6
+
     /// 「記録を止める」は、「…」から遠い端に、線で離して置く。opened はメニューを出した時刻。続けて押した 2 回目が当たっても、止めない
     @MainActor
     static func entries(_ sent: ChatSent, isPinned: Bool, elapsed: TimeInterval?, stopsFirst: Bool, opened: EdgeSettling = EdgeSettling(), open: @escaping @MainActor () -> Void, pin: @escaping @MainActor (Bool) -> Void,
@@ -844,6 +894,3 @@ private struct ChatField: View {
         .onChange(of: desk.question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, initial: true) { _, isBlank in if isWriting == isBlank { isWriting = !isBlank } }
     }
 }
-    /// メニューを出してから、「記録を止める」を選べるようになるまでの秒数。それまでは薄く見せる
-    static let wait = 0.6
-

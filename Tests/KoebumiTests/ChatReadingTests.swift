@@ -20,9 +20,9 @@ import Testing
     static let short = "500 部の予定です。\n- 去年は 300 部でした"
     static let long = "ブースと担当の割り振りは終わり、残りは印刷と電源の確認、それに会場への搬入の手配です。\n- パンフレットは月曜までに原稿をまとめ、火曜に印刷所へ送ります。届くのは金曜の午後です\n- 電源の数は、これから会場に確かめます。デモ機 2 台とモニター 1 台で、少なくとも 4 口要ります\n- 搬入は前日の 15 時から 18 時です。車は 1 台だけ入れます\n資料にないこと: 搬入の車を誰が出すか"
 
-    @MainActor private final class Rig {
+    @MainActor final class Rig {
         let bench = EdgeBench(), store: MeetingStore, meeting: Meeting, controller: MeetingController, indicator: MeetingIndicatorController
-        private(set) var next: Int
+        var next: Int
         private var cues: [MeetingCue] = []
         var dock: EdgeDock { indicator.dock }
         var answers: MeetingWindowAnswers { indicator.answers }
@@ -94,7 +94,7 @@ import Testing
         }
 
         private var scrolls: [NSScrollView] { dock.windowPanel.contentView!.nestedScrolls }
-        private var chat: NSScrollView? { scrolls.filter { $0.superview?.enclosingScrollView == nil }.max { ($0.documentView?.frame.height ?? 0) < ($1.documentView?.frame.height ?? 0) } }
+        var chat: NSScrollView? { scrolls.filter { $0.superview?.enclosingScrollView == nil }.max { ($0.documentView?.frame.height ?? 0) < ($1.documentView?.frame.height ?? 0) } }
         var offset: CGFloat { chat?.contentView.bounds.minY ?? 0 }
         /// 会話の下の余白
         var space: CGFloat {
