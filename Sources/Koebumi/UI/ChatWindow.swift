@@ -860,7 +860,7 @@ enum ChatMenu {
         }
         let first = menu(false), place = ChatMenuPlace.place(first.size, button: button, visible: visible)
         actions.keep(.menu, true)
-        (place.stopsFirst ? menu(true) : first).popUp(positioning: nil, at: NSPoint(x: place.frame.minX, y: place.frame.maxY), in: nil)
+        MenuPresenter.popUpUnshared(place.stopsFirst ? menu(true) : first, at: NSPoint(x: place.frame.minX, y: place.frame.maxY))
         actions.keep(.menu, false)
     }
 

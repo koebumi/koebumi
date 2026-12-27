@@ -413,6 +413,16 @@ private struct SeededRandom: RandomNumberGenerator {
         menu.performActionForItem(at: index)
         #expect(stops == 1)
     }
+
+    /// 会議の窓は画面共有に映りにくいのに、メニューだけ相手に見えることがないようにする。
+    /// 本物のメニューはここで開かない。閉じた所でテストの実行が終わり、残りを流さずに成功と報告される
+    @Test func メニューの窓も画面共有に映さない() {
+        let other = NSPanel(), hiding = MenuHiding(besides: [other]), added = NSPanel()
+        for panel in [other, added] { panel.isReleasedWhenClosed = false }
+        #expect(added.sharingType != .none)
+        hiding.hide([other, added])
+        #expect(added.sharingType == .none && other.sharingType != .none, "ほかの窓は、そのまま撮れる")
+    }
 }
 
 /// 字と地の明暗の差は、明るい画面でも暗い画面でも 4.5:1 以上

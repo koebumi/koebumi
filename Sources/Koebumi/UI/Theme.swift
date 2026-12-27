@@ -580,6 +580,20 @@ struct MenuAnchorView: NSViewRepresentable {
     func updateNSView(_ view: NSView, context: Context) { anchor.view = view }
 }
 
+/// メニューの窓は AppKit が作り、開く直前に NSApp.windows に加わる。画面に出る前に、増えた窓だけを撮影から外す
+@MainActor
+final class MenuHiding: NSObject, NSMenuDelegate {
+    private let known: Set<ObjectIdentifier>
+
+    init(besides windows: [NSWindow]) { known = Set(windows.map { ObjectIdentifier($0) }) }
+
+    func menuWillOpen(_ menu: NSMenu) { hide(NSApp.windows) }
+
+    func hide(_ windows: [NSWindow]) {
+        for window in windows where !known.contains(ObjectIdentifier(window)) { window.sharingType = .none }
+    }
+}
+
 @MainActor
 enum MenuPresenter {
     /// メニューの項目は、改行のある所でしか折り返さない。width に入る所で、先に分けておく
@@ -605,6 +619,14 @@ enum MenuPresenter {
         let x = trailing ? view.bounds.width - max(menu.size.width, view.bounds.width) : 0
         let y = view.isFlipped ? view.bounds.height + 4 : -4
         menu.popUp(positioning: nil, at: NSPoint(x: x, y: y), in: view)
+    }
+
+    /// 会議の窓と同じく、画面共有に映りにくくして出す。メニューが閉じるまで戻らない
+    static func popUpUnshared(_ menu: NSMenu, at point: NSPoint) {
+        let hiding = MenuHiding(besides: NSApp.windows)
+        menu.delegate = hiding
+        // delegate は弱い参照なので、閉じるまで持っておく
+        withExtendedLifetime(hiding) { _ = menu.popUp(positioning: nil, at: point, in: nil) }
     }
 
     static func menu(_ entries: [MenuEntry]) -> NSMenu {
