@@ -914,12 +914,15 @@ extension EdgeDock {
         answers.asking = .init(ask: { _ in true }, answerNow: {})
         #expect(menu()[3] == "会議の文字は、答えを頼んだときに OpenAI に送ります。")
         (answers.isSending, answers.hasPrevious, model.audioDestination) = (true, true, "Groq")
-        #expect(menu(isPinned: true) == ["議事録の画面を開く", "前の答えを見る", "✓開いたままにする", "-", "相手の発言の文字を OpenAI に送って、質問に答えています。", "音は、書き起こしのために Groq に送ります。"])
+        #expect(menu(isPinned: true) == ["議事録の画面を開く", "前の答えを見る", "✓開いたままにする", "-", "質問に答えるため、質問や直近の会話、資料の文字を OpenAI に送ります。", "音は、書き起こしのために Groq に送ります。"])
+        L10n.current = .en
+        #expect(menu()[4] == "To answer questions, the question, the recent conversation and the text of your documents are sent to OpenAI. ")
     }
 
     /// 押せない説明は、メニューの幅で折り返す。読み上げは 1 つの文のまま
     @Test func menuNotesWrap() {
-        for text in ["相手の発言の文字を OpenAI に送って、質問に答えています。", "Meeting text is sent to OpenAI when you ask for an answer. "] {
+        for text in ["質問に答えるため、質問や直近の会話、資料の文字を OpenAI に送ります。", "To answer questions, the question, the recent conversation and the text of your documents are sent to OpenAI. ",
+                     "Meeting text is sent to OpenAI when you ask for an answer. "] {
             let item = MenuPresenter.note(text), title = item.attributedTitle!
             #expect(title.string.contains("\n") && title.size().width <= 232 && !item.isEnabled)
             #expect(title.string.filter { !$0.isWhitespace } == text.filter { !$0.isWhitespace } && item.accessibilityLabel() == text)

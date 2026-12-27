@@ -800,13 +800,13 @@ struct MeetingWindowHeader: View {
 /// 会議の文字と音を、どこに送っているか
 @MainActor
 private struct Sent {
-    /// 相手の発言を、自動で送っているか
+    /// 質問に答えるために、会議の文字を送っているか
     var isSending: Bool
     var text: String, audio: String
 
     init(_ answers: MeetingWindowAnswers, _ model: MeetingWindowModel) {
         isSending = answers.isSending
-        text = answers.isSending ? t("相手の発言の文字を OpenAI に送って、質問に答えています。", "What the other side says is sent to OpenAI as text to answer questions. ")
+        text = answers.isSending ? t("質問に答えるため、質問や直近の会話、資料の文字を OpenAI に送ります。", "To answer questions, the question, the recent conversation and the text of your documents are sent to OpenAI. ")
             : answers.asking != nil ? t("会議の文字は、答えを頼んだときに OpenAI に送ります。", "Meeting text is sent to OpenAI when you ask for an answer. ")
             : t("質問に答える機能はオフです。", "Answering questions is off. ")
         // 書き起こしにクラウドを選んでいるときは、いつも、音を送っていることを書く
