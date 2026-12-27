@@ -86,18 +86,18 @@ enum EdgeFit {
     }
 
     /// 上の線を含めた質問の欄と、最新の 1 行の高さ
-    var field: CGFloat { self == .regular ? 49 : 40 }
+    var field: CGFloat { switch self { case .regular: 49; case .tight: 40; case .tightest: 31 } }
     var last: CGFloat { self == .regular ? 38 : 24 }
     /// 答えの上に空ける高さと、1 行目の上下に空ける高さ
     var top: CGFloat { switch self { case .regular: 8; case .tight: 4; case .tightest: 0 } }
     var gap: CGFloat { self == .regular ? 6 : 0 }
     /// 注意の行の上に空ける高さ
-    var caution: CGFloat { self == .regular ? 8 : 3 }
+    var caution: CGFloat { switch self { case .regular: 8; case .tight: 3; case .tightest: 0 } }
     /// 場所が足りなくても見せる、お知らせの 1 行目と、答えの 1 行目
-    var note: CGFloat { self == .regular ? 32 : 22 }
+    var note: CGFloat { switch self { case .regular: 32; case .tight: 22; case .tightest: 20 } }
     var headline: CGFloat { self == .regular ? 36 : 30 }
     /// 「資料にないこと」の上に空ける高さと、場所が足りなくても見せる高さ。ふだんは 2 行、詰めたときは 1 行
-    var missingGap: CGFloat { self == .regular ? 4 : 3 }
+    var missingGap: CGFloat { switch self { case .regular: 4; case .tight: 3; case .tightest: 0 } }
     var missing: CGFloat { missingGap + (self == .regular ? 38 : 19) }
     /// 質問・答えの 1 行目・「資料にないこと」・もう 1 つの注意か出典が、欠けずに入る高さ
     var heightWithMissing: CGFloat { (self == .tightest ? 0 : top + EdgeAnswerMetrics.question) + headline + missing + caution + 20 }
@@ -284,7 +284,7 @@ struct CueGlanceView: View {
                     .foregroundStyle(Palette.textSecondary)
                     .frame(maxWidth: .infinity, minHeight: 16, maxHeight: 16, alignment: .leading)
                     .padding(.horizontal, EdgeAnswerMetrics.inset)
-                    .padding(.top, 7)
+                    .padding(.top, fit == .tightest ? 4 : 7)
                     // 1 行目の値として読み上げる
                     .accessibilityHidden(true)
                     .transition(.opacity.animation(.easeOut(duration: 0.12)))

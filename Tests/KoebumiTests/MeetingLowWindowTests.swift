@@ -98,7 +98,8 @@ import Testing
     @Test func 低い画面でも足りなければ質問の行だけを省く() async throws {
         let whole = try await ink(SnapshotCues.invoice, room: .infinity, warnings: [])
         let both = try await ink(SnapshotCues.invoice, room: 210, notice: true)
-        #expect(both.headline == whole.headline && both.rows.count == 7 && both.rows.filter(\.warns).count == 3, "\(both.rows)")
+        // 見出しと 2 つのお知らせの直後に答えが来る。下に次の行の一部が見えることもある
+        #expect(both.rows.count >= 7 && both.rows[3].height == whole.headline && both.rows.filter(\.warns).count == 3, "\(both.rows)")
         let alone = try await ink(SnapshotCues.invoice, room: 210, shown: .peek, next: SnapshotCues.long)
         #expect(alone.headline == whole.headline && alone.rows.filter(\.warns).count == 2, "\(alone.rows)")
     }
@@ -145,11 +146,9 @@ import Testing
         let low = try await ink(long(missing: Self.wordy, isOutside: true), room: size, warnings: warnings, notice: notes > 1)
         #expect(low.headline >= whole.headline - 0.5, "\(low.rows)")
         #expect(low.rows.filter { $0.warns && $0.height == 15 }.count == notes + 1, "\(low.rows)")
-        // 始まりは見えている。警告と案内が両方出た低い画面だけは、場所がないので答えと一緒にスクロールする
-        if room == 300 || notes < 2 {
-            let other = try await ink(long(missing: "鍵" + Self.wordy.dropFirst(), isOutside: true), room: size, warnings: warnings, notice: notes > 1)
-            #expect(low.body != other.body, "\(low.rows)")
-        }
+        // 警告と案内が同時に出ても「資料にないこと」の冒頭はスクロールせずに読める
+        let other = try await ink(long(missing: "鍵" + Self.wordy.dropFirst(), isOutside: true), room: size, warnings: warnings, notice: notes > 1)
+        #expect(low.body != other.body, "\(low.rows)")
         // 終わりまでスクロールできる
         let end = try await ink(long(missing: Self.wordy + "以上", isOutside: true), room: size, warnings: warnings, notice: notes > 1, scrollsToEnd: true)
         let otherEnd = try await ink(long(missing: Self.wordy + "未定", isOutside: true), room: size, warnings: warnings, notice: notes > 1, scrollsToEnd: true)
