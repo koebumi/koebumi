@@ -3,6 +3,15 @@ import SwiftUI
 import Testing
 @testable import Koebumi
 
+/// seconds の間、画面に出すたびに呼ぶ。描いたものは 2,000,000 番の観察者が画面へ送るので、そのすぐ後に呼び、並べている途中の位置は渡さない
+@MainActor func eachFrame(for seconds: Double, _ read: @escaping @MainActor () -> Void) async throws {
+    let observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, true, 2_000_001) { _, _ in MainActor.assumeIsolated { read() } }
+    CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
+    defer { CFRunLoopRemoveObserver(CFRunLoopGetMain(), observer, .commonModes) }
+    let end = CACurrentMediaTime() + seconds
+    while CACurrentMediaTime() < end { try await Task.sleep(for: .milliseconds(8)) }
+}
+
 /// 本当に窓を出し、答えを読んでいる間の字の場所を、画面の座標で確かめる
 @MainActor
 @Suite(.serialized) struct ChatReadingTests {
@@ -103,16 +112,7 @@ import Testing
         /// seconds の間、画面に出すたびに、答えの字の上の端を集める。画面に出す前の、並べている途中の位置は数えない
         func tops(for seconds: Double) async throws -> [CGFloat] {
             var tops: [CGFloat] = []
-            // 描いたものは、2,000,000 番の観察者が画面へ送る。そのすぐ後に調べる
-            let observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, true, 2_000_001) { _, _ in
-                MainActor.assumeIsolated {
-                    if let bubble = self.bubble { tops.append(bubble.upperBound) }
-                }
-            }
-            CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
-            defer { CFRunLoopRemoveObserver(CFRunLoopGetMain(), observer, .commonModes) }
-            let end = CACurrentMediaTime() + seconds
-            while CACurrentMediaTime() < end { try await Task.sleep(for: .milliseconds(8)) }
+            try await eachFrame(for: seconds) { if let bubble = self.bubble { tops.append(bubble.upperBound) } }
             return tops
         }
     }
@@ -136,12 +136,10 @@ import Testing
                     rig.show(1, after: row, nil)
                     try await rig.wait(0.2)
                     rig.show(1, after: row, text)
-                    var offsets: [CGFloat] = [rig.offset]
                     switch way {
                     case .開いている間に届く:
                         rig.answers.reading = 1
-                        for _ in 0..<90 { try await Task.sleep(for: .milliseconds(10)); offsets.append(rig.offset) }
-                        let steps = zip(offsets, offsets.dropFirst()).map { $1 - $0 }
+                        let tops = try await rig.tops(for: 0.9), steps = zip(tops, tops.dropFirst()).map { $1 - $0 }
                         #expect(!steps.contains { $0 > 4 } || !steps.contains { $0 < -4 }, "\(name): 行き過ぎて戻らない \(steps.filter { abs($0) > 1 })")
                     case .閉じている間に届いてから開く, .答えだけの窓から開く:
                         if way == .答えだけの窓から開く { try await rig.peek(1) }

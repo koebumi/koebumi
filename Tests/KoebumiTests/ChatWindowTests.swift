@@ -54,7 +54,14 @@ import Testing
             }
         }
         withExtendedLifetime(link) {}
-        let image = try Pixels(host), scale = image.scale
+        // 混んでいると、まだ並び終わっていない。続けて同じ絵になるまで待つ
+        var image = try Pixels(host), still = 0
+        for _ in 0..<40 where still < 2 {
+            try await Task.sleep(for: .milliseconds(30))
+            let next = try Pixels(host)
+            (still, image) = (next.data == image.data ? still + 1 : 0, next)
+        }
+        let scale = image.scale
         func isGround(_ x: Double, _ y: Int) -> Bool { image[Int(x * scale), y].max()! < 70 }
         // 字のない左の余白で、地の続く、いちばん長い所を探す
         var ink = Ink(), run = 0, best = 0..<0
@@ -159,7 +166,7 @@ private extension NSView {
 @MainActor
 private struct Pixels {
     let width: Int, height: Int, scale: Double
-    private let data: [UInt8]
+    let data: [UInt8]
 
     init(_ view: NSView) throws {
         let rep = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
@@ -278,7 +285,8 @@ private struct Pixels {
         defer { rig.dock.removeFromScreen() }
         rig.answer(1)
         try await rig.settle()
-        #expect(abs(rig.space - ChatFollow.below) <= 5, "答えの下を空けて止める \(rig.space)")
+        // 会話の行の下の余白（4.8pt）も入る。答えそのものの場所は ChatReadingTests で確かめる
+        #expect(abs(rig.space - ChatFollow.below) <= 6, "答えの下を空けて止める \(rig.space)")
         let offset = rig.offset
         for _ in 0..<6 {
             try await rig.say()
@@ -286,13 +294,9 @@ private struct Pixels {
         }
         // なめらかに戻る。行き過ぎて戻ることも、終わりに跳ぶこともない
         var offsets = [rig.offset]
-        let watch = NotificationCenter.default.addObserver(forName: NSView.boundsDidChangeNotification, object: rig.scroll.contentView, queue: nil) { note in
-            MainActor.assumeIsolated { offsets.append((note.object as? NSClipView)?.bounds.minY ?? 0) }
-        }
-        rig.scroll.contentView.postsBoundsChangedNotifications = true
-        defer { NotificationCenter.default.removeObserver(watch) }
         rig.answers.reading = nil
-        try await rig.settle(1.4)
+        try await eachFrame(for: 1.4) { if abs(rig.offset - offsets.last!) > 0.01 { offsets.append(rig.offset) } }
+        try await rig.settle()
         #expect(abs(rig.space - ChatFollow.rest) < 1, "\(rig.space)")
         #expect(offsets.count > 8 && zip(offsets, offsets.dropFirst()).allSatisfy { $1 - $0 > -4 }, "\(offsets)")
     }

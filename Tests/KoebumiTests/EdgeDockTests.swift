@@ -992,7 +992,7 @@ extension EdgeDock {
         answers.show("電源は 4 つです。", id: 2)
         #expect(dock.state.shown == .peek)
         #expect(await dock.rest())
-        #expect(dock.windowPanel.frame.height < 80 && dock.windowPanel.frame.minY == whole.minY, "開いた窓と、下の端をそろえる")
+        #expect(dock.windowPanel.frame.height < 80 && dock.windowPanel.frame.minY == whole.minY + ChatFollow.below - ChatPeek.inset, "開いた窓と、答えの字の場所をそろえる")
         bench.pointer = CGPoint(x: dock.windowPanel.frame.midX, y: dock.windowPanel.frame.midY)
         dock.pointerMoved()
         #expect(answers.isHeld)
