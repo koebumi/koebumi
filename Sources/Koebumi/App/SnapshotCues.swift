@@ -30,9 +30,8 @@ enum SnapshotCues {
     static let booth = cue(1, t("ブースの場所はもう決まってますか", "Is the booth location set?"), at: 702,
                            t("入り口から近い A の 12 に決まりました。\n出典: 会話", "Yes, A-12, close to the entrance.\n出典: 会話"))
     static let answers = [booth, brochures, invoice]
-    /// 相手の質問の答えを、考えている間。said は、その質問が入った発言
+    /// 相手の質問の答えを、考えている間
     static let pending = cue(2, brochures.question, at: 747, "", state: .running)
-    static let said = t("ありがとうございます。" + brochures.question, "Thank you. " + brochures.question)
     /// 自分で打った質問
     static let asking = cue(6, t("去年の来場者は何人？", "How many visitors last year?"), at: nil, "", state: .running)
     static let askedAnswer = cue(6, asking.question, at: nil, t("約 1,200 人でした。\n出典: 1", "About 1,200.\n出典: 1"), brochures.outcome.citations)
@@ -47,6 +46,12 @@ enum SnapshotCues {
                            t("ブースと担当の割り振りは終わり、残りは印刷と電源の確認、それに会場への搬入の手配です。\n- パンフレットは月曜までに原稿をまとめ、火曜に印刷所へ送ります。届くのは金曜の午後です\n- 電源の数は、これから会場に確かめます。デモ機 2 台とモニター 1 台で、少なくとも 4 口要ります\n- 搬入は前日の 15 時から 18 時です。車は 1 台だけ入れます\n資料にないこと: 搬入の車を誰が出すか\n出典: 1",
                              "The booth and shifts are settled; printing, power and delivery to the venue remain.\n- The brochure copy is due Monday and goes to the printer on Tuesday. It arrives Friday afternoon\n- We still need to confirm the outlets with the venue. Two demo units and a monitor need at least four\n- Delivery is from 3 to 6 pm the day before, one vehicle only\n資料にないこと: Who is bringing the vehicle\n出典: 1"),
                            [CueCitation(document: t("準備メモ.pdf", "Prep notes.pdf"), place: .page(2), quote: t("残りは印刷と電源", "Printing and power remain"), number: 1)])
+    /// 資料に一部がない
+    static let lacking = cue(2, t("搬入って何時からですか、車は誰が出すんでしたっけ", "When is delivery, and who is bringing the vehicle?"), at: 747,
+                             t("前日の 15 時から 18 時です。\n- 車は 1 台だけ入れます\n資料にないこと: 搬入の車を誰が出すか\n出典: 1", "From 3 to 6 pm the day before.\n- One vehicle only\n資料にないこと: Who is bringing the vehicle\n出典: 1"), brochures.outcome.citations)
+    /// 1 行に収まらない、切れ目のない語
+    static let word = cue(2, t("申し込みのページはどこですか", "Where do we sign up?"), at: 747,
+                          "https://example.com/exhibition/registration/2026-winter-tokyo-booth-application" + t(" で申し込みます。\n出典: 1", "\n出典: 1"), brochures.outcome.citations)
     static let failed = cue(8, t("受付は何人でしたか", "How many people at reception?"), at: 899, "") {
         $0.error = t("OpenAI から 10 秒返事がありませんでした。", "No response from OpenAI for 10 seconds.")
         $0.completed = nil
@@ -57,7 +62,23 @@ enum SnapshotCues {
     static let budget = MeetingCues.Pause(reason: t("この会議で約 $1 使ったので、自動で答えるのを止めました", "Stopped answering automatically: this meeting has used about $1"), canResume: false, isSpending: true)
     static let unpaid = MeetingCues.Pause(reason: t("OpenAI の残高がありません。", "Your OpenAI account is out of credit."), link: URL(string: "https://platform.openai.com"))
     static let unchecked = MeetingCues.Failure(cue: 9, question: t("それっていつまでですか", "When is that due?"), reason: t("OpenAI から 10 秒返事がありませんでした。", "No response from OpenAI for 10 seconds."))
+    static let uncheckedCue = {
+        var cue = SnapshotCues.cue(9, unchecked.question, at: 899, "")
+        cue.outcome.isQuestion = false
+        return cue
+    }()
     static let deaf = t("音声認識のモデルを使えません。", "The speech model isn’t available.")
+
+    /// 答えの元になった質問を、会話に入れる
+    static func talk(_ content: MeetingContent, _ cues: [MeetingCue]) -> MeetingContent {
+        var content = content
+        for cue in cues where cue.request.kind == .automatic {
+            guard let time = cue.time else { continue }
+            content.utterances.append(Utterance(id: 9000 + cue.id, speaker: .others, start: time, end: time + 5, text: cue.question))
+        }
+        content.utterances.sort { $0.start < $1.start }
+        return content
+    }
 
     static func materials() -> CueMaterialStore {
         CueMaterialStore(preview: [(t("準備メモ.pdf", "Prep notes.pdf"), .ready(tokens: 2300)), (t("展示会の計画.pptx", "Exhibition plan.pptx"), .ready(tokens: 8100)),

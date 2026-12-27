@@ -16,7 +16,7 @@ struct EdgeLook: Equatable {
 
 enum EdgeReveal {
     /// 何の動きか。画像では、種類ごとに決めた時刻で止める
-    enum Kind: Hashable { case opening, answer, thinking, ink, sending, confirming }
+    enum Kind: Hashable { case opening, answer, ink, sending }
 
     /// 窓が出るとき。order の小さい順に出す（答え 0、見出しと欄 1、発言は新しいほど先）
     static let openingTime = 0.36
@@ -32,31 +32,8 @@ enum EdgeReveal {
     static func fade(_ time: Double, after delay: Double = 0, _ length: Double = 0.25) -> Double { EdgeEase.out((time - delay) / length) }
 
     /// 答えが、左から見えてくる
-    static let wipeTime = 0.42, wipeDelays = (headline: 0.1, points: 0.2)
+    static let wipeTime = 0.42
     static func wipe(_ time: Double, after delay: Double) -> EdgeLook { EdgeLook(wipe: EdgeEase.clamp((time - delay) / wipeTime)) }
-
-    /// 送った質問が、欄から答えの面へ飛ぶ。share は進んだ割合、lift は弧の高さ
-    static let flightTime = 0.38
-    static func flight(_ time: Double) -> (share: Double, lift: Double) {
-        let t = EdgeEase.clamp(time / flightTime), v = t * t * (3 - 2 * t)
-        return (v, sin(v * .pi) * 10)
-    }
-
-    /// 会話と答えが入れ替わる秒数
-    static let faceTime = 0.18
-
-    /// 止める確認。share は 0 がふだん、1 が確認中。ボタンは左から順に、文は右から出る
-    static func header(_ share: Double) -> EdgeLook { EdgeLook(opacity: EdgeEase.clamp(1 - share * 2.2), x: share * 10) }
-    static func confirmButton(_ share: Double, _ order: Int) -> EdgeLook {
-        let v = EdgeEase.clamp(share * 1.7 - 0.45 - Double(order) * 0.12, 0, 1.2)
-        return EdgeLook(opacity: EdgeEase.clamp(v), x: -(1 - v) * 18, scale: 0.88 + 0.12 * v)
-    }
-    static func confirmText(_ share: Double) -> EdgeLook {
-        let v = EdgeEase.clamp(share * 1.7 - 0.45, 0, 1.2)
-        return EdgeLook(opacity: EdgeEase.clamp(v), x: (1 - v) * 12)
-    }
-    static func dim(_ share: Double) -> Double { EdgeEase.clamp(1 - share * 0.6) }
-    static let confirming = Animation.spring(response: 0.3, dampingFraction: 0.82)
 }
 
 /// 窓が出た回数と、最後に中身が替わった時刻
@@ -141,40 +118,21 @@ extension View {
         modifier(EdgePlays(kind: kind, length: length, trigger: trigger, plays: plays, wipes: wipes, anchor: anchor, look: look))
     }
 
-    /// 止めるかを確かめている間の見え方。share は、0 がふだん、1 が確認中
-    func edgeConfirms(_ isConfirming: Bool, _ look: @escaping (Double) -> EdgeLook) -> some View { modifier(EdgeConfirms(isConfirming: isConfirming, look: look)) }
-
     /// 答えが左から見えてくる
     func edgeWipes(_ plays: Bool, after delay: Double) -> some View {
         edgePlays(.answer, delay + EdgeReveal.wipeTime, onAppear: plays, wipes: true) { EdgeReveal.wipe($0, after: delay) }
     }
 
     /// 窓が出るときに、順に濃くなる。窓の外で使う部品では、何もしない
-    func edgeOpens(_ order: Double, staysFromPeek: Bool = false) -> some View { modifier(EdgeOpens(order: order, staysFromPeek: staysFromPeek)) }
-}
-
-private struct EdgeConfirms: ViewModifier {
-    var isConfirming: Bool
-    var look: (Double) -> EdgeLook
-    @Environment(\.edgeMoments) private var moments
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    func body(content: Content) -> some View {
-        let isCalm = reduceMotion || Motion.isReduced
-        content.animation(isCalm ? Motion.fade.animation : EdgeReveal.confirming) {
-            $0.modifier(EdgeLooks(time: moments[.confirming] ?? (isConfirming ? 1 : 0), start: 0, wipes: false, anchor: .center, isCalm: isCalm, look: look))
-        }
-    }
+    func edgeOpens(_ order: Double) -> some View { modifier(EdgeOpens(order: order)) }
 }
 
 private struct EdgeOpens: ViewModifier {
     var order: Double
-    /// 答えだけの窓から開いたときは、そのまま残す
-    var staysFromPeek: Bool
     @Environment(\.edgeOpening) private var opening
 
     func body(content: Content) -> some View {
-        content.edgePlays(.opening, EdgeReveal.openingTime, trigger: opening?.count ?? 0, onAppear: !staysFromPeek && opening?.isNow == true) {
+        content.edgePlays(.opening, EdgeReveal.openingTime, trigger: opening?.count ?? 0, onAppear: opening?.isNow == true) {
             EdgeLook(opacity: EdgeReveal.opening(order, $0))
         }
     }
@@ -243,17 +201,6 @@ extension Text.Layout {
         flatMap { line in line.flatMap { run in run.map { CGPoint(x: $0.typographicBounds.rect.maxX + 4, y: $0.typographicBounds.origin.y - 11.5) } } }
     }
 
-    /// range 字目の範囲を、行ごとにまとめたもの
-    func lineRects(_ range: Range<Int>) -> [CGRect] {
-        var rects: [CGRect] = [], start = 0
-        for line in self {
-            let letters = line.flatMap { run in run.map { $0.typographicBounds.rect } }
-            let part = letters.indices.filter { range.contains($0 + start) }.map { letters[$0] }
-            if let first = part.first { rects.append(part.dropFirst().reduce(first) { $0.union($1) }) }
-            start += letters.count
-        }
-        return rects
-    }
 }
 
 /// 新しい字を、地の色で覆ってから見せる。文そのものは描き直さない。
@@ -452,10 +399,11 @@ final class TranscriptArrivals {
     /// 仮の文から替わった発言と、その仮の文
     private var drafts: [AnyHashable: (text: String, at: Date)] = [:]
     /// 新しい行は、終わりのほうにだけ入る
-    private static let tail = 24
+    static let tail = 24
 
-    func note(_ places: [TranscriptPlace], isStill: Bool) {
-        let items = places.suffix(Self.tail).map(\.item), now = Date()
+    /// items は、終わりの tail 行
+    func note(_ items: some Collection<TranscriptItem>, isStill: Bool) {
+        let now = Date()
         defer { last = Dictionary(items.map { ($0.id, $0) }, uniquingKeysWith: { $1 }) }
         guard let last, !isStill else { return }
         // 会議を開いた直後に、前の発言がまとめて入る
@@ -496,6 +444,19 @@ final class TranscriptSlide {
         spring.toValue = 0
         spring.duration = spring.settlingDuration
         layer.add(spring, forKey: nil)
+    }
+
+    /// 実際に見せている所
+    var geometry: ChatFollow.Geometry? {
+        guard let scroll = view?.enclosingScrollView, let document = scroll.documentView else { return nil }
+        return ChatFollow.Geometry(offset: scroll.contentView.bounds.minY, contentHeight: document.frame.height, viewHeight: scroll.contentView.bounds.height)
+    }
+
+    /// 並べ直さずに、見せる所だけを動かす
+    func move(to y: CGFloat) {
+        guard let scroll = view?.enclosingScrollView else { return }
+        scroll.contentView.scroll(to: NSPoint(x: scroll.contentView.bounds.minX, y: y))
+        scroll.reflectScrolledClipView(scroll.contentView)
     }
 
     struct Anchor: NSViewRepresentable {

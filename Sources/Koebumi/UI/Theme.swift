@@ -569,7 +569,7 @@ final class MenuAnchor {
     weak var view: NSView?
 }
 
-private struct MenuAnchorView: NSViewRepresentable {
+struct MenuAnchorView: NSViewRepresentable {
     let anchor: MenuAnchor
     func makeNSView(context: Context) -> NSView {
         let view = NSView()
@@ -599,6 +599,14 @@ enum MenuPresenter {
 
     static func present(_ entries: [MenuEntry], from anchor: MenuAnchor, trailing: Bool) {
         guard let view = anchor.view else { return }
+        let menu = menu(entries)
+        menu.minimumWidth = view.bounds.width
+        let x = trailing ? view.bounds.width - max(menu.size.width, view.bounds.width) : 0
+        let y = view.isFlipped ? view.bounds.height + 4 : -4
+        menu.popUp(positioning: nil, at: NSPoint(x: x, y: y), in: view)
+    }
+
+    static func menu(_ entries: [MenuEntry]) -> NSMenu {
         let menu = NSMenu()
         menu.autoenablesItems = false
         for entry in entries {
@@ -620,10 +628,7 @@ enum MenuPresenter {
                 menu.addItem(item)
             }
         }
-        menu.minimumWidth = view.bounds.width
-        let x = trailing ? view.bounds.width - max(menu.size.width, view.bounds.width) : 0
-        let y = view.isFlipped ? view.bounds.height + 4 : -4
-        menu.popUp(positioning: nil, at: NSPoint(x: x, y: y), in: view)
+        return menu
     }
 }
 

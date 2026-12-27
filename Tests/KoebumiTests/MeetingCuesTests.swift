@@ -634,9 +634,9 @@ extension CueOutcome {
         #expect(glance.shown?.id == 0 && glance.hasNext, "ポインタを載せている間は替えない")
         glance.isHovering = false
         #expect(glance.shown?.id == 1 && !glance.hasNext)
-        // 自分で次を見る
+        // 自分で窓を閉じたら、次に替える
         glance.receive([cue(0), cue(1), cue(2)])
-        glance.showNext()
+        glance.finish()
         #expect(glance.shown?.id == 2)
     }
 

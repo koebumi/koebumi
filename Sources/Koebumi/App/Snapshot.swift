@@ -613,38 +613,38 @@ enum Snapshot {
             }
             /// つまみの下に敷く地
             enum Ground { case wallpaper, white, black }
+            /// 窓に載せているところ、欄を押したところ
+            enum Pointer { case away, over, typing }
             typealias Cues = SnapshotCues
             func edge(_ name: String, _ shown: EdgeHover.Stage, _ controller: MeetingController, content: MeetingContent? = nil, side: EdgeSide = .right, reason: String? = nil,
-                      confirms: Bool = false, cues: MeetingCues? = nil, question: String = "", then later: MeetingCue? = nil, isPinned: Bool = false, guides: Bool = false,
-                      touch: EdgeDock.State.Touch = .none, ground: Ground = .wallpaper, unread: Int? = nil, said: String? = nil, hovers: Bool = false, height: CGFloat = .infinity, isRoom: Bool = false,
-                      act: (MeetingWindowAnswers) -> Void = { _ in }) async {
+                      cues: MeetingCues? = nil, question: String = "", then later: MeetingCue? = nil, isPinned: Bool = false, guides: Bool = false, touch: EdgeDock.State.Touch = .none,
+                      ground: Ground = .wallpaper, unread: Int? = nil, pointer: Pointer = .away, hovers: Bool = false, speaks: Bool = false, opensNotice: Bool = false,
+                      height: CGFloat = .infinity, isRoom: Bool = false) async {
                 let model = MeetingWindowModel(), answers = MeetingWindowAnswers()
                 model.start = controller.startedAt ?? started
                 if let reason { model.stop(because: reason) }
-                model.isConfirming = confirms
                 model.isGuiding = guides
                 cues?.desk.question = question
                 let link = cues.map { MeetingCueLink($0, to: answers) {} }
                 link?.glance.window = shown
                 if let later { link?.glance.receive([Cues.brochures, later]) }
-                act(answers)
                 link?.update()
-                let state = EdgeDock.State(side: side, shown: shown, isPinned: isPinned, isExpanded: shown == .open || touch != .none, touch: touch, room: height)
-                var content = content ?? plain
-                if let said { content.utterances.append(Utterance(id: 9000, speaker: .others, start: 9000, end: 9006, text: said)) }
-                let store = MeetingStore(preview: [(isRoom ? room : live, content)])
-                let tab = EdgeTab(state: state) { MeetingTabContent(controller: controller, model: model) }.padding(.top, shown == .open && reason == nil ? MeetingWindowView.header : shown == .peek && !guides ? 0 : 18)
+                let state = EdgeDock.State(side: side, shown: shown, isPinned: isPinned, isExpanded: shown == .open || touch != .none, touch: touch, room: height, isOverWindow: pointer != .away, isTyping: pointer == .typing)
+                let store = MeetingStore(preview: [(isRoom ? room : live, content ?? Cues.talk(plain, cues?.cues ?? []))])
+                let tab = EdgeTab(state: state) { MeetingTabContent(controller: controller, model: model, answers: answers) }, isCentered = guides || reason != nil
                 let window = EdgeWindow { MeetingWindowView(controller: controller, model: model, answers: answers, store: { store }) }
-                let scene = HStack(alignment: .top, spacing: EdgePlacement.gap) {
-                    if side == .left { tab }
-                    if shown != .closed { window.padding(.top, guides ? 14 : 0) }
-                    if side == .right { tab }
+                let scene = HStack(alignment: isCentered ? .center : .bottom, spacing: EdgePlacement.gap) {
+                    if side == .right, shown != .closed { window }
+                    tab.padding(.bottom, isCentered || shown == .closed ? 0 : EdgePlacement.drop)
+                    if side == .left, shown != .closed { window }
                 }
                 .environmentObject(state)
                 .environment(\.hoversAnswer, hovers)
+                .environment(\.chatSpeaks, speaks)
+                .environment(\.opensChatNotice, opensNotice)
                 .environment(\.meetingsPreview, unread.map { MeetingsPreview(store: store, controller: controller, minutes: MinutesCoordinator(preview: [:]), unread: $0) })
-                let size = NSSize(width: shown == .closed ? 100 : 446, height: shown == .open && reason == nil ? 342 : shown == .peek ? 262 : 200)
-                await render(scene.padding(.top, 12).padding(.horizontal, EdgePlacement.edge).frame(width: size.width, height: size.height, alignment: side == .right ? .topTrailing : .topLeading)
+                let size = NSSize(width: shown == .closed ? 100 : 376, height: shown == .open && reason == nil || shown == .peek && !guides ? 374 : 150)
+                await render(scene.padding(.vertical, 14).padding(.horizontal, EdgePlacement.edge).frame(width: size.width, height: size.height, alignment: side == .right ? .bottomTrailing : .bottomLeading)
                     .background {
                         switch ground {
                         case .wallpaper: SnapshotWallpaper()
@@ -661,7 +661,7 @@ enum Snapshot {
             }
             let idle = Cues.cues(live), brochures = Cues.cues(live, [Cues.brochures])
             let drafting = recorder(live)
-            for (speaker, spans) in Samples.drafts(after: plain.utterances.last?.end ?? 0)[1].1 { drafting.drafts.show(spans, for: speaker) }
+            for (speaker, spans) in Samples.drafts(after: 900)[1].1 { drafting.drafts.show(spans, for: speaker) }
             for (ground, suffix) in [(Ground.wallpaper, ""), (.white, "-on-white"), (.black, "-on-black")] {
                 await edge("closed" + suffix, .closed, quiet(live), ground: ground)
                 await edge("closed-voice" + suffix, .closed, recorder(live), ground: ground)
@@ -670,76 +670,72 @@ enum Snapshot {
             }
             await edge("closed-pressed", .closed, recorder(live), touch: .pressed)
             await edge("closed-left", .closed, recorder(live), side: .left)
+            await edge("closed-notice", .closed, recorder(live), cues: Cues.cues(live, preparation: .blocked(CueKey.missing)))
             await edge("guide", .peek, quiet(live), guides: true)
             await edge("guide-left", .peek, quiet(live), side: .left, guides: true)
-            await edge("open", .open, recorder(live))
-            await edge("open-waiting", .open, quiet(live), content: MeetingContent(), cues: idle)
-            await edge("open-reading-back", .open, recorder(live), cues: idle, unread: 2)
+            await edge("stopped", .open, MeetingController(preview: .idle), reason: reason)
+
+            // 会話
+            let written = t("ブースの場所はどこでしたか", "Where is our booth?")
+            await edge("open", .open, recorder(live), cues: idle)
+            await edge("open-draft", .open, drafting, cues: idle)
+            await edge("open-speaking", .open, recorder(live), cues: idle, speaks: true)
+            await edge("open-left", .open, drafting, side: .left, cues: brochures)
+            await edge("open-hover", .open, recorder(live), cues: idle, isPinned: true, pointer: .over)
+            await edge("open-typing", .open, recorder(live), cues: idle, pointer: .typing)
+            await edge("open-question", .open, recorder(live), cues: idle, question: written, pointer: .typing)
+            await edge("open-back", .open, recorder(live), cues: idle, unread: 2)
+            await edge("open-back-hover", .open, recorder(live), cues: idle, unread: 12, pointer: .over)
+            await edge("open-back-question", .open, recorder(live), cues: idle, question: written, unread: 12, pointer: .typing)
+            await edge("open-off", .open, recorder(live))
+            await edge("open-off-hover", .open, recorder(live), pointer: .over)
             await edge("open-room", .open, recorder(room), content: Samples.inRoom(plain), cues: Cues.cues(room), isRoom: true)
-            await edge("open-draft", .open, drafting, isPinned: true)
-            await edge("open-answer", .open, drafting, cues: brochures)
-            await edge("open-ask", .open, recorder(live), cues: idle, question: t("ブースの場所はどこでしたか", "Where is our booth?"))
-            await edge("open-confirm", .open, recorder(live), confirms: true, cues: idle)
-            await edge("open-confirm-left", .open, recorder(live), side: .left, confirms: true, cues: idle)
-            let hour = Date().addingTimeInterval(-3753)
-            await edge("open-hour", .open, recorder(live, since: hour), cues: idle)
-            await edge("open-hour-thinking", .open, recorder(live, since: hour), cues: Cues.cues(live, [Cues.pending]))
-            await edge("open-hour-next", .open, recorder(live, since: hour), cues: Cues.cues(live, [Cues.brochures]), then: Cues.invoice)
-            await edge("open-hour-missing", .open, recorder(live, since: hour), cues: Cues.cues(live, [Cues.missing]))
+            await edge("open-room-answer", .open, recorder(room), content: Samples.inRoom(plain), cues: Cues.cues(room, [Cues.brochures]), isRoom: true)
+            await edge("open-waiting", .open, quiet(live), content: MeetingContent(), cues: idle)
+            await edge("open-waiting-hover", .open, quiet(live), content: MeetingContent(), cues: idle, pointer: .over)
             await edge("open-waiting-room", .open, quiet(room), content: MeetingContent(), cues: Cues.cues(room), isRoom: true)
             await edge("open-waiting-off", .open, quiet(live), content: MeetingContent())
-            await edge("open-hover", .open, drafting, cues: brochures, hovers: true)
-            await edge("answer-hover", .peek, recorder(live), cues: brochures, hovers: true)
-            await edge("open-back", .open, recorder(live), cues: Cues.cues(live, [Cues.brochures]), act: { $0.actions.talk() })
-            await edge("open-reading-answer", .open, recorder(live), cues: Cues.cues(live, [Cues.brochures]), unread: 2, act: { $0.actions.talk() })
-            await edge("open-asking", .open, drafting, cues: Cues.cues(live, [Cues.asking]))
-            await edge("open-asking-long", .open, drafting, cues: Cues.cues(live, [Cues.askingLong]))
-            await edge("open-asked-missing", .open, drafting, cues: Cues.cues(live, [Cues.askedMissing]))
-            await edge("open-room-answer", .open, recorder(room), content: Samples.inRoom(plain), cues: Cues.cues(room, [Cues.brochures]), isRoom: true)
-            await edge("open-low", .open, drafting, cues: brochures, height: 210)
-            await edge("open-low-warning", .open, recorder(live, [.noMicrophone]), cues: brochures, height: 210)
-            await edge("open-low-outside", .open, recorder(live, [.noMicrophone]), cues: Cues.cues(live, [Cues.invoice]), height: 210)
-            await edge("open-low-long", .open, recorder(live, [.noMicrophone]), cues: Cues.cues(live, [Cues.long]), height: 210)
-            var cutOff = Cues.long
-            cutOff.outcome.completed = nil
-            await edge("open-low-crowded", .open, recorder(live, [.noMicrophone]), cues: Cues.cues(live, [cutOff], pause: Cues.budget), height: 210)
-            await edge("open-low-writing", .open, recorder(live, [.noMicrophone]), cues: Cues.cues(live, [Cues.writing]), height: 210)
-            await edge("open-warning", .open, recorder(live, [.noSystemAudio]), cues: idle)
-            await edge("open-left", .open, drafting, side: .left, cues: brochures)
-            await edge("stopped", .open, MeetingController(preview: .idle), reason: reason)
-            await edge("answer", .peek, recorder(live), cues: brochures)
-            await edge("answer-left", .peek, recorder(live), side: .left, cues: brochures)
-            await edge("open-warning-answer", .open, recorder(live, [.noSystemAudio]), cues: brochures)
-            await edge("answer-warning", .peek, recorder(live, [.noSystemAudio]), cues: brochures)
-            await edge("open-warnings-long", .open, recorder(live, [.noMicrophone, .noSystemAudio, .lowDisk]), cues: Cues.cues(live, [Cues.long]))
-            await edge("open-long", .open, drafting, cues: Cues.cues(live, [Cues.long]))
-            await edge("answer-long", .peek, recorder(live), cues: Cues.cues(live, [Cues.long]))
-            await edge("open-next-thinking", .open, drafting, cues: Cues.cues(live, [Cues.brochures, Cues.thinking]))
-            await edge("answer-next-thinking", .peek, recorder(live), cues: Cues.cues(live, [Cues.brochures, Cues.thinking]))
-            await edge("open-thinking", .open, recorder(live), cues: Cues.cues(live, [Cues.pending]), said: Cues.said)
-            await edge("open-only-failed", .open, drafting, cues: Cues.cues(live, [Cues.failed]))
-            await edge("open-outside", .open, drafting, cues: Cues.cues(live, [Cues.invoice]))
-            await edge("open-missing", .open, drafting, cues: Cues.cues(live, [Cues.missing]))
-            // 答えが長くても、警告が重なっても、確かめてほしい印は見える
-            await edge("open-outside-long", .open, drafting, cues: Cues.cues(live, [Cues.taxes]))
-            await edge("answer-outside-long", .peek, recorder(live), cues: Cues.cues(live, [Cues.taxes]))
-            await edge("answer-writing-long", .peek, recorder(live), cues: Cues.cues(live, [Cues.taxesWriting]))
-            await edge("answer-outside-warning", .peek, recorder(live, [.noSystemAudio]), cues: Cues.cues(live, [Cues.taxes]))
-            await edge("open-outside-crowded", .open, recorder(live, [.noMicrophone, .noSystemAudio]), cues: Cues.cues(live, [Cues.taxes, Cues.thinking]))
-            // 質問に答える部品の、ほかの状態
-            for (name, cues) in [
-                ("off", Cues.cues(live, Cues.answers, isOn: false)), ("reading", Cues.cues(live, preparation: .reading)), ("thinking", Cues.cues(live, [Cues.booth, Cues.thinking])),
-                ("no-key", Cues.cues(live, preparation: .blocked(CueKey.missing))), ("no-materials", Cues.cues(live, materials: Cues.noMaterials, preparation: .noMaterials)),
-                ("budget", Cues.cues(live, [Cues.booth], pause: Cues.budget)), ("failed", Cues.cues(live, [Cues.booth, Cues.failed])), ("unchecked", Cues.cues(live, failure: Cues.unchecked)),
-                ("deaf", Cues.cues(live, hearingProblem: Cues.deaf)), ("catching-up", Cues.cues(live, isCatchingUp: true)), ("full", Cues.cues(live, Cues.asked)),
-            ] { await edge("cues-" + name, .open, recorder(live), cues: cues) }
-            for (name, cue) in [("outside", Cues.invoice), ("missing", Cues.missing), ("writing", Cues.writing), ("conversation", Cues.booth)] {
-                await edge("answer-" + name, .peek, recorder(live), cues: Cues.cues(live, [cue]))
+
+            // 会話の中の答え
+            for (name, list) in [("answer", [Cues.brochures]), ("long", [Cues.long]), ("lacking", [Cues.lacking]), ("thinking", [Cues.booth, Cues.pending]), ("writing", [Cues.writing]), ("cut-off", [Cues.cutOff]),
+                                 ("outside", [Cues.invoice]), ("outside-long", [Cues.taxes]), ("missing", [Cues.missing]), ("failed", [Cues.failed]), ("two", [Cues.booth, Cues.brochures]),
+                                 ("asking", [Cues.brochures, Cues.asking]), ("asked", [Cues.askedAnswer]), ("asked-missing", [Cues.askedMissing]), ("asking-long", [Cues.askingLong]), ("word", [Cues.word])] {
+                await edge("open-" + name, .open, recorder(live), cues: Cues.cues(live, list))
             }
+            await edge("open-answer-hover", .open, recorder(live), cues: brochures, pointer: .over, hovers: true)
+            await edge("open-long-hover", .open, recorder(live), cues: Cues.cues(live, [Cues.long]), pointer: .over, hovers: true)
+            await edge("open-back-answer", .open, recorder(live), cues: Cues.cues(live, [Cues.booth, Cues.brochures]), unread: 2)
+            await edge("open-unchecked", .open, recorder(live), cues: Cues.cues(live, [Cues.uncheckedCue], failure: Cues.unchecked))
+            await edge("open-reading", .open, recorder(live), cues: Cues.cues(live, preparation: .reading))
+            await edge("open-catching-up", .open, recorder(live), cues: Cues.cues(live, isCatchingUp: true), pointer: .typing)
+
+            // 知らせ
+            await edge("open-warning", .open, recorder(live, [.noSystemAudio]), cues: idle)
+            await edge("open-warning-whole", .open, recorder(live, [.noSystemAudio]), cues: idle, opensNotice: true)
+            await edge("open-warning-answer", .open, recorder(live, [.noSystemAudio]), cues: Cues.cues(live, [Cues.long]))
+            for (name, cues) in [("no-key", Cues.cues(live, preparation: .blocked(CueKey.missing))), ("no-materials", Cues.cues(live, materials: Cues.noMaterials, preparation: .noMaterials)),
+                                 ("budget", Cues.cues(live, [Cues.booth], pause: Cues.budget)), ("deaf", Cues.cues(live, hearingProblem: Cues.deaf)), ("full", Cues.cues(live, Cues.asked))] {
+                await edge("open-" + name, .open, recorder(live), cues: cues)
+                await edge("open-\(name)-whole", .open, recorder(live, name == "budget" ? [.noMicrophone] : []), cues: cues, opensNotice: true)
+            }
+            // 低い画面。答えが長くても、警告が重なっても、確かめてほしい印は見える
+            await edge("open-low", .open, drafting, cues: brochures, height: 210)
+            for (name, cue) in [("long", Cues.long), ("outside", Cues.taxes), ("writing", Cues.taxesWriting)] {
+                let cues = Cues.cues(live, [cue], pause: Cues.budget)
+                await edge("open-low-" + name, .open, recorder(live, [.noMicrophone]), cues: cues, height: 210)
+                await edge("open-low-\(name)-hover", .open, recorder(live, [.noMicrophone]), cues: cues, pointer: .over, height: 210)
+            }
+
+            // 窓を閉じている間の答え
+            for (name, cue) in [("answer", Cues.brochures), ("answer-long", Cues.long), ("answer-lacking", Cues.lacking), ("answer-outside", Cues.invoice), ("answer-outside-long", Cues.taxes), ("answer-writing", Cues.writing),
+                                ("answer-missing", Cues.missing), ("answer-conversation", Cues.booth)] {
+                await edge(name, .peek, recorder(live), cues: Cues.cues(live, [cue]))
+            }
+            await edge("answer-left", .peek, recorder(live), side: .left, cues: brochures)
+            await edge("answer-hover", .peek, recorder(live), cues: brochures, hovers: true)
+            await edge("answer-low", .peek, recorder(live, [.noSystemAudio]), cues: Cues.cues(live, [Cues.taxes]), height: 150)
             // 読んでいる間に、次の答えが届いた
-            let next = Cues.cues(live, [Cues.brochures])
-            await edge("answer-next", .peek, recorder(live), cues: next, then: Cues.invoice)
-            await edge("open-next", .open, drafting, cues: next, then: Cues.invoice)
+            await edge("answer-next", .peek, recorder(live), cues: Cues.cues(live, [Cues.brochures]), then: Cues.invoice)
             let icons = HStack(spacing: 24) {
                 ForEach([false, true], id: \.self) { records in
                     Image(nsImage: KoebumiMark.menuBarImage(mouth: .closed, recordsMeeting: records))

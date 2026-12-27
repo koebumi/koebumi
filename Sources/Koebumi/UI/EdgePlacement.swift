@@ -42,6 +42,10 @@ enum EdgePlacement {
     static let gap: CGFloat = 8
     /// 窓の上下の端は、つまみの真ん中からこれより近づけない。画面の隅でも、窓がつまみの横にある
     static let overlap: CGFloat = 24
+    /// 下の端をそろえる窓を、取っ手を除いたつまみの下の端より、どれだけ下まで出すか
+    static let drop: CGFloat = 16
+    /// 下の端をそろえた低い窓を、つまみの真ん中より、これだけ上まで掛ける
+    static let least: CGFloat = 10
     /// 離したつまみが、端に着くまでの時間
     static let settleTime = 0.42
 
@@ -106,15 +110,20 @@ enum EdgePlacement {
     }
 
     /// 窓の場所。画面からはみ出す分は、窓だけをずらす。
-    /// lead は、窓の上の端を、つまみの上の端よりどれだけ高く置くか（文が増えても、読んでいる所が動かない）。nil なら、真ん中をつまみにそろえる
-    static func window(_ size: CGSize, tab: CGRect, side: EdgeSide, in visible: CGRect, lead: CGFloat? = nil) -> CGRect {
+    /// full は、下の端をそろえる窓の高さ。その高さの窓を、下の端がつまみより少し下に来るように置き、低い窓も同じ所にそろえる。nil なら、真ん中をつまみにそろえる
+    static func window(_ size: CGSize, tab: CGRect, side: EdgeSide, in visible: CGRect, full: CGFloat? = nil) -> CGRect {
         let anchor = tab.maxY - min(tab.height, EdgeTabMetrics.height) / 2
         let highest = visible.maxY - windowMargin, lowest = visible.minY + windowMargin + size.height
         // 画面より高い窓は、上をそろえる
-        var maxY = min(highest, max(lead.map { tab.maxY + $0 } ?? anchor + size.height / 2, lowest))
-        // つまみの横から離さない。上の端をつまみに合わせた窓は、低くても横にある
-        let inset = min(overlap, size.height / 2)
-        if lead == nil { maxY = min(max(maxY, anchor + inset), anchor + size.height - inset) }
+        var maxY = min(highest, max(anchor + size.height / 2, lowest))
+        if var full {
+            full = min(full, highest - visible.minY - windowMargin)
+            let foot = tab.maxY - min(tab.height, EdgeTabMetrics.height) - drop
+            maxY = min(max(foot, visible.minY + windowMargin), highest - full) + size.height
+        }
+        // つまみの横から離さない。下の端をそろえた低い窓は、横から外れるときだけ上げる
+        let inset = min(full == nil ? overlap : least, size.height / 2)
+        maxY = min(max(maxY, anchor + inset), anchor + size.height - inset)
         var frame = CGRect(x: side == .right ? tab.minX - gap - size.width : tab.maxX + gap, y: maxY - size.height, width: size.width, height: size.height)
         // 狭い画面では、下中央の音声バーと重なる。つまみの横にいられる範囲で、上へずらす
         let bar = MeetingNoticePlacement.voiceBarArea(in: visible)

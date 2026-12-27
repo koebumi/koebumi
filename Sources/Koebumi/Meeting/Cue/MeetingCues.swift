@@ -183,7 +183,7 @@ final class MeetingCues: ObservableObject {
     let settings: SettingsStore
     let materials: CueMaterialStore
     let desk = CueDesk()
-    /// 失敗を見た札。端の窓でその案内を閉じたか、「質問への答え」のタブを開いた
+    /// 失敗を見た札。「質問への答え」のタブを開いたときに増える
     @Published private(set) var dismissed: Set<Int> = []
     private let dependencies: Dependencies
     private var engine: (any CueAnswering)?
@@ -245,8 +245,6 @@ final class MeetingCues: ObservableObject {
         let shown = shown
         return shown.first { $0.outcome.error != nil && !dismissed.contains($0.id) && (!$0.isAutomatic || $0.id == shown[0].id) }
     }
-    /// 失敗の案内を 1 つ閉じた。ほかにも失敗があれば、次にそれを知らせる
-    func dismissFailure(_ id: Int) { dismissed.insert(id) }
     /// 失敗を全部見た
     func dismissFailures() { dismissed = Set(shown.filter { $0.outcome.error != nil }.map(\.id)) }
     /// 相手の発言が、質問かを確かめている

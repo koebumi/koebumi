@@ -1,6 +1,6 @@
 import SwiftUI
 
-// 書き起こしの行の見た目。大きいページ（録音中・終わった会議）と、端の窓で、同じ決まりにそろえる
+// 書き起こしの行の見た目。録音中のページと、終わった会議で、同じ決まりにそろえる
 
 extension EnvironmentValues {
     /// 画像の書き出しで、仮の文が伸びる途中を描くときの、前の文
@@ -60,13 +60,9 @@ enum TranscriptStyle {
     /// 時刻の右の端から、文の左の端まで
     static let gutter: CGFloat = 4, inset: CGFloat = 12
     static let radius: CGFloat = 12
-    /// 狭い窓
-    static let compactInset: CGFloat = 14, compactGap: CGFloat = 9
-    /// 13.5 pt の字を、21.6 pt の行に置く
-    static let compactLeading: CGFloat = 5.6
 }
 
-/// 文。仮の文も確定した文も、同じ字・行の間・色で置く。大きいページでは、仮の文を終わりの印で見分ける（薄い字は、いちばん読みたい今の話が読みにくい）
+/// 文。仮の文も確定した文も、同じ字・行の間・色で置く。仮の文は、終わりの印で見分ける（薄い字は、いちばん読みたい今の話が読みにくい）
 private struct TranscriptText: View {
     var text: String
     var isMine: Bool
@@ -76,8 +72,6 @@ private struct TranscriptText: View {
     var old: String?
     /// 読み返している間は、字を動かさない
     var isStill = false
-    @Environment(\.isCompactTranscript) private var isCompact
-    @Environment(\.askedQuestions) private var asked
     /// 仮の文から替わった行は、出たときの文と比べる。後から old が消えても、動きを途中で止めない
     @State private var start: String?
 
@@ -86,50 +80,20 @@ private struct TranscriptText: View {
         _start = State(initialValue: old)
     }
 
-    private var ground: Color { isMine && !isCompact ? TranscriptStyle.mine : Palette.panel }
-    /// 答えを考えている質問の範囲
-    private var question: Range<Int>? {
-        guard isCompact, !isDraft, !isMine, let found = asked.lazy.compactMap({ text.range(of: $0) }).first else { return nil }
-        return text.distance(from: text.startIndex, to: found.lowerBound)..<text.distance(from: text.startIndex, to: found.upperBound)
-    }
+    private var ground: Color { isMine ? TranscriptStyle.mine : Palette.panel }
 
     var body: some View {
         (mark.map { Text($0.highlighted(text)) } ?? Text(verbatim: text))
-            .font(.ui(isCompact ? 13.5 : 14.5))
-            .lineSpacing(isCompact ? TranscriptStyle.compactLeading : 6)
-            .foregroundStyle(!isCompact ? Palette.text : isMine ? Palette.textSecondary : EdgePalette.say)
+            .font(.ui(14.5))
+            .lineSpacing(6)
+            .foregroundStyle(Palette.text)
             .fixedSize(horizontal: false, vertical: true)
             .overlayPreferenceValue(Text.LayoutKey.self) { layouts in
                 if let layout = layouts.first, isDraft || start != nil {
                     FreshInkVeil(text: text, layout: layout, ground: ground, old: isDraft ? old : start, isStill: isStill,
-                                 hasMark: isDraft && !isCompact, losesMark: !isDraft && !isCompact && start?.isEmpty == false)
+                                 hasMark: isDraft, losesMark: !isDraft && start?.isEmpty == false)
                 }
             }
-            .backgroundPreferenceValue(Text.LayoutKey.self) { layouts in
-                if let layout = layouts.first, let question { QuestionMark(text: layout, range: question) }
-            }
-            .padding(.vertical, isCompact ? TranscriptStyle.compactLeading / 2 : 0)
-    }
-}
-
-/// 答えを考えている質問の、緑の地。左から付く
-private struct QuestionMark: View {
-    var text: Text.LayoutKey.Value.Element
-    var range: Range<Int>
-
-    var body: some View {
-        GeometryReader { place in
-            let origin = place[text.origin]
-            ForEach(Array(text.layout.lineRects(range).enumerated()), id: \.offset) { _, line in
-                RoundedRectangle(cornerRadius: 4, style: .continuous)
-                    .fill(EdgePalette.question)
-                    .frame(width: line.width, height: line.height)
-                    .edgePlays(.answer, 0.5, onAppear: true, wipes: true) { EdgeLook(wipe: EdgeEase.out($0 / 0.5)) }
-                    .offset(x: origin.x + line.minX, y: origin.y + line.minY)
-            }
-        }
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
     }
 }
 
@@ -151,7 +115,6 @@ struct TranscriptItemView: View {
     /// 替わる前の仮の文。新しい行では空
     var draft: String?
     var isStill = false
-    @Environment(\.isCompactTranscript) private var isCompact
 
     var body: some View {
         switch place.item {
@@ -170,19 +133,13 @@ struct TranscriptItemView: View {
                 .accessibilityHidden(true)
         case .missed(_, let missed):
             MissedRowView(missed: missed)
-                .padding(.leading, isCompact ? 0 : TranscriptStyle.time + TranscriptStyle.gutter + TranscriptStyle.inset)
-                .padding(.top, isCompact ? TranscriptStyle.compactGap : 14)
+                .padding(.leading, TranscriptStyle.time + TranscriptStyle.gutter + TranscriptStyle.inset)
+                .padding(.top, 14)
         }
     }
 
-    @ViewBuilder
     private func line(_ voice: TranscriptVoice, _ start: TimeInterval, id: Int?, copies text: String?, @ViewBuilder content: () -> some View) -> some View {
-        if isCompact {
-            // 端の窓では、左にそろえた地の文だけにする。自分の発言は、字の濃さで見分ける
-            content().frame(maxWidth: .infinity, alignment: .leading).padding(.top, TranscriptStyle.compactGap)
-        } else {
-            PageTranscriptLine(id: id, voice: voice, start: start, starts: place.starts, ends: place.ends, isCurrent: mark?.current != nil, copies: text, content: content)
-        }
+        PageTranscriptLine(id: id, voice: voice, start: start, starts: place.starts, ends: place.ends, isCurrent: mark?.current != nil, copies: text, content: content)
     }
 }
 

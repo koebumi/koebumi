@@ -290,33 +290,26 @@ struct CueFacts: View {
     }
 }
 
-/// 送れない理由と失敗。右の列と端の窓の、両方で見せる
+/// 送れない理由と失敗。右の列で見せる
 struct CueNotices: View {
     @ObservedObject var cues: MeetingCues
     @ObservedObject var materials: CueMaterialStore
-    /// 端の窓では、議事録の画面を開く。資料やキーは、そこで直す。札の地を付けず、質問は答えと同じ所に出す
-    var openPage: (@MainActor () -> Void)?
     var showMaterials: @MainActor () -> Void = {}
-    private var isEdge: Bool { openPage != nil }
     @EnvironmentObject private var navigation: Navigation
 
     var body: some View {
         if cues.preparation == .noMaterials {
-            CueNotice(text: (isEdge ? "" : materials.unreadable.map { $0 + "\n" } ?? "") + CueMaterialStore.needed, isEdge: isEdge) {
-                page ?? AnyView(Button(t("資料を足す", "Add documents")) { CueMaterialsList.choose(materials) }.buttonStyle(.aside(compact: true)))
-                if !isEdge {
-                    Button(t("設定を開く", "Open Settings")) {
-                        navigation.go(.engines, to: .setting(t("資料にないことは、一般的な知識で答える", "Use general knowledge when documents don’t have it")))
-                    }
-                    .buttonStyle(.aside(compact: true))
+            CueNotice(text: (materials.unreadable.map { $0 + "\n" } ?? "") + CueMaterialStore.needed) {
+                Button(t("資料を足す", "Add documents")) { CueMaterialsList.choose(materials) }.buttonStyle(.aside(compact: true))
+                Button(t("設定を開く", "Open Settings")) {
+                    navigation.go(.engines, to: .setting(t("資料にないことは、一般的な知識で答える", "Use general knowledge when documents don’t have it")))
                 }
+                .buttonStyle(.aside(compact: true))
                 if !materials.items.isEmpty { again }
             }
         } else if case .blocked(let reason) = cues.preparation {
-            CueNotice(text: reason, isEdge: isEdge) {
-                if let page {
-                    page
-                } else if reason == CueKey.missing {
+            CueNotice(text: reason) {
+                if reason == CueKey.missing {
                     Button(t("AI エンジンを開く", "Open AI engines")) { navigation.go(.engines) }.buttonStyle(.aside(compact: true))
                 } else {
                     Button(t("資料を見る", "Show documents"), action: showMaterials).buttonStyle(.aside(compact: true))
@@ -324,35 +317,22 @@ struct CueNotices: View {
                 again
             }
         } else if let pause = cues.pause {
-            CueNotice(text: pause.reason, isEdge: isEdge) {
-                if let link = pause.link { Link(t("OpenAI のページを開く", "Open OpenAI"), destination: link).cueNoticeStyle(isEdge) }
-                if pause.isSpending { Button(t("続ける", "Continue")) { cues.keepSpending() }.cueNoticeStyle(isEdge) }
+            CueNotice(text: pause.reason) {
+                if let link = pause.link { Link(t("OpenAI のページを開く", "Open OpenAI"), destination: link).buttonStyle(.aside(.secondary, compact: true)) }
+                if pause.isSpending { Button(t("続ける", "Continue")) { cues.keepSpending() }.buttonStyle(.aside(.secondary, compact: true)) }
                 if pause.canResume { again }
             }
         } else if let problem = cues.hearingProblem {
-            CueNotice(text: t("発言を聞き取れないので、自動では答えられません。", "Can’t hear what’s said, so nothing is answered automatically. ") + problem, lines: 4, isEdge: isEdge) { page }
+            CueNotice(text: t("発言を聞き取れないので、自動では答えられません。", "Can’t hear what’s said, so nothing is answered automatically. ") + problem, lines: 4) {}
         } else if let failure = cues.failure {
-            CueNotice(text: (isEdge ? t("確かめられませんでした。", "Couldn’t check this. ") : t("「\(failure.question)」を確かめられませんでした。", "Couldn’t check “\(failure.question)”. ")) + failure.reason,
-                      question: failure.question, lines: 4, isEdge: isEdge) {
-                Button(t("送り直す", "Send again")) { cues.retry(failure.cue) }.cueNoticeStyle(isEdge)
-                Button(t("閉じる", "Dismiss")) { cues.failure = nil }.cueNoticeStyle(isEdge, isGhost: true)
+            CueNotice(text: t("「\(failure.question)」を確かめられませんでした。", "Couldn’t check “\(failure.question)”. ") + failure.reason, lines: 4) {
+                Button(t("送り直す", "Send again")) { cues.retry(failure.cue) }.buttonStyle(.aside(.secondary, compact: true))
+                Button(t("閉じる", "Dismiss")) { cues.failure = nil }.buttonStyle(.aside(.ghost, compact: true))
             }
-        } else if isEdge, let cue = cues.unseenFailure, let error = cue.outcome.error {
-            // 右の列では、失敗は札の中に出る
-            CueNotice(text: t("答えられませんでした。", "Couldn’t answer this. ") + error, question: cue.question, lines: 4, isEdge: true) {
-                if cues.canAsk { Button(t("送り直す", "Send again")) { cues.retry(cue.id) }.cueNoticeStyle(true) }
-                Button(t("閉じる", "Dismiss")) { cues.dismissFailure(cue.id) }.cueNoticeStyle(true, isGhost: true)
-            }
-        } else if isEdge, let problem = cues.askingProblem {
-            // 右の列では、欄の下に出る
-            CueNotice(text: problem, isEdge: true) {}
         }
     }
 
-    private var again: some View { Button(t("もう一度", "Try again")) { cues.resume() }.cueNoticeStyle(isEdge, isGhost: true) }
-    private var page: AnyView? {
-        openPage.map { AnyView(Button(t("議事録の画面を開く", "Open the meeting"), action: $0).cueNoticeStyle(true)) }
-    }
+    private var again: some View { Button(t("もう一度", "Try again")) { cues.resume() }.buttonStyle(.aside(.ghost, compact: true)) }
 }
 
 /// 答えの一覧。読んでいる所を、新しい答えで動かさない。
@@ -665,36 +645,13 @@ struct CueMark: View {
     }
 }
 
-private extension View {
-    /// 案内のボタン。端の窓では、見出しのボタンと同じ形にする
-    @ViewBuilder func cueNoticeStyle(_ isEdge: Bool, isGhost: Bool = false) -> some View {
-        if isEdge { buttonStyle(EdgeButtonStyle(kind: isGhost ? .plain : .outline)) } else { buttonStyle(.aside(isGhost ? .ghost : .secondary, compact: true)) }
-    }
-}
-
 /// 列の中に置く案内。幅が狭いので、ボタンは文の下に置く
 private struct CueNotice<Buttons: View>: View {
     var text: String
-    /// 失敗した質問。端の窓だけで、文の上に出す
-    var question: String? = nil
     var lines: Int? = nil
-    var isEdge = false
     @ViewBuilder var buttons: Buttons
 
     var body: some View {
-        if isEdge {
-            VStack(alignment: .leading, spacing: 0) {
-                if let question { CueQuestion(text: question).padding(.bottom, 4) }
-                EdgeAlertLine(text: text, lines: lines)
-                FlowLayout(spacing: 6) { buttons.padding(.top, 8) }.padding(.leading, 23)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-        } else {
-            card
-        }
-    }
-
-    private var card: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 EdgeAlertBadge(size: 16).alignmentGuide(.firstTextBaseline) { $0[.bottom] - 3.5 }.accessibilityHidden(true)

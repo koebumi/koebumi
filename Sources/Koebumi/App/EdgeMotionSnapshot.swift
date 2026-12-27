@@ -16,10 +16,8 @@ enum EdgeMotionSnapshot {
             await render(grabbing(side), "motion-grab" + suffix, NSSize(width: 520, height: 300))
             await render(opening(side), "motion-open" + suffix, windowsSize(8))
             await render(answering(side), "motion-answer" + suffix, windowsSize(8))
-            await render(confirming(side), "motion-confirm" + suffix, windowsSize(4))
         }
         await render(writing(), "motion-text", windowsSize(6))
-        await render(marking(), "motion-question", windowsSize(4))
     }
 
     // MARK: 窓
@@ -28,15 +26,12 @@ enum EdgeMotionSnapshot {
         var time: Double
         var moments: [EdgeReveal.Kind: Double] = [:]
         var pose = EdgeWindowPose.rest
-        var isConfirming = false
         var cues: [MeetingCue] = []
         /// 話している文と、その前の文
         var draft: (old: String, new: String)?
-        /// 最後の発言。質問の印を見るとき
-        var last: String?
     }
 
-    private static let cell = NSSize(width: 446, height: 350)
+    private static let cell = NSSize(width: 376, height: 390)
     private static func windowsSize(_ count: Int) -> NSSize { NSSize(width: cell.width * Double(min(4, count)), height: cell.height * Double((count + 3) / 4)) }
 
     private static func windows(_ frames: [WindowFrame], _ side: EdgeSide) -> AnyView {
@@ -48,20 +43,15 @@ enum EdgeMotionSnapshot {
     }
 
     private static func window(_ frame: WindowFrame, _ side: EdgeSide) -> some View {
-        let live = Samples.meeting(stage: .recording), store = {
-            var content = Samples.content(minutes: false)
-            if let last = frame.last { content.utterances.append(Utterance(id: 9000, speaker: .others, start: 9000, end: 9006, text: last)) }
-            return MeetingStore(preview: [(live, content)])
-        }()
+        let live = Samples.meeting(stage: .recording), store = MeetingStore(preview: [(live, SnapshotCues.talk(Samples.content(minutes: false), frame.cues))])
         let controller = MeetingController(preview: .recording, meetingID: live.id, startedAt: Date().addingTimeInterval(-754)), model = MeetingWindowModel(), answers = MeetingWindowAnswers()
         (controller.levels.me, controller.levels.others) = (0.1, 0.62)
         model.start = controller.startedAt
-        model.isConfirming = frame.isConfirming
         if let draft = frame.draft { controller.drafts.show([DraftSpan(id: 1, start: 9000, end: 9002, text: draft.new)], for: .others) }
         let link = MeetingCueLink(SnapshotCues.cues(live, frame.cues), to: answers) {}
         let state = EdgeDock.State(side: side, shown: .open, isExpanded: true)
-        let tab = tab(TabFrame(time: 0, motion: resting(expanded: true), isExpanded: true), side, controller, model).padding(.top, MeetingWindowView.header)
-        return HStack(alignment: .top, spacing: EdgePlacement.gap) {
+        let tab = tab(TabFrame(time: 0, motion: resting(expanded: true), isExpanded: true), side, controller, model, answers).padding(.bottom, EdgePlacement.drop)
+        return HStack(alignment: .bottom, spacing: EdgePlacement.gap) {
             if side == .left { tab }
             EdgeWindow(pose: frame.pose) { MeetingWindowView(controller: controller, model: model, answers: answers, store: { store }) }
             if side == .right { tab }
@@ -78,7 +68,7 @@ enum EdgeMotionSnapshot {
     }
 
     private static func opening(_ side: EdgeSide) -> AnyView {
-        let goal = CGRect(x: 0, y: 0, width: EdgeWindowMetrics.width, height: MeetingWindowView.height), anchor = goal.maxY - MeetingWindowView.header - EdgeTabMetrics.height / 2
+        let goal = CGRect(x: 0, y: 0, width: EdgeWindowMetrics.width, height: MeetingWindowView.height), anchor = goal.minY + EdgePlacement.drop + EdgeTabMetrics.grip + EdgeTabMetrics.height / 2
         return windows([0.03, 0.07, 0.12, 0.18, 0.25, 0.33, 0.45, 0.8].map { time in
             var motion = EdgeWindowMotion()
             motion.open()
@@ -90,27 +80,13 @@ enum EdgeMotionSnapshot {
 
     /// 質問を送って、答えが届くまで
     private static func answering(_ side: EdgeSide) -> AnyView {
-        windows([0.08, 0.2, 0.32].map { WindowFrame(time: $0, moments: [.sending: $0, .thinking: $0], cues: [SnapshotCues.asking]) }
+        windows([0.08, 0.2, 0.32].map { WindowFrame(time: $0, moments: [.sending: $0], cues: [SnapshotCues.asking]) }
             + [0.06, 0.18, 0.3, 0.42, 0.8].map { WindowFrame(time: $0, moments: [.answer: $0], cues: [SnapshotCues.askedAnswer]) }, side)
-    }
-
-    private static func confirming(_ side: EdgeSide) -> AnyView {
-        windows([0.05, 0.12, 0.2, 0.5].map { time in
-            var share = EdgeSpring(0, 0.3, 0.82)
-            share.go(1)
-            for _ in 0..<Int((time / EdgeEase.tick).rounded()) { share.step(EdgeEase.tick) }
-            return WindowFrame(time: time, moments: [.confirming: share.value], isConfirming: true, cues: [SnapshotCues.brochures])
-        }, side)
     }
 
     private static func writing() -> AnyView {
         let old = t("では、来週の月曜までに", "Then by next Monday"), new = t("では、来週の月曜までに原稿をまとめて、火曜に印刷所へ", "Then by next Monday I’ll finish the copy and send it to")
         return windows([0.03, 0.09, 0.15, 0.24, 0.35, 0.6].map { WindowFrame(time: $0, moments: [.ink: $0], draft: (old, new)) }, .right)
-    }
-
-    /// 答えを考えている質問に、緑の地が付くまで
-    private static func marking() -> AnyView {
-        windows([0.05, 0.12, 0.25, 0.5].map { WindowFrame(time: $0, moments: [.answer: $0], cues: [SnapshotCues.pending], last: SnapshotCues.said) }, .right)
     }
 
     // MARK: つまみ
@@ -197,9 +173,9 @@ enum EdgeMotionSnapshot {
         .frame(width: tabSize.width, height: tabSize.height).background(SnapshotWallpaper()))
     }
 
-    private static func tab(_ frame: TabFrame, _ side: EdgeSide, _ controller: MeetingController, _ model: MeetingWindowModel) -> some View {
+    private static func tab(_ frame: TabFrame, _ side: EdgeSide, _ controller: MeetingController, _ model: MeetingWindowModel, _ answers: MeetingWindowAnswers? = nil) -> some View {
         let state = EdgeDock.State(side: side, shown: .closed, isExpanded: frame.isExpanded, touch: .none, light: frame.light)
-        return EdgeTab(state: state, pose: frame.motion.pose(side), side: side) { MeetingTabContent(controller: controller, model: model) }.environmentObject(state)
+        return EdgeTab(state: state, pose: frame.motion.pose(side), side: side) { MeetingTabContent(controller: controller, model: model, answers: answers ?? MeetingWindowAnswers()) }.environmentObject(state)
     }
 
     /// つかんで、向かいの端の近くで離す

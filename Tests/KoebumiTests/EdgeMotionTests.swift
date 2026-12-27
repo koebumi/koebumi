@@ -493,22 +493,19 @@ private extension EdgeWindowMotion { var rested: Self? { var copy = self; return
     @Test func どの動きも終わりには落ち着いた形になる() {
         #expect(EdgeReveal.openingRow(5, EdgeReveal.openingTime) == EdgeLook())
         #expect(EdgeReveal.opening(1, 0) == 0 && EdgeReveal.opening(EdgeReveal.rowOrder(9), EdgeReveal.openingTime) == 1)
-        for delay in [EdgeReveal.wipeDelays.headline, EdgeReveal.wipeDelays.points] { #expect(EdgeReveal.wipe(delay + EdgeReveal.wipeTime, after: delay).wipe > 0.999 && EdgeReveal.wipe(delay, after: delay).wipe == 0) }
-        #expect(EdgeReveal.flight(0).share == 0 && EdgeReveal.flight(0.38).share == 1 && EdgeReveal.flight(0.19).lift > 9)
-        #expect(EdgeReveal.header(0) == EdgeLook() && EdgeReveal.header(1).opacity == 0)
-        for order in 0..<2 { #expect(EdgeReveal.confirmButton(0, order).opacity == 0 && EdgeReveal.confirmButton(1, order).opacity == 1) }
+        for delay in [0, 0.1] { #expect(EdgeReveal.wipe(delay + EdgeReveal.wipeTime, after: delay).wipe > 0.999 && EdgeReveal.wipe(delay, after: delay).wipe == 0) }
         // 動きを減らす設定では、位置と大きさを変えない
-        #expect(EdgeReveal.confirmButton(0.5, 0).calm.scale == 1 && EdgeReveal.openingRow(0, 0.1).calm.y == 0)
+        #expect(EdgeReveal.openingRow(0, 0.1).y != 0 && EdgeReveal.openingRow(0, 0.1).calm.y == 0)
     }
 
     @Test func 前の行を並べ直しても動かさない() {
-        func place(_ id: Int, _ speaker: Utterance.Speaker = .others) -> TranscriptPlace {
-            TranscriptPlace(item: .row(TranscriptRow(utterance: Utterance(id: id, speaker: speaker, start: Double(id), end: Double(id) + 1, text: "文 \(id)"), showsSpeaker: true)))
+        func place(_ id: Int, _ speaker: Utterance.Speaker = .others) -> TranscriptItem {
+            .row(TranscriptRow(utterance: Utterance(id: id, speaker: speaker, start: Double(id), end: Double(id) + 1, text: "文 \(id)"), showsSpeaker: true))
         }
-        func draft(_ id: Int, _ text: String, _ speaker: Utterance.Speaker = .others) -> TranscriptPlace {
+        func draft(_ id: Int, _ text: String, _ speaker: Utterance.Speaker = .others) -> TranscriptItem {
             let drafts = MeetingDrafts()
             drafts.show([DraftSpan(id: id, start: 90, end: 91, text: text)], for: speaker)
-            return TranscriptPlace(item: .draft(drafts.rows[0], showsSpeaker: false))
+            return .draft(drafts.rows[0], showsSpeaker: false)
         }
         let arrivals = TranscriptArrivals(), old = (0..<3).map { place($0) }, line = draft(1, "途中の")
         arrivals.note(old, isStill: false)
@@ -525,10 +522,10 @@ private extension EdgeWindowMotion { var rested: Self? { var copy = self; return
 
     /// 話している途中の文が出ていなかった発言には、途中の印を出さない
     @Test func 仮の文がなかった発言に途中の印を出さない() {
-        func hasMark(after draft: String, isCompact: Bool = false) -> Bool {
+        func hasMark(after draft: String) -> Bool {
             func veils(_ view: NSView) -> [FreshInkVeil.Veil] { ((view as? FreshInkVeil.Veil).map { [$0] } ?? []) + view.subviews.flatMap(veils) }
             let row = TranscriptRow(utterance: Utterance(id: 9, speaker: .others, start: 1, end: 2, text: "来週の火曜です。"), showsSpeaker: true)
-            let host = NSHostingView(rootView: TranscriptItemView(place: TranscriptPlace(item: .row(row)), draft: draft).frame(width: 360).environment(\.isCompactTranscript, isCompact))
+            let host = NSHostingView(rootView: TranscriptItemView(place: TranscriptPlace(item: .row(row)), draft: draft).frame(width: 360))
             let window = NSWindow(contentRect: NSRect(x: -30000, y: -30000, width: 360, height: 100), styleMask: .borderless, backing: .buffered, defer: false)
             window.isReleasedWhenClosed = false
             window.contentView = host
@@ -539,26 +536,23 @@ private extension EdgeWindowMotion { var rested: Self? { var copy = self; return
             return veils(host).contains { $0.layer?.sublayers?.contains { $0.zPosition == 1 && !$0.isHidden } == true }
         }
         #expect(!hasMark(after: "") && hasMark(after: "来週の"))
-        #expect(!hasMark(after: "来週の", isCompact: true), "端の窓では、印を出さない")
     }
 
-    /// 場所が足りないときは下のものから縮め、縮めない部品と、決めた 1 行目は残す
-    @Test func 答えの元は長い答えと警告の下でも隠れない() {
+    /// 場所が足りないときは、決めた順に縮め、縮めない部品と、決めた 1 行目は残す
+    @Test func 注意は長い答えの下でも隠れない() {
         final class Heights { var all: [String: CGFloat] = [:] }
-        func heights(warnings: CGFloat, answer: CGFloat, next: CGFloat = 0) -> [String: CGFloat] {
+        func heights(headline: CGFloat, answer: CGFloat, next: CGFloat = 0) -> [String: CGFloat] {
             let seen = Heights()
             func part(_ name: String, _ height: CGFloat) -> some View { Color.clear.frame(height: height).onGeometryChange(for: CGFloat.self) { $0.size.height } action: { seen.all[name] = $0 } }
-            func scroll(_ name: String, _ height: CGFloat) -> some View {
-                SqueezedScroll { Color.clear.frame(height: height) }.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { seen.all[name] = $0 }.squeezes(least: 32)
+            func scroll(_ name: String, _ height: CGFloat, _ order: Int) -> some View {
+                SqueezedScroll { Color.clear.frame(height: height) }.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { seen.all[name] = $0 }.squeezes(least: 32, order: order)
             }
             let host = NSHostingView(rootView: Squeeze(limit: 204) {
-                if warnings > 0 { scroll("警告", warnings) }
-                AnyView(Squeeze {
-                    part("質問", 28)
-                    scroll("答え", answer)
-                    part("元", 40)
-                    if next > 0 { part("次", next) }
-                }).squeezes()
+                if headline > 0 { scroll("1 行目", headline, 1) }
+                part("間", 28)
+                scroll("補足", answer, 0)
+                part("注意", 40)
+                if next > 0 { part("次", next) }
             }.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { seen.all["全体"] = $0 }.frame(width: 360, height: 420, alignment: .top))
             host.frame = CGRect(x: 0, y: 0, width: 360, height: 420)
             let window = NSWindow(contentRect: NSRect(x: -30000, y: -30000, width: 360, height: 420), styleMask: .borderless, backing: .buffered, defer: false)
@@ -567,11 +561,11 @@ private extension EdgeWindowMotion { var rested: Self? { var copy = self; return
             host.layoutSubtreeIfNeeded()
             return seen.all.mapValues { $0.rounded() }
         }
-        #expect(heights(warnings: 0, answer: 60) == ["質問": 28, "答え": 60, "元": 40, "全体": 128], "足りるときは縮めない")
-        #expect(heights(warnings: 0, answer: 300) == ["質問": 28, "答え": 136, "元": 40, "全体": 204])
-        #expect(heights(warnings: 100, answer: 300, next: 38) == ["警告": 66, "質問": 28, "答え": 32, "元": 40, "次": 38, "全体": 204], "1 行目は残す")
-        #expect(heights(warnings: 40, answer: 300) == ["警告": 40, "質問": 28, "答え": 96, "元": 40, "全体": 204], "低い部品はそのまま")
-        #expect(heights(warnings: 100, answer: 300, next: 90)["全体"] == 204, "残す分が多すぎても、決めた高さを超えない")
+        #expect(heights(headline: 0, answer: 60) == ["間": 28, "補足": 60, "注意": 40, "全体": 128], "足りるときは縮めない")
+        #expect(heights(headline: 0, answer: 300) == ["間": 28, "補足": 136, "注意": 40, "全体": 204])
+        #expect(heights(headline: 100, answer: 300, next: 38) == ["1 行目": 66, "間": 28, "補足": 32, "注意": 40, "次": 38, "全体": 204], "補足を先に縮め、足りない分だけ 1 行目を縮める")
+        #expect(heights(headline: 40, answer: 300) == ["1 行目": 40, "間": 28, "補足": 96, "注意": 40, "全体": 204], "低い部品はそのまま")
+        #expect(heights(headline: 100, answer: 300, next: 90)["全体"] == 204, "残す分が多すぎても、決めた高さを超えない")
     }
 
     @Test func 新しい字だけを覆う() {

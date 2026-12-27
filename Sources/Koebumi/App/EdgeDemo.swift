@@ -52,7 +52,7 @@ enum EdgeDemo {
         page.indicator = indicator
         let cues = MeetingCues(.init(settings: preferences, materials: CueMaterialStore(preview: []), key: { _ in "demo" }, makeEngine: { _, _, _, _ in DemoEngine() }, announce: { _ in }))
         indicator.connect(cues)
-        cues.begin(meeting: meeting.id, kind: .online)
+        cues.begin(meeting: meeting.id, kind: .online, now: { Date().timeIntervalSince(meeting.start) })
         indicator.update()
         let talk = Task { await play(meeting.id, store, controller.drafts, from: count, cues: measured == nil ? cues : nil) }
         let sound = Task { await hum(controller, always: args.contains("--voice")) }

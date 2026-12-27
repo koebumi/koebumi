@@ -14,13 +14,13 @@ enum EdgeTabMetrics {
 }
 
 enum EdgeWindowMetrics {
-    static let width: CGFloat = 360
-    static let radius: CGFloat = 18
+    static let width: CGFloat = 292
+    static let radius: CGFloat = 17
     /// 窓の縁と、ボタンや欄との間
     static let inset: CGFloat = 8
-    /// 窓の角と同じ中心になる、内側の部品の角
-    static let innerRadius = radius - inset
-    /// 見出しなどのボタンの高さと角
+    /// 大きいページの欄の角
+    static let innerRadius: CGFloat = 10
+    /// ボタンの高さと角
     static let button: CGFloat = 28
     static let buttonRadius: CGFloat = 9
     /// 質問の欄と、その横のボタンの高さ
@@ -29,13 +29,6 @@ enum EdgeWindowMetrics {
 
 /// 窓の中だけの色。小さい字と広い地が隣り合うので、ほかの画面より差を付ける
 enum EdgePalette {
-    static let line = Color.dynamic(0xe6e8ec, 0x2f3136)
-    /// 相手の発言と、答えの補足。いちばん目立たせる答えの 1 行目（Palette.text）より、少しだけ弱い
-    static let say = Color.dynamic(0x2b3036, 0xdcdfe3)
-    /// 録音中の丸
-    static let recording = Color.dynamic(0xd92d20, 0xf87171)
-    /// 書き起こしの中の、答えを考えている質問
-    static let question = Color.dynamic(0x16a34a, 0x4ade80, lightAlpha: 0.16, darkAlpha: 0.2)
     static let border = Color.dynamic(0xd3d7dd, 0x45474e)
     static let hover = Color.dynamic(0x0b0f19, 0xffffff, lightAlpha: 0.05, darkAlpha: 0.075)
     static let selection = Color.dynamic(0x0b0f19, 0xffffff, lightAlpha: 0.085, darkAlpha: 0.13)
@@ -151,9 +144,9 @@ struct EdgeTab<Content: View>: View {
 
     private var fill: Color {
         switch state.touch {
-        case .none: return Palette.panel
-        case .over: return .dynamic(0xf6f7f9, 0x26272b)
-        case .pressed: return .dynamic(0xe9ebee, 0x141517)
+        case .none: return .dynamic(0xffffff, 0x3b3a3f)
+        case .over: return .dynamic(0xf6f7f9, 0x46454b)
+        case .pressed: return .dynamic(0xe9ebee, 0x2f2e33)
         }
     }
 }
@@ -188,9 +181,9 @@ struct EdgeWindow<Content: View>: View {
             .fixedSize()
             .opacity(pose.ink)
             .clipShape(shape)
-            .background(EdgeSurface(shape: shape, hasRim: false))
+            .background(EdgeSurface(shape: shape, fill: ChatPalette.ground, hasRim: false))
             // 中身の地が端まであっても、縁を隠さない
-            .overlay(shape.strokeBorder(EdgeSurface<EdgeFrame>.rim, lineWidth: 1).allowsHitTesting(false).accessibilityHidden(true))
+            .overlay(shape.strokeBorder(ChatPalette.rim, lineWidth: 1).allowsHitTesting(false).accessibilityHidden(true))
             .opacity(pose.opacity)
     }
 }
@@ -263,9 +256,9 @@ struct EdgeButtonStyle: ButtonStyle {
     }
 }
 
-/// 窓の中の、印だけのボタンの形。見出しと答えの中では 24 pt にする
+/// 窓の中の、印だけのボタンの形
 struct EdgeIconStyle: ButtonStyle {
-    var size = EdgeWindowMetrics.button
+    var size = EdgeWindowMetrics.button, radius = EdgeWindowMetrics.buttonRadius
     /// 押している間を伝える
     var pressed: @MainActor (Bool) -> Void = { _ in }
 
@@ -277,12 +270,11 @@ struct EdgeIconStyle: ButtonStyle {
         @State private var hovering = false
 
         var body: some View {
-            let isLarge = style.size > 24
             configuration.label
-                .font(.system(size: isLarge ? 13 : 11, weight: .medium))
-                .foregroundStyle(hovering ? Palette.text : isLarge ? EdgePalette.say : Palette.textSecondary)
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(hovering ? Palette.text : Palette.textSecondary)
                 .frame(width: style.size, height: style.size)
-                .background(RoundedRectangle(cornerRadius: isLarge ? EdgeWindowMetrics.buttonRadius : 7, style: .continuous).fill(hovering ? EdgePalette.hover : .clear))
+                .background(RoundedRectangle(cornerRadius: style.radius, style: .continuous).fill(hovering ? EdgePalette.hover : .clear))
                 .contentShape(Rectangle())
                 .onHover { hovering = $0 }
                 .motion(.hover, value: hovering)
@@ -295,20 +287,14 @@ struct EdgeIconStyle: ButtonStyle {
 struct EdgeIconButton: View {
     var symbol: String
     var help: String
-    var size = EdgeWindowMetrics.button
     var action: @MainActor () -> Void
 
     var body: some View {
         Button(action: action) { Image(systemName: symbol) }
-            .buttonStyle(EdgeIconStyle(size: size))
+            .buttonStyle(EdgeIconStyle())
             .help(help)
             .accessibilityLabel(help)
     }
-}
-
-/// 窓の中を分ける線
-struct EdgeLine: View {
-    var body: some View { Rectangle().fill(EdgePalette.line).frame(height: 1).accessibilityHidden(true) }
 }
 
 /// 直してほしいことがある印
@@ -649,8 +635,8 @@ struct EdgeLightRing: View {
 /// 1 行の欄。端の窓では、押したときだけ、窓がキー入力を受ける。文があれば、右に送るボタンを出す
 struct EdgeTextField: View {
     var placeholder: String
-    /// 枠も地も付けない。窓の下の端に、幅いっぱいに置く
-    var isBare = false
+    /// 会議の窓の、丸い欄
+    var isRound = false
     /// 送るボタンの名前
     var sendTitle: String
     @Binding var text: String
@@ -661,10 +647,9 @@ struct EdgeTextField: View {
     @State private var link = EdgeFieldLink()
     /// 送った回数
     @State private var sent = 0
-    @Environment(\.edgeFit) private var fit
 
     var body: some View {
-        let isBlank = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, shape = RoundedRectangle(cornerRadius: EdgeWindowMetrics.innerRadius, style: .continuous)
+        let isBlank = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, shape = RoundedRectangle(cornerRadius: isRound ? ChatMetrics.field / 2 : EdgeWindowMetrics.innerRadius, style: .continuous)
         HStack(spacing: 4) {
             EdgeField(placeholder: placeholder, text: $text, focused: $focused, link: link) { question in
                 guard submit(question) else { return false }
@@ -680,7 +665,7 @@ struct EdgeTextField: View {
                         .font(.system(size: 12.5, weight: .bold))
                         .foregroundStyle(Palette.inverseText)
                         .frame(width: 26, height: 26)
-                        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Palette.inverse))
+                        .background(RoundedRectangle(cornerRadius: isRound ? 13 : 8, style: .continuous).fill(Palette.inverse))
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -692,11 +677,11 @@ struct EdgeTextField: View {
             }
         }
         .animation(nil, value: isBlank)
-        .padding(.leading, isBare ? 14 : 9)
-        .padding(.trailing, isBare ? (isBlank ? 0 : 10) : 5)
-        .frame(height: isBare ? fit.field - 1 : EdgeWindowMetrics.field)
-        .background(shape.fill(isBare ? .clear : Palette.control))
-        .overlay { if !isBare { shape.strokeBorder(focused ? Palette.textSecondary : EdgePalette.border, lineWidth: focused ? 1.5 : 1) } }
+        .padding(.leading, isRound ? 14 : 9)
+        .padding(.trailing, isRound ? 4 : 5)
+        .frame(height: isRound ? ChatMetrics.field : EdgeWindowMetrics.field)
+        .background(shape.fill(isRound ? ChatPalette.others : Palette.control))
+        .overlay { if !isRound { shape.strokeBorder(focused ? Palette.textSecondary : EdgePalette.border, lineWidth: focused ? 1.5 : 1) } }
         .contentShape(Rectangle())
         // 字の上下の余白を押しても打ち始められる
         .onTapGesture { link.begin() }
