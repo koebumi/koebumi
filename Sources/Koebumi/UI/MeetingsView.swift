@@ -111,7 +111,7 @@ private struct MeetingList: View {
                     SearchField(placeholder: t("名前で検索", "Search by name"), text: $search, focus: $searchFocused)
                         .frame(minWidth: 130, maxWidth: 240)
                 }
-                if controller.phase != .recording { MeetingNotices(settings: settingsStore.settings) }
+                if controller.phase != .recording { beforeRecording }
                 list
             }
         }
@@ -210,6 +210,14 @@ private struct MeetingList: View {
                 RoundedRectangle(cornerRadius: Metrics.cardRadius, style: .continuous)
                     .strokeBorder(Palette.divider, style: StrokeStyle(lineWidth: 1, dash: [4, 4]))
             )
+            beforeRecording
+        }
+    }
+
+    /// 記録を始めるボタンの下に置く、始める前に見るもの。準備中も出したままにして、画面を動かさない
+    private var beforeRecording: some View {
+        VStack(spacing: 14) {
+            if controller.phase != .recording { MeetingPrepareRow() }
             MeetingNotices(settings: settingsStore.settings)
         }
     }

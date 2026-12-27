@@ -598,6 +598,55 @@ enum Snapshot {
             Navigation.shared.go(.meetings)
         }
 
+        /// 録音を始める前の準備。議事録の画面の行と、準備の画面と、設定の「会議」
+        func renderPrepare() async {
+            typealias Samples = SnapshotCues
+            let list = SnapshotSamples.Meetings.list, none = Samples.noMaterials
+            func openAI(_ settings: inout AppSettings) { (settings.minutesProvider, settings.minutesCompatService) = (.openAICompatible, .openai) }
+            let overflowing = Samples.many(tokens: CueMaterials.limit / 10)
+            let states: [(String, MeetingCues)] = [
+                ("off", Samples.beforeRecording(isOn: false)), ("ready", Samples.beforeRecording()), ("no-materials", Samples.beforeRecording(materials: none)), ("no-key", Samples.beforeRecording(key: nil)),
+                ("general", Samples.beforeRecording(isGeneral: true, materials: none)), ("reading", Samples.beforeRecording(materials: Samples.unread)),
+                ("unreadable", Samples.beforeRecording(materials: Samples.unreadable)), ("too-many", Samples.beforeRecording(materials: overflowing)),
+            ]
+            func screen(_ name: String, _ cues: MeetingCues, isEmpty: Bool, _ controller: MeetingController? = nil, settings: AppSettings? = nil, size: NSSize? = nil) async {
+                let controller = controller ?? MeetingController(preview: .idle)
+                await renderMain(name, settings: settings ?? cues.settings.settings, meetings: MeetingsPreview(store: MeetingStore(preview: isEmpty ? [] : list), controller: controller, minutes: MinutesCoordinator(preview: [:])), cues: cues, size: size)
+            }
+            Navigation.shared.go(.meetings)
+            for (i, (name, cues)) in states.enumerated() {
+                await screen("prepare-list-" + name, cues, isEmpty: false)
+                if i < 4 { await screen("prepare-empty-" + name, cues, isEmpty: true) }
+            }
+            // ウインドウのいちばん小さい大きさ
+            let narrow = NSSize(width: 900, height: 600)
+            await screen("prepare-narrow-no-key", states[3].1, isEmpty: false, size: narrow)
+            await screen("prepare-narrow-empty-no-key", states[3].1, isEmpty: true, size: narrow)
+            await screen("prepare-narrow-ready", states[1].1, isEmpty: false, size: narrow)
+            // 準備中は出したまま。録音中は出さない。議事録の AI の案内とは、縦に並ぶ
+            await screen("prepare-starting", states[1].1, isEmpty: false, MeetingController(preview: .starting))
+            await screen("prepare-recording", states[1].1, isEmpty: false, MeetingController(preview: .recording, meetingID: list[0].0.id, startedAt: Date().addingTimeInterval(-754)))
+            await screen("prepare-list-undecided", states[0].1, isEmpty: false, settings: AppSettings())
+            await screen("prepare-empty-undecided", states[0].1, isEmpty: true, settings: AppSettings())
+
+            for (name, cues) in states + [("many", Samples.beforeRecording(materials: Samples.many())), ("no-minutes-key", Samples.beforeRecording(key: nil, change: openAI))] {
+                let sheet = MeetingPrepareSheet(outlook: CueOutlook(cues))
+                await render(sheet, "prepare-sheet-" + name, size: NSHostingView(rootView: sheet.environment(\.isSnapshot, true)).fittingSize)
+            }
+
+            let ready = states[1].1
+            for (name, row) in [("top", nil), ("cues", t("会議で出た質問に答える", "Answer questions asked in meetings")), ("bottom", t("会議の録音を残す", "Keep meeting recordings"))] as [(String, String?)] {
+                Navigation.shared.go(.meetingSettings, to: row.map { .setting($0) })
+                await renderMain("prepare-settings-" + name, settings: ready.settings.settings, cues: ready)
+            }
+            // 「会議」へ移る行
+            for page in [SidebarItem.engines, .privacy] {
+                Navigation.shared.go(page)
+                await renderMain("prepare-link-\(page.rawValue)", settings: ready.settings.settings, cues: ready, size: NSSize(width: width, height: page == .engines ? 2300 : 1100))
+            }
+            Navigation.shared.go(.meetings)
+        }
+
         /// 録音中のつまみと窓、メニューバーの印
         func renderEdge() async {
             typealias Samples = SnapshotSamples.Meetings
@@ -817,6 +866,10 @@ enum Snapshot {
             await render(MeetingCueReviewSheet(cues: Samples.cues(live, Samples.answers, isActive: false)).background(Palette.panel), "cue-review", size: NSSize(width: 520, height: 600))
             Navigation.shared.go(.home)
         }
+        if only == "prepare" {
+            await renderPrepare()
+            return 0
+        }
         if only == "cues" {
             await renderCues()
             return 0
@@ -855,6 +908,7 @@ enum Snapshot {
                 await renderMain("history-target", history: HistoryStore(preview: many))
             case .meetings:
                 await renderMeetings()
+                await renderPrepare()
             case .files:
                 await renderFiles()
             case .engines:
