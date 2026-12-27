@@ -699,6 +699,7 @@ enum Snapshot {
             await edge("open-low", .open, drafting, cues: brochures, height: 210)
             await edge("open-low-warning", .open, recorder(live, [.noMicrophone]), cues: brochures, height: 210)
             await edge("open-low-outside", .open, recorder(live, [.noMicrophone]), cues: Cues.cues(live, [Cues.invoice]), height: 210)
+            await edge("open-low-long", .open, recorder(live, [.noMicrophone]), cues: Cues.cues(live, [Cues.long]), height: 210)
             await edge("open-low-writing", .open, recorder(live, [.noMicrophone]), cues: Cues.cues(live, [Cues.writing]), height: 210)
             await edge("open-warning", .open, recorder(live, [.noSystemAudio]), cues: idle)
             await edge("open-left", .open, drafting, side: .left, cues: brochures)

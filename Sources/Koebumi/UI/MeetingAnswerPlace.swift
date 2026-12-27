@@ -42,6 +42,7 @@ struct MeetingAnswerPlace: View {
                 }
             }
             .environment(\.isAnswerAlone, isAlone)
+            .environment(\.answerRoom, limit - (hasNotes ? (warnings.isEmpty || notice == nil ? 1 : 2) * fit.note + 1 : 0))
             .edgeConfirms(isDimmed, MeetingWindowView.dim)
             .squeezes()
         }
@@ -95,6 +96,20 @@ enum EdgeFit {
     /// 場所が足りなくても見せる、お知らせの 1 行目と、答えの 1 行目
     var note: CGFloat { self == .regular ? 32 : 22 }
     var headline: CGFloat { self == .regular ? 36 : 30 }
+    /// 「資料にないこと」の上に空ける高さと、場所が足りなくても見せる高さ。ふだんは 2 行、詰めたときは 1 行
+    var missingGap: CGFloat { self == .regular ? 4 : 3 }
+    var missing: CGFloat { missingGap + (self == .regular ? 38 : 19) }
+    /// 質問・答えの 1 行目・「資料にないこと」・もう 1 つの注意か出典が、欠けずに入る高さ
+    var heightWithMissing: CGFloat { (self == .tightest ? 0 : top + EdgeAnswerMetrics.question) + headline + missing + caution + 20 }
+
+    /// 「資料にないこと」がある答えを room に置くときの詰め方。窓の残りの部分は変えない
+    func withMissing(in room: CGFloat) -> EdgeFit {
+        switch self {
+        case .regular where heightWithMissing <= room: .regular
+        case .regular, .tight: EdgeFit.tight.heightWithMissing <= room ? .tight : .tightest
+        case .tightest: .tightest
+        }
+    }
 }
 
 enum EdgeAnswerMetrics {
@@ -172,6 +187,8 @@ extension EnvironmentValues {
     @Entry var isAnswerAlone = false
     /// 低い画面での、余白の詰め方
     @Entry var edgeFit = EdgeFit.regular
+    /// お知らせを縮めたときに、答えに使える高さ
+    @Entry var answerRoom = CGFloat.infinity
     /// 画像の書き出しで、答えに乗せた様子を描く
     @Entry var hoversAnswer = false
 }
@@ -223,15 +240,23 @@ struct CueGlanceView: View {
     @Environment(\.isAnswerAlone) private var isAlone
     @Environment(\.hoversAnswer) private var hovers
     @Environment(\.isSnapshot) private var isSnapshot
-    @Environment(\.edgeFit) private var fit
+    @Environment(\.edgeFit) private var windowFit
+    @Environment(\.answerRoom) private var answerRoom
 
     var body: some View {
         if let cue = glance.shown ?? last, let answer = cue.answer {
-            let source = source(of: cue, answer), showsSource = source != nil && (hovering || hovers), hasNext = isAlone && glance.hasNext
+            let hasNext = isAlone && glance.hasNext, isPointed = hovering || hovers
+            let missing = answer.kind == .notInMaterials ? nil : answer.missing.map { t("資料にないこと: ", "Not in your documents: ") + $0 }
+            // 「次の答えがあります」の行は、下の余白の代わりに置く
+            let room = answerRoom - (hasNext ? EdgeAnswerMetrics.next + 12 - EdgeAnswerMetrics.bottom : 0)
+            let fit = missing == nil ? windowFit : windowFit.withMissing(in: room), isFull = missing != nil && fit.heightWithMissing > room
+            // 警告と案内が両方出た低い画面で、ほかの注意もあるときだけ、答えと一緒にスクロールする
+            let isInside = isFull && hasCaution(cue, answer)
+            let source = source(of: cue, answer), showsSource = source != nil && isPointed && !isFull
             Squeeze {
                 if fit != .tightest { CueQuestion(text: cue.question, isClosable: true).padding(.horizontal, EdgeAnswerMetrics.inset).padding(.top, fit.top) }
                 SqueezedScroll {
-                    text(cue, answer, source: source)
+                    text(cue, answer, source: source, missing: isInside ? missing : nil, fit: fit)
                         // 質問の行がなければ、× は答えの 1 行目の右に来る
                         .padding(.trailing, fit == .tightest ? EdgeAnswerMetrics.close : 0)
                         .padding(.horizontal, EdgeAnswerMetrics.inset)
@@ -240,8 +265,15 @@ struct CueGlanceView: View {
                         .id(cue.id)
                 }
                 .squeezes(least: fit.headline)
-                // 答えが長くても、資料にない答えと書きかけの答えを見分けられるように、スクロールの外に置く
-                caution(cue, answer)
+                // 答えが長くても、口に出す前に知らないと困ることが見えるように、スクロールの外に置く
+                if let missing, !isInside {
+                    SqueezedScroll {
+                        // 1 行に縮めたときは「…」で続きを知らせ、乗せると全文をスクロールできる
+                        missingLine(missing).lineLimit(fit == .regular || isPointed ? nil : 1).padding(.top, fit.missingGap).padding(.horizontal, EdgeAnswerMetrics.inset)
+                    }
+                    .squeezes(least: fit.missing)
+                }
+                caution(cue, answer, fit)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, EdgeAnswerMetrics.inset)
                 if showsSource, let source {
@@ -282,7 +314,7 @@ struct CueGlanceView: View {
     /// 答えが替わった所を続けて押しても、替わったばかりの答えまで閉じない
     private func settled(_ action: () -> Void) { if changed.isDone { action() } }
 
-    private func text(_ cue: MeetingCue, _ answer: CueAnswer, source: Source?) -> some View {
+    private func text(_ cue: MeetingCue, _ answer: CueAnswer, source: Source?, missing: String?, fit: EdgeFit) -> some View {
         let plays = !glance.played.contains(cue.id), delays = EdgeReveal.wipeDelays
         return VStack(alignment: .leading, spacing: 0) {
             if answer.kind == .notInMaterials {
@@ -301,21 +333,20 @@ struct CueGlanceView: View {
                     .padding(.top, i == 0 ? 0 : 4)
                     .edgeWipes(plays, after: delays.points)
                 }
-                if let missing = answer.missing {
-                    Text(t("資料にないこと: ", "Not in your documents: ") + missing)
-                        .edgeText(12.5, height: 19)
-                        .foregroundStyle(Palette.textSecondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(.top, answer.points.isEmpty ? 0 : 4)
-                        .edgeWipes(plays, after: delays.points)
-                }
+                if let missing { missingLine(missing).padding(.top, fit.missingGap) }
             }
         }
     }
 
+    private func missingLine(_ text: String) -> some View {
+        Text(text).edgeText(12.5, height: 19).foregroundStyle(Palette.textSecondary).fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func hasCaution(_ cue: MeetingCue, _ answer: CueAnswer) -> Bool { !cue.isComplete || (answer.kind == .answer && cue.outcome.basis == .outside) }
+
     /// 口に出す前に知らないと困ること。答えの動きを待たず、いつも出す
     @ViewBuilder
-    private func caution(_ cue: MeetingCue, _ answer: CueAnswer) -> some View {
+    private func caution(_ cue: MeetingCue, _ answer: CueAnswer, _ fit: EdgeFit) -> some View {
         if !cue.isComplete {
             Text(cue.state == .finished ? t("答えはここまでです", "The answer stops here") : t("続きと出典を待っています", "Waiting for the rest and its source"))
                 .font(.ui(12)).lineLimit(1).foregroundStyle(Palette.textSecondary).frame(height: 16).padding(.top, fit.caution - (fit == .regular ? 1 : 0))
