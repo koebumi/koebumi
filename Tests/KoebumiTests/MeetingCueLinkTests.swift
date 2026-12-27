@@ -751,7 +751,7 @@ import Testing
 
     /// 答えの届く順・窓を隠す・つまみをつかむ・送り直しなどをばらばらに混ぜる。
     /// 届いた答えは、端の窓か右の列で、必ず 1 度は読めるだけの時間出る。
-    /// 例外は、利用者が閉じたもの、オフにしたもの、見えていない間にもっと新しい答えが来た自動のもの。読み終わった答えは、もう出ない
+    /// 例外は、利用者が閉じたもの、オフにしたもの、見えていない間にもっと新しい答えが来た自動のもの、開いた窓で一度見せた後に頼んだ答えへ譲ったもの。読み終わった答えは、もう出ない
     @Test(arguments: 0..<8) func ばらばらに操作しても答えを読み逃さない(seed: Int) async throws {
         var g = SplitMix(state: UInt64(seed) &* 7919 &+ 3), isFront = false, isListing = false
         let bench = EdgeBench()
@@ -800,6 +800,8 @@ import Testing
                 check(!isKept || asked().contains(shown), "頼んだ答えを読む前に、自動の答えに替わった \(previous ?? -1)→\(shown)")
                 // 見えないまま替わった自動の答えと、もっと新しい自動の答えを出すまでに 1 度も出なかった自動の答えは、もう出さない
                 if let previous, !isUnread, !isKept { excused.insert(previous) }
+                // 開いた窓では、一度見せた答えは、後から頼んだ答えに譲ったら戻らない。会話の中には残っている
+                if let previous, isUnread, window == .open, previous < shown { excused.insert(previous) }
                 if !asked().contains(shown) { excused.formUnion(now.filter { $0.id < shown && $0.isAutomatic && !started.contains($0.id) }.map(\.id)) }
                 // また出すときは、少なくとも 5 秒は出す
                 if let cue = now.first(where: { $0.id == shown }) { readable[shown] = min(readable[shown, default: 0], CueGlance.holding(cue.answer) - 5) }
