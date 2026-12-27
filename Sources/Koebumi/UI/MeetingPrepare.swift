@@ -128,7 +128,7 @@ struct MeetingPrepareSheet: View {
                 // 外す資料を選べるよう、一覧から見せる
                 .onChange(of: isOverflowing, initial: true) { if isOverflowing { scroll.scrollTo(Self.list, anchor: .top) } }
             }
-            .frame(maxHeight: isExplained ? 255 : 340)
+            .frame(maxHeight: listHeight)
             CueMaterialsAdding(materials: materials).frame(maxWidth: .infinity, alignment: .leading)
             SettingsGroup { CueGeneralRow() }
         } buttons: {
@@ -144,11 +144,12 @@ struct MeetingPrepareSheet: View {
 
     private var isOverflowing: Bool { if case .tooMany = outlook.preparation { true } else { false } }
 
-    /// 直し方まで上に書いているか。その分、下を低くして、小さい画面にも収める
-    private var isExplained: Bool {
+    /// 上に案内を書いた分だけ低くして、高さが 700pt の画面にも収める。英語は折り返しが多いので、英語で足りる高さにする
+    private var listHeight: CGFloat {
         switch outlook.preparation {
-        case .noKey, .tooMany: true
-        case .none, .reading, .ready, .noMaterials: false
+        case .noKey, .tooMany: 250
+        case .noMaterials: 300
+        case .none, .reading, .ready: 340
         }
     }
 
