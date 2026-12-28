@@ -544,8 +544,8 @@ struct CopyButton: View {
 
 /// AppKit のメニューを出すボタンの中身。SwiftUI の Menu はラベルの見た目を変えられないので NSMenu を使う。
 enum MenuEntry {
-    /// after は、メニューを作ってから選べるようになるまでの秒数
-    case item(String, symbol: String? = nil, checked: Bool = false, destructive: Bool = false, enabled: Bool = true, after: Double = 0, action: () -> Void)
+    /// after は、メニューを作ってから選べるようになるまでの秒数。help は、選ぶと何が起きるか
+    case item(String, symbol: String? = nil, checked: Bool = false, destructive: Bool = false, enabled: Bool = true, after: Double = 0, help: String? = nil, action: () -> Void)
     case header(String)
     /// 押せない説明の文。長ければ折り返す
     case note(String)
@@ -612,21 +612,21 @@ enum MenuPresenter {
         return item
     }
 
-    static func present(_ entries: [MenuEntry], from anchor: MenuAnchor, trailing: Bool) {
+    static func present(_ entries: [MenuEntry], from anchor: MenuAnchor, trailing: Bool, isUnshared: Bool = false) {
         guard let view = anchor.view else { return }
         let menu = menu(entries)
         menu.minimumWidth = view.bounds.width
         let x = trailing ? view.bounds.width - max(menu.size.width, view.bounds.width) : 0
         let y = view.isFlipped ? view.bounds.height + 4 : -4
-        menu.popUp(positioning: nil, at: NSPoint(x: x, y: y), in: view)
+        if isUnshared { popUpUnshared(menu, at: NSPoint(x: x, y: y), in: view) } else { menu.popUp(positioning: nil, at: NSPoint(x: x, y: y), in: view) }
     }
 
     /// 会議の窓と同じく、画面共有に映りにくくして出す。メニューが閉じるまで戻らない
-    static func popUpUnshared(_ menu: NSMenu, at point: NSPoint) {
+    static func popUpUnshared(_ menu: NSMenu, at point: NSPoint, in view: NSView? = nil) {
         let hiding = MenuHiding(besides: NSApp.windows)
         menu.delegate = hiding
         // delegate は弱い参照なので、閉じるまで持っておく
-        withExtendedLifetime(hiding) { _ = menu.popUp(positioning: nil, at: point, in: nil) }
+        withExtendedLifetime(hiding) { _ = menu.popUp(positioning: nil, at: point, in: view) }
     }
 
     static func menu(_ entries: [MenuEntry]) -> NSMenu {
@@ -640,10 +640,11 @@ enum MenuPresenter {
                 menu.addItem(.sectionHeader(title: title))
             case .note(let text):
                 menu.addItem(note(text))
-            case let .item(title, symbol, checked, destructive, enabled, wait, action):
+            case let .item(title, symbol, checked, destructive, enabled, wait, help, action):
                 let item = ClosureMenuItem(title: title, handler: action)
                 item.state = checked ? .on : .off
                 item.isEnabled = enabled && wait <= 0
+                item.toolTip = help
                 if enabled, wait > 0 {
                     // メニューが出ている間も動くように、common に入れる
                     RunLoop.main.add(Timer(timeInterval: wait, repeats: false) { [weak item] _ in MainActor.assumeIsolated { item?.isEnabled = true } }, forMode: .common)
@@ -661,6 +662,8 @@ enum MenuPresenter {
 
 struct MenuButton<Label: View>: View {
     var trailing = false
+    /// メニューも、画面共有に映りにくくする
+    var isUnshared = false
     var entries: () -> [MenuEntry]
     /// メニューを出す前と、閉じた後に伝える
     var isPresenting: @MainActor (Bool) -> Void = { _ in }
@@ -671,7 +674,7 @@ struct MenuButton<Label: View>: View {
         Button {
             isPresenting(true)
             // メニューが閉じるまで戻らない
-            MenuPresenter.present(entries(), from: anchor, trailing: trailing)
+            MenuPresenter.present(entries(), from: anchor, trailing: trailing, isUnshared: isUnshared)
             isPresenting(false)
         } label: {
             label

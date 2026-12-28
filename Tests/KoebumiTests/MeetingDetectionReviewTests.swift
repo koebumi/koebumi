@@ -454,9 +454,9 @@ private let music = MeetingApp(id: "com.example.music", name: "Music")
     }
 
     @Test func appsWithoutANameCannotBeSilenced() {
-        #expect(MeetingNoticeView.menu(zoom) == [.silence, .turnOff])
-        #expect(MeetingNoticeView.menu(MeetingApp(id: "com.apple.WebKit.GPU")) == [.turnOff])
-        #expect(MeetingNoticeView.menu(MeetingApp(id: "x", name: "")) == [.turnOff])
+        #expect(MeetingNoticeView.menu(zoom) == [.dismiss, .silence, .turnOff])
+        #expect(MeetingNoticeView.menu(MeetingApp(id: "com.apple.WebKit.GPU")) == [.dismiss, .turnOff])
+        #expect(MeetingNoticeView.menu(MeetingApp(id: "x", name: "")) == [.dismiss, .turnOff])
     }
 }
 

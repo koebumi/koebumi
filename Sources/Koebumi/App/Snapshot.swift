@@ -582,20 +582,29 @@ enum Snapshot {
                 Navigation.shared.go(.meetingSettings, to: .setting(detection))
                 await renderMain(name, settings: settings)
             }
-            let zoom = MeetingApp(id: "com.apple.FaceTime", name: "Zoom")
-            let notices: [(String, MeetingDetector.Notice)] = [
-                ("meeting-notice-started", .started(zoom)),
-                ("meeting-notice-started-long", .started(MeetingApp(id: "com.example.long", name: "Example Conference for Enterprise (Beta)"))),
-                ("meeting-notice-started-unknown", .started(MeetingApp(id: "com.example.unknown"))),
-                ("meeting-notice-ending", .ending(Date().addingTimeInterval(43))),
-            ]
-            for (name, notice) in notices {
-                await render(MeetingNoticeView(notice: notice, settings: SettingsStore(preview: ready)).frame(width: 380, height: 170).background(SnapshotWallpaper()),
-                             name, size: NSSize(width: 380, height: 170))
-            }
+            await renderNotices()
 
             await renderEdge()
             Navigation.shared.go(.meetings)
+        }
+
+        /// 会議の始まりと終わりの知らせ
+        func renderNotices() async {
+            let zoom = MeetingApp(id: "us.zoom.xos", name: "Zoom")
+            let notices: [(String, MeetingApp?, Bool)] = [
+                ("meeting-notice-started", zoom, false),
+                ("meeting-notice-started-long", MeetingApp(id: "com.example.long", name: "Example Conference for Enterprise (Beta)"), false),
+                ("meeting-notice-started-unknown", MeetingApp(id: "com.example.unknown"), false),
+                ("meeting-notice-started-hover", zoom, true),
+                ("meeting-notice-ending", nil, false),
+            ]
+            let size = NSSize(width: 440, height: 120)
+            for (name, app, hovers) in notices {
+                // 終わりの知らせは、写すまでの 0.9 秒を足して、残り 43 秒で写す
+                let notice = app.map { MeetingDetector.Notice.started($0) } ?? .ending(Date().addingTimeInterval(43.5))
+                await render(MeetingNoticeView(notice: notice, settings: SettingsStore(preview: AppSettings()), previewsHover: hovers)
+                    .frame(width: size.width, height: size.height).background(SnapshotWallpaper()), name, size: size)
+            }
         }
 
         /// 録音を始める前の準備。議事録の画面の行と、準備の画面と、設定の「会議」
@@ -868,6 +877,10 @@ enum Snapshot {
         }
         if only == "prepare" {
             await renderPrepare()
+            return 0
+        }
+        if only == "notice" {
+            await renderNotices()
             return 0
         }
         if only == "cues" {

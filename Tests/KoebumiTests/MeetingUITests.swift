@@ -165,7 +165,7 @@ import Testing
     @Test func noticeStaysOnScreenAndOffTheVoiceBar() {
         let screen = CGRect(x: -1440, y: 100, width: 1440, height: 800), size = CGSize(width: 130, height: 60)
         let place = { MeetingNoticePlacement.frame(size: size, in: screen, moved: $0, avoiding: []) }
-        #expect(place(nil).maxX == screen.maxX)
+        #expect(MeetingNoticePlacement.body(of: place(nil)).maxX == screen.maxX - 16)
         for point in [CGPoint(x: -9999, y: -9999), CGPoint(x: 9999, y: 9999), CGPoint(x: -720, y: 100), CGPoint(x: -980, y: 260)] {
             let frame = place(point)
             #expect(screen.contains(frame))

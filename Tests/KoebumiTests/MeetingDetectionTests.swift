@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import SwiftUI
 import Testing
 @testable import Koebumi
 
@@ -811,7 +812,7 @@ private final class FakeMonitor: AudioUseMonitoring, @unchecked Sendable {
         guard let screen = NSScreen.main?.visibleFrame else { return }
         let bench = Bench()
         let indicator = FloatingPanel()
-        let notice = MeetingNoticeController(detector: bench.detector, settings: bench.settings, avoiding: [indicator])
+        let notice = MeetingNoticeController(detector: bench.detector, settings: bench.settings, avoiding: [indicator], .init(others: { [] }, pointer: { away }))
         defer {
             notice.panel.orderOut(nil)
             indicator.orderOut(nil)
@@ -821,19 +822,166 @@ private final class FakeMonitor: AudioUseMonitoring, @unchecked Sendable {
         bench.pass(5)
         #expect(await bench.wait { notice.panel.isVisible && notice.panel.alphaValue == 1 })
         #expect(!notice.panel.isKeyWindow && !notice.panel.canBecomeKey && notice.panel.sharingType == .none)
+        // 見える端は、画面の右と上から 16pt。画面の端が 0.5pt の位置にあると、窓は 1pt 単位に丸まる
+        let visible = notice.panel.screen?.visibleFrame ?? screen, body = MeetingNoticePlacement.body(of: notice.panel.frame)
+        #expect(abs(body.maxX - visible.maxX + 16) <= 0.5 && abs(body.maxY - visible.maxY + 16) <= 0.5 && body.size == CGSize(width: 380, height: 64))
         // 同じ場所に、録音中の小さな窓が後から出る
-        indicator.setFrame(EdgePlacement.tab(CGSize(width: 36, height: 80), at: nil, in: notice.panel.screen?.visibleFrame ?? screen), display: false)
+        indicator.setFrame(CGRect(x: visible.maxX - 40, y: body.minY, width: 36, height: 80), display: false)
         indicator.orderFrontRegardless()
         #expect(await bench.wait { !notice.panel.frame.intersects(indicator.frame) })
         bench.detector.dismiss()
         #expect(await bench.wait { !notice.panel.isVisible })
     }
 
+    /// どの知らせにも重ならない所にある、ポインタ
+    private let away = CGPoint(x: -99999, y: -99999)
+
+    @Test func theNoticeMakesWayForNoticesOfOtherApps() async throws {
+        guard NSScreen.main != nil else { return }
+        final class Outside {
+            var frames: [CGRect] = [], pointer = CGPoint(x: -99999, y: -99999), reads = 0
+        }
+        let bench = Bench(), outside = Outside()
+        let notice = MeetingNoticeController(detector: bench.detector, settings: bench.settings, avoiding: [], .init(
+            others: { outside.reads += 1; return outside.frames }, pointer: { outside.pointer }, isButtonDown: { false }, interval: 0.02))
+        defer { notice.panel.orderOut(nil) }
+        await bench.use(both(zoom))
+        bench.pass(5)
+        #expect(await bench.wait { notice.panel.isVisible })
+        let first = notice.panel.frame, body = MeetingNoticePlacement.body(of: first)
+        // ポインタが載っている間は動かさず、離れたら下へよける
+        outside.pointer = CGPoint(x: body.midX, y: body.midY)
+        outside.frames = [body]
+        let before = outside.reads
+        try await Task.sleep(for: .milliseconds(150))
+        #expect(notice.panel.frame == first && outside.reads == before)
+        outside.pointer = away
+        #expect(await bench.wait { notice.panel.frame.maxY < first.maxY })
+        let lowered = notice.panel.frame
+        #expect(MeetingNoticePlacement.body(of: lowered).maxY == body.minY - 8 && lowered.minX == first.minX)
+        // 相手が消えても戻さない
+        outside.frames = []
+        let reads = outside.reads
+        #expect(await bench.wait { outside.reads > reads + 3 })
+        #expect(notice.panel.frame == lowered)
+        // 消えたら見直しも止め、次の知らせは元の所に出す
+        bench.detector.dismiss()
+        #expect(await bench.wait { !notice.panel.isVisible })
+        #expect(!notice.isWatching)
+        let stopped = outside.reads
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(outside.reads == stopped)
+        await bench.use()
+        bench.pass(200)
+        await bench.use(both(zoom))
+        bench.pass(5)
+        #expect(await bench.wait { notice.panel.isVisible })
+        #expect(notice.panel.frame == first)
+    }
+
+    @Test func aNoticeThatWasDraggedOrIsShowingItsMenuStaysPut() async throws {
+        guard NSScreen.main != nil else { return }
+        final class Outside { var frames: [CGRect] = [] }
+        let bench = Bench(), outside = Outside(), pointer = away
+        let notice = MeetingNoticeController(detector: bench.detector, settings: bench.settings, avoiding: [], .init(
+            others: { outside.frames }, pointer: { pointer }, isButtonDown: { false }, interval: 0.02))
+        defer { notice.panel.orderOut(nil) }
+        await bench.use(both(zoom))
+        bench.pass(5)
+        #expect(await bench.wait { notice.panel.isVisible })
+        let first = notice.panel.frame, hosting = try #require(notice.panel.contentView as? FirstMouseHostingView<MeetingNoticeView>)
+        hosting.rootView.actions.presenting(true)
+        outside.frames = [first]
+        try await Task.sleep(for: .milliseconds(150))
+        #expect(notice.panel.frame == first)
+        hosting.rootView.actions.presenting(false)
+        #expect(await bench.wait { notice.panel.frame != first })
+        // 利用者が、ほかの知らせの上に置いた
+        notice.panel.setFrameOrigin(first.origin)
+        hosting.rootView.actions.moved()
+        #expect(!notice.isWatching && notice.panel.frame == first)
+        try await Task.sleep(for: .milliseconds(150))
+        #expect(notice.panel.frame == first)
+    }
+
+    @Test func theNoticeGoesRightBelowOtherNotices() {
+        let screen = CGRect(x: 0, y: 0, width: 1440, height: 800), size = CGSize(width: 404, height: 88)
+        func spot(_ others: [CGRect], own: [CGRect] = [], lowered: CGFloat = 0) -> (frame: CGRect, lowered: CGFloat) {
+            MeetingNoticePlacement.spot(size: size, in: screen, avoiding: own, others: others, lowered: lowered)
+        }
+        func body(_ others: [CGRect], own: [CGRect] = [], lowered: CGFloat = 0) -> CGRect { MeetingNoticePlacement.body(of: spot(others, own: own, lowered: lowered).frame) }
+        let usual = CGRect(x: 1440 - 16 - 380, y: 800 - 16 - 64, width: 380, height: 64)
+        #expect(body([]) == usual)
+        #expect(body([CGRect(x: 0, y: 700, width: 300, height: 80)]) == usual, "離れていれば動かさない")
+        #expect(body([CGRect(x: 1000, y: 500, width: 400, height: 100)]) == usual, "下にあるだけなら動かさない")
+        // Granola の窓は 404×104 で、まわりに余白がある。Zoom の知らせが、少しずれて重なっている
+        let granola = CGRect(x: 1032, y: 692, width: 404, height: 104), zoom = CGRect(x: 1050, y: 670, width: 370, height: 90)
+        #expect(body([granola]).maxY == granola.minY - 8)
+        for others in [[granola, zoom], [zoom, granola]] {
+            #expect(body(others) == CGRect(x: usual.minX, y: zoom.minY - 8 - 64, width: 380, height: 64))
+        }
+        // すぐ下にも、もう 1 つ並んでいる
+        let next = CGRect(x: 1032, y: 580, width: 404, height: 104)
+        #expect(body([next, granola]).maxY == next.minY - 8)
+        // 下げた所に録音中のつまみがあれば、それも避ける
+        let tab = EdgePlacement.tab(CGSize(width: 36, height: 80), at: nil, in: screen), both = spot([granola], own: [tab])
+        #expect(!both.frame.intersects(tab) && !MeetingNoticePlacement.body(of: both.frame).intersects(granola) && screen.contains(both.frame))
+        // 相手が消えても、上へは戻さない
+        let lowered = spot([granola])
+        #expect(spot([], lowered: lowered.lowered).frame == lowered.frame)
+        #expect(spot([granola], lowered: lowered.lowered).frame == lowered.frame)
+        // 空きがなければ、画面の中に収める
+        #expect(body([CGRect(x: 1000, y: 0, width: 440, height: 800)]) == usual)
+        #expect(screen.contains(spot([CGRect(x: 1000, y: 100, width: 440, height: 680)], lowered: 600).frame))
+    }
+
+    @Test func onlySmallFloatingWindowsOfOtherAppsCount() {
+        func window(_ rect: CGRect, layer: Int = 1000, owner: Int = 42, alpha: Double = 1) -> [String: Any] {
+            [kCGWindowOwnerPID as String: owner, kCGWindowLayer as String: layer, kCGWindowAlpha as String: alpha,
+             kCGWindowBounds as String: rect.dictionaryRepresentation as NSDictionary]
+        }
+        func frames(_ list: [String: Any]...) -> [CGRect] { OtherNotices.frames(list, besides: 7, mainHeight: 1112) }
+        let rect = CGRect(x: 1302, y: 41, width: 404, height: 104)
+        #expect(frames(window(rect)) == [CGRect(x: 1302, y: 967, width: 404, height: 104)])
+        for layer in [3, 25, 1000] { #expect(frames(window(rect, layer: layer)).count == 1) }
+        #expect(frames(window(rect, layer: 0)).isEmpty, "普通の窓")
+        #expect(frames(window(rect, layer: 101)).isEmpty, "開いているメニュー")
+        #expect(frames(window(rect, owner: 7)).isEmpty, "Koebumi の窓")
+        #expect(frames(window(rect, alpha: 0)).isEmpty)
+        for other in [CGRect(x: 0, y: 0, width: 1710, height: 1112), CGRect(x: 0, y: 0, width: 1710, height: 38), CGRect(x: 1400, y: 0, width: 200, height: 38),
+                      CGRect(x: 1709, y: 37, width: 1, height: 1075)] {
+            #expect(frames(window(other, layer: 25)).isEmpty, "\(other)")
+        }
+        #expect(frames([:]).isEmpty)
+    }
+
+    /// 相手の座標は主画面の左上が原点で、下が大きい。主画面の左と上に、大きさの違う画面があるとき
+    @Test func otherNoticesAreFoundOnEveryScreen() {
+        let main = CGRect(x: 0, y: 0, width: 1710, height: 1112)
+        let left = CGRect(x: -1920, y: 200, width: 1920, height: 1080), above = CGRect(x: 100, y: 1112, width: 2560, height: 1440)
+        for screen in [main, left, above] {
+            // メニューバーの下、右上の角から 16pt の所を、左上が原点の座標で書く
+            let top = main.height - screen.maxY
+            let bounds = CGRect(x: screen.maxX - 16 - 380, y: top + 37 + 16, width: 380, height: 64)
+            let frame = OtherNotices.flipped(bounds, mainHeight: main.height), visible = CGRect(x: screen.minX, y: screen.minY, width: screen.width, height: screen.height - 37)
+            #expect(screen.contains(frame))
+            let size = CGSize(width: 404, height: 88), usual = MeetingNoticePlacement.spot(size: size, in: visible, avoiding: [], others: []).frame
+            #expect(MeetingNoticePlacement.body(of: usual) == frame, "同じ所を指す")
+            let place = MeetingNoticePlacement.body(of: MeetingNoticePlacement.spot(size: size, in: visible, avoiding: [], others: [frame]).frame)
+            #expect(place.maxY == frame.minY - 8 && screen.contains(place))
+            // ほかの画面の知らせでは動かない
+            for other in [main, left, above] where other != screen {
+                let far = CGRect(x: other.maxX - 396, y: other.maxY - 117, width: 380, height: 64)
+                #expect(MeetingNoticePlacement.spot(size: size, in: visible, avoiding: [], others: [far]).frame == usual)
+            }
+        }
+    }
+
     @Test func theNoticeAvoidsTheIndicator() {
-        let screen = CGRect(x: 0, y: 0, width: 1440, height: 800), size = CGSize(width: 340, height: 120)
+        let screen = CGRect(x: 0, y: 0, width: 1440, height: 800), size = CGSize(width: 404, height: 88)
         let place = { (moved: CGPoint?, other: CGRect?) in MeetingNoticePlacement.frame(size: size, in: screen, moved: moved, avoiding: other.map { [$0] } ?? []) }
         let usual = place(nil, nil)
-        #expect(usual.maxX == screen.maxX && usual.maxY == screen.maxY - 130)
+        #expect(MeetingNoticePlacement.body(of: usual).maxX == screen.maxX - 16 && MeetingNoticePlacement.body(of: usual).maxY == screen.maxY - 16)
         #expect(place(nil, CGRect(x: 0, y: 0, width: 130, height: 60)) == usual, "離れていれば動かさない")
         for y in stride(from: 0.0, through: 740, by: 20) {
             for x in [0.0, 500, 655, 1000, 1310] {
@@ -865,11 +1013,34 @@ private final class FakeMonitor: AudioUseMonitoring, @unchecked Sendable {
         #expect(MeetingNoticeView.announcement(.started(MeetingApp(id: "x"))) == "会議が始まったようです。記録しますか？")
         #expect(MeetingNoticeView.startedTitle(MeetingApp(id: "x", name: "")) == "会議が始まったようです")
         #expect(MeetingNoticeView.remaining(60) == "60 秒後に録音を止めます")
+        // 画面の 2 行目は、アプリの名前。分からなければ聞く
+        #expect(MeetingNoticeView.detail(zoom) == "Zoom" && MeetingNoticeView.detail(MeetingApp(id: "x")) == "記録しますか？" && MeetingNoticeView.detail(MeetingApp(id: "x", name: "")) == "記録しますか？")
         L10n.current = .en
         #expect(MeetingNoticeView.remaining(1) == "Recording stops in 1 second")
         let now = Date()
         #expect(MeetingNoticeView.seconds(until: now.addingTimeInterval(59.2), from: now) == 60)
         #expect(MeetingNoticeView.seconds(until: now, from: now.addingTimeInterval(3)) == 0)
+    }
+
+    /// 下の線は、止めるまでの残り時間と合う
+    @Test func theLineShowsTheTimeLeft() {
+        let now = Date()
+        for (left, fraction) in [(60.0, 1.0), (45, 0.75), (15, 0.25), (0, 0), (-3, 0), (70, 1)] {
+            #expect(abs(MeetingNoticeView.fraction(until: now.addingTimeInterval(left), from: now) - fraction) < 0.0001)
+        }
+    }
+
+    /// どの知らせも、日本語でも英語でも同じ大きさ。ボタンの横に、文が切れずに入る
+    @Test func everyNoticeHasTheSameSize() {
+        let old = L10n.current
+        defer { L10n.current = old }
+        for language in [UILanguage.ja, .en] {
+            L10n.current = language
+            for notice in [MeetingDetector.Notice.started(zoom), .started(MeetingApp(id: "x")), .started(MeetingApp(id: "x", name: String(repeating: "長い名前", count: 30))), .ending(Date().addingTimeInterval(60))] {
+                let hosting = NSHostingView(rootView: MeetingNoticeView(notice: notice, settings: SettingsStore(preview: AppSettings())))
+                #expect(hosting.fittingSize == CGSize(width: 404, height: 88))
+            }
+        }
     }
 
     @Test func settingsFromAnOlderVersionStillLoad() throws {

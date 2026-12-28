@@ -88,6 +88,7 @@ ANTHROPIC_API_KEY=sk-... .build/debug/Koebumi --transcribe /tmp/t.aiff --llm cla
 .build/debug/Koebumi --snapshot /tmp/koebumi-snapshots --only mail              # 定型文のシートと、履歴の AI の変更の表示だけ
 .build/debug/Koebumi --snapshot /tmp/koebumi-snapshots --only palette           # ⌘K の窓の各状態だけ
 .build/debug/Koebumi --snapshot /tmp/koebumi-snapshots --only onboarding        # セットアップの各段階だけ
+.build/debug/Koebumi --snapshot /tmp/koebumi-snapshots --only notice            # 会議の始まりと終わりの知らせだけ
 .build/debug/Koebumi --snapshot /tmp/koebumi-snapshots --only files             # ファイルの書き起こしの各状態だけ
 
 # Claude Code のスキルが使う辞書のコマンド。ふだんのデータを書き換えずに試すときは、CFFIXED_USER_HOME で置き場所を別のフォルダにする

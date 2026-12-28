@@ -36,6 +36,8 @@ enum EdgePlacement {
     static let edge: CGFloat = 4
     /// つまみと、画面の上下の端との間
     static let tabMargin: CGFloat = 20
+    /// つまみの最初の場所と、画面の上の端との間。右上は通知が出るので、その下に置く
+    static let top: CGFloat = 130
     /// 窓と、画面の上下の端との間
     static let windowMargin: CGFloat = 10
     /// つまみと窓の間
@@ -54,8 +56,8 @@ enum EdgePlacement {
     /// つまみの場所。position が nil なら、右の端の、通知の下
     static func tab(_ size: CGSize, at position: EdgePosition?, in visible: CGRect) -> CGRect {
         let room = max(0, visible.height - size.height - tabMargin * 2)
-        let top = position.map { room * min(1, max(0, $0.height)) } ?? min(room, MeetingNoticePlacement.top - tabMargin)
-        return CGRect(x: position?.side == .left ? visible.minX + edge : visible.maxX - edge - size.width, y: visible.maxY - tabMargin - top - size.height,
+        let offset = position.map { room * min(1, max(0, $0.height)) } ?? min(room, top - tabMargin)
+        return CGRect(x: position?.side == .left ? visible.minX + edge : visible.maxX - edge - size.width, y: visible.maxY - tabMargin - offset - size.height,
                       width: size.width, height: size.height)
     }
 

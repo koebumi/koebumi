@@ -76,7 +76,7 @@ extension EdgeDock {
 
     @Test func theTabStartsBelowNotificationsOnTheRight() {
         let frame = EdgePlacement.tab(tab, at: nil, in: visible)
-        #expect(frame.maxX == visible.maxX - 4 && frame.maxY == visible.maxY - 130)
+        #expect(frame.maxX == visible.maxX - 4 && frame.maxY == visible.maxY - 130, "会議の知らせの場所を変えても、つまみは動かない")
     }
 
     /// 高さは割合で覚えるので、解像度や Dock が変わっても、画面の中に収まる
@@ -843,7 +843,7 @@ extension EdgeDock {
     private func titles(_ entries: [MenuEntry]) -> [String] {
         entries.map {
             switch $0 {
-            case let .item(title, _, checked, _, _, _, _): (checked ? "✓" : "") + title
+            case let .item(title, _, checked, _, _, _, _, _): (checked ? "✓" : "") + title
             case .header(let title), .note(let title): title
             case .separator: "-"
             }
