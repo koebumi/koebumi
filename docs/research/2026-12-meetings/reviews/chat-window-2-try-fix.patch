@@ -1,0 +1,13 @@
+diff --git a/Sources/Koebumi/UI/ChatWindow.swift b/Sources/Koebumi/UI/ChatWindow.swift
+index 4660a61..341c873 100644
+--- a/Sources/Koebumi/UI/ChatWindow.swift
++++ b/Sources/Koebumi/UI/ChatWindow.swift
+@@ -359,7 +359,7 @@ private struct ChatLog: View {
+         let isMine = desk.expected.map { abs($0 - new.offset) < 1 } ?? false
+         let isStray = desk.moving == nil && !desk.isSeeking && !isMine && old.contentHeight == new.contentHeight && old.contentHeight > 0
+         // 自分で置いた位置も、並べ直しが混むと遅れて届く。利用者の操作だと分かるときだけ、任せる。VoiceOver は、操作の知らせを出さずに動かす
+-        if desk.isTouched || desk.isLive || isStray && (hasVoiceOver || NSEvent.pressedMouseButtons != 0) {
++        if desk.isTouched || desk.isLive && !isMine && !desk.isSeeking && desk.moving == nil || isStray && (hasVoiceOver || NSEvent.pressedMouseButtons != 0) {
+             if desk.isTouched { stopMoving() }
+             change { $0.scrolled(from: old, to: new, rest: rest) }
+             return cover()

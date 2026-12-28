@@ -1,0 +1,951 @@
+{
+ "options": {
+  "cases": "holdout2.json",
+  "out": "out/s-luna-std.json",
+  "model": "gpt-6-luna",
+  "effort": "low",
+  "only": "g-in-01,g-in-02,g-in-03,g-in-04,g-in-05,g-in-06,g-in-07,g-in-08,g-in-09,g-in-10,g-in-11,g-in-12,g-in-13,g-in-14,g-in-15,g-in-16,g-in-17,g-in-18,g-in-19,g-in-20,g-in-21,g-in-22,g-in-23,g-in-24,g-in-25,g-in-26,g-in-27,g-in-28,g-in-29,g-in-30,g-in-31,g-in-32",
+  "width": 1,
+  "tier": null,
+  "tail": "tail-d.txt",
+  "rpm": 30.0,
+  "rules": "rules-b.txt"
+ },
+ "warm": {
+  "text": "はい",
+  "first": 1.8066391944885254,
+  "line": 1.8792691230773926,
+  "done": 1.8792691230773926,
+  "status": "completed",
+  "tries": 1,
+  "usd": 0.00037855,
+  "input": 27434,
+  "cached": 27415,
+  "written": 0,
+  "output": 205,
+  "think": 198
+ },
+ "results": [
+  {
+   "id": "g-in-01",
+   "kind": "in_doc",
+   "text": "出典: 10\nIntel搭載Macには対応していません。macOS 26以降のAppleシリコン搭載Macが必要です。",
+   "first": 0.9169929027557373,
+   "line": 1.0847339630126953,
+   "done": 1.0847339630126953,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00035385,
+   "input": 27702,
+   "cached": 27415,
+   "written": 0,
+   "output": 102,
+   "think": 62,
+   "answer": "Intel搭載Macには対応していません。macOS 26以降のAppleシリコン搭載Macが必要です。",
+   "none": false,
+   "missing": false,
+   "sources": [
+    10
+   ],
+   "quotes": [
+    [
+     "README.md",
+     "## 入れ方\n必要な環境は、macOS 26以降のAppleシリコンのMacです。"
+    ]
+   ]
+  },
+  {
+   "id": "g-in-02",
+   "kind": "in_doc",
+   "text": "出典: 13, 15\n「完了」を押し、システム設定の「プライバシーとセキュリティ」でKoebumiの「このまま開く」を押してください。\n- Appleの公証を受けていないために表示されます。操作は最初の1回だけです。",
+   "first": 0.6291992664337158,
+   "line": 0.9259693622589111,
+   "done": 1.1692070960998535,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00036895000000000005,
+   "input": 27713,
+   "cached": 27415,
+   "written": 0,
+   "output": 130,
+   "think": 49,
+   "answer": "「完了」を押し、システム設定の「プライバシーとセキュリティ」でKoebumiの「このまま開く」を押してください。\n- Appleの公証を受けていないために表示されます。操作は最初の1回だけです。",
+   "none": false,
+   "missing": false,
+   "sources": [
+    13,
+    15
+   ],
+   "quotes": [
+    [
+     "README.md",
+     "3. 「開けませんでした」と出たら「完了」を押す。続けて、システム設定 > プライバシーとセキュリティを開き、下のほうにある「Koebumi」の「このまま開く」を押す"
+    ],
+    [
+     "README.md",
+     "3の操作が必要なのは、まだAppleの公証を受けていないためで、行うのは最初の1回だけです。新しい版が出たときは、Koebumiが知らせます。Appleのオンデバイスモデルで整形するには、Apple Intelligenceをオンにしてください。"
+    ]
+   ]
+  },
+  {
+   "id": "g-in-03",
+   "kind": "in_doc",
+   "text": "出典: 23\nEsc キーです。録音や処理を止められます。",
+   "first": 0.3945810794830322,
+   "line": 0.4580252170562744,
+   "done": 0.4580252170562744,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00031645,
+   "input": 27703,
+   "cached": 27415,
+   "written": 0,
+   "output": 27,
+   "think": 0,
+   "answer": "Esc キーです。録音や処理を止められます。",
+   "none": false,
+   "missing": false,
+   "sources": [
+    23
+   ],
+   "quotes": [
+    [
+     "README.md",
+     "| キャンセル | `Esc` | 録音や処理を止めます。回答カードも閉じます |"
+    ]
+   ]
+  },
+  {
+   "id": "g-in-04",
+   "kind": "in_doc",
+   "text": "出典: 19\nFnキーと左Shiftキーを同時に押すと、翻訳モードで入力できます。",
+   "first": 0.846336841583252,
+   "line": 0.9932489395141602,
+   "done": 0.9932489395141602,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00037295000000000004,
+   "input": 27708,
+   "cached": 27415,
+   "written": 0,
+   "output": 139,
+   "think": 105,
+   "answer": "Fnキーと左Shiftキーを同時に押すと、翻訳モードで入力できます。",
+   "none": false,
+   "missing": false,
+   "sources": [
+    19
+   ],
+   "quotes": [
+    [
+     "README.md",
+     "| 翻訳 | `Fn + Left ⇧` | 話した内容を、翻訳先の言語で入力します。翻訳先は音声バーで切り替えられます |"
+    ]
+   ]
+  },
+  {
+   "id": "g-in-05",
+   "kind": "in_doc",
+   "text": "出典: 51\n新しいバージョンの確認で、1日1回GitHubにアクセスします。",
+   "first": 0.5592288970947266,
+   "line": 0.6639130115509033,
+   "done": 0.6639130115509033,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00033535000000000005,
+   "input": 27712,
+   "cached": 27415,
+   "written": 0,
+   "output": 63,
+   "think": 31,
+   "answer": "新しいバージョンの確認で、1日1回GitHubにアクセスします。",
+   "none": false,
+   "missing": false,
+   "sources": [
+    51
+   ],
+   "quotes": [
+    [
+     "README.md",
+     "- 新しい版を確かめるため、1日1回GitHubにアクセスします。設定 > 一般 でオフにできます"
+    ]
+   ]
+  },
+  {
+   "id": "g-in-06",
+   "kind": "in_doc",
+   "text": "出典: 48\nAPIキーは、このMacのキーチェーンに保存されます。",
+   "first": 0.5468122959136963,
+   "line": 0.6743481159210205,
+   "done": 0.6743481159210205,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00033085000000000005,
+   "input": 27702,
+   "cached": 27415,
+   "written": 0,
+   "output": 56,
+   "think": 29,
+   "answer": "APIキーは、このMacのキーチェーンに保存されます。",
+   "none": false,
+   "missing": false,
+   "sources": [
+    48
+   ],
+   "quotes": [
+    [
+     "README.md",
+     "## プライバシー\n- 履歴・録音・辞書・学習内容は、このMacの中にだけ保存します。APIキーはキーチェーンに保存します"
+    ]
+   ]
+  },
+  {
+   "id": "g-in-07",
+   "kind": "in_doc",
+   "text": "出典: 52\n1,000字以上の長い発話は、整形に10〜20秒ほどかかります。",
+   "first": 0.914013147354126,
+   "line": 1.0971271991729736,
+   "done": 1.0971271991729736,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00037005,
+   "input": 27739,
+   "cached": 27415,
+   "written": 0,
+   "output": 127,
+   "think": 91,
+   "answer": "1,000字以上の長い発話は、整形に10〜20秒ほどかかります。",
+   "none": false,
+   "missing": false,
+   "sources": [
+    52
+   ],
+   "quotes": [
+    [
+     "README.md",
+     "## 主な制限\n- Appleのオンデバイスモデルは小型なので、複雑な言い直しや翻訳、Askでの書き換えはClaudeなどに劣ります。1,000字以上の長い発話は、整形に10〜20秒ほどかかります"
+    ]
+   ]
+  },
+  {
+   "id": "g-in-08",
+   "kind": "in_doc",
+   "text": "出典: 122\n一回の録音は、最長10分です。",
+   "first": 0.8552329540252686,
+   "line": 1.0262367725372314,
+   "done": 1.0262367725372314,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00033955,
+   "input": 27704,
+   "cached": 27415,
+   "written": 0,
+   "output": 73,
+   "think": 48,
+   "answer": "一回の録音は、最長10分です。",
+   "none": false,
+   "missing": false,
+   "sources": [
+    122
+   ],
+   "quotes": [
+    [
+     "features.md",
+     "- 10 秒を超えたら経過時間を出し、上限（10 分）の 1 分前からは残り時間に変えます。声が 3 秒以上入っていないときは「声が聞こえません」と出します"
+    ]
+   ]
+  },
+  {
+   "id": "g-in-09",
+   "kind": "in_doc",
+   "text": "出典: 122\nはい、3秒以上声が入っていないと、音声バーに「声が聞こえません」と表示されます。",
+   "first": 1.3041291236877441,
+   "line": 1.7760851383209229,
+   "done": 1.7760851383209229,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00034785,
+   "input": 27702,
+   "cached": 27415,
+   "written": 0,
+   "output": 90,
+   "think": 49,
+   "answer": "はい、3秒以上声が入っていないと、音声バーに「声が聞こえません」と表示されます。",
+   "none": false,
+   "missing": false,
+   "sources": [
+    122
+   ],
+   "quotes": [
+    [
+     "features.md",
+     "- 10 秒を超えたら経過時間を出し、上限（10 分）の 1 分前からは残り時間に変えます。声が 3 秒以上入っていないときは「声が聞こえません」と出します"
+    ]
+   ]
+  },
+  {
+   "id": "g-in-10",
+   "kind": "in_doc",
+   "text": "出典: 35\n文体は6回話すごとに学習して更新されます。",
+   "first": 0.547888994216919,
+   "line": 0.7003557682037354,
+   "done": 0.7003557682037354,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00033405,
+   "input": 27729,
+   "cached": 27415,
+   "written": 0,
+   "output": 57,
+   "think": 28,
+   "answer": "文体は6回話すごとに学習して更新されます。",
+   "none": false,
+   "missing": false,
+   "sources": [
+    35
+   ],
+   "quotes": [
+    [
+     "README.md",
+     "| 文体の学習 | 6回話すごとに、丁寧さや言い回しの癖を学習します。話した内容そのものは保存しません |"
+    ]
+   ]
+  },
+  {
+   "id": "g-in-11",
+   "kind": "in_doc",
+   "text": "出典: 34, 108\n入力してから1分以内に直すと、辞書に自動で追加されます。",
+   "first": 0.4789450168609619,
+   "line": 0.6688590049743652,
+   "done": 0.6688590049743652,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00032085,
+   "input": 27712,
+   "cached": 27415,
+   "written": 0,
+   "output": 34,
+   "think": 0,
+   "answer": "入力してから1分以内に直すと、辞書に自動で追加されます。",
+   "none": false,
+   "missing": false,
+   "sources": [
+    34,
+    108
+   ],
+   "quotes": [
+    [
+     "README.md",
+     "| 辞書 | 単語と、その単語の「聞き取られ方」を登録できます。入力してから1分以内に直した単語は、自動で辞書に入ります。Claude Codeに頼んで、リポジトリの用語をまとめて登録することもできます |"
+    ],
+    [
+     "features.md",
+     "| 辞書の自動追加 | 入力後 1 分以内にユーザーが単語を直すと、それを検出して辞書に追加し、直される前の語を聞き取られ方として覚える（`System/CorrectionWatcher.swift`）。入力欄を 1 秒ごとに読み、内容が変わらなくなったときに入力した直後のテキストと比べるので、語を消してから打ち直した直しや、かな漢字変換の途中は取りこぼさない。入力した文の部分だけを見るので、画面のほかの行が書き換わり続けても追える。端末（Ghostty など）では、入力した文がある画面（左右に並べた画面の 1 つ）だけを切り出し、折り返した行をつないでから比べるので（Claude Code のように右端を空けて折り返すアプリでは、入力した文がつながる幅を探す）、2 行以上の文や、直して行が増え画面が上にずれた場合も追える。1 回の入力で何語直しても、それぞれ登録する。打ちかけで登録した語（Claude Co）は打ち終えた語に置き換え、元に戻した直しは取り消す。名前と一緒に敬称なども書き換えたとき（棚香さん → 田中部長）は、聞き間違えた名前（棚香 → 田中）だけを登録する。登録するのは、読みが近い修正（急 → キュー、スレッドカン → スレッド間）と、カタカナを英字に直した修正（クロードコード → Claude Code）だけで、文を消して別の文を書いた変更、数を書き換えた変更（3時 → 4時）、敬称だけを書き換えた変更（鈴木さん → 鈴木課長）、文頭で大文字になっただけの英単語（Their → There）は登録しない。同音の漢字（公園 → 講演）は置き換えず、AI に文脈を見て直してもらう |"
+    ]
+   ]
+  },
+  {
+   "id": "g-in-12",
+   "kind": "in_doc",
+   "text": "出典: 113\n保存期間は24時間が最短で、保存しない設定もあります。",
+   "first": 0.715451717376709,
+   "line": 0.8270049095153809,
+   "done": 0.8270049095153809,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.0003567500000000001,
+   "input": 27711,
+   "cached": 27415,
+   "written": 0,
+   "output": 106,
+   "think": 77,
+   "answer": "保存期間は24時間が最短で、保存しない設定もあります。",
+   "none": false,
+   "missing": false,
+   "sources": [
+    113
+   ],
+   "quotes": [
+    [
+     "features.md",
+     "| 履歴 | 絞り込み（すべて・ディクテーション・Ask）、検索、コピー、フィードバック、再処理、録音の再生（波形を押した所から聞ける。同時に鳴るのは 1 つだけ）、録音のダウンロード、AI の変更の表示（消した語に取り消し線、足した語に地の色）、削除、すべて削除。保存期間は無期限・1年・1か月・1週間・24時間・保存しない から選べる |"
+    ]
+   ]
+  },
+  {
+   "id": "g-in-13",
+   "kind": "in_doc",
+   "text": "出典: 136\n字幕は1行全角20字までで、2行に区切ります。",
+   "first": 0.5643150806427002,
+   "line": 0.7114250659942627,
+   "done": 0.7114250659942627,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00033915000000000003,
+   "input": 27700,
+   "cached": 27415,
+   "written": 0,
+   "output": 73,
+   "think": 43,
+   "answer": "字幕は1行全角20字までで、2行に区切ります。",
+   "none": false,
+   "missing": false,
+   "sources": [
+    136
+   ],
+   "quotes": [
+    [
+     "features.md",
+     "- 字幕は 1 行に全角 20 字、2 行までで区切ります。時刻は、Apple の音声認識では語ごとの時刻から、ほかのエンジンでは声の切れ目と文の長さから求めます"
+    ]
+   ]
+  },
+  {
+   "id": "g-in-14",
+   "kind": "in_doc",
+   "text": "出典: 135\n混雑（503・529）なら、待ってから再試行します。",
+   "first": 0.9097349643707275,
+   "line": 1.0109598636627197,
+   "done": 1.0109598636627197,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00036835000000000004,
+   "input": 27747,
+   "cached": 27415,
+   "written": 0,
+   "output": 122,
+   "think": 93,
+   "answer": "混雑（503・529）なら、待ってから再試行します。",
+   "none": false,
+   "missing": false,
+   "sources": [
+    135
+   ],
+   "quotes": [
+    [
+     "features.md",
+     "- クラウドのサービスが回数制限（429）や混雑（503・529）を返したら、待ってからやり直します。残高や利用枠を使い切ったときは、待たずに理由を出します"
+    ]
+   ]
+  },
+  {
+   "id": "g-in-15",
+   "kind": "in_doc",
+   "text": "出典: 146\nパスワード欄は読み取らないので、中身を読むことはありません。",
+   "first": 1.0104079246520996,
+   "line": 1.0607891082763672,
+   "done": 1.0607891082763672,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00033535000000000005,
+   "input": 27707,
+   "cached": 27415,
+   "written": 0,
+   "output": 64,
+   "think": 32,
+   "answer": "パスワード欄は読み取らないので、中身を読むことはありません。",
+   "none": false,
+   "missing": false,
+   "sources": [
+    146
+   ],
+   "quotes": [
+    [
+     "features.md",
+     "- 録音を始めたときに、入力欄のカーソル前後と、同じウィンドウの文章をアクセシビリティ API で読みます（`System/SurroundingText.swift`）。読み取りは 1 回 0.15 秒・全体 0.3 秒で打ち切り、パスワード欄は読みません。読んだ内容は保存しません"
+    ]
+   ]
+  },
+  {
+   "id": "g-in-16",
+   "kind": "in_doc",
+   "text": "出典: 160\n「いや」だけでは「いいえ」とみなされないので、「いいえ」と答えてください。",
+   "first": 0.9962458610534668,
+   "line": 1.2824299335479736,
+   "done": 1.2824299335479736,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00035295000000000004,
+   "input": 27713,
+   "cached": 27415,
+   "written": 0,
+   "output": 98,
+   "think": 64,
+   "answer": "「いや」だけでは「いいえ」とみなされないので、「いいえ」と答えてください。",
+   "none": false,
+   "missing": false,
+   "sources": [
+    160
+   ],
+   "quotes": [
+    [
+     "features.md",
+     "- Claude Code が許可の確認を出しているときは、「はい」「今後は聞かないで」「いいえ」「2番」と話すと、その選択肢を選びます。「いいえ、先にビルドだけして」のように続けると、No を選んでから続きを整形して入力し、送ります。選択肢の並びは確認の種類で変わる（No は Bash では 4 番、ファイルの作成では 3 番）ので、番号で言ったとき以外は選択肢の文で選びます。auto mode に切り替える選択肢は、番号で言ったときだけ選びます。「いや」は言い直しにも使う語なので、「いいえ」とはみなしません。短い返事は音声認識が別の字で書くことがある（いいえ → イエ・伊え、はい → Hi）ので、読みでも比べます。選択肢に当てはまらない文は入力せずに知らせます（入力すると、文の中の数字で選択肢が決まってしまうため）。キーは矢印と Enter で押します（数字のキーは、日本語入力がオンだと変換中の文字になって届かないため）。押す前に画面を読み直し、話している間にキーボードで答えていたら押しません。herdr では、選んでいる区画の画面だけを `herdr pane read` で読みます"
+    ]
+   ]
+  },
+  {
+   "id": "g-in-17",
+   "kind": "in_doc",
+   "text": "出典: 162\n一度に登録できるのは、最大30語です。",
+   "first": 0.6767051219940186,
+   "line": 0.8538398742675781,
+   "done": 0.8538398742675781,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00033305,
+   "input": 27704,
+   "cached": 27415,
+   "written": 0,
+   "output": 60,
+   "think": 34,
+   "answer": "一度に登録できるのは、最大30語です。",
+   "none": false,
+   "missing": false,
+   "sources": [
+    162
+   ],
+   "quotes": [
+    [
+     "features.md",
+     "- 辞書の画面で「スキルを入れる」を押すと、Claude Code のスキル（`~/.claude/skills/koebumi-dictionary`）を入れます（`System/DictionarySkill.swift`）。「このリポジトリの用語を Koebumi の辞書に入れて」と頼むと、Claude Code は音声認識が間違えそうな語を 30 語まで選び、カタカナの聞き取られ方を付けた一覧を見せます。了解すると `Koebumi --dictionary add` で登録し、動いている Koebumi はすぐに読み直します（`App/DictionaryCommand.swift`）。30 語までにするのは、音声認識のヒントに使うのが新しい語から 60〜100 語までで、語を足しすぎると前からある語が外れるためです。聞き取られ方による置き換えには、この上限がありません"
+    ]
+   ]
+  },
+  {
+   "id": "g-in-18",
+   "kind": "in_doc",
+   "text": "出典: 6, 158\nはい、Claude CodeやCodexでは、文の最後に「送信」と言うとEnterまで押します。",
+   "first": 3.9171042442321777,
+   "line": 4.098051071166992,
+   "done": 4.098051071166992,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00037425000000000007,
+   "input": 27701,
+   "cached": 27415,
+   "written": 0,
+   "output": 143,
+   "think": 103,
+   "answer": "はい、Claude CodeやCodexでは、文の最後に「送信」と言うとEnterまで押します。",
+   "none": false,
+   "missing": false,
+   "sources": [
+    6,
+    158
+   ],
+   "quotes": [
+    [
+     "README.md",
+     "Claude CodeとCodexは、声で操作できます。「スラッシュ コンパクト」と話すと/compactを入力し、許可の確認には「はい」や「いいえ、先にビルドだけして」と答えられます。文の最後に「送信」と言った場合は、Enterキーを押すところまでが自動です。話したファイル名は、作業フォルダにある実際の表記に直します。"
+    ],
+    [
+     "features.md",
+     "- 文の最後に「送信」と言うと、入力してから Enter を押します。「送信」だけを話すと、入力欄にある文を送ります。「データを送信」のように文の中で使った語は命令とみなしません"
+    ]
+   ]
+  },
+  {
+   "id": "g-in-19",
+   "kind": "in_doc",
+   "text": "出典: 200, 201\n小さいのはKanariaで、容量は282 MBです。\n- Haas ja v1.5は684 MBです。",
+   "first": 0.6800069808959961,
+   "line": 0.8674812316894531,
+   "done": 0.9916641712188721,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00034985,
+   "input": 27727,
+   "cached": 27415,
+   "written": 0,
+   "output": 89,
+   "think": 48,
+   "answer": "小さいのはKanariaで、容量は282 MBです。\n- Haas ja v1.5は684 MBです。",
+   "none": false,
+   "missing": false,
+   "sources": [
+    200,
+    201
+   ],
+   "quotes": [
+    [
+     "features.md",
+     "| Haas ja v1.5（speech.cpp） | 684 MB | — | 平均 4.5 秒の音声で約 0.05 秒 | 日本語だけ | 日本語で一番正確（読みの誤り率 0.70%。[測定](research/2026-12-models/README.md)）。フィラーと言い直しを除いて書き起こせる（`transcript_mode: intended`、既定でオン。「火曜日、じゃなくて水曜日」のような言い直しは残ることがある）。辞書に登録した語だけを、新しい順に 20 語まで読みと一緒に渡す。日本語だけを話す人へのおすすめ |"
+    ],
+    [
+     "features.md",
+     "| Kanaria v1.0（speech.cpp） | 282 MB | — | 平均 4.5 秒の音声で約 0.05 秒 | 日本語だけ | 一番小さい。読みの誤り率 0.90%。辞書と、フィラーと言い直しを除く設定は受け取らない |"
+    ]
+   ]
+  },
+  {
+   "id": "g-in-20",
+   "kind": "in_doc",
+   "text": "出典: 219\n何も変えなければ、Claude Opus 5.6 が既定です。",
+   "first": 0.5814788341522217,
+   "line": 0.7048618793487549,
+   "done": 0.7048618793487549,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00034195000000000004,
+   "input": 27703,
+   "cached": 27415,
+   "written": 0,
+   "output": 78,
+   "think": 46,
+   "answer": "何も変えなければ、Claude Opus 5.6 が既定です。",
+   "none": false,
+   "missing": false,
+   "sources": [
+    219
+   ],
+   "quotes": [
+    [
+     "features.md",
+     "- Claude（`claude-opus-5-6` が既定。Sonnet 5.6 / Haiku 5.5 も選べる）。安全性フィルタで断られたときは、サーバー側で推奨モデルに切り替える `fallbacks: \"default\"` を有効にしている。Claude Max・Team プランに毎月付く API クレジットでも払える（claude.ai の設定 > Billing の API credits で Console の組織をつなぎ、その組織で作ったキーを使う）"
+    ]
+   ]
+  },
+  {
+   "id": "g-in-21",
+   "kind": "in_doc",
+   "text": "出典: 226\nネット検索は、Claude（APIキー）を選んだときだけできます。",
+   "first": 0.5364820957183838,
+   "line": 0.6536502838134766,
+   "done": 0.6536502838134766,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00033705000000000003,
+   "input": 27709,
+   "cached": 27415,
+   "written": 0,
+   "output": 67,
+   "think": 37,
+   "answer": "ネット検索は、Claude（APIキー）を選んだときだけできます。",
+   "none": false,
+   "missing": false,
+   "sources": [
+    226
+   ],
+   "quotes": [
+    [
+     "features.md",
+     "- Web 検索は Claude（API キー）を選んだときだけ使えます。"
+    ]
+   ]
+  },
+  {
+   "id": "g-in-22",
+   "kind": "in_doc",
+   "text": "出典: 240\n端末では置き換えず、もう一方の文をクリップボードにコピーします。",
+   "first": 0.8392660617828369,
+   "line": 1.0295732021331787,
+   "done": 1.0295732021331787,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00036855,
+   "input": 27754,
+   "cached": 27415,
+   "written": 0,
+   "output": 121,
+   "think": 86,
+   "answer": "端末では置き換えず、もう一方の文をクリップボードにコピーします。",
+   "none": false,
+   "missing": false,
+   "sources": [
+    240
+   ],
+   "quotes": [
+    [
+     "features.md",
+     "- AI の整形を元に戻せるのは、入力欄の文字を読めて、選択範囲を変えられるアプリだけです。端末では、もう一方の文をクリップボードにコピーします。"
+    ]
+   ]
+  },
+  {
+   "id": "g-in-23",
+   "kind": "in_doc",
+   "text": "出典: 254, 257\nWPFで作る予定です。音声バーはフォーカスを奪わない透明な窓にします。",
+   "first": 0.4119222164154053,
+   "line": 0.6108260154724121,
+   "done": 0.6108260154724121,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00033635,
+   "input": 27707,
+   "cached": 27415,
+   "written": 0,
+   "output": 66,
+   "think": 24,
+   "answer": "WPFで作る予定です。音声バーはフォーカスを奪わない透明な窓にします。",
+   "none": false,
+   "missing": false,
+   "sources": [
+    254,
+    257
+   ],
+   "quotes": [
+    [
+     "windows.md",
+     "- 画面は WPF で作ります（理由は下）"
+    ],
+    [
+     "windows.md",
+     "### 画面を WPF にする理由\n- 音声バーは、最前面に出て、入力先のアプリからフォーカスを奪わない透明な窓にする必要があります。WPF は透明な窓（`AllowsTransparency`）をそのまま作れ、フォーカスを奪わない設定（`WS_EX_NOACTIVATE`）も Win32 の呼び出し 1 つで足ります。WinUI 3 は透明な窓を作るのに手間がかかります"
+    ]
+   ]
+  },
+  {
+   "id": "g-in-24",
+   "kind": "in_doc",
+   "text": "出典: 271\n貼り付けてから600ミリ秒後に、クリップボードを元の内容に戻します。",
+   "first": 0.6366207599639893,
+   "line": 0.8239750862121582,
+   "done": 0.8239750862121582,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00034315,
+   "input": 27720,
+   "cached": 27415,
+   "written": 0,
+   "output": 77,
+   "think": 40,
+   "answer": "貼り付けてから600ミリ秒後に、クリップボードを元の内容に戻します。",
+   "none": false,
+   "missing": false,
+   "sources": [
+    271
+   ],
+   "quotes": [
+    [
+     "windows.md",
+     "| 貼り付け（`System/TextInserter.swift`） | クリップボードに入れて `SendInput` で Ctrl+V を送り、600 ms 後にクリップボードを元に戻す。修飾キーをすべて離してから送る。貼り付ける文と戻す内容には、履歴に残さない形式を付ける | 1 |"
+    ]
+   ]
+  },
+  {
+   "id": "g-in-25",
+   "kind": "in_doc",
+   "text": "出典: 294\n第一段階は、1週間半から2週間を見ています。",
+   "first": 0.5407671928405762,
+   "line": 0.7255842685699463,
+   "done": 0.7255842685699463,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00034275000000000006,
+   "input": 27736,
+   "cached": 27415,
+   "written": 0,
+   "output": 73,
+   "think": 46,
+   "answer": "第一段階は、1週間半から2週間を見ています。",
+   "none": false,
+   "missing": false,
+   "sources": [
+    294
+   ],
+   "quotes": [
+    [
+     "windows.md",
+     "### フェーズ 1: 話して、整形して、入力する（1.5〜2 週間）\nMac 版のディクテーションを一通り動かします。"
+    ]
+   ]
+  },
+  {
+   "id": "g-in-26",
+   "kind": "in_doc",
+   "text": "出典: 335\nFnキーは使えないため、候補はCtrl+Winで、案もCtrl+Winです。\n- 既定キーはまだ決定していません。",
+   "first": 0.8467457294464111,
+   "line": 1.0173628330230713,
+   "done": 1.0254857540130615,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00036195000000000004,
+   "input": 27708,
+   "cached": 27415,
+   "written": 0,
+   "output": 117,
+   "think": 69,
+   "answer": "Fnキーは使えないため、候補はCtrl+Winで、案もCtrl+Winです。\n- 既定キーはまだ決定していません。",
+   "none": false,
+   "missing": false,
+   "sources": [
+    335
+   ],
+   "quotes": [
+    [
+     "windows.md",
+     "## 決めること\n1. 既定のショートカット。Windows では Fn キーを取れません。候補は Ctrl+Win（どのキーボードにもある）、右 Ctrl（Copilot キーに置き換わって、ないノート PC がある）、無変換（日本語キーボードだけ）です。案は Ctrl+Win です。フェーズ 0 では 3 つとも、押したときと離したときを取れて、スタートメニューは開きませんでした"
+    ]
+   ]
+  },
+  {
+   "id": "g-in-27",
+   "kind": "in_doc",
+   "text": "出典: 330\n管理者権限で動くソフトには入力できず、音声バーにその旨が表示されます。  \n- そのソフトが前面にある間は、ショートカットにも気づけません。",
+   "first": 0.6128010749816895,
+   "line": 0.7960503101348877,
+   "done": 0.9371681213378906,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00035895,
+   "input": 27708,
+   "cached": 27415,
+   "written": 0,
+   "output": 111,
+   "think": 49,
+   "answer": "管理者権限で動くソフトには入力できず、音声バーにその旨が表示されます。  \n- そのソフトが前面にある間は、ショートカットにも気づけません。",
+   "none": false,
+   "missing": false,
+   "sources": [
+    330
+   ],
+   "quotes": [
+    [
+     "windows.md",
+     "## 気をつけること\n- 管理者権限で動くアプリには、フックも貼り付けも届きません（UIPI）。そのアプリが前面のあいだは、ショートカットを押したことにも気づけません。前面の切り替え（`SetWinEventHook` の `EVENT_SYSTEM_FOREGROUND`）を受け取り、前面のプロセスの整合性レベルが自分より上なら、音声バーで「管理者として動いているアプリには入力できません」と知らせます。SendInput はこのとき、エラーを返さずにキーを捨てます"
+    ]
+   ]
+  },
+  {
+   "id": "g-in-28",
+   "kind": "in_doc",
+   "text": "出典: 273\nWindows版では、APIキーは資格情報マネージャーに保存する予定です。",
+   "first": 0.7075417041778564,
+   "line": 0.8653497695922852,
+   "done": 0.8653497695922852,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00035865,
+   "input": 27730,
+   "cached": 27415,
+   "written": 0,
+   "output": 106,
+   "think": 74,
+   "answer": "Windows版では、APIキーは資格情報マネージャーに保存する予定です。",
+   "none": false,
+   "missing": false,
+   "sources": [
+    273
+   ],
+   "quotes": [
+    [
+     "windows.md",
+     "| API キー（`Core/Keychain.swift`） | 資格情報マネージャー（`CredWrite`・`CredRead`） | 1 |"
+    ]
+   ]
+  },
+  {
+   "id": "g-in-29",
+   "kind": "in_doc",
+   "text": "出典: 68\nソースからビルドするには、Xcode 26以降が必要です。",
+   "first": 0.5361149311065674,
+   "line": 0.6842279434204102,
+   "done": 0.6842279434204102,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00033495000000000004,
+   "input": 27703,
+   "cached": 27415,
+   "written": 0,
+   "output": 64,
+   "think": 33,
+   "answer": "ソースからビルドするには、Xcode 26以降が必要です。",
+   "none": false,
+   "missing": false,
+   "sources": [
+    68
+   ],
+   "quotes": [
+    [
+     "development.md",
+     "必要な環境は macOS 26 以降（開発・確認は macOS 27）と Xcode 26 以降です。Apple のオンデバイス整形を使うには Apple Intelligence をオンにしてください。"
+    ]
+   ]
+  },
+  {
+   "id": "g-in-30",
+   "kind": "in_doc",
+   "text": "出典: 73\nテストは635件あります。",
+   "first": 0.6604862213134766,
+   "line": 0.8977551460266113,
+   "done": 0.8977551460266113,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00032665000000000005,
+   "input": 27695,
+   "cached": 27415,
+   "written": 0,
+   "output": 49,
+   "think": 30,
+   "answer": "テストは635件あります。",
+   "none": false,
+   "missing": false,
+   "sources": [
+    73
+   ],
+   "quotes": [
+    [
+     "development.md",
+     "```sh\nswift build\nswift test                       # ショートカット判定、辞書の自動学習、表記の統一、出力の検証、プロンプト、画面の文脈、音声認識モデルの選択と読み込み、文体の学習、Claude Code・Codex の判定、送信・スラッシュコマンド・許可の確認・ファイル名の扱い、SSH 先のコマンドの読み込み、サブスクのエンジンの呼び出し、メールの返信先と定型文、AI の整形の取り消し、辞書のコマンドと Claude Code のスキル、録音しながらの書き起こし、speech.cpp のワーカーとのやりとり、Granite の特徴量と CTC の復号、モデルの置き場所の移動、既定のモデル名の移行、クラウドの音声認識に送る項目、Claude の応答の扱い、ダウンロードの取り消しと、終わってからのエンジンの切り替え、ファイルの書き起こし（読み込み、区切り、字幕、雑音の中の声の見分け、音声入力への譲り、続きから、サービスの回数制限の待ち方）、Ask anything の回答を届いた分から出すことと続けての質問、セットアップの段階など 635 件のテスト\nKOEBUMI_E2E_GRANITE=1 swift test --filter GraniteSpeech   # Granite の重み（約 0.95 GB）をダウンロードして、実際に書き起こす"
+    ]
+   ]
+  },
+  {
+   "id": "g-in-31",
+   "kind": "in_doc",
+   "text": "出典: 97\n自動アップデートには、Sparkleを使っています。",
+   "first": 0.5365629196166992,
+   "line": 0.6840190887451172,
+   "done": 0.6840190887451172,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00033665,
+   "input": 27700,
+   "cached": 27415,
+   "written": 0,
+   "output": 68,
+   "think": 43,
+   "answer": "自動アップデートには、Sparkleを使っています。",
+   "none": false,
+   "missing": false,
+   "sources": [
+    97
+   ],
+   "quotes": [
+    [
+     "development.md",
+     "- 自動アップデートは [Sparkle](https://sparkle-project.org) です（`System/Updater.swift`）。アプリは最新のリリースに添付した `appcast.xml` を見に行きます（`https://github.com/koebumi/koebumi/releases/latest/download/appcast.xml`）"
+    ]
+   ]
+  },
+  {
+   "id": "g-in-32",
+   "kind": "in_doc",
+   "text": "出典: 98\n秘密鍵をなくすと、今のアプリに新しい版を届けられなくなります。",
+   "first": 0.5924739837646484,
+   "line": 0.7636511325836182,
+   "done": 0.7636511325836182,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00034845000000000004,
+   "input": 27728,
+   "cached": 27415,
+   "written": 0,
+   "output": 86,
+   "think": 51,
+   "answer": "秘密鍵をなくすと、今のアプリに新しい版を届けられなくなります。",
+   "none": false,
+   "missing": false,
+   "sources": [
+    98
+   ],
+   "quotes": [
+    [
+     "development.md",
+     "- zip は EdDSA の鍵で署名します。秘密鍵はこの Mac のキーチェーン（アカウント名 `koebumi`）にだけあり、なくすと今のアプリに新しい版を届けられなくなります。`.build/artifacts/sparkle/Sparkle/bin/generate_keys --account koebumi -x <ファイル>` で書き出して、パスワードマネージャーなどに保管してください"
+    ]
+   ]
+  }
+ ]
+}

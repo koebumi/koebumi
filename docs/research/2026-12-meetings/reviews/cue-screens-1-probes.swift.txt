@@ -1,0 +1,274 @@
+import AppKit
+import Combine
+import SwiftUI
+import Testing
+@testable import Koebumi
+
+@MainActor @Suite(.serialized) struct ReviewProbeTests {
+    init() { TestHome.use() }
+    typealias Stage = MeetingCuesTests.Stage
+
+    func make(_ bench: EdgeBench, _ cues: MeetingCues, front: @escaping @MainActor () -> Bool = { false }) -> (MeetingIndicatorController, MeetingController) {
+        let meeting = Meeting(start: Date().addingTimeInterval(-60), kind: .online, stage: .recording)
+        let store = MeetingStore(preview: [(meeting, MeetingContent(utterances: EdgeDemo.utterances(3)))])
+        let controller = MeetingController(preview: .recording, meetingID: meeting.id, startedAt: meeting.start)
+        let indicator = MeetingIndicatorController(controller: controller, settings: SettingsStore(preview: AppSettings()), navigation: Navigation(), store: { store },
+                                                   dock: EdgeDock(bench.environment()), isPageInFront: front, stop: {}, open: {})
+        indicator.update(); indicator.connect(cues)
+        return (indicator, controller)
+    }
+    func settle(_ ms: Int = 80) async { try? await Task.sleep(for: .milliseconds(ms)) }
+    func partial(_ text: String, error: String? = nil) -> CueOutcome { CueOutcome(isQuestion: true, text: text, firstLine: 0.5, completed: error == nil ? nil : 1, error: error) }
+
+    @Test func p1_retryAfterPartial() async throws {
+        let stage = try await Stage(), (ind, _) = make(EdgeBench(), stage.cues); defer { ind.dock.removeFromScreen() }
+        await stage.begin()
+        stage.say("月額はいくらですか", at: 0); try await stage.sent(1)
+        stage.answers.progress(0, partial("1,200 円です。\n初期費用は"))
+        _ = await EdgeBench.wait { ind.answers.answer != nil }
+        print("PROBE p1 partial shown:", ind.answers.answer != nil, ind.dock.state.shown)
+        stage.answers.answer(0, partial("1,200 円です。\n初期費用は", error: "通信が切れました")); await settle()
+        let id = stage.cues.shown[0].id
+        stage.cues.retry(id); try await stage.sent(2); await settle()
+        print("PROBE p1 after retry (thinking): answer", ind.answers.answer != nil)
+        stage.answers.answer(1, .answered("1,200 円です。")); await settle(200)
+        print("PROBE p1 retried finished: column", stage.cues.shown.first?.isComplete as Any, "edge answer", ind.answers.answer != nil, ind.dock.state.shown)
+    }
+
+    @Test func p1b_generalToggledWhileWriting() async throws {
+        let stage = try await Stage(), (ind, _) = make(EdgeBench(), stage.cues); defer { ind.dock.removeFromScreen() }
+        await stage.begin()
+        stage.say("月額はいくらですか", at: 0); try await stage.sent(1)
+        stage.answers.progress(0, partial("1,200 円です。\n初期費用は"))
+        _ = await EdgeBench.wait { ind.answers.answer != nil }
+        stage.settings.settings.meetingCueGeneral = true
+        try await stage.sent(2)
+        stage.answers.answer(1, .answered("1,200 円です。")); await settle(200)
+        print("PROBE p1b column", stage.cues.shown.first?.isComplete as Any, "edge", ind.answers.answer != nil)
+    }
+
+    @Test func p3_hiddenAndDragging() async throws {
+        var front = true
+        let bench = EdgeBench(), stage = try await Stage(), (ind, _) = make(bench, stage.cues, front: { front }); defer { ind.dock.removeFromScreen() }
+        await stage.begin()
+        stage.say("月額はいくらですか", at: 0); try await stage.sent(1)
+        stage.answers.answer(0, .answered("1,200 円です。"))
+        _ = await EdgeBench.wait { ind.answers.answer != nil }
+        front = false; ind.update(); await settle()
+        print("PROBE p3 hidden→shown: dock shown", ind.dock.isShown, "stage", ind.dock.state.shown, "remaining would be ~8s")
+
+        // つかんでいる間に届く
+        let tab = CGPoint(x: ind.dock.tabFrame.midX, y: ind.dock.tabFrame.midY)
+        bench.pointer = tab; ind.dock.pointerMoved(); ind.dock.pressed()
+        bench.pointer = CGPoint(x: tab.x - 60, y: tab.y - 60); ind.dock.dragged()
+        stage.say("解約はいつまでですか", at: 60); try await stage.sent(2)
+        stage.answers.answer(1, .answered("月末までです。")); await settle(8300)
+        print("PROBE p3 drag: glance id", stage.cues.shown.first?.id as Any, "stage", ind.dock.state.shown)
+        ind.dock.released(); bench.land(ind.dock)
+        bench.point(ind.dock, at: CGPoint(x: -29280, y: -29900), for: 0); await settle()
+        print("PROBE p3 landed", ind.dock.state.shown)
+        bench.now += 2.1; ind.dock.tick(); await settle(300)
+        print("PROBE p3 2.1s after landing", ind.dock.state.shown, ind.dock.hover.stage)
+    }
+
+    @Test func p4_redraws() async throws {
+        let bench = EdgeBench(), stage = try await Stage(), (ind, _) = make(bench, stage.cues); defer { ind.dock.removeFromScreen() }
+        await stage.begin()
+        ind.dock.setPinned(true); await settle(300)
+        stage.say("月額はいくらですか", at: 0); try await stage.sent(1)
+        var published = 0
+        let c = ind.answers.objectWillChange.sink { published += 1 }
+        ProbeCount.reset()
+        for i in 1...40 { stage.answers.progress(0, partial("1,200 円です。\n" + String(repeating: "あ", count: i))); await settle(25) }
+        print("PROBE p4 40 progress: answers published", published, "bodies", ProbeCount.values)
+        _ = c
+        ind.dock.setPinned(false); bench.point(ind.dock, at: .zero, for: 1); await settle(300)
+        ProbeCount.reset(); published = 0
+        for i in 41...60 { stage.answers.progress(0, partial("1,200 円です。\n" + String(repeating: "あ", count: i))); await settle(25) }
+        print("PROBE p4 closed, 20 progress: stage", ind.dock.state.shown, "published", published, "bodies", ProbeCount.values)
+    }
+
+    func all(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(all) }
+    func press(_ element: Any?, _ title: String) -> Bool {
+        guard let e = element as? NSAccessibilityProtocol else { return false }
+        if e.accessibilityLabel() == title || e.accessibilityTitle() == title, e.accessibilityPerformPress() { return true }
+        return (e.accessibilityChildren() ?? []).contains { press($0, title) }
+    }
+
+    @Test func p2_dismissedFailureComesBack() async throws {
+        let bench = EdgeBench(), stage = try await Stage(), (ind, _) = make(bench, stage.cues); defer { ind.dock.removeFromScreen() }
+        await stage.begin()
+        stage.cues.ask("月額は"); try await stage.sent(1)
+        stage.answers.answer(0, .failed("通信が切れました", isQuestion: true)); await settle()
+        ind.dock.setPinned(true); await settle(500)
+        let h0 = ind.dock.windowPanel.frame.height
+        let ok = press(ind.dock.windowPanel.contentView, t("閉じる", "Dismiss")); await settle(500)
+        let h1 = ind.dock.windowPanel.frame.height
+        ind.dock.setPinned(false); bench.point(ind.dock, at: .zero, for: 1); await settle(400)
+        ind.dock.setPinned(true); await settle(500)
+        print("PROBE p2 heights with/after dismiss/reopened:", h0, h1, ind.dock.windowPanel.frame.height, "pressed", ok)
+    }
+
+    @Test func p6_field() async throws {
+        final class Log: ObservableObject { @Published var q = ""; var asked: [String] = [] }
+        struct Host: View { @ObservedObject var log: Log
+            var body: some View { MeetingAskBox(asking: .init(ask: { log.asked.append($0); return true }, answerNow: {}), question: $log.q).frame(width: 340) } }
+        for panel in [false, true] {
+            let log = Log(), rect = NSRect(x: -30000, y: -30000, width: 340, height: 60)
+            let window: NSWindow
+            if panel { let p = EdgeWindowPanel(); p.takesKeyboard = false; p.setFrame(rect, display: false); window = p } else { window = NSWindow(contentRect: rect, styleMask: .titled, backing: .buffered, defer: false) }
+            window.isReleasedWhenClosed = false
+            window.contentView = NSHostingView(rootView: Host(log: log)); window.contentView?.layoutSubtreeIfNeeded()
+            let f = all(window.contentView!).compactMap { $0 as? EdgeFieldInput }.first!
+            f.begin()
+            let ed = f.currentEditor() as! NSTextView, end = NSRange(location: NSNotFound, length: 0)
+            ed.insertText("一", replacementRange: end)
+            ed.doCommand(by: #selector(NSResponder.insertLineBreak(_:))); await settle()
+            print("PROBE p6 panel=\(panel) shift/ctrl+Enter(insertLineBreak):", log.q.debugDescription, "asked", log.asked, "editing", f.currentEditor() != nil)
+            let pb = NSPasteboard(name: .init("koebumi-review-\(UUID().uuidString)")); pb.clearContents(); pb.setString("二行目\n三行目\n", forType: .string)
+            if let e = f.currentEditor() as? NSTextView { _ = e.readSelection(from: pb) } ; await settle()
+            print("PROBE p6 panel=\(panel) pasted:", log.q.debugDescription)
+            pb.releaseGlobally()
+            (f.currentEditor() as? NSTextView)?.doCommand(by: #selector(NSResponder.insertTab(_:))); await settle()
+            print("PROBE p6 panel=\(panel) Tab: editing", f.currentEditor() != nil, "first", type(of: window.firstResponder as Any), "typing", (window as? EdgeWindowPanel)?.isTyping as Any, "q", log.q.debugDescription)
+        }
+    }
+
+    @Test func p8_offWhileTyping() async throws {
+        let bench = EdgeBench(), stage = try await Stage(), (ind, _) = make(bench, stage.cues); defer { ind.dock.removeFromScreen() }
+        await stage.begin()
+        ind.dock.setPinned(true); await settle(300)
+        func field() -> EdgeFieldInput? { all(ind.dock.windowPanel.contentView!).compactMap { $0 as? EdgeFieldInput }.first }
+        field()!.begin()
+        let e = field()!.currentEditor() as! NSTextView, end = NSRange(location: NSNotFound, length: 0)
+        e.insertText("打ちかけ", replacementRange: end); await settle()
+        stage.say("月額はいくらですか", at: 0); try await stage.sent(1); stage.answers.answer(0, .answered()); await settle()
+        print("PROBE p8 after answer: editing", field()?.currentEditor() != nil, field()?.stringValue as Any, "typing", ind.dock.windowPanel.isTyping)
+        stage.cues.setOn(false); await settle(300)
+        print("PROBE p8 off: field", field() != nil, "typing", ind.dock.windowPanel.isTyping)
+        stage.cues.setOn(true); await settle(300)
+        print("PROBE p8 on again:", field()?.stringValue as Any)
+    }
+
+    /// 並びをばらばらに
+    @Test func p5_fuzz() async throws {
+        var bad: [String: Int] = [:], steps = 0
+        func check(_ ok: Bool, _ what: String, _ trail: [String]) { if !ok { if bad[what] == nil { print("PROBE p5 BAD", what, trail.suffix(14)) }; bad[what, default: 0] += 1 } }
+        for seed in 0..<14 {
+            var g = SplitMix(seed: UInt64(seed) &* 7919 &+ 3)
+            let bench = EdgeBench(); bench.isMotionReduced = seed % 2 == 0
+            let stage = try await Stage(answers: FakeCueAnswers(ignoresCancel: seed % 3 == 0)), (ind, _) = make(bench, stage.cues)
+            await stage.begin()
+            var time = 0.0, trail: [String] = [], reading: Int?, open: Set<Int> = [], count = 0
+            for _ in 0..<45 {
+                steps += 1; time += 5
+                let beforeHover = ind.answers.isPointerInside, before = stage.cues.shown.first { $0.answer != nil }?.id
+                _ = before
+                let op = Int.random(in: 0..<14, using: &g)
+                var mayReplace = false
+                let sentBefore = stage.answers.requests.count, wasOn = stage.cues.isOn && stage.cues.isActive
+                switch op {
+                case 0, 1, 2: trail.append("say"); stage.say("質問\(time)", at: time)
+                case 3, 4: if let i = open.randomElement(using: &g) { trail.append("answer\(i)"); stage.answers.answer(i, .answered("答え\(i)です。")); open.remove(i) }
+                case 5: if let i = open.randomElement(using: &g) { trail.append("progress\(i)"); stage.answers.progress(i, partial("答え\(i)です。\n続き")) }
+                case 6: if let i = open.randomElement(using: &g) { trail.append("fail\(i)"); stage.answers.answer(i, .failed("だめ", isQuestion: true)); open.remove(i) }
+                case 7: trail.append("off"); stage.cues.setOn(false); mayReplace = true
+                case 8: trail.append("on"); stage.cues.setOn(true)
+                case 9: trail.append("next"); stage.cues.end(); await stage.begin(); mayReplace = true
+                case 10: trail.append("out"); bench.point(ind.dock, at: CGPoint(x: -29280, y: -29900), for: 0.6)
+                case 11: trail.append("tab"); bench.point(ind.dock, at: CGPoint(x: ind.dock.tabFrame.midX, y: ind.dock.tabFrame.midY), for: 0.2)
+                case 12: if ind.dock.state.shown != .closed { trail.append("window"); let f = ind.dock.windowPanel.frame; bench.point(ind.dock, at: CGPoint(x: f.midX, y: f.midY), for: 0.2) }
+                default: trail.append("time"); bench.now += 25; ind.dock.tick()
+                }
+                await settle(25)
+                let n = stage.answers.requests.count
+                if n > count { for i in count..<n { open.insert(i) }; count = n }
+                check(n == sentBefore || wasOn || stage.cues.isOn, "off でも送った", trail)
+                let on = stage.cues.isOn, link = ind.glanceForReview
+                check((ind.answers.asking != nil) == on, "オンと質問の欄が合わない", trail)
+                if !on { check(ind.answers.answer == nil && ind.answers.notice == nil, "オフなのに答えか案内が残る", trail) }
+                check((ind.answers.answer != nil) == (link.shown != nil), "答えの置き場所と CueGlance が合わない", trail)
+                if let s = link.shown { check(stage.cues.cues.contains { $0.id == s.id }, "前の会議の答え", trail) }
+                if ind.dock.state.shown == .peek, ind.dock.hover.stage == .peek { check(ind.answers.answer != nil, "空の答えだけの窓", trail) }
+                if beforeHover, ind.answers.isPointerInside, !mayReplace, let r = reading, let now = link.shown?.id { check(r == now, "載せているのに替わった", trail) }
+                check(link.isHovering == ind.answers.isPointerInside, "ポインタのつなぎ", trail)
+                reading = link.shown?.id
+            }
+            ind.dock.removeFromScreen()
+        }
+        print("PROBE p5 steps", steps, "bad", bad)
+    }
+}
+struct SplitMix: RandomNumberGenerator { var s: UInt64; init(seed: UInt64) { s = seed }
+    mutating func next() -> UInt64 { s &+= 0x9E3779B97F4A7C15; var z = s; z = (z ^ (z >> 30)) &* 0xBF58476D1CE4E5B9; z = (z ^ (z >> 27)) &* 0x94D049BB133111EB; return z ^ (z >> 31) } }
+import AppKit
+import Combine
+import SwiftUI
+import Testing
+@testable import Koebumi
+
+@MainActor @Suite(.serialized) struct ReviewProbe2Tests {
+    init() { TestHome.use() }
+    typealias Stage = MeetingCuesTests.Stage
+    let base = ReviewProbeTests()
+
+    func click(_ w: NSWindow, _ p: CGPoint) {
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            let e = NSEvent.mouseEvent(with: type, location: p, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: w.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+            w.sendEvent(e)
+        }
+    }
+
+    @Test func q2_dismiss() async throws {
+        let bench = EdgeBench(), stage = try await Stage(), (ind, _) = base.make(bench, stage.cues); defer { ind.dock.removeFromScreen() }
+        await stage.begin()
+        stage.cues.ask("月額は"); try await stage.sent(1)
+        stage.answers.answer(0, .failed("通信が切れました", isQuestion: true)); await base.settle()
+        ind.dock.setPinned(true); await base.settle(500)
+        let panel = ind.dock.windowPanel, h0 = panel.frame.height
+        var hit: CGPoint?
+        for y in stride(from: 70.0, through: 130, by: 10) where hit == nil {
+            click(panel, CGPoint(x: 113, y: y)); await base.settle(250)
+            if panel.frame.height != h0 { hit = CGPoint(x: 113, y: y) }
+        }
+        let h1 = panel.frame.height
+        ind.dock.setPinned(false); bench.point(ind.dock, at: .zero, for: 1); await base.settle(400)
+        let closed = ind.dock.state.shown
+        ind.dock.setPinned(true); await base.settle(500)
+        print("PROBE q2 before", h0, "dismissed", h1, "at", hit as Any, "closed", closed, "reopened", panel.frame.height, "sent", stage.answers.requests.count)
+    }
+
+    @Test func q6_keys() async throws {
+        final class Log: ObservableObject { @Published var q = ""; var asked: [String] = [] }
+        struct Host: View { @ObservedObject var log: Log
+            var body: some View { MeetingAskBox(asking: .init(ask: { log.asked.append($0); return true }, answerNow: {}), question: $log.q).frame(width: 340) } }
+        for (name, flags, code, chars) in [("Shift+Enter", NSEvent.ModifierFlags.shift, UInt16(36), "\r"), ("Option+Enter", .option, 36, "\r"), ("Enter", [], 36, "\r")] {
+            let log = Log(), w = NSWindow(contentRect: NSRect(x: -30000, y: -30000, width: 340, height: 60), styleMask: .titled, backing: .buffered, defer: false)
+            w.isReleasedWhenClosed = false
+            w.contentView = NSHostingView(rootView: Host(log: log)); w.contentView?.layoutSubtreeIfNeeded()
+            let f = base.all(w.contentView!).compactMap { $0 as? EdgeFieldInput }.first!
+            f.begin()
+            let ed = f.currentEditor() as! NSTextView
+            ed.insertText("一", replacementRange: NSRange(location: NSNotFound, length: 0))
+            let e = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: w.windowNumber, context: nil, characters: chars, charactersIgnoringModifiers: chars, isARepeat: false, keyCode: code)!
+            ed.keyDown(with: e); await base.settle(150)
+            print("PROBE q6 \(name): q", log.q.debugDescription, "asked", log.asked)
+        }
+    }
+
+    @Test func qe_columnDraft() async throws {
+        final class Page: ObservableObject { @Published var on = true }
+        struct Host: View { @ObservedObject var page: Page; var id: UUID; var cues: MeetingCues
+            var body: some View { Group { if page.on { MeetingSideColumn(meeting: id) { Text("n") } } else { Text("別のページ") } }
+                .environment(\.meetingCues, cues).environmentObject(Navigation()).environmentObject(cues.settings).frame(width: 380, height: 600) } }
+        let stage = try await Stage(); await stage.begin()
+        let page = Page(), w = NSWindow(contentRect: NSRect(x: -30000, y: -30000, width: 380, height: 600), styleMask: .titled, backing: .buffered, defer: false)
+        w.isReleasedWhenClosed = false
+        w.contentView = NSHostingView(rootView: Host(page: page, id: stage.cues.meetingID!, cues: stage.cues)); await base.settle(200)
+        func field() -> EdgeFieldInput? { base.all(w.contentView!).compactMap { $0 as? EdgeFieldInput }.first }
+        field()!.begin(); (field()!.currentEditor() as! NSTextView).insertText("打ちかけ", replacementRange: NSRange(location: NSNotFound, length: 0)); await base.settle()
+        let before = field()?.stringValue
+        page.on = false; await base.settle(200); page.on = true; await base.settle(200)
+        print("PROBE qe before", before as Any, "after", field()?.stringValue as Any)
+    }
+}

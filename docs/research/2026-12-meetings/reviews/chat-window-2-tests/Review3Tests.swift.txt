@@ -1,0 +1,130 @@
+import AppKit
+import SwiftUI
+import Testing
+@testable import Koebumi
+
+private let mid = "500 部の予定です。\n- 去年は 300 部でした\n- 印刷に 5 日かかります"
+private let long = "ブースと担当の割り振りは終わり、残りは印刷と電源の確認、それに会場への搬入の手配です。\n- パンフレットは月曜までに原稿をまとめ、火曜に印刷所へ送ります。届くのは金曜の午後です\n- 電源の数は、これから会場に確かめます。デモ機 2 台とモニター 1 台で、少なくとも 4 口要ります"
+
+/// トラックパッドで、いちばん下のまま指を動かしている間に答えが届く
+@MainActor @Suite(.serialized) struct R4TouchTests {
+    init() { TestHome.use() }
+    /// real なら、質問に答える部品も本物。kind は指の動かし方
+    @Test(arguments: ["下で小さく動かす", "上から最新へ戻す"], ["動かしている間", "離した 30 ミリ秒後", "離した 120 ミリ秒後", "離した 600 ミリ秒後"]) func touch(kind: String, when: String) async throws {
+        let rig = try await R2Rig(real: true), distance = 6
+        defer { rig.dock.removeFromScreen() }
+        try await rig.open()
+        try await rig.ask(0, row: 58 - distance)
+        try await rig.settle(0.3)
+        let moves: [Int32] = kind == "下で小さく動かす" ? [3, 4, 4, 3, 2, -3, -4, -4, -3, -2, 0, 0] : [20, 30, 40, 40, 30, 20, -20, -30, -40, -40, -40, -30, -20, -10]
+        for (i, dy) in moves.enumerated() {
+            rig.wheel(dy, phase: i == 0 ? 1 : 2)
+            if i == moves.count - 3, when == "動かしている間" { rig.reply(0, mid) }
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        rig.wheel(0, phase: 4)
+        if when != "動かしている間" { try await Task.sleep(for: .milliseconds(when.contains("30") ? 30 : when.contains("120") ? 120 : 600)); rig.reply(0, mid) }
+        try await rig.settle(1.2)
+        let seen = rig.inWindow, space = rig.space, reading = rig.answers.reading
+        rig.shot("touch-\(kind == "下で小さく動かす" ? "small" : "back")-\(when.count)")
+        try await rig.pass(21)
+        try await rig.settle(0.8)
+        let after = rig.space
+        rig.say(2)
+        try await rig.settle(0.8)
+        print("TOUCH \(kind) \(when) distance=\(distance) reading=\(reading != nil) seen=\(seen) space=\(space) after=\(after) next=\(rig.space)")
+        #expect(rig.isSeen(seen.first) && abs(rig.space - ChatFollow.rest) < 1)
+    }
+}
+
+/// 画面に出た絵そのものから、コマの間で字がどれだけ動いたかを測る
+@MainActor @Suite(.serialized) struct R4PictureTests {
+    init() { TestHome.use() }
+    private func rows(_ view: NSView) -> [Double] {
+        let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 292, pixelsHigh: 342, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+        rep.size = view.bounds.size
+        view.cacheDisplay(in: view.bounds, to: rep)
+        let w = rep.bytesPerRow, data = rep.bitmapData!
+        // 字の横の並びも比べられるように、行ごとに重みを付けて足す
+        return (45..<330).map { y in (10..<282).reduce(0.0) { $0 + Double(data[y * w + $1 * 4]) * Double($1 % 37 + 1) } / 5000 }
+    }
+    private func shift(_ a: [Double], _ b: [Double]) -> (Int, Double) {
+        var best = (0, Double.infinity)
+        for s in -150...150 {
+            var sum = 0.0, n = 0
+            for i in max(0, -s)..<min(a.count, a.count - s) { sum += abs(a[i] - b[i + s]); n += 1 }
+            if sum / Double(n) < best.1 - 1e-9 { best = (s, sum / Double(n)) }
+        }
+        return best
+    }
+    @Test(arguments: [3, 6, 7, 9, 12]) func lateArrival(distance: Int) async throws {
+        let rig = try await R2Rig()
+        defer { rig.dock.removeFromScreen() }
+        try await rig.open()
+        rig.show(1, after: 58 - distance, nil)
+        try await rig.settle(0.3)
+        rig.show(1, after: 58 - distance, mid)
+        rig.answers.reading = 1
+        let view = rig.dock.windowPanel.contentView!
+        var last = 0.0, all: [[Double]] = [rows(view)]
+        try await eachFrame(for: 1.5) { let now = CACurrentMediaTime(); if now - last > 0.02 { last = now; all.append(self.rows(view)) } }
+        let shifts = zip(all, all.dropFirst()).map { self.shift($0, $1) }
+        print("PICTURE distance=\(distance) shifts=\(shifts.map(\.0).filter { $0 != 0 }) unmatched=\(shifts.count { $0.1 > 40 }) of \(shifts.count)")
+        #expect(!(shifts.contains { $0.0 > 6 && $0.1 < 25 } && shifts.contains { $0.0 < -6 && $0.1 < 25 }))
+    }
+}
+
+@MainActor @Suite(.serialized) struct R4MoreTests {
+    init() { TestHome.use() }
+
+    /// 最後が答えのまま、読み終えた後に開き直す。何ミリ秒、違う所が見えるか
+    @Test(arguments: [mid, long]) func reopenLast(text: String) async throws {
+        let rig = try await R2Rig()
+        defer { rig.dock.removeFromScreen() }
+        rig.show(1, after: 58, text)
+        for i in 0..<3 {
+            rig.dock.setPinned(true)
+            let start = CACurrentMediaTime()
+            let all = try await rig.frames(0.7) { (Int((CACurrentMediaTime() - start) * 1000), rig.inWindow.first.map { Int($0.upperBound) } ?? -1, Int(rig.dock.windowPanel.frame.height)) }
+            var changes: [(Int, Int, Int)] = []
+            for f in all where changes.last.map({ $0.1 != f.1 }) ?? true { changes.append(f) }
+            print("REOPENLAST chars=\(text.count) #\(i) (ms, 答えの下の端, 高さ)=\(changes)")
+            try await rig.close(); try await Task.sleep(for: .milliseconds(200))
+        }
+    }
+
+    /// 離れた答えが、見えた後に伸びる。答えの上の端の動き
+    @Test(arguments: [2, 4, 9]) func growTops(distance: Int) async throws {
+        let rig = try await R2Rig(), row = 58 - distance
+        defer { rig.dock.removeFromScreen() }
+        try await rig.open()
+        rig.show(1, after: row, nil)
+        try await rig.settle(0.3)
+        let parts = stride(from: 12, through: long.count, by: 20).map { String(long.prefix($0)) }
+        rig.show(1, after: row, parts[0], done: false)
+        rig.answers.reading = 1
+        var tops: [Int] = []
+        let watch = Task { @MainActor in try await eachFrame(for: 0.1 * Double(parts.count) + 0.5) { if let b = rig.inWindow.first { let t = Int(b.lowerBound.rounded()); if tops.last != t { tops.append(t) } } } }
+        for part in parts.dropFirst() { try await Task.sleep(for: .milliseconds(100)); rig.show(1, after: row, part, done: false) }
+        try await watch.value
+        print("GROWTOPS distance=\(distance) \(tops)")
+        #expect(rig.isSeen(rig.inWindow.first))
+    }
+}
+
+/// いちばん下で小さく動かした直後に、次の発言が届く
+@MainActor @Suite(.serialized) struct R5FollowTests {
+    init() { TestHome.use() }
+    @Test(arguments: [false, true], [0, 60, 150, 400]) func remark(phased: Bool, ms: Int) async throws {
+        let rig = try await R2Rig()
+        defer { rig.dock.removeFromScreen() }
+        try await rig.open()
+        for (i, dy) in [3, 4, -4, -3].enumerated() { rig.wheel(Int32(dy), phase: phased ? (i == 0 ? 1 : 2) : nil); try await Task.sleep(for: .milliseconds(20)) }
+        if phased { rig.wheel(0, phase: 4) }
+        try await Task.sleep(for: .milliseconds(ms))
+        rig.say()
+        try await rig.settle(1)
+        print("REMARK phased=\(phased) ms=\(ms) space=\(rig.space)")
+        #expect(abs(rig.space - ChatFollow.rest) < 1)
+    }
+}

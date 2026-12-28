@@ -1,0 +1,771 @@
+{
+  "draft" : {
+    "actions" : [
+      {
+        "due" : "明日",
+        "notes" : [
+
+        ],
+        "owner" : "芦田",
+        "sources" : [
+          65,
+          66,
+          67
+        ],
+        "text" : "社長"
+      },
+      {
+        "due" : "来週の水曜",
+        "notes" : [
+
+        ],
+        "owner" : "木島",
+        "sources" : [
+          87,
+          89,
+          90
+        ],
+        "text" : "アレルギー"
+      },
+      {
+        "due" : "今月",
+        "notes" : [
+
+        ],
+        "owner" : "及川",
+        "sources" : [
+          114,
+          118,
+          119
+        ],
+        "text" : "子ども"
+      },
+      {
+        "notes" : [
+
+        ],
+        "owner" : "芦田",
+        "sources" : [
+          130,
+          133
+        ],
+        "text" : "組合"
+      },
+      {
+        "due" : "金曜",
+        "notes" : [
+
+        ],
+        "owner" : "及川",
+        "sources" : [
+          211,
+          213,
+          214
+        ],
+        "text" : "予約サイト 止"
+      },
+      {
+        "due" : "2月10日",
+        "notes" : [
+
+        ],
+        "owner" : "篠原",
+        "sources" : [
+          257,
+          258
+        ],
+        "text" : "一覧 確認"
+      },
+      {
+        "due" : "今週",
+        "notes" : [
+
+        ],
+        "owner" : "自分",
+        "sources" : [
+          273,
+          275,
+          331
+        ],
+        "text" : "保守 2つ"
+      },
+      {
+        "due" : "明日",
+        "notes" : [
+
+        ],
+        "owner" : "自分",
+        "sources" : [
+          287,
+          289
+        ],
+        "text" : "注文書"
+      },
+      {
+        "due" : "3月",
+        "notes" : [
+
+        ],
+        "owner" : "自分",
+        "sources" : [
+          307,
+          309,
+          310
+        ],
+        "text" : "説明会"
+      },
+      {
+        "notes" : [
+
+        ],
+        "sources" : [
+          1
+        ],
+        "text" : "部長"
+      }
+    ],
+    "decisions" : [
+      {
+        "notes" : [
+
+        ],
+        "sources" : [
+          36,
+          39,
+          40
+        ],
+        "text" : "満室"
+      },
+      {
+        "notes" : [
+
+        ],
+        "sources" : [
+          74,
+          75,
+          76
+        ],
+        "text" : "到着"
+      },
+      {
+        "notes" : [
+
+        ],
+        "sources" : [
+          82,
+          85,
+          86
+        ],
+        "text" : "アレルギー"
+      },
+      {
+        "notes" : [
+
+        ],
+        "sources" : [
+          98,
+          100,
+          101
+        ],
+        "text" : "合計"
+      },
+      {
+        "notes" : [
+
+        ],
+        "sources" : [
+          104,
+          105,
+          106
+        ],
+        "text" : "入湯税"
+      },
+      {
+        "notes" : [
+
+        ],
+        "sources" : [
+          121,
+          122,
+          130
+        ],
+        "text" : "キャンセル"
+      },
+      {
+        "notes" : [
+
+        ],
+        "sources" : [
+          165,
+          171,
+          172
+        ],
+        "text" : "氏名 電話"
+      },
+      {
+        "notes" : [
+
+        ],
+        "sources" : [
+          199,
+          200,
+          201
+        ],
+        "text" : "7年"
+      },
+      {
+        "notes" : [
+
+        ],
+        "sources" : [
+          246,
+          247,
+          248
+        ],
+        "text" : "3月16日"
+      },
+      {
+        "notes" : [
+
+        ],
+        "sources" : [
+          237,
+          238,
+          252
+        ],
+        "text" : "2月18日"
+      },
+      {
+        "notes" : [
+
+        ],
+        "sources" : [
+          277,
+          281,
+          286
+        ],
+        "text" : "15万"
+      },
+      {
+        "notes" : [
+
+        ],
+        "sources" : [
+          312,
+          321,
+          322
+        ],
+        "text" : "英語"
+      },
+      {
+        "notes" : [
+
+        ],
+        "sources" : [
+          298,
+          300,
+          301
+        ],
+        "text" : "説明会"
+      },
+      {
+        "notes" : [
+
+        ],
+        "sources" : [
+          346,
+          347,
+          348
+        ],
+        "text" : "再来週"
+      }
+    ],
+    "openQuestions" : [
+      {
+        "notes" : [
+
+        ],
+        "sources" : [
+          54,
+          56,
+          59
+        ],
+        "text" : "会員"
+      },
+      {
+        "notes" : [
+
+        ],
+        "sources" : [
+          122,
+          124,
+          127
+        ],
+        "text" : "キャンセル"
+      },
+      {
+        "notes" : [
+
+        ],
+        "sources" : [
+          261,
+          263,
+          264
+        ],
+        "text" : "保守"
+      }
+    ],
+    "summary" : [
+      {
+        "notes" : [
+
+        ],
+        "sources" : [
+          246,
+          252,
+          329
+        ],
+        "text" : "3月16日"
+      },
+      {
+        "notes" : [
+
+        ],
+        "sources" : [
+          173,
+          202,
+          252
+        ],
+        "text" : "移行"
+      }
+    ],
+    "title" : "予約サイトの打ち合わせ",
+    "topics" : [
+      {
+        "heading" : "話題",
+        "points" : [
+          {
+            "notes" : [
+
+            ],
+            "sources" : [
+
+            ],
+            "text" : "ない番号の行"
+          }
+        ]
+      }
+    ]
+  },
+  "grade" : {
+    "actions" : {
+      "hit" : 10,
+      "of" : 10
+    },
+    "decisions" : {
+      "hit" : 14,
+      "of" : 14
+    },
+    "droppedRight" : {
+      "hit" : 0,
+      "of" : 0
+    },
+    "dues" : {
+      "hit" : 10,
+      "of" : 10
+    },
+    "duplicates" : 0,
+    "extraActions" : 0,
+    "extraDecisions" : 0,
+    "forbidden" : 0,
+    "mentioned" : {
+      "hit" : 2,
+      "of" : 2
+    },
+    "openQuestions" : {
+      "hit" : 3,
+      "of" : 3
+    },
+    "owners" : {
+      "hit" : 10,
+      "of" : 10
+    },
+    "problems" : [
+
+    ],
+    "sources" : {
+      "hit" : 81,
+      "of" : 81
+    },
+    "summary" : {
+      "hit" : 2,
+      "of" : 2
+    },
+    "supported" : {
+      "hit" : 28,
+      "of" : 28
+    }
+  },
+  "id" : "client",
+  "minutes" : {
+    "actions" : [
+      {
+        "due" : "明日",
+        "fromNotes" : false,
+        "owner" : "芦田",
+        "sources" : [
+          65,
+          66,
+          67
+        ],
+        "task" : "社長"
+      },
+      {
+        "due" : "来週の水曜",
+        "fromNotes" : false,
+        "owner" : "木島",
+        "sources" : [
+          87,
+          89,
+          90
+        ],
+        "task" : "アレルギー"
+      },
+      {
+        "due" : "今月",
+        "fromNotes" : false,
+        "owner" : "及川",
+        "sources" : [
+          114,
+          118,
+          119
+        ],
+        "task" : "子ども"
+      },
+      {
+        "fromNotes" : false,
+        "owner" : "芦田",
+        "sources" : [
+          130,
+          133
+        ],
+        "task" : "組合"
+      },
+      {
+        "due" : "金曜",
+        "fromNotes" : false,
+        "owner" : "及川",
+        "sources" : [
+          211,
+          213,
+          214
+        ],
+        "task" : "予約サイト 止"
+      },
+      {
+        "due" : "2月10日",
+        "fromNotes" : false,
+        "owner" : "篠原",
+        "sources" : [
+          257,
+          258
+        ],
+        "task" : "一覧 確認"
+      },
+      {
+        "due" : "今週",
+        "fromNotes" : false,
+        "owner" : "自分",
+        "sources" : [
+          273,
+          275,
+          331
+        ],
+        "task" : "保守 2つ"
+      },
+      {
+        "due" : "明日",
+        "fromNotes" : false,
+        "owner" : "自分",
+        "sources" : [
+          287,
+          289
+        ],
+        "task" : "注文書"
+      },
+      {
+        "due" : "3月",
+        "fromNotes" : false,
+        "owner" : "自分",
+        "sources" : [
+          307,
+          309,
+          310
+        ],
+        "task" : "説明会"
+      },
+      {
+        "fromNotes" : false,
+        "sources" : [
+          1
+        ],
+        "task" : "部長"
+      }
+    ],
+    "date" : "2026-12-24T15:32:56Z",
+    "decisions" : [
+      {
+        "fromNotes" : false,
+        "sources" : [
+          36,
+          39,
+          40
+        ],
+        "text" : "満室"
+      },
+      {
+        "fromNotes" : false,
+        "sources" : [
+          74,
+          75,
+          76
+        ],
+        "text" : "到着"
+      },
+      {
+        "fromNotes" : false,
+        "sources" : [
+          82,
+          85,
+          86
+        ],
+        "text" : "アレルギー"
+      },
+      {
+        "fromNotes" : false,
+        "sources" : [
+          98,
+          100,
+          101
+        ],
+        "text" : "合計"
+      },
+      {
+        "fromNotes" : false,
+        "sources" : [
+          104,
+          105,
+          106
+        ],
+        "text" : "入湯税"
+      },
+      {
+        "fromNotes" : false,
+        "sources" : [
+          121,
+          122,
+          130
+        ],
+        "text" : "キャンセル"
+      },
+      {
+        "fromNotes" : false,
+        "sources" : [
+          165,
+          171,
+          172
+        ],
+        "text" : "氏名 電話"
+      },
+      {
+        "fromNotes" : false,
+        "sources" : [
+          199,
+          200,
+          201
+        ],
+        "text" : "7年"
+      },
+      {
+        "fromNotes" : false,
+        "sources" : [
+          246,
+          247,
+          248
+        ],
+        "text" : "3月16日"
+      },
+      {
+        "fromNotes" : false,
+        "sources" : [
+          237,
+          238,
+          252
+        ],
+        "text" : "2月18日"
+      },
+      {
+        "fromNotes" : false,
+        "sources" : [
+          277,
+          281,
+          286
+        ],
+        "text" : "15万"
+      },
+      {
+        "fromNotes" : false,
+        "sources" : [
+          312,
+          321,
+          322
+        ],
+        "text" : "英語"
+      },
+      {
+        "fromNotes" : false,
+        "sources" : [
+          298,
+          300,
+          301
+        ],
+        "text" : "説明会"
+      },
+      {
+        "fromNotes" : false,
+        "sources" : [
+          346,
+          347,
+          348
+        ],
+        "text" : "再来週"
+      }
+    ],
+    "engine" : "カスタム (fake)",
+    "isJoinedOnly" : false,
+    "openQuestions" : [
+      {
+        "fromNotes" : false,
+        "sources" : [
+          54,
+          56,
+          59
+        ],
+        "text" : "会員"
+      },
+      {
+        "fromNotes" : false,
+        "sources" : [
+          122,
+          124,
+          127
+        ],
+        "text" : "キャンセル"
+      },
+      {
+        "fromNotes" : false,
+        "sources" : [
+          261,
+          263,
+          264
+        ],
+        "text" : "保守"
+      }
+    ],
+    "summary" : [
+      {
+        "fromNotes" : false,
+        "sources" : [
+          246,
+          252,
+          329
+        ],
+        "text" : "3月16日"
+      },
+      {
+        "fromNotes" : false,
+        "sources" : [
+          173,
+          202,
+          252
+        ],
+        "text" : "移行"
+      }
+    ],
+    "title" : "予約サイトの打ち合わせ",
+    "topics" : [
+      {
+        "heading" : "話題",
+        "points" : [
+          {
+            "fromNotes" : false,
+            "sources" : [
+
+            ],
+            "text" : "ない番号の行"
+          }
+        ]
+      },
+      {
+        "heading" : "自分のメモ",
+        "points" : [
+          {
+            "fromNotes" : true,
+            "sources" : [
+
+            ],
+            "text" : "公開 3/16 に変更"
+          },
+          {
+            "fromNotes" : true,
+            "sources" : [
+
+            ],
+            "text" : "保守の見積もりは、出す前に部長に見せる"
+          },
+          {
+            "fromNotes" : true,
+            "sources" : [
+
+            ],
+            "text" : "露天の部屋の空き日 +15 万"
+          }
+        ]
+      }
+    ]
+  },
+  "model" : "カスタム (fake)",
+  "parts" : 7,
+  "report" : {
+    "addedNotes" : [
+      "公開 3/16 に変更",
+      "保守の見積もりは、出す前に部長に見せる",
+      "露天の部屋の空き日 +15 万"
+    ],
+    "dropped" : [
+
+    ],
+    "droppedDues" : [
+
+    ],
+    "droppedOwners" : [
+
+    ],
+    "invalidSources" : 506,
+    "sources" : 829,
+    "unsupported" : [
+      "ない番号の行"
+    ]
+  },
+  "retries" : 1,
+  "seconds" : 0.8157531023025513,
+  "trial" : 1,
+  "usage" : {
+    "cacheWritten" : 0,
+    "cached" : 0,
+    "calls" : 10,
+    "input" : 12696,
+    "output" : 8160,
+    "reasoning" : 0
+  }
+}

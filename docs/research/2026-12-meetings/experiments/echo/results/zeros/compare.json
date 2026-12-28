@@ -1,0 +1,618 @@
+{
+ "0952f06.after": {
+  "utterances": 211,
+  "minimum": 86.0,
+  "mean": 99.53,
+  "below_half": 0,
+  "leak_mean": 3.805,
+  "leak_max": 7.1
+ },
+ "0952f06.start": {
+  "utterances": 208,
+  "minimum": 83.0,
+  "mean": 99.49,
+  "below_half": 0,
+  "leak_mean": 3.798,
+  "leak_max": 7.3
+ },
+ "0952f06.gate": {
+  "utterances": 384,
+  "minimum": 0.0,
+  "mean": 98.74,
+  "below_half": 1,
+  "leak_mean": 0.325,
+  "leak_max": 1.0
+ },
+ "0952f06.gatelong": {
+  "utterances": 96,
+  "minimum": 80.0,
+  "mean": 98.79,
+  "below_half": 0,
+  "leak_mean": 0.0,
+  "leak_max": 0.0
+ },
+ "0952f06.chop": {
+  "utterances": 384,
+  "minimum": 0.0,
+  "mean": 83.82,
+  "below_half": 57,
+  "leak_mean": 2.877,
+  "leak_max": 7.5
+ },
+ "0952f06.none": {
+  "utterances": 128,
+  "minimum": 0.0,
+  "mean": 82.8,
+  "below_half": 22,
+  "leak_mean": 0.013,
+  "leak_max": 0.1
+ },
+ "0952f06.far": {
+  "utterances": 0,
+  "minimum": null,
+  "mean": null,
+  "below_half": 0,
+  "leak_mean": 5.324,
+  "leak_max": 14.3
+ },
+ "e6b051a.after": {
+  "utterances": 211,
+  "minimum": 0.0,
+  "mean": 85.69,
+  "below_half": 32,
+  "leak_mean": 0.0,
+  "leak_max": 0.0
+ },
+ "e6b051a.start": {
+  "utterances": 208,
+  "minimum": 0.0,
+  "mean": 94.67,
+  "below_half": 9,
+  "leak_mean": 0.159,
+  "leak_max": 1.3
+ },
+ "e6b051a.gate": {
+  "utterances": 384,
+  "minimum": 0.0,
+  "mean": 73.65,
+  "below_half": 93,
+  "leak_mean": 0.0,
+  "leak_max": 0.0
+ },
+ "e6b051a.gatelong": {
+  "utterances": 96,
+  "minimum": 0.0,
+  "mean": 88.14,
+  "below_half": 8,
+  "leak_mean": 0.0,
+  "leak_max": 0.0
+ },
+ "e6b051a.chop": {
+  "utterances": 384,
+  "minimum": 0.0,
+  "mean": 64.8,
+  "below_half": 134,
+  "leak_mean": 0.017,
+  "leak_max": 0.2
+ },
+ "e6b051a.none": {
+  "utterances": 128,
+  "minimum": 0.0,
+  "mean": 82.8,
+  "below_half": 22,
+  "leak_mean": 0.0,
+  "leak_max": 0.0
+ },
+ "e6b051a.far": {
+  "utterances": 0,
+  "minimum": null,
+  "mean": null,
+  "below_half": 0,
+  "leak_mean": 0.01,
+  "leak_max": 0.2
+ },
+ "v-a.after": {
+  "utterances": 211,
+  "minimum": 100.0,
+  "mean": 100.0,
+  "below_half": 0,
+  "leak_mean": 0.291,
+  "leak_max": 1.3
+ },
+ "v-a.start": {
+  "utterances": 208,
+  "minimum": 95.0,
+  "mean": 99.85,
+  "below_half": 0,
+  "leak_mean": 1.012,
+  "leak_max": 4.1
+ },
+ "v-a.gate": {
+  "utterances": 384,
+  "minimum": 80.0,
+  "mean": 99.76,
+  "below_half": 0,
+  "leak_mean": 0.0,
+  "leak_max": 0.0
+ },
+ "v-a.gatelong": {
+  "utterances": 96,
+  "minimum": 80.0,
+  "mean": 99.42,
+  "below_half": 0,
+  "leak_mean": 0.0,
+  "leak_max": 0.0
+ },
+ "v-a.chop": {
+  "utterances": 384,
+  "minimum": 0.0,
+  "mean": 98.79,
+  "below_half": 4,
+  "leak_mean": 0.983,
+  "leak_max": 3.1
+ },
+ "v-a.none": {
+  "utterances": 128,
+  "minimum": 0.0,
+  "mean": 82.8,
+  "below_half": 22,
+  "leak_mean": 0.0,
+  "leak_max": 0.0
+ },
+ "v-a.far": {
+  "utterances": 0,
+  "minimum": null,
+  "mean": null,
+  "below_half": 0,
+  "leak_mean": 0.313,
+  "leak_max": 1.3
+ },
+ "v-b.after": {
+  "utterances": 211,
+  "minimum": 0.0,
+  "mean": 86.34,
+  "below_half": 28,
+  "leak_mean": 0.0,
+  "leak_max": 0.0
+ },
+ "v-b.start": {
+  "utterances": 208,
+  "minimum": 0.0,
+  "mean": 93.36,
+  "below_half": 12,
+  "leak_mean": 0.124,
+  "leak_max": 1.4
+ },
+ "v-b.gate": {
+  "utterances": 384,
+  "minimum": 0.0,
+  "mean": 74.58,
+  "below_half": 87,
+  "leak_mean": 0.0,
+  "leak_max": 0.0
+ },
+ "v-b.gatelong": {
+  "utterances": 96,
+  "minimum": 0.0,
+  "mean": 87.1,
+  "below_half": 9,
+  "leak_mean": 0.0,
+  "leak_max": 0.0
+ },
+ "v-b.chop": {
+  "utterances": 384,
+  "minimum": 0.0,
+  "mean": 66.34,
+  "below_half": 125,
+  "leak_mean": 0.0,
+  "leak_max": 0.0
+ },
+ "v-b.none": {
+  "utterances": 128,
+  "minimum": 0.0,
+  "mean": 82.8,
+  "below_half": 22,
+  "leak_mean": 0.0,
+  "leak_max": 0.0
+ },
+ "v-b.far": {
+  "utterances": 0,
+  "minimum": null,
+  "mean": null,
+  "below_half": 0,
+  "leak_mean": 0.0,
+  "leak_max": 0.0
+ },
+ "v-c.after": {
+  "utterances": 211,
+  "minimum": 0.0,
+  "mean": 85.82,
+  "below_half": 30,
+  "leak_mean": 0.0,
+  "leak_max": 0.0
+ },
+ "v-c.start": {
+  "utterances": 208,
+  "minimum": 0.0,
+  "mean": 94.67,
+  "below_half": 9,
+  "leak_mean": 0.159,
+  "leak_max": 1.3
+ },
+ "v-c.gate": {
+  "utterances": 384,
+  "minimum": 0.0,
+  "mean": 75.55,
+  "below_half": 86,
+  "leak_mean": 0.0,
+  "leak_max": 0.0
+ },
+ "v-c.gatelong": {
+  "utterances": 96,
+  "minimum": 0.0,
+  "mean": 90.2,
+  "below_half": 7,
+  "leak_mean": 0.0,
+  "leak_max": 0.0
+ },
+ "v-c.chop": {
+  "utterances": 384,
+  "minimum": 0.0,
+  "mean": 83.84,
+  "below_half": 57,
+  "leak_mean": 2.837,
+  "leak_max": 7.5
+ },
+ "v-c.none": {
+  "utterances": 128,
+  "minimum": 0.0,
+  "mean": 82.8,
+  "below_half": 22,
+  "leak_mean": 0.0,
+  "leak_max": 0.0
+ },
+ "v-c.far": {
+  "utterances": 0,
+  "minimum": null,
+  "mean": null,
+  "below_half": 0,
+  "leak_mean": 0.01,
+  "leak_max": 0.2
+ },
+ "v-ab.after": {
+  "utterances": 211,
+  "minimum": 100.0,
+  "mean": 100.0,
+  "below_half": 0,
+  "leak_mean": 0.291,
+  "leak_max": 1.3
+ },
+ "v-ab.start": {
+  "utterances": 208,
+  "minimum": 95.0,
+  "mean": 99.85,
+  "below_half": 0,
+  "leak_mean": 1.012,
+  "leak_max": 4.1
+ },
+ "v-ab.gate": {
+  "utterances": 384,
+  "minimum": 80.0,
+  "mean": 99.76,
+  "below_half": 0,
+  "leak_mean": 0.0,
+  "leak_max": 0.0
+ },
+ "v-ab.gatelong": {
+  "utterances": 96,
+  "minimum": 80.0,
+  "mean": 99.42,
+  "below_half": 0,
+  "leak_mean": 0.0,
+  "leak_max": 0.0
+ },
+ "v-ab.chop": {
+  "utterances": 384,
+  "minimum": 0.0,
+  "mean": 98.79,
+  "below_half": 4,
+  "leak_mean": 0.983,
+  "leak_max": 3.1
+ },
+ "v-ab.none": {
+  "utterances": 128,
+  "minimum": 0.0,
+  "mean": 82.8,
+  "below_half": 22,
+  "leak_mean": 0.0,
+  "leak_max": 0.0
+ },
+ "v-ab.far": {
+  "utterances": 0,
+  "minimum": null,
+  "mean": null,
+  "below_half": 0,
+  "leak_mean": 0.31,
+  "leak_max": 1.3
+ },
+ "v-bc.after": {
+  "utterances": 211,
+  "minimum": 0.0,
+  "mean": 86.34,
+  "below_half": 28,
+  "leak_mean": 0.0,
+  "leak_max": 0.0
+ },
+ "v-bc.start": {
+  "utterances": 208,
+  "minimum": 0.0,
+  "mean": 93.36,
+  "below_half": 12,
+  "leak_mean": 0.124,
+  "leak_max": 1.4
+ },
+ "v-bc.gate": {
+  "utterances": 384,
+  "minimum": 0.0,
+  "mean": 76.07,
+  "below_half": 82,
+  "leak_mean": 0.0,
+  "leak_max": 0.0
+ },
+ "v-bc.gatelong": {
+  "utterances": 96,
+  "minimum": 0.0,
+  "mean": 90.28,
+  "below_half": 7,
+  "leak_mean": 0.0,
+  "leak_max": 0.0
+ },
+ "v-bc.chop": {
+  "utterances": 384,
+  "minimum": 0.0,
+  "mean": 83.87,
+  "below_half": 56,
+  "leak_mean": 2.798,
+  "leak_max": 7.5
+ },
+ "v-bc.none": {
+  "utterances": 128,
+  "minimum": 0.0,
+  "mean": 82.8,
+  "below_half": 22,
+  "leak_mean": 0.0,
+  "leak_max": 0.0
+ },
+ "v-bc.far": {
+  "utterances": 0,
+  "minimum": null,
+  "mean": null,
+  "below_half": 0,
+  "leak_mean": 0.0,
+  "leak_max": 0.0
+ },
+ "v-e.after": {
+  "utterances": 211,
+  "minimum": 100.0,
+  "mean": 100.0,
+  "below_half": 0,
+  "leak_mean": 0.0,
+  "leak_max": 0.0
+ },
+ "v-e.start": {
+  "utterances": 208,
+  "minimum": 0.0,
+  "mean": 98.86,
+  "below_half": 1,
+  "leak_mean": 0.311,
+  "leak_max": 1.4
+ },
+ "v-e.gate": {
+  "utterances": 384,
+  "minimum": 0.0,
+  "mean": 94.63,
+  "below_half": 16,
+  "leak_mean": 0.0,
+  "leak_max": 0.0
+ },
+ "v-e.gatelong": {
+  "utterances": 96,
+  "minimum": 0.0,
+  "mean": 93.44,
+  "below_half": 5,
+  "leak_mean": 0.0,
+  "leak_max": 0.0
+ },
+ "v-e.chop": {
+  "utterances": 384,
+  "minimum": 0.0,
+  "mean": 91.71,
+  "below_half": 29,
+  "leak_mean": 0.017,
+  "leak_max": 0.2
+ },
+ "v-e.none": {
+  "utterances": 128,
+  "minimum": 100.0,
+  "mean": 100.0,
+  "below_half": 0,
+  "leak_mean": 0.0,
+  "leak_max": 0.0
+ },
+ "v-e.far": {
+  "utterances": 0,
+  "minimum": null,
+  "mean": null,
+  "below_half": 0,
+  "leak_mean": 0.019,
+  "leak_max": 0.6
+ },
+ "v-ebc.after": {
+  "utterances": 211,
+  "minimum": 100.0,
+  "mean": 100.0,
+  "below_half": 0,
+  "leak_mean": 0.0,
+  "leak_max": 0.1
+ },
+ "v-ebc.start": {
+  "utterances": 208,
+  "minimum": 0.0,
+  "mean": 98.96,
+  "below_half": 1,
+  "leak_mean": 0.283,
+  "leak_max": 1.4
+ },
+ "v-ebc.gate": {
+  "utterances": 384,
+  "minimum": 0.0,
+  "mean": 95.6,
+  "below_half": 14,
+  "leak_mean": 0.0,
+  "leak_max": 0.0
+ },
+ "v-ebc.gatelong": {
+  "utterances": 96,
+  "minimum": 0.0,
+  "mean": 94.31,
+  "below_half": 4,
+  "leak_mean": 0.0,
+  "leak_max": 0.0
+ },
+ "v-ebc.chop": {
+  "utterances": 384,
+  "minimum": 50.0,
+  "mean": 98.53,
+  "below_half": 0,
+  "leak_mean": 3.748,
+  "leak_max": 7.5
+ },
+ "v-ebc.none": {
+  "utterances": 128,
+  "minimum": 100.0,
+  "mean": 100.0,
+  "below_half": 0,
+  "leak_mean": 0.0,
+  "leak_max": 0.0
+ },
+ "v-ebc.far": {
+  "utterances": 0,
+  "minimum": null,
+  "mean": null,
+  "below_half": 0,
+  "leak_mean": 0.01,
+  "leak_max": 0.6
+ },
+ "v-ea.after": {
+  "utterances": 211,
+  "minimum": 100.0,
+  "mean": 100.0,
+  "below_half": 0,
+  "leak_mean": 0.291,
+  "leak_max": 1.3
+ },
+ "v-ea.start": {
+  "utterances": 208,
+  "minimum": 95.0,
+  "mean": 99.85,
+  "below_half": 0,
+  "leak_mean": 1.012,
+  "leak_max": 4.1
+ },
+ "v-ea.gate": {
+  "utterances": 384,
+  "minimum": 80.0,
+  "mean": 99.76,
+  "below_half": 0,
+  "leak_mean": 0.0,
+  "leak_max": 0.0
+ },
+ "v-ea.gatelong": {
+  "utterances": 96,
+  "minimum": 80.0,
+  "mean": 99.42,
+  "below_half": 0,
+  "leak_mean": 0.0,
+  "leak_max": 0.0
+ },
+ "v-ea.chop": {
+  "utterances": 384,
+  "minimum": 25.0,
+  "mean": 99.67,
+  "below_half": 1,
+  "leak_mean": 0.983,
+  "leak_max": 3.1
+ },
+ "v-ea.none": {
+  "utterances": 128,
+  "minimum": 100.0,
+  "mean": 100.0,
+  "below_half": 0,
+  "leak_mean": 0.0,
+  "leak_max": 0.0
+ },
+ "v-ea.far": {
+  "utterances": 0,
+  "minimum": null,
+  "mean": null,
+  "below_half": 0,
+  "leak_mean": 0.321,
+  "leak_max": 1.3
+ },
+ "new.after": {
+  "utterances": 211,
+  "minimum": 100.0,
+  "mean": 100.0,
+  "below_half": 0,
+  "leak_mean": 0.15,
+  "leak_max": 0.7
+ },
+ "new.start": {
+  "utterances": 208,
+  "minimum": 95.0,
+  "mean": 99.85,
+  "below_half": 0,
+  "leak_mean": 0.57,
+  "leak_max": 2.8
+ },
+ "new.gate": {
+  "utterances": 384,
+  "minimum": 80.0,
+  "mean": 99.76,
+  "below_half": 0,
+  "leak_mean": 0.0,
+  "leak_max": 0.0
+ },
+ "new.gatelong": {
+  "utterances": 96,
+  "minimum": 80.0,
+  "mean": 99.42,
+  "below_half": 0,
+  "leak_mean": 0.0,
+  "leak_max": 0.0
+ },
+ "new.chop": {
+  "utterances": 384,
+  "minimum": 25.0,
+  "mean": 99.67,
+  "below_half": 1,
+  "leak_mean": 0.983,
+  "leak_max": 3.1
+ },
+ "new.none": {
+  "utterances": 128,
+  "minimum": 100.0,
+  "mean": 100.0,
+  "below_half": 0,
+  "leak_mean": 0.0,
+  "leak_max": 0.0
+ },
+ "new.far": {
+  "utterances": 0,
+  "minimum": null,
+  "mean": null,
+  "below_half": 0,
+  "leak_mean": 0.019,
+  "leak_max": 0.6
+ }
+}

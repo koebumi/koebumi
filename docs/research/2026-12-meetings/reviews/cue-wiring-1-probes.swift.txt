@@ -1,0 +1,329 @@
+import Foundation
+import Testing
+@testable import Koebumi
+
+private let rate = AudioFileReader.sampleRate
+private func quiet(_ s: Double) -> [Float] { [Float](repeating: 0.0001, count: Int(s * Double(rate))) }
+private func voice(_ n: Int, _ s: Double) -> [Float] { (0..<Int(s * Double(rate))).map { Float(n + 50) / 1000 * ($0 % 2 == 0 ? 1 : -1) } }
+private final class Gate: VoiceGate { func isVoice(_ c: [Float]) -> Bool { c.reduce(0) { max($0, abs($1)) } > 0.0005 } }
+private struct Broken: LocalizedError { var errorDescription: String? { "x" } }
+
+@MainActor private final class Rig {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent("zreview-\(UUID().uuidString)")
+    let mic: MeetingTrackWriter, sys: MeetingTrackWriter
+    let turn = SectionTurn()
+    let held = Locked(false), delay = Locked(0), heard = Locked<[Int]>([])
+    var made: [CueListener] = []
+    var got: [CueHeard] = []
+    init() throws {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        mic = try MeetingTrackWriter(folder.appendingPathComponent("m")); sys = try MeetingTrackWriter(folder.appendingPathComponent("s"))
+    }
+    deinit { try? FileManager.default.removeItem(at: folder) }
+    func feed(me: [Float], others: [Float]) throws {
+        try sys.append(others, at: Double(sys.track.count) / Double(rate)); try mic.append(me, at: Double(mic.track.count) / Double(rate))
+    }
+    func others(_ x: [Float]) throws { try feed(me: quiet(Double(x.count) / Double(rate)), others: x) }
+    func me(_ x: [Float]) throws { try feed(me: x, others: quiet(Double(x.count) / Double(rate))) }
+    func make(_ onHeard: @escaping (CueHeard) -> Void, _ onProblem: @escaping (String?) -> Void) throws -> CueListener {
+        let l = try CueListener(microphone: mic.track, system: sys.track, dependencies: .init(cues: { fatalError() }, engine: { _ in .local(.haas15, languages: ["ja-JP"], removesFillers: false) },
+            transcriber: { [held, delay, heard] _, _ in FileTranscriber(recognize: { audio in
+                let n = Int((audio.samples.reduce(0) { max($0, abs($1)) } * 1000).rounded()) - 50
+                heard.withLock { $0.append(n) }
+                while held.value { try? await Task.sleep(for: .milliseconds(2)) }
+                if delay.value > 0 { try? await Task.sleep(for: .milliseconds(delay.value)) }
+                return .text("発言\(n)")
+            }) }, makeGate: { Gate() }, tick: .milliseconds(5)), settings: { var s = AppSettings(); s.sttProvider = .local; return s }, turn: turn, isDictating: { false },
+            now: { [unowned self] in Double(mic.track.count) / Double(rate) }, onHeard: { [weak self] in self?.got.append($0); onHeard($0) }, onProblem: onProblem)
+        made.append(l)
+        return l
+    }
+}
+
+@MainActor @Suite(.serialized, .enabled(if: ProcessInfo.processInfo.environment["Z_PROBE"] != nil)) struct ZReviewProbe {
+    func nap(_ ms: Int) async { try? await Task.sleep(for: .milliseconds(ms)) }
+
+    /// A: 頼んで区切った発言（自動では答えない）が、前後をつなぐときに抜けるか
+    @Test func joinSkipsAsked() async throws {
+        let stage = try await MeetingCuesTests.Stage()
+        await stage.begin()
+        func hear(_ t: String, _ s: Double, _ e: Double, _ ok: Bool = true) { stage.cues.hear(CueHeard(speaker: .others, text: t, start: s, end: e, isAnswerable: ok)) }
+        hear("料金ですが", 0, 1); try await stage.sent(1)
+        hear("年払いの場合の", 1.6, 2.4, false)
+        hear("上限はいくらですか", 2.4, 3)
+        try await stage.sent(2)
+        print("PROBE A", stage.answers.requests.map { ($0.context.map(\.text), $0.utterance) })
+        stage.cues.end()
+    }
+
+    /// B: 自分の切れ端が 1 つあると、その時間の確定の文が全部除かれるか（途中でオンにした境目）
+    @Test func fragmentHidesFinal() async throws {
+        let rig = try Rig(), stage = try await MeetingCuesTests.Stage(isOn: false)
+        try rig.others(quiet(10))
+        let recorded = [Utterance(id: 1, speaker: .me, start: 2, end: 11, text: "確定の長い自分の文")]
+        stage.cues.begin(meeting: UUID(), kind: .online, recorded: { recorded }, listen: rig.make)
+        stage.cues.setOn(true)
+        await MeetingCuesTests.wait { stage.cues.preparation == .ready }
+        stage.cues.ask("前"); try await stage.sent(1)
+        try rig.me(voice(20, 0.4) + quiet(2))
+        await MeetingCuesTests.wait(10) { rig.got.count == 1 }
+        stage.cues.ask("後"); try await stage.sent(2)
+        print("PROBE B", stage.answers.requests.map { ($0.context.map(\.text), $0.utterance) })
+        stage.cues.end()
+    }
+
+    /// C: talk の重さ。3 時間・3,000 発言の後に途中でオン
+    @Test func talkCost() async throws {
+        let rig = try Rig(), stage = try await MeetingCuesTests.Stage(isOn: false)
+        try rig.others(quiet(1))
+        for count in [1000, 3000, 9000] {
+            let recorded = (0..<count).map { Utterance(id: $0, speaker: $0 % 2 == 0 ? .me : .others, start: Double($0) / 10000, end: Double($0) / 10000 + 0.00005, text: "これは三十字くらいの長さの発言で、会議の中身の代わりです") }
+            stage.cues.setOn(false)
+            stage.cues.begin(meeting: UUID(), kind: .online, recorded: { recorded }, listen: rig.make)
+            stage.cues.setOn(true)
+            for i in 0..<40 { stage.say("話 \(i)", .me, at: 100 + Double(i) * 5) }
+            let start = ContinuousClock.now
+            for _ in 0..<20 { _ = stage.cues.hasTalk }
+            print("PROBE C", count, "発言", start.elapsed / 20 * 1000, "ms/回")
+        }
+        stage.cues.end()
+    }
+
+    /// D: 話し終わる瞬間の前後で押す。押す時をずらして、送った中身と件数を見る
+    @Test func pressAround() async throws {
+        var outcomes: [String: Int] = [:]
+        for i in 0..<150 {
+            let rig = try Rig(), stage = try await MeetingCuesTests.Stage(catchesUpWithin: 5)
+            stage.cues.begin(meeting: UUID(), kind: .online, listen: rig.make)
+            await MeetingCuesTests.wait { stage.cues.preparation == .ready }
+            rig.delay.value = 4
+            try rig.others(voice(11, 1) + quiet(1))
+            await MeetingCuesTests.wait(10) { rig.got.count == 1 }
+            await MeetingCuesTests.wait(10) { stage.answers.reached(1) }
+            stage.answers.answer(0, .none)
+            // 2 つ目の質問が話し終わる。読むのと区切るのの間を狙う
+            try rig.others(quiet(2) + voice(12, 1) + quiet(0.6))
+            try? await Task.sleep(for: .microseconds(Int.random(in: 0...12000)))
+            let isRead = !rig.made[0].waiting.isEmpty || rig.heard.value.contains(12)
+            stage.cues.answerNow()
+            await MeetingCuesTests.wait(10) { !stage.cues.isCatchingUp }
+            await MeetingCuesTests.wait(10) { rig.got.contains { $0.text == "発言12" } }
+            await nap(15)
+            let r = stage.answers.requests.dropFirst().map { "\($0.kind):\($0.utterance)" }.joined(separator: " + ")
+            outcomes[(isRead ? "読んだ後 " : "読む前 ") + r, default: 0] += 1
+            stage.cues.end()
+        }
+        for (k, v) in outcomes.sorted(by: { $0.value > $1.value }) { print("PROBE D", v, k) }
+    }
+
+    /// E: 認識が返ってこないとき、確定の文の番
+    @Test func hang() async throws {
+        let rig = try Rig()
+        rig.held.value = true
+        let l = try rig.make({ _ in }, { _ in })
+        try rig.others(voice(11, 1) + quiet(1))
+        await MeetingCuesTests.wait(10) { rig.heard.value == [11] }
+        l.stop()
+        var got = false
+        let t = Task { try await rig.turn.take(); got = true }
+        await nap(3000)
+        print("PROBE E 止めて 3 秒後に確定の文が番を取れたか:", got)
+        rig.held.value = false
+        _ = await t.result
+        print("PROBE E 認識が返った後:", got)
+    }
+
+    /// F: 確定の文が番を取るまでの遅れ。発言が続いて来るとき
+    @Test func fairness() async throws {
+        let rig = try Rig()
+        rig.delay.value = 100
+        let l = try rig.make({ _ in }, { _ in })
+        for i in 0..<12 { try rig.feed(me: voice(20 + i, 0.4) + quiet(1), others: quiet(0.9) + voice(40 + i, 0.4) + quiet(0.1)) }
+        var worst = 0.0
+        for _ in 0..<10 {
+            let s = ContinuousClock.now
+            try await rig.turn.take(); worst = max(worst, s.elapsed)
+            await nap(20); rig.turn.give(); await nap(5)
+        }
+        print("PROBE F 確定の文の待ち 最大", worst, "秒（認識 1 回 0.1 秒）")
+        l.stop()
+    }
+
+    /// G: オンとオフを速く繰り返す。開いたままのファイルが残らないか、同じ音を 2 回認識しないか
+    @Test func toggling() async throws {
+        let rig = try Rig(), stage = try await MeetingCuesTests.Stage()
+        stage.cues.begin(meeting: UUID(), kind: .online, listen: rig.make)
+        func files() -> Int { (try? FileManager.default.contentsOfDirectory(atPath: "/dev/fd").count) ?? -1 }
+        let before = files()
+        for i in 0..<200 {
+            try rig.others(voice(10 + i % 100, 0.3) + quiet(0.6))
+            stage.cues.setOn(false); stage.cues.setOn(true)
+            if i % 7 == 0 { await nap(8) }
+        }
+        rig.made.removeAll()
+        await nap(500)
+        print("PROBE G 開いているファイル", before, "→", files())
+        stage.cues.end()
+    }
+
+    /// H: 声の見分け（Silero）を長く動かしたときのメモリと時間。モデルがあるときだけ
+    @Test func sileroHours() async throws {
+        guard ProcessInfo.processInfo.environment["Z_SILERO"] != nil, let gate = try? await VoiceGates.silero() else { return print("PROBE H Silero を読めない") }
+        let box = UncheckedBox(SpeechEndpointer(gate: gate)), queue = DispatchQueue(label: "z", qos: .userInitiated)
+        func mb() -> Double {
+            var info = task_vm_info_data_t(); var n = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / 4)
+            _ = withUnsafeMutablePointer(to: &info) { $0.withMemoryRebound(to: integer_t.self, capacity: Int(n)) { task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &n) } }
+            return Double(info.phys_footprint) / 1e6
+        }
+        let noise = (0..<1600).map { _ in Float.random(in: -0.01...0.01) }
+        let s = ContinuousClock.now
+        for minute in 0...20 {
+            if minute % 5 == 0 { print("PROBE H", minute, "分", mb(), "MB", s.elapsed, "秒") }
+            for _ in 0..<600 { await withCheckedContinuation { c in queue.async { _ = box.value.append(noise); c.resume() } } }
+            if s.elapsed > 50 { print("PROBE H 途中まで", minute, mb()); break }
+        }
+    }
+}
+
+/// 話し終わりを決める枠の処理中に押したことにする。true の間、isVoice で止まる
+private final class StopGate: VoiceGate, @unchecked Sendable {
+    let armed: Locked<Bool>, reached: Locked<Bool>
+    var quietRun = 0
+    init(_ a: Locked<Bool>, _ r: Locked<Bool>) { armed = a; reached = r }
+    func isVoice(_ c: [Float]) -> Bool {
+        let loud = c.reduce(0) { max($0, abs($1)) } > 0.0005
+        quietRun = loud ? 0 : quietRun + 1
+        if quietRun == 15 { reached.value = true; while armed.value { usleep(200) } }
+        return loud
+    }
+}
+
+@MainActor @Suite(.enabled(if: ProcessInfo.processInfo.environment["Z_PROBE"] != nil)) struct ZReviewSecond {
+    func nap(_ ms: Int) async { try? await Task.sleep(for: .milliseconds(ms)) }
+
+    /// D2: 話し終わりの枠を処理している最中に押す
+    @Test func pressDuringAppend() async throws {
+        var outcomes: [String: Int] = [:]
+        for _ in 0..<150 {
+            let stage = try await MeetingCuesTests.Stage(catchesUpWithin: 5), folder = FileManager.default.temporaryDirectory.appendingPathComponent("zreview-\(UUID().uuidString)")
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: folder) }
+            let mic = try MeetingTrackWriter(folder.appendingPathComponent("m"))
+            func feed(_ x: [Float]) throws { try mic.append(x, at: Double(mic.track.count) / Double(rate)) }
+            let armed = Locked(false), reached = Locked(false), turn = SectionTurn()
+            stage.cues.begin(meeting: UUID(), kind: .inPerson, listen: { onHeard, onProblem in
+                try CueListener(microphone: mic.track, system: nil, dependencies: .init(cues: { fatalError() }, engine: { _ in .local(.haas15, languages: ["ja-JP"], removesFillers: false) },
+                    transcriber: { _, _ in FileTranscriber(recognize: { a in .text("発言\(Int((a.samples.reduce(0) { max($0, abs($1)) } * 1000).rounded()) - 50)") }) },
+                    makeGate: { StopGate(armed, reached) }, tick: .milliseconds(5)), settings: { var s = AppSettings(); s.sttProvider = .local; return s }, turn: turn, isDictating: { false },
+                    now: { Double(mic.track.count) / Double(rate) }, onHeard: onHeard, onProblem: onProblem)
+            })
+            await MeetingCuesTests.wait { stage.cues.preparation == .ready }
+            try feed(voice(11, 0.5) + quiet(1))
+            await MeetingCuesTests.wait(10) { stage.cues.hasTalk }
+            await nap(10)
+            reached.value = false; armed.value = true
+            try feed(voice(12, 0.5) + quiet(0.6))
+            await MeetingCuesTests.wait(10) { reached.value }
+            stage.cues.answerNow()
+            await nap(3)
+            armed.value = false
+            await MeetingCuesTests.wait(10) { stage.answers.reached(1) }
+            outcomes[stage.answers.requests.map(\.utterance).joined(separator: "+"), default: 0] += 1
+            stage.cues.end()
+        }
+        print("PROBE D2（発言12 が正しい）", outcomes)
+    }
+
+    /// I: 自分が 4 秒話す間に、相手が 1 秒だけ相づちを打つ
+    @Test func echoFragments() async throws {
+        let rig = try Rig()
+        let l = try rig.make({ _ in }, { _ in })
+        try rig.feed(me: quiet(1) + voice(20, 4) + quiet(2), others: quiet(2) + voice(40, 1) + quiet(4))
+        await MeetingCuesTests.wait(10) { rig.got.count >= 3 }
+        await nap(100)
+        print("PROBE I 自分は 1.0–5.0 秒に話した:", rig.got.filter { $0.speaker == .me }.map { String(format: "%.2f–%.2f", $0.start, $0.end) })
+        l.stop()
+    }
+
+    /// J: 初めての話を「今の話から答える」で頼む。資料の温めも別に送るか
+    @Test func warmsTwice() async throws {
+        let rig = try Rig(), stage = try await MeetingCuesTests.Stage(catchesUpWithin: 5)
+        stage.cues.begin(meeting: UUID(), kind: .online, listen: rig.make)
+        await MeetingCuesTests.wait { stage.cues.preparation == .ready }
+        try rig.others(quiet(1) + voice(12, 2))
+        await nap(100)
+        print("PROBE J 話の途中の hasTalk（ボタンが押せるか）", stage.cues.hasTalk)
+        stage.cues.answerNow()
+        try await stage.sent(1); await nap(50)
+        print("PROBE J 温め", stage.answers.warms.value, "頼んだ分", stage.answers.requests.count)
+        stage.cues.end()
+    }
+
+    /// R: 自分で作ったでたらめな並び
+    @Test(arguments: 1...12) func random(seed: Int) async throws {
+        var g = SystemRandomNumberGenerator(); _ = seed
+        func roll(_ n: Int) -> Int { Int.random(in: 0..<n, using: &g) }
+        let stage = try await MeetingCuesTests.Stage(automaticLimit: 1_000_000, totalLimit: 1_000_000, catchesUpWithin: 0.15)
+        var rig = try Rig(), old: [Rig] = [], n = 10, on = true, active = false, mine: Set<Int> = [], owner: [Int: Int] = [:], meeting = 0, bad: [String: Int] = [:], presses = 0, checked = 0, cutOnes: Set<Int> = [], splits = 0
+        func flag(_ s: String) { bad[s, default: 0] += 1 }
+        func numbers(_ s: String) -> [Int] { s.split(separator: " ").compactMap { Int($0.dropFirst(2)) } }
+        func begin() throws {
+            old.append(rig); rig = try Rig(); rig.delay.value = roll(12); meeting += 1; mine = []; active = true
+            stage.cues.begin(meeting: UUID(), kind: .online, listen: rig.make)
+        }
+        try begin()
+        let clock = ContinuousClock.now
+        while clock.elapsed < 25 {
+            let from = stage.answers.requests.count
+            switch roll(20) {
+            case 0..<10 where active:
+                let a = n; n += 1; mine.insert(a); owner[a] = meeting
+                let x = voice(a % 900, [0.3, 0.6, 1.2][roll(3)]) + quiet([0.55, 0.8, 2.5][roll(3)])
+                if roll(3) == 0 { try rig.me(x) } else { try rig.others(x) }
+            case 10, 11 where active:
+                let a = n; n += 1; mine.insert(a); owner[a] = meeting
+                try rig.others(voice(a % 900, 0.6)); await nap(12); cutOnes.insert(a)
+                let last = stage.cues.cues.map(\.id).max() ?? -1, could = stage.cues.canAsk && !stage.cues.isCatchingUp
+                stage.cues.answerNow(); stage.cues.answerNow(); if could { presses += 1 }
+                let s = ContinuousClock.now
+                await MeetingCuesTests.wait(5) { !stage.cues.isCatchingUp }
+                if s.elapsed > 1 { flag("押した後 1 秒より長く待った") }
+                await nap(3)
+                if stage.cues.cues.count(where: { $0.id > last && $0.request.kind == .manual }) > 1 { flag("1 回で 2 件") }
+                try rig.others(quiet(0.6))
+            case 12: on.toggle(); stage.cues.setOn(on)
+                if !on { let c = stage.answers.calls.value.count; await nap(25); if stage.answers.calls.value.dropFirst(c).contains(where: { !$0.isCancelled }) { flag("オフの後に送った") } }
+            case 13: stage.cues.end(); active = false
+                let c = stage.answers.calls.value.count; await nap(25); if stage.answers.calls.value.dropFirst(c).contains(where: { !$0.isCancelled }) { flag("止めた後に送った") }
+                try begin()
+            case 14: stage.cues.end(); try begin()
+            case 15: rig.held.value = true; await nap(roll(40)); rig.held.value = false
+            case 16: Task { [rig] in if (try? await rig.turn.take()) != nil { await nap(8); rig.turn.give() } }
+            default: await nap(roll(25))
+            }
+            if !on, roll(3) == 0 { on = true; stage.cues.setOn(true) }
+            let new = stage.answers.requests.dropFirst(from)
+            for r in new {
+                checked += 1
+                let all = numbers(r.utterance) + r.context.flatMap { numbers($0.text) }
+                // 区切った声だけは、前後の 2 つになる
+                // 渡した発言（時刻の重ならない切れ端）の数より多く入っていたら、本当の重複
+                let pieces = Dictionary(grouping: (old + [rig]).flatMap(\.got), by: { $0.text })
+                if Dictionary(grouping: all, by: { $0 }).contains(where: { $1.count > pieces["発言\($0)"]?.count ?? 0 }) { flag("1 件の中に同じ発言が 2 回") }
+                splits += Dictionary(grouping: all, by: { $0 }).count { $1.count > 1 }
+                if Set(all.compactMap { owner[$0] }).count > 1 { flag("会議が混ざった") }
+                if r.kind == .automatic, numbers(r.utterance) != numbers(r.utterance).sorted() { flag("質問の中の順番") }
+                let c = r.context.flatMap { numbers($0.text) }; if c != c.sorted() { flag("会話の順番") }
+            }
+            for i in stage.answers.calls.value.indices where stage.answers.calls.value[i].reply != nil && roll(3) == 0 { stage.answers.answer(i, .none) }
+        }
+        rig.held.value = false; stage.cues.end()
+        await MeetingCuesTests.wait(10) { !rig.turn.isBusy && old.allSatisfy { !$0.turn.isBusy } }
+        if rig.turn.isBusy || old.contains(where: { $0.turn.isBusy }) { flag("番が戻らない") }
+        for r in old + [rig] { for who in [Utterance.Speaker.me, .others] {
+            let mine = r.got.filter { $0.speaker == who }
+            for (x, y) in zip(mine, mine.dropFirst()) where y.start < x.end - 0.04 { flag("同じ音が 2 つの発言に入った") }
+        } }
+        print("PROBE R", seed, "会議", meeting, "発言", n - 10, "押した", presses, "送った中身", checked, "区切って 2 つになった発言", splits, bad.isEmpty ? "問題なし" : "\(bad)")
+    }
+}

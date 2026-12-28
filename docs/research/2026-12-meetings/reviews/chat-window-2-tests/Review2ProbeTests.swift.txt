@@ -1,0 +1,63 @@
+import AppKit
+import SwiftUI
+import Testing
+@testable import Koebumi
+
+@MainActor @Suite(.serialized) struct R2ProbeTests {
+    init() { TestHome.use() }
+    @MainActor final class Log { var names: [String] = [] }
+
+    func watch(_ scroll: NSScrollView, _ log: Log) -> [any NSObjectProtocol] {
+        [(NSScrollView.willStartLiveScrollNotification, "will"), (NSScrollView.didLiveScrollNotification, "did"), (NSScrollView.didEndLiveScrollNotification, "end")].map { name, label in
+            NotificationCenter.default.addObserver(forName: name, object: scroll, queue: nil) { _ in MainActor.assumeIsolated { log.names.append(label) } }
+        }
+    }
+    func event(_ dy: Int32, _ phase: Int64?, _ window: NSWindow, lines: Bool = false, bare: Bool = false) -> NSEvent {
+        let e = CGEvent(scrollWheelEvent2Source: nil, units: lines ? .line : .pixel, wheelCount: 1, wheel1: dy, wheel2: 0, wheel3: 0)!
+        if let phase { e.setIntegerValueField(.scrollWheelEventScrollPhase, value: phase); e.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1) }
+        if bare { return NSEvent(cgEvent: e)! }
+        e.setIntegerValueField(.mouseEventWindowUnderMousePointer, value: Int64(window.windowNumber))
+        e.setIntegerValueField(.mouseEventWindowUnderMousePointerThatCanHandleThisEvent, value: Int64(window.windowNumber))
+        return NSEvent(cgEvent: e)!
+    }
+
+    /// ホイールのできごとで、どの知らせが来て、どれだけ動くか。kind は、AppKit だけの部品、SwiftUI の部品、会議の窓
+    @Test(arguments: ["swiftui-hidden", "chat-hidden"], ["pixel", "bare", "line", "phase"]) func wheel(kind: String, unit: String) async throws {
+        var rig: R2Rig?, window: NSWindow, scroll: NSScrollView
+        if kind.hasPrefix("chat") {
+            let r = try await R2Rig(); try await r.open(); try await r.settle(0.5)
+            (rig, window, scroll) = (r, r.dock.windowPanel, r.chat!)
+        } else {
+            window = NSWindow(contentRect: NSRect(x: -30000, y: -30000, width: 292, height: 342), styleMask: .borderless, backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            if kind == "appkit" {
+                let s = NSScrollView(frame: NSRect(x: 0, y: 0, width: 292, height: 342)); s.documentView = NSView(frame: NSRect(x: 0, y: 0, width: 292, height: 4000)); s.hasVerticalScroller = true
+                window.contentView = s; scroll = s
+            } else {
+                window.contentView = NSHostingView(rootView: ScrollView { Color.red.frame(height: 4000) }.defaultScrollAnchor(.bottom).frame(width: 292, height: 342))
+                window.contentView!.layoutSubtreeIfNeeded()
+                func all(_ v: NSView) -> [NSView] { [v] + v.subviews.flatMap(all) }
+                scroll = all(window.contentView!).compactMap { $0 as? NSScrollView }.first!
+            }
+            if kind == "swiftui" { window.orderBack(nil) }
+        }
+        if kind == "chat-hidden" { window.orderOut(nil) }
+        // 画面には出さないまま、置き場所だけを画面の中にする
+        window.setFrameOrigin(.zero)
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(!window.isVisible)
+        defer { window.orderOut(nil); rig?.dock.removeFromScreen() }
+        let log = Log(), tokens = watch(scroll, log), up = scroll.documentView!.isFlipped ? Int32(1) : -1
+        defer { tokens.forEach(NotificationCenter.default.removeObserver) }
+        var at: [Int] = [], after: [Int] = []
+        let start = scroll.contentView.bounds.minY
+        for i in 0..<12 {
+            scroll.scrollWheel(with: event((unit == "line" ? 3 : 30) * up, unit == "phase" ? (i == 0 ? 1 : i == 11 ? 4 : 2) : nil, window, lines: unit == "line", bare: unit == "bare"))
+            at.append(Int(scroll.contentView.bounds.minY - start))
+            try await Task.sleep(for: .milliseconds(30)); window.contentView?.layoutSubtreeIfNeeded()
+            after.append(Int(scroll.contentView.bounds.minY - start))
+        }
+        try await Task.sleep(for: .milliseconds(500))
+        print("PROBE \(kind) \(unit) notes=\(log.names.count) \(Dictionary(grouping: log.names) { $0 }.mapValues(\.count)) at=\(at) after=\(after) end=\(Int(scroll.contentView.bounds.minY - start)) class=\(type(of: scroll))")
+    }
+}

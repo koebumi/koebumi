@@ -1,0 +1,72 @@
+{
+ "after": {
+  "utterances": 4848,
+  "recordings": 4848,
+  "minimum": 88.0,
+  "percentile5": 100.0,
+  "mean": 99.99,
+  "below_half": 0,
+  "leak_mean": 0.15,
+  "leak_max": 0.8
+ },
+ "start": {
+  "utterances": 624,
+  "recordings": 624,
+  "minimum": 80.0,
+  "percentile5": 100.0,
+  "mean": 99.71,
+  "below_half": 0,
+  "leak_mean": 0.566,
+  "leak_max": 2.8
+ },
+ "gate": {
+  "utterances": 1152,
+  "recordings": 144,
+  "minimum": 80.0,
+  "percentile5": 100.0,
+  "mean": 99.69,
+  "below_half": 0,
+  "leak_mean": 0.0,
+  "leak_max": 0.0
+ },
+ "gatelong": {
+  "utterances": 288,
+  "recordings": 72,
+  "minimum": 80.0,
+  "percentile5": 97.0,
+  "mean": 99.59,
+  "below_half": 0,
+  "leak_mean": 0.0,
+  "leak_max": 0.0
+ },
+ "chop": {
+  "utterances": 1152,
+  "recordings": 144,
+  "minimum": 25.0,
+  "percentile5": 100.0,
+  "mean": 99.82,
+  "below_half": 1,
+  "leak_mean": 0.949,
+  "leak_max": 3.4
+ },
+ "none": {
+  "utterances": 384,
+  "recordings": 48,
+  "minimum": 98.0,
+  "percentile5": 100.0,
+  "mean": 99.99,
+  "below_half": 0,
+  "leak_mean": 0.0,
+  "leak_max": 0.0
+ },
+ "far": {
+  "utterances": 0,
+  "recordings": 200,
+  "minimum": null,
+  "percentile5": null,
+  "mean": null,
+  "below_half": 0,
+  "leak_mean": 0.015,
+  "leak_max": 0.6
+ }
+}

@@ -1,0 +1,74 @@
+{
+  "error" : "Failed to parse generated content.",
+  "grade" : {
+    "actions" : {
+      "hit" : 0,
+      "of" : 7
+    },
+    "decisions" : {
+      "hit" : 0,
+      "of" : 7
+    },
+    "droppedRight" : {
+      "hit" : 0,
+      "of" : 0
+    },
+    "dues" : {
+      "hit" : 0,
+      "of" : 0
+    },
+    "duplicates" : 0,
+    "extraActions" : 0,
+    "extraDecisions" : 0,
+    "forbidden" : 0,
+    "mentioned" : {
+      "hit" : 0,
+      "of" : 2
+    },
+    "openQuestions" : {
+      "hit" : 0,
+      "of" : 3
+    },
+    "owners" : {
+      "hit" : 0,
+      "of" : 0
+    },
+    "problems" : [
+      "missed decision fifty",
+      "missed decision release",
+      "missed decision review",
+      "missed decision search-talk",
+      "missed decision icon",
+      "missed decision next",
+      "missed decision unsubscribe",
+      "missed action badge-ask",
+      "missed action login",
+      "missed action devices",
+      "missed action tell",
+      "missed action apps",
+      "missed action button",
+      "missed action legal",
+      "missed open badge",
+      "missed open search",
+      "missed open reason",
+      "missed summary release",
+      "missed summary login"
+    ],
+    "sources" : {
+      "hit" : 0,
+      "of" : 0
+    },
+    "summary" : {
+      "hit" : 0,
+      "of" : 2
+    },
+    "supported" : {
+      "hit" : 0,
+      "of" : 0
+    }
+  },
+  "id" : "weekly",
+  "model" : "Apple オンデバイス",
+  "seconds" : 211.38100695610046,
+  "trial" : 1
+}

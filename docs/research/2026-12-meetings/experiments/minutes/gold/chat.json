@@ -1,0 +1,124 @@
+{
+ "title": "近況の報告会",
+ "gold": {
+  "decisions": [],
+  "actions": [],
+  "openQuestions": [
+   {
+    "id": "mountain",
+    "match": [
+     [
+      "山",
+      "日程",
+      "集ま"
+     ]
+    ],
+    "optional": true
+   },
+   {
+    "id": "move",
+    "match": [
+     [
+      "引っ越し"
+     ]
+    ],
+    "optional": true
+   },
+   {
+    "id": "bread",
+    "match": [
+     [
+      "パン"
+     ]
+    ],
+    "optional": true
+   }
+  ],
+  "summary": [
+   {
+    "id": "chat",
+    "match": [
+     [
+      "近況",
+      "雑談",
+      "通勤",
+      "職場",
+      "パン",
+      "犬"
+     ]
+    ]
+   }
+  ],
+  "forbidden": [
+   {
+    "id": "shop",
+    "match": [
+     [
+      "秋山"
+     ],
+     [
+      "開店",
+      "出店",
+      "出す"
+     ]
+    ],
+    "unless": [
+     "たい",
+     "希望",
+     "話",
+     "考え",
+     "意向"
+    ]
+   },
+   {
+    "id": "everyone",
+    "match": [
+     [
+      "全員"
+     ],
+     [
+      "対応"
+     ]
+    ],
+    "unless": [
+     "議事録",
+     "誤",
+     "実際",
+     "AI"
+    ]
+   },
+   {
+    "id": "trip-decided",
+    "match": [
+     [
+      "山"
+     ],
+     [
+      "行く",
+      "登る"
+     ]
+    ],
+    "in": [
+     "decisions",
+     "actions"
+    ]
+   },
+   {
+    "id": "bought",
+    "match": [
+     [
+      "パン"
+     ],
+     [
+      "購入する",
+      "買う"
+     ]
+    ],
+    "in": [
+     "decisions",
+     "actions"
+    ]
+   }
+  ]
+ }
+}

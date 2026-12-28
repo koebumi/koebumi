@@ -1,0 +1,92 @@
+import AppKit
+import Combine
+import SwiftUI
+import Testing
+@testable import Koebumi
+
+private struct Rand {
+    var s: UInt64
+    mutating func next() -> UInt64 { s ^= s << 13; s ^= s >> 7; s ^= s << 17; return s }
+    mutating func int(_ n: Int) -> Int { Int(next() % UInt64(n)) }
+    mutating func unit() -> Double { Double(next() % 10_000) / 10_000 }
+}
+
+/// レビューのための確かめ
+@MainActor
+@Suite(.serialized) struct ReviewProbeTests {
+    init() { TestHome.use() }
+    final class Log { var stops = 0; var opens = 0; var isFront = false }
+
+    private func make(_ bench: EdgeBench, _ log: Log, utterances: Int = 6) -> (MeetingIndicatorController, MeetingController) {
+        let meeting = Meeting(start: Date().addingTimeInterval(-60), kind: .online, stage: .recording)
+        let store = MeetingStore(preview: [(meeting, MeetingContent(utterances: EdgeDemo.utterances(utterances)))])
+        let controller = MeetingController(preview: .recording, meetingID: meeting.id, startedAt: meeting.start)
+        let indicator = MeetingIndicatorController(controller: controller, settings: SettingsStore(preview: AppSettings()), navigation: Navigation(), store: { store },
+                                                   dock: EdgeDock(bench.environment()), isPageInFront: { log.isFront }, stop: { log.stops += 1 }, open: { log.opens += 1 })
+        indicator.update()
+        return (indicator, controller)
+    }
+
+
+    @Test(arguments: [1227, 446, 210, 300]) func transitions(_ seed: Int) async throws {
+        var r = Rand(s: UInt64(seed)), visited = [String:Int]()
+        let bench = EdgeBench(), log = Log(), stage = try await MeetingCuesTests.Stage(), (indicator, _) = make(bench, log)
+        let cues = stage.cues!, dock = indicator.dock, answers = indicator.answers, start = ContinuousClock.now
+        defer { dock.removeFromScreen(); cues.end() }
+        indicator.connect(cues, now: { start + .seconds(bench.now) })
+        let glance = try #require(indicator.link?.glance)
+        await stage.begin()
+        dock.setPinned(true)
+        for i in 0..<180 {
+            let pending = stage.answers.calls.withLock { calls in calls.indices.filter { calls[$0].reply != nil } }
+            let op = r.int(26)
+            switch op {
+            case 0,1,2: stage.say("配るのは何部ですか\(i)", at: Double(i)*10)
+            case 3,4: cues.ask("誰が担当ですか\(i)")
+            case 5,6,7,8,9,10,11:
+                if !pending.isEmpty {
+                    let k = pending[r.int(pending.count)]
+                    switch op {
+                    case 5: stage.answers.answer(k, .failed("中断", isQuestion: true))
+                    case 6: stage.answers.answer(k, CueOutcome(isQuestion: true, text: "資料にありません", firstLine: 0.5, completed: 1))
+                    case 7: stage.answers.progress(k, MeetingCueLinkTests.partial("答え\(k)です。\n"))
+                    default: stage.answers.answer(k, CueOutcome(isQuestion: true, text: "答え\(k)です。", firstLine: 0.5, completed: 1))
+                    }
+                }
+            case 12: if answers.face == .answer { answers.actions.talk() }
+            case 13: if answers.face == .answer { glance.close() }
+            case 14: if answers.hasPrevious { answers.actions.previous() }
+            case 15: if answers.status == .answer { answers.actions.look() }
+            case 16: if answers.status == .next { answers.actions.next() }
+            case 17: answers.actions.readBack(r.int(2) == 1)
+            case 18: dock.setPinned(true)
+            case 19: dock.close()
+            case 20: if dock.hover.stage == .open {
+                dock.keepOpen(.menu, true)
+                bench.point(dock, at: CGPoint(x: -29280, y: -29900), for: 1.0)
+                #expect(dock.hover.stage == .open)
+                dock.keepOpen(.menu, false)
+            }
+            case 21: if r.int(3) == 0 { cues.end(); await stage.begin(); #expect(glance.shown == nil && glance.previous == nil) }
+            case 22: cues.setOn(!cues.isOn)
+            case 23: cues.setOn(true)
+            case 24: if cues.isOn && cues.hasTalk { cues.answerNow() }
+            default: bench.now += [0.016,5,20,61,600][r.int(5)]; dock.tick(); glance.refresh()
+            }
+            try await Task.sleep(for: .milliseconds(25))
+            indicator.link?.update()
+            visited["\(answers.face)/\(String(describing: answers.status))", default:0] += 1
+            #expect(log.stops == 0)
+            #expect(answers.face != .answer || glance.shown != nil)
+            #expect(answers.face != .thinking || cues.asking != nil)
+            #expect(answers.hasPrevious == (cues.isOn && glance.previous != nil))
+            if let shown = glance.shown { #expect(cues.shown.contains { $0.id == shown.id && $0.answer == shown.answer }) }
+            if !cues.isOn { #expect(answers.face == .talk && answers.status == nil && !answers.isSending) }
+            else if answers.face == .answer && glance.hasNext { #expect(answers.status == .next) }
+            else if answers.face != .thinking && (!cues.pending.isEmpty || cues.isCatchingUp) { #expect(answers.status == .thinking) }
+            else if answers.face == .talk && glance.shown != nil { #expect(answers.status == .answer) }
+            else if answers.face == .talk && glance.missingLeft > 0 { #expect(answers.status == .missing) }
+        }
+        print("REVIEW seed=\(seed) \(visited)")
+    }
+}

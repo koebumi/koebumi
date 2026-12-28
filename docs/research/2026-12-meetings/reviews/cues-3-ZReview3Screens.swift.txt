@@ -1,0 +1,182 @@
+import AppKit
+import Combine
+import SwiftUI
+import Testing
+@testable import Koebumi
+
+/// 3 回目のレビューの再現（画面）。「こうなってほしい」を書く
+@MainActor
+@Suite(.serialized) struct ZReview3Screens {
+    init() { TestHome.use() }
+    private typealias Stage = MeetingCuesTests.Stage
+    private static let away = CGPoint(x: -29280, y: -29900)
+
+    @MainActor private final class Bench {
+        let bench = EdgeBench(), stage: Stage, indicator: MeetingIndicatorController, dock: EdgeDock, glance: CueGlance
+        /// 答えごとの、読めた秒数
+        var read: [Int: Double] = [:], order: [String] = []
+        init() async throws {
+            stage = try await Stage()
+            let meeting = Meeting(start: Date().addingTimeInterval(-60), kind: .online, stage: .recording)
+            let store = MeetingStore(preview: [(meeting, MeetingContent(utterances: EdgeDemo.utterances(3)))])
+            let controller = MeetingController(preview: .recording, meetingID: meeting.id, startedAt: meeting.start)
+            indicator = MeetingIndicatorController(controller: controller, settings: SettingsStore(preview: AppSettings()), navigation: Navigation(), store: { store },
+                                                   dock: EdgeDock(bench.environment()), isPageInFront: { false }, stop: {}, open: {})
+            indicator.update()
+            let start = ContinuousClock.now, bench = bench
+            indicator.connect(stage.cues, now: { start + .seconds(bench.now) })
+            dock = indicator.dock
+            glance = indicator.link!.glance
+            await stage.begin()
+        }
+        func settle() async { try? await Task.sleep(for: .milliseconds(60)) }
+        func pass(_ seconds: Double) async {
+            var left = seconds
+            while left > 0.01 {
+                let step = min(0.5, left)
+                if let id = glance.shown?.id, dock.state.shown != .closed {
+                    read[id, default: 0] += step
+                    if order.last != "\(id)" { order.append("\(id)") }
+                } else if order.last != "-" { order.append("-") }
+                bench.now += step
+                left -= step
+                dock.tick()
+                glance.refresh()
+                try? await Task.sleep(for: .milliseconds(20))
+            }
+        }
+        func auto(_ index: Int, _ text: String) async throws {
+            stage.say("質問\(index)です", at: Double(index) * 10)
+            try await stage.sent(index + 1)
+            stage.answers.answer(index, .answered(text))
+            await settle()
+        }
+        var report: String { "順番 \(order.joined(separator: "→"))、秒数 \(read.sorted { $0.key < $1.key }.map { "\($0.key):\($0.value)" })" }
+    }
+
+    /// 端の窓から続けて 3 つ頼み、答えが 2 秒おきに届く
+    @Test func s1続けて頼んだ答え() async throws {
+        let b = try await Bench()
+        defer { b.dock.removeFromScreen() }
+        for i in 0..<3 { b.stage.cues.ask("頼んだ\(i)") }
+        try await b.stage.sent(3)
+        for i in 0..<3 {
+            b.stage.answers.answer(i, .answered("答え\(i)です。"))
+            await b.settle()
+            await b.pass(2)
+        }
+        await b.pass(80)
+        print("s1 \(b.report)")
+        for i in 0..<3 { #expect(b.read[i, default: 0] >= 8, "答え \(i): \(b.report)") }
+    }
+
+    /// 自動の答えを 2 秒読んだ所で、頼んだ答え 2 つが届く
+    @Test func s2読みかけの自動の答えと頼んだ答え2つ() async throws {
+        let b = try await Bench()
+        defer { b.dock.removeFromScreen() }
+        try await b.auto(0, "自動の答えです。")
+        await b.pass(2)
+        for i in 1...2 { b.stage.cues.ask("頼んだ\(i)") }
+        try await b.stage.sent(3)
+        for i in 1...2 {
+            b.stage.answers.answer(i, .answered("答え\(i)です。"))
+            await b.settle()
+            await b.pass(2)
+        }
+        await b.pass(80)
+        print("s2 \(b.report)")
+        for i in 0..<3 { #expect(b.read[i, default: 0] >= 8, "答え \(i): \(b.report)") }
+    }
+
+    /// 頼んだ答えに譲った後、それを読んでいる間に自動の答えが届く
+    @Test func s3譲った答えの後に自動の答え() async throws {
+        let b = try await Bench()
+        defer { b.dock.removeFromScreen() }
+        try await b.auto(0, "自動の答えです。")
+        await b.pass(2)
+        b.stage.cues.ask("頼んだ")
+        try await b.stage.sent(2)
+        b.stage.answers.answer(1, .answered("頼んだ答えです。"))
+        await b.settle()
+        await b.pass(3)
+        try await b.auto(2, "次の自動の答えです。")
+        await b.pass(80)
+        print("s3 \(b.report)")
+        for i in 0..<3 { #expect(b.read[i, default: 0] >= 8, "答え \(i): \(b.report)") }
+    }
+
+    /// 自動の答え 1 が待っている間に、頼んだ答えが届く
+    @Test func s4待っていた自動の答え() async throws {
+        let b = try await Bench()
+        defer { b.dock.removeFromScreen() }
+        try await b.auto(0, "自動の答えです。")
+        await b.pass(1)
+        try await b.auto(1, "待っている答えです。")
+        await b.pass(1)
+        #expect(b.glance.hasNext)
+        b.stage.cues.ask("頼んだ")
+        try await b.stage.sent(3)
+        b.stage.answers.answer(2, .answered("頼んだ答えです。"))
+        await b.settle()
+        await b.pass(80)
+        print("s4 \(b.report)")
+        for i in 0..<3 { #expect(b.read[i, default: 0] >= 8, "答え \(i): \(b.report)") }
+    }
+
+    /// 対照: 自動の答えだけなら、待っている中のいちばん新しいものだけを出す（前からの決まり）
+    @Test func s4b自動だけ() async throws {
+        let b = try await Bench()
+        defer { b.dock.removeFromScreen() }
+        for i in 0..<3 { try await b.auto(i, "自動の答え\(i)です。"); await b.pass(1) }
+        await b.pass(80)
+        print("s4b \(b.report)")
+    }
+
+    /// 1 行目だけの答えが 8 秒で次に替わり、その後で残りが届く
+    @Test func s5替わった後に残りが届く() async throws {
+        let b = try await Bench()
+        defer { b.dock.removeFromScreen() }
+        b.stage.say("質問0です", at: 0)
+        try await b.stage.sent(1)
+        b.stage.answers.progress(0, CueOutcome(isQuestion: true, text: "できます。\n", firstLine: 0.5))
+        await b.settle()
+        await b.pass(3)
+        try await b.auto(1, "次の答えです。")
+        await b.pass(7)
+        b.stage.answers.answer(0, .answered("できます。\n" + String(repeating: "ただし条件があります。", count: 8)))
+        await b.settle()
+        await b.pass(80)
+        print("s5 \(b.report)")
+        #expect(b.read[0, default: 0] >= 12, "\(b.report)")
+    }
+
+    /// 残り 0.5 秒でつまみの上を通る
+    @Test func s6読み終わる直前に通る() async throws {
+        let b = try await Bench()
+        defer { b.dock.removeFromScreen() }
+        try await b.auto(0, "自動の答えです。")
+        await b.pass(7.5)
+        b.bench.point(b.dock, at: CGPoint(x: b.dock.tabFrame.midX, y: b.dock.tabFrame.midY), for: 0.2)
+        await b.settle()
+        b.bench.point(b.dock, at: Self.away, for: 0.6)
+        await b.settle()
+        print("s6 残り \(b.glance.remaining) 段 \(b.dock.hover.stage)")
+        await b.pass(20)
+        print("s6 \(b.report)")
+        #expect(b.read[0, default: 0] <= 8.5, "\(b.report)")
+    }
+
+    /// 失敗の後に、別の質問に答えられた
+    @Test func s7見ていない失敗の印() async throws {
+        let b = try await Bench()
+        defer { b.dock.removeFromScreen() }
+        b.stage.cues.ask("月額は")
+        try await b.stage.sent(1)
+        b.stage.answers.answer(0, .failed("通信が切れました", isQuestion: true))
+        await b.settle()
+        #expect(b.stage.cues.needsAttention)
+        try await b.auto(1, "次の答えです。")
+        print("s7 印 \(b.stage.cues.needsAttention) dismissed \(String(describing: b.stage.cues.dismissed))")
+        #expect(b.stage.cues.needsAttention)
+    }
+}

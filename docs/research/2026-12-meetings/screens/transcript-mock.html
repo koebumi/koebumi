@@ -1,0 +1,81 @@
+<!doctype html><html lang="ja"><head><meta charset="utf-8"><title>書き起こしの仕上げ</title><style>
+*{box-sizing:border-box}
+body{margin:0;font-size:14px;line-height:1.55}
+[hidden]{display:none!important}
+.how{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:6px 18px;margin:0 0 12px;padding:0;list-style:none;font-size:13px}
+.how b{font-weight:600}
+.k{--panel:light-dark(#fff,#1b1c1f);--rim:light-dark(#e3e5e9,#2a2c31);--me:light-dark(#f1f3f5,#292a2f);--ctl:light-dark(#fff,#232428);--ctlb:light-dark(#dde0e5,#3a3c42);--line:light-dark(#e9ebee,#2d2f34);--tx:light-dark(#202428,#eceef0);--sub:light-dark(#626970,#a0a5ad);--trk:light-dark(#eef0f3,#141518);--thumb:light-dark(#fff,#303237);--hov:light-dark(rgb(11 15 25/.055),rgb(255 255 255/.075));--inv:light-dark(#171717,#f4f4f5);--invt:light-dark(#fafafa,#171717);--hit:light-dark(#ffe9b0,#5c4710);--now:light-dark(#ffc53d,#fbbf24)}
+.page{border:1px solid var(--rim);border-radius:14px;background:var(--panel);color:var(--tx);overflow:hidden}
+.top{display:flex;align-items:center;gap:8px;padding:14px 20px 10px;flex-wrap:wrap}
+.top .sp{flex:1}
+.seg{display:inline-flex;background:var(--trk);border-radius:9px;padding:3px}
+.seg button{all:unset;padding:3px 11px;border-radius:7px;font-size:12.5px;color:var(--sub);cursor:pointer;white-space:nowrap}
+.seg button[aria-pressed=true]{background:var(--thumb);color:var(--tx);font-weight:500;box-shadow:0 1px 2px rgb(0 0 0/.14)}
+.find{display:flex;align-items:center;height:30px;border-radius:9px;background:var(--ctl);box-shadow:inset 0 0 0 1px var(--ctlb);padding:0 4px 0 9px;gap:6px;color:var(--sub);width:250px;max-width:100%}
+.find:focus-within{box-shadow:inset 0 0 0 1.5px var(--sub)}
+.find input{all:unset;flex:1;min-width:0;font-size:13px;color:var(--tx)}
+.find input::placeholder{color:var(--sub)}
+.find .n{font-size:12px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.ic{all:unset;box-sizing:border-box;width:24px;height:24px;display:grid;place-items:center;border-radius:7px;cursor:pointer;color:var(--sub);transition:background .12s,color .12s}
+.ic:hover{background:var(--hov);color:var(--tx)}
+button:focus-visible{outline:2px solid var(--sub);outline-offset:1px}
+.wrap{position:relative}
+.log{height:430px;overflow-y:auto;padding:6px 20px 24px;scrollbar-width:thin;scrollbar-color:var(--ctlb) transparent;mask-image:linear-gradient(transparent,#000 14px,#000 calc(100% - 18px),transparent)}
+.turn{display:grid;grid-template-columns:44px 1fr;column-gap:4px;margin-top:14px}
+.turn:first-child{margin-top:8px}
+.who{grid-column:2;font-size:12px;font-weight:600;color:var(--sub);padding:0 12px 2px}
+.body{grid-column:1/-1;display:grid;grid-template-columns:44px 1fr;column-gap:4px;position:relative}
+.me .body:before{content:"";position:absolute;inset:0 0 0 48px;border-radius:12px;background:var(--me)}
+.me .who{color:var(--tx)}
+.u{grid-column:1/-1;display:grid;grid-template-columns:subgrid;position:relative}
+.u .tm{grid-column:1;font-size:12px;color:var(--sub);font-variant-numeric:tabular-nums;text-align:right;padding:5px 6px 0 0;opacity:0;transition:opacity .12s}
+.u:nth-child(1) .tm,.u:hover .tm,.u:has(mark.now) .tm{opacity:1}
+.u p{grid-column:2;margin:0;padding:4px 40px 4px 12px;font-size:14.5px;line-height:1.6;transition:color .2s;text-wrap:pretty}
+.me .u:first-child p{padding-top:8px}.me .u:last-child p{padding-bottom:8px}.me .u:first-child .tm{padding-top:9px}
+.u.live p{color:var(--sub)}
+.u .ic{position:absolute;right:6px;top:4px;opacity:0;background:var(--ctl);box-shadow:inset 0 0 0 1px var(--ctlb)}
+.u:hover .ic,.u .ic:focus-visible{opacity:1}
+.u.live .ic{display:none}
+.miss{grid-column:2;font-size:12.5px;color:var(--sub);padding:0 12px;display:flex;gap:7px;align-items:center}
+mark{background:var(--hit);color:inherit;border-radius:3px;box-shadow:0 0 0 1px var(--hit)}
+mark.now{background:var(--now);color:#171717;box-shadow:0 0 0 1px var(--now)}
+.new{all:unset;position:absolute;left:50%;bottom:16px;transform:translateX(-50%);height:30px;display:flex;align-items:center;gap:6px;padding:0 13px;border-radius:15px;background:var(--inv);color:var(--invt);font-size:12.5px;font-weight:500;cursor:pointer;white-space:nowrap;box-shadow:0 3px 10px rgb(0 0 0/.22)}
+@media(max-width:480px){.top{padding:12px 12px 8px}.log{padding:6px 10px 24px}.u p{padding-right:12px}.find{width:100%}.top .sp{display:none}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style></head><body>
+<ul class="how">
+<li><b>自分の発言</b>だけ、薄い地に載せる</li>
+<li><b>続けて話した文</b>は 1 つにまとめ、時刻は始めにだけ出す</li>
+<li><b>発言に乗せる</b>と、その時刻とコピーのボタンが出る</li>
+<li><b>検索</b>に打つと色が付き、Enter で次へ進む（例: 電源）</li>
+</ul>
+<div class="page k">
+ <div class="top"><span class="seg" role="group" aria-label="見本の切り替え"><button id="v0" aria-pressed="true">終わった会議</button><button id="v1" aria-pressed="false">録音中</button></span><span class="sp"></span>
+ <label class="find" id="find"><svg width="13" height="13" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.500" stroke-linecap="round"><circle cx="6" cy="6" r="4.200"/><path d="M9.200 9.200 12.500 12.500"/></svg><input id="s" placeholder="書き起こしを検索" aria-label="書き起こしを検索" autocomplete="off"><span class="n" id="n" role="status"></span><button class="ic" id="up" aria-label="前へ" hidden><svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.600" stroke-linecap="round" stroke-linejoin="round"><path d="M2.500 7.500 6 4l3.500 3.500"/></svg></button><button class="ic" id="dn" aria-label="次へ" hidden><svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.600" stroke-linecap="round" stroke-linejoin="round"><path d="M2.500 4.500 6 8l3.500-3.500"/></svg></button></label></div>
+ <div class="wrap"><div class="log" id="log" tabindex="0" aria-label="書き起こし"></div><button class="new" id="new" hidden></button></div>
+</div>
+<script>
+const $=i=>document.getElementById(i),log=$('log');
+const T=[['相手','0:03','それでは始めます。今日は、来月の展示会の準備と、当日の受付の分担を決めたいです。'],['自分','0:14','お願いします。資料は先ほど共有しました。'],['相手','0:21','ありがとうございます。まずブースの場所ですが、入り口から近い A の 12 に決まりました。'],['相手','0:34','去年より人が多く来ると思うので、パンフレットは 500 部に増やしたいです。'],['自分','0:47','500 部で進めましょう。印刷には 5 日かかるので、原稿は来週の金曜までに欲しいです。'],['相手','1:01','では、佐藤が原稿をまとめます。'],['自分','1:08','受付は、午前と午後で 2 人ずつにしませんか。'],['相手','1:19','いいと思います。午前は佐藤と田村、午後はまだ決められないので、持ち帰らせてください。'],['欠','1:31','1:31〜1:34'],['自分','1:35','わかりました。デモ機は 2 台でよいですか。'],['相手','1:43','2 台で足ります。ただ、電源の数を会場に確かめる必要があります。'],['自分','1:54','会場には私から連絡します。'],['自分','1:58','電源のほかに、机の大きさも聞いておきますね。']];
+const L=[['相手','ありがとうございます。それと、搬入の時間も分かれば助かります。'],['自分','朝の 8 時からだと聞いています。'],['相手','では、7 時半に駐車場の前に集まりましょう。'],['相手','車は 2 台で行く予定です。'],['自分','わかりました。私は電車で向かいます。']];
+let live=false,near=true,fresh=0,timer=[],hits=[],at=0,sec=124;
+const clock=s=>(s/60|0)+':'+String(s%60).padStart(2,'0');
+function add([who,tm,text]){
+ if(who==='欠'){const d=document.createElement('div');d.className='turn';d.innerHTML=`<div class="miss"><svg width="13" height="13" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.300" stroke-linecap="round"><circle cx="7" cy="7" r="5.500"/><path d="M7 4.200v3.300M7 9.700v.1"/></svg>書き起こせなかったところ　${text}</div>`;log.append(d);return}
+ let g=log.lastElementChild;if(!g||g.dataset.who!==who){g=document.createElement('div');g.className='turn'+(who==='自分'?' me':'');g.dataset.who=who;g.innerHTML=`<div class="who">${who}</div><div class="body"></div>`;log.append(g)}
+ const u=document.createElement('div');u.className='u';u.innerHTML=`<span class="tm">${tm}</span><p></p><button class="ic" aria-label="この発言をコピー"><svg width="13" height="13" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.300" stroke-linejoin="round"><rect x="4.500" y="4.500" width="7.500" height="7.500" rx="1.600"/><path d="M9.500 4.500V3.600A1.600 1.600 0 0 0 7.900 2H3.600A1.600 1.600 0 0 0 2 3.600v4.300a1.600 1.600 0 0 0 1.600 1.600h.9"/></svg></button>`;
+ u.querySelector('p').textContent=text;const b=u.querySelector('button'),old=b.innerHTML;b.onclick=()=>{b.innerHTML='<svg width="13" height="13" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.700" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7.500 6 10.300 11.300 4"/></svg>';setTimeout(()=>b.innerHTML=old,1200)};
+ g.lastElementChild.append(u);return u}
+function follow(){log.scrollTop=log.scrollHeight;fresh=0;$('new').hidden=true}
+log.onscroll=()=>{near=log.scrollHeight-log.scrollTop-log.clientHeight<40;if(near){fresh=0;$('new').hidden=true}else if(live)badge()};
+function badge(){$('new').textContent=fresh?`新しい発言 ${fresh} 件 ↓`:'最新へ ↓';$('new').hidden=false}
+$('new').onclick=follow;
+function show(v){timer.forEach(clearInterval);timer=[];live=v;sec=124;$('v0').setAttribute('aria-pressed',!v);$('v1').setAttribute('aria-pressed',v);$('find').hidden=v;$('s').value='';log.textContent='';$('new').hidden=true;T.forEach(add);
+ if(!v){log.scrollTop=0;find();return}follow();let n=0;const say=()=>{const[w,t]=L[n++%L.length],u=add([w,clock(sec),'']),p=u.querySelector('p');u.classList.add('live');let i=0;if(!near){fresh++;badge()}
+  const k=setInterval(()=>{i+=3;p.textContent=t.slice(0,i);if(near)log.scrollTop=log.scrollHeight;if(i>=t.length){clearInterval(k);timer.push(setTimeout(()=>u.classList.remove('live'),900),setTimeout(say,2400))}},130);timer.push(k);sec+=9};timer.push(setTimeout(say,700))}
+$('v0').onclick=()=>show(false);$('v1').onclick=()=>show(true);
+function find(){const q=$('s').value.trim();hits=[];at=0;for(const p of log.querySelectorAll('.u p')){const t=p.textContent;p.textContent='';if(!q){p.textContent=t;continue}t.split(q).forEach((s,i)=>{if(i){const m=document.createElement('mark');m.textContent=q;p.append(m);hits.push(m)}p.append(s)})}go(0)}
+function go(d){const q=$('s').value.trim();$('up').hidden=$('dn').hidden=!hits.length;$('n').textContent=!q?'':hits.length?'':'なし';if(!hits.length)return;hits[at].classList.remove('now');at=(at+d+hits.length)%hits.length;const m=hits[at];m.classList.add('now');$('n').textContent=`${at+1} / ${hits.length}`;const r=m.getBoundingClientRect(),b=log.getBoundingClientRect();if(r.top<b.top+30||r.bottom>b.bottom-40)log.scrollTop+=r.top-b.top-b.height/3}
+$('s').oninput=find;$('s').onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing){e.preventDefault();go(e.shiftKey?-1:1)}if(e.key==='Escape'){$('s').value='';find()}};$('up').onclick=()=>go(-1);$('dn').onclick=()=>go(1);
+show(false);
+</script></body></html>

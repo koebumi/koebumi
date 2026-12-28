@@ -1,0 +1,119 @@
+<!doctype html><html lang="ja"><head><meta charset="utf-8"><title>会議のつまみが伸びて、音声入力が出る</title><style>
+*{box-sizing:border-box}
+body{margin:0;font-size:14px;line-height:1.55}
+[hidden]{display:none!important}
+.k{--panel:light-dark(#fff,#1b1c1f);--rim:light-dark(rgb(0 0 0/.12),rgb(255 255 255/.26));--card:light-dark(#f1f3f5,#292a2f);--ctlb:light-dark(#dde0e5,#3a3c42);--line:light-dark(#dfe2e6,#3a3c42);--tx:light-dark(#202428,#eceef0);--sub:light-dark(#626970,#a0a5ad);--hov:light-dark(rgb(11 15 25/.055),rgb(255 255 255/.075));--inv:light-dark(#171717,#f4f4f5);--invt:light-dark(#fafafa,#171717);--ok:light-dark(#16a34a,#4ade80);--warn:light-dark(#c2701c,#f5c04a);--shade:0 0 0 .5px rgb(0 0 0/.35),0 3px 10px rgb(0 0 0/.26)}
+.opts{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;margin:0 0 12px;font-size:13px}
+.seg{display:flex;border:1px solid var(--border);border-radius:9px;padding:2px}
+.seg button{all:unset;padding:3px 11px;border-radius:7px;cursor:pointer;color:var(--muted-foreground)}
+.seg button[aria-pressed=true]{background:light-dark(#171717,#f4f4f5);color:light-dark(#fafafa,#171717)}
+.seg button:focus-visible{outline:2px solid currentColor;outline-offset:1px}
+.opts label{display:flex;gap:6px;align-items:center;cursor:pointer}
+.desk{position:relative;height:400px;border:1px solid var(--border);border-radius:14px;background:light-dark(#c9d3de,#2b3440);overflow:hidden;user-select:none;-webkit-user-select:none}
+.app{position:absolute;left:13%;right:13%;top:30px;bottom:40px;border-radius:12px;background:light-dark(#fff,#14161a);color:light-dark(#202428,#eceef0);padding:14px 16px;font-size:13.5px;overflow:hidden}
+.app p{margin:0 0 10px}.app .cap{font-size:12px;color:light-dark(#59616a,#9aa1a9)}
+.caret{display:inline-block;width:1.5px;height:1.1em;background:currentColor;vertical-align:-.2em;margin-left:1px}
+.pill{position:absolute;background:var(--panel);color:var(--tx);box-shadow:inset 0 0 0 1px var(--rim),var(--shade);overflow:hidden;z-index:3}
+.pill>*{position:absolute;left:50%;top:0;will-change:transform}
+.pill svg{overflow:visible}
+.pill .bird{width:18px;height:18px;margin-left:-9px}.pill .mic{width:18px;height:18px;margin-left:-9px}
+.pill i{width:3px;margin-left:-1.5px;border-radius:2px;background:var(--tx)}.pill i.g{background:var(--ok)}
+.pill .div{width:14px;height:1px;margin-left:-7px;background:var(--line)}
+.pill .chk{width:16px;height:13px;margin-left:-8px}
+.pill .bang{width:16px;height:16px;margin-left:-8px;border-radius:50%;background:var(--warn);color:light-dark(#fff,#1b1c1f);font:800 11px/16px system-ui;text-align:center}
+.hot{position:absolute;width:44px;z-index:5;cursor:default}
+.hot:focus-visible{outline:2px solid var(--tx);outline-offset:-2px;border-radius:20px}
+.card{position:absolute;background:var(--panel);color:var(--tx);border-radius:18px;box-shadow:inset 0 0 0 1px var(--rim),var(--shade);z-index:4;overflow:hidden;height:44px}
+.card .in{position:absolute;top:0;height:44px;display:flex;gap:4px;align-items:center;padding:8px;width:246px}
+.card .msg{font-size:13px;font-weight:500;padding:0 16px;width:246px}
+.in .t{flex:1;color:var(--sub);font-size:12.5px;font-variant-numeric:tabular-nums;text-align:center}
+.bt{all:unset;box-sizing:border-box;height:28px;display:inline-flex;align-items:center;padding:0 10px;border-radius:9px;font-size:12.5px;font-weight:500;color:var(--sub);cursor:pointer;white-space:nowrap}
+.bt:hover{background:var(--hov);color:var(--tx)}.bt.fill{background:var(--inv);color:var(--invt)}.bt.pen{width:28px;padding:0;justify-content:center}
+.bt:focus-visible{outline:2px solid var(--sub);outline-offset:2px}
+.film{display:grid;grid-template-columns:repeat(auto-fit,minmax(62px,1fr));gap:6px;margin-top:12px;text-align:center;font-size:12px;color:var(--muted-foreground)}
+.film figure{margin:0}.film .bg{position:relative;height:148px;border-radius:10px;margin-bottom:5px;background:light-dark(#c9d3de,#2b3440);overflow:hidden}
+</style></head><body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs><mask id="eye" maskUnits="userSpaceOnUse" x="100" y="80" width="850" height="850"><rect x="100" y="80" width="850" height="850" fill="#fff"/><circle cx="540" cy="476" r="46" fill="#000"/></mask>
+<symbol id="bird" viewBox="140 122 762 762"><g mask="url(#eye)" fill="currentColor">
+<path d="M560 246C450 216 356 196 302 122C262 214 322 312 452 330L600 400Z"/><path d="M470 306C350 330 236 304 158 230C140 352 232 424 386 406L520 420Z"/><path d="M400 386C318 430 244 440 172 414C188 492 262 530 346 506L480 520Z"/>
+<path d="M712 361C668 283 604 250 520 238C460 240 420 300 410 384C404 440 346 470 330 510C288 552 262 606 262 668C262 790 372 884 540 884C600 884 660 880 712 866C716 760 644 706 638 592C648 500 676 428 712 361Z"/>
+<path stroke="currentColor" stroke-width="14" stroke-linejoin="round" d="M712 366C800 392 872 452 878 536C800 530 722 552 642 584C642 500 668 428 712 366ZM656 622C722 628 780 634 832 644C810 690 766 720 714 734C676 706 660 668 656 622Z"/></g></symbol>
+<symbol id="mic" viewBox="0 0 18 18"><rect x="6" y="1.500" width="6" height="9.500" rx="3" fill="currentColor"/><path d="M3.500 8.500a5.500 5.500 0 0 0 11 0M9 14v2.500M6.500 16.500h5" fill="none" stroke="currentColor" stroke-width="1.500" stroke-linecap="round"/></symbol>
+</defs></svg>
+<div class="opts"><div class="seg" id="mode"><button aria-pressed="true">会議中</button><button aria-pressed="false">会議なし</button></div>
+<div class="seg" id="side"><button aria-pressed="false">左の端</button><button aria-pressed="true">右の端</button></div>
+<div class="seg" id="end"><button aria-pressed="true">入力する</button><button aria-pressed="false">失敗する</button></div>
+<label><input type="checkbox" id="slow">ゆっくり見る</label></div>
+<div class="desk k" id="desk"><div class="app"><p class="cap">入力先のアプリ（見本）</p><p>お疲れさまです。</p><p id="doc"><span class="caret"></span></p></div>
+<div class="card" id="card" hidden><div class="in" id="ctl"><button class="bt" id="no">取り消す</button><span class="t" id="t">0:03</span><button class="bt pen" title="画面に描く" aria-label="画面に描く"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.500" stroke-linejoin="round"><path d="M3 13l1-3.500L11 2.500l2.500 2.500-7 7z"/></svg></button><button class="bt fill" id="yes">確定</button></div><div class="in msg" id="msg" hidden>音声を認識できませんでした</div></div>
+<div class="hot" id="hot" role="button" tabindex="0" aria-label="音声入力中。ボタンを出す"></div></div>
+<div class="film k" id="film"></div>
+<script>
+const $=i=>document.getElementById(i),desk=$('desk'),calm=matchMedia('(prefers-reduced-motion:reduce)').matches;
+// ばね。response は行き着くまでのおよその秒数、damping が 1 より小さいほど行き過ぎて戻る
+class Spring{constructor(v){this.v=v;this.to=v;this.s=0;this.r=.3;this.d=1}
+ go(to,r,d){this.to=to;if(r){this.r=r;this.d=d}return this}
+ step(dt){if(calm){this.v=this.to;this.s=0;return}const w=2*Math.PI/this.r;this.s+=(w*w*(this.to-this.v)-2*this.d*w*this.s)*dt;this.v+=this.s*dt}}
+const MEET=66,EXT=62,ease=x=>1-Math.pow(1-Math.min(1,Math.max(0,x)),3);
+const voiceAt=t=>Math.max(0,Math.min(1,(.25+.75*Math.abs(Math.sin(t*6.1+Math.sin(t*2.3))))*(.55+.45*Math.sin(t*1.9+.6))*(Math.sin(t*.83+1)>-.75?1:.05)));
+const roomAt=t=>Math.max(0,Math.min(1,Math.abs(Math.sin(t*4.3+1))*(.5+.5*Math.sin(t*1.1))));
+class Tab{
+ constructor(host,meeting){this.el=document.createElement('div');this.el.className='pill';this.el.innerHTML='<svg class="bird"><use href="#bird"/></svg><i class="g"></i><i class="g"></i><i class="g"></i><span class="div"></span><svg class="mic"><use href="#mic"/></svg><i class="b"></i><i class="b"></i><i class="b"></i><svg class="chk" viewBox="0 0 16 13" fill="none" stroke="currentColor" stroke-width="2.300" stroke-linecap="round" stroke-linejoin="round"><path pathLength="1" stroke-dasharray="1 1.200" d="M1.500 7 6 11.200 14.500 1.800"/></svg><span class="bang">!</span>';host.append(this.el);
+  this.q=s=>this.el.querySelector(s);this.g=[...this.el.querySelectorAll('.g')];this.b=[...this.el.querySelectorAll('.b')];this.set(meeting)}
+ set(meeting){this.meeting=meeting;this.phase='idle';this.t=0;this.at=9;this.H=new Spring(meeting?MEET:16);this.W=new Spring(meeting?36:6);this.X=new Spring(meeting?0:14);
+  this.mic=new Spring(0);this.div=new Spring(0);this.bars=[0,1,2].map(()=>new Spring(0));this.pop=new Spring(0);this.past=Array(8).fill(0);this.gp=Array(8).fill(0);this.tick=0;this.join=new Spring(0);this.bang=new Spring(0)}
+ go(phase){this.from=this.phase;this.phase=phase;this.at=0}
+ step(dt){this.t+=dt;this.at+=dt;const a=this.at,m=this.meeting,p=this.phase,on=p!=='idle',cut=p==='idle'&&this.from==='rec';
+  // 伸びる前に、一度だけ少し縮む
+  const wind=m&&p==='rec'&&a<.07;
+  if(m)this.H.go(on?(wind?MEET-4:MEET+EXT):MEET,on?(wind?.12:.4):cut?.26:.36,on?(wind?1:.62):cut?.9:.68);
+  else{const out=!on&&a<.1&&!cut;this.X.go(on?0:14,on?.34:.3,on?.72:1);this.W.go(on?36:6,on?.3:.26,on?.7:1);this.H.go(on?MEET:out?60:16,on?.42:.26,on?.58:1)}
+  const lag=(d,s,to,r,k)=>{if(!on)s.go(0,cut?.16:.22,1);else if(p!=='rec'||a>d)s.go(to,r,k)};
+  lag(m?.13:.09,this.mic,1,.36,.58);lag(.2,this.div,m?1:0,.3,.9);this.bars.forEach((s,i)=>lag((m?.2:.15)+[.05,0,.1][i],s,1,.32,.6));
+  this.tick+=dt;if(this.tick>.05){this.tick=0;this.past=[p==='rec'?voiceAt(this.t):0,...this.past.slice(0,7)];this.gp=[roomAt(this.t),...this.gp.slice(0,7)]}
+  this.join.go(p==='done'?1:0,p==='done'?.16:.01,1);this.bang.go(p==='fail'&&a>.1?1:0,.34,.5);if(p==='done'&&a>.12&&a<.17)this.pop.s=-9;this.pop.go(0,.3,.45);
+  for(const s of[this.H,this.W,this.X,this.mic,this.div,...this.bars,this.join,this.bang,this.pop])s.step(dt)}
+ // 伸びる速さの分だけ細くなる
+ get box(){const fast=Math.max(-.07,Math.min(.1,this.H.s/9000)),w=Math.max(2,this.W.v*(1-(this.meeting?fast:0)))-this.pop.v*.6,h=Math.max(4,this.H.v+this.pop.v*3);
+  const shake=this.phase==='fail'&&!calm?Math.sin(this.at*34)*5*Math.exp(-this.at*7):0;return{w,h,x:this.X.v,shake}}
+ draw(right,edge,y){const{w,h,x,shake}=this.box,e=this.el.style,m=this.meeting,a=this.at,p=this.phase;
+  e.width=w+'px';e.height=h+'px';e.borderRadius=Math.min(w,h)/2+'px';e.top=y+(m?0:(MEET-h)/2)+'px';e[right?'right':'left']=edge+4+(36-w)/2*(m?1:0)-x+shake*(right?1:-1)+'px';e[right?'left':'right']='auto';e.opacity=m?1:Math.min(1,Math.max(0,(14-x)/5));
+  const T=(el,dx,dy,s=1,o=1)=>{el.style.transform=`translate(${dx}px,${dy}px) scale(${s})`;el.style.opacity=Math.max(0,Math.min(1,o))};
+  const bird=this.q('.bird');bird.hidden=!m;bird.style.display=m?'':'none';const nod=m&&p==='rec'&&!calm?Math.sin(Math.min(1,a/.38)*Math.PI)*-9:0;bird.style.transform=`translate(0,12px) rotate(${nod}deg)`;
+  this.g.forEach((b,i)=>{b.style.display=m?'':'none';const v=this.gp[[1,0,2][i]]*[.7,1,.8][i],hh=4+v*12;b.style.height=hh+'px';T(b,(i-1)*6,46-hh/2)});
+  const d=this.q('.div');T(d,0,64,1,this.div.v);d.style.transform=`translate(0,64px) scaleX(${Math.max(0,this.div.v)})`;
+  // 会議なしでは、つまみの真ん中を基準に置く
+  const top=m?62:(h-MEET)/2,mv=this.mic.v,level=p==='rec'?this.past[0]:0;
+  T(this.q('.mic'),0,top+12-(m?20*(1-mv):0),Math.max(.01,(.4+.6*mv)*(1+level*.07)),mv*1.6-.3);
+  const cy=top+46,j=this.join.v;
+  this.b.forEach((b,i)=>{const s=this.bars[i].v,v=this.past[[2,0,3][i]]*[.7,1,.8][i],rec=p==='rec'?1:Math.max(0,1-a/.16)*(this.from==='rec'?1:0);const hh=4+v*12*rec,wave=p==='busy'&&!calm?-4*Math.pow(Math.max(0,Math.sin(this.t*7-i*.85)),2)*Math.min(1,a/.2):0,wd=3+(1-rec)*1;
+   b.style.height=hh+'px';b.style.width=wd+'px';b.style.marginLeft=-wd/2+'px';T(b,(i-1)*6*(1-j),cy-hh/2+wave+(1-Math.min(1,s))*6,Math.max(.01,s),(p==='done'&&a>.13)||p==='fail'||(p==='idle'&&(this.from==='done'||this.from==='fail'))?0:s*1.5)});
+  const c=this.q('.chk'),drawn=p==='done'?ease((a-.12)/.26):p==='idle'&&this.from==='done'?1:0;c.firstChild.setAttribute('stroke-dashoffset',1-drawn);T(c,0,cy-6.5,(1+this.pop.v*-.12)*(p==='idle'?.4+.6*mv:1),drawn>0?(p==='idle'?mv*1.6-.3:1):0);
+  const bs=p==='idle'&&this.from==='fail'?mv:this.bang.v;T(this.q('.bang'),0,cy-8,Math.max(.01,bs),bs*2);this.q('.bang').style.transform+=` rotate(${(1-Math.min(1.3,bs))*-50}deg)`}
+}
+// ---- 動く見本
+const tab=new Tab(desk,true),Y=110;let right=true,meeting=true,fails=false,hover=false,sec=0,wait=.7,docText='',n=0,speed=1;
+const open=new Spring(0),lines=['明日の打ち合わせは、15 時からに変更できますか。','資料は、今日の夕方までに送ります。','会場の電源の数も、確かめておいてください。'];
+const kids=[...$('ctl').children].reverse();
+function put(){const s=lines[n++%lines.length];docText=docText.length>60?s:docText+s;$('doc').innerHTML='';$('doc').append(docText);$('doc').insertAdjacentHTML('beforeend','<span class="caret"></span>')}
+function next(){const p=tab.phase;if(p==='idle'){sec=0;tab.go('rec')}else if(p==='rec')tab.go(fails?'fail':'busy');else if(p==='busy'){tab.go('done');put()}else tab.go('idle')}
+const stay={idle:1.3,rec:3.4,busy:1.1,done:.95,fail:2.2};
+function frame(dt){const n=Math.max(1,Math.ceil(dt/.004));for(let i=0;i<n;i++){tab.step(dt/n);open.step(dt/n)}if(tab.phase==='rec')sec+=dt;if(!(hover&&tab.phase==='rec')&&tab.at>stay[tab.phase]&&(wait-=dt)<0){wait=0;next()}
+ tab.draw(right,0,Y);const ctl=hover&&tab.phase==='rec',msg=tab.phase==='fail'&&tab.at>.12;if(ctl||msg){$('ctl').hidden=!ctl;$('msg').hidden=!msg}
+ open.go(ctl||msg?1:0,ctl||msg?.36:.2,ctl||msg?.74:1);
+ // カードは、つまみの横の小さな丸から、画面の内側へ伸びる
+ const o=Math.max(0,open.v),card=$('card'),cw=36+(246-36)*o,cy=Y+(meeting?62:0)+33;card.hidden=o<.02;const s=card.style;s.width=cw+'px';s.top=cy-22+'px';s.opacity=Math.min(1,o*3);s[right?'right':'left']=48-(1-Math.min(1,o))*14+'px';s[right?'left':'right']='auto';
+ for(const e of[$('ctl'),$('msg')]){e.style[right?'right':'left']='0';e.style[right?'left':'right']='auto'}$('ctl').style.flexDirection=right?'row':'row-reverse';
+ kids.forEach((k,i)=>{const v=ease((o-.25-i*.12)/.4);k.style.opacity=v;k.style.transform=`translateX(${(right?1:-1)*(1-v)*10}px) scale(${.9+.1*v})`});$('msg').style.color=`color-mix(in srgb,var(--tx) ${ease((o-.3)/.5)*100}%,transparent)`;
+ $('t').textContent='0:'+String(Math.floor(sec)).padStart(2,'0');
+ const h=$('hot').style,on=tab.phase!=='idle';h.display=on?'':'none';h.top=Y+(meeting?64:-4)+'px';h.height=(meeting?68:74)+'px';h[right?'right':'left']='0';h[right?'left':'right']='auto'}
+let last=performance.now();(function loop(now){const d=Math.min(.05,Math.max(0,(now-last)/1000))*speed;last=now;frame(d);requestAnimationFrame(loop)})(last);
+let ht;for(const e of[$('hot'),$('card')]){e.onpointerenter=()=>{clearTimeout(ht);ht=setTimeout(()=>hover=true,120)};e.onpointerleave=()=>{clearTimeout(ht);ht=setTimeout(()=>hover=false,450)}}
+$('hot').onfocus=()=>hover=true;
+$('yes').onclick=()=>{hover=false;tab.go(fails?'fail':'busy')};$('no').onclick=()=>{hover=false;tab.go('idle')};
+const seg=(id,f)=>[...$(id).children].forEach((b,i,all)=>b.onclick=()=>{all.forEach(x=>x.setAttribute('aria-pressed',x===b));f(i)});
+seg('mode',i=>{meeting=!i;hover=false;tab.set(meeting);wait=.5});seg('side',i=>{right=!!i});seg('end',i=>{fails=!!i});$('slow').onchange=e=>speed=e.target.checked?.2:1;
+// ---- 途中の形
+const shots=[['話し始め',[['rec',.05]]],['0.12 秒',[['rec',.12]]],['0.2 秒',[['rec',.2]]],['0.3 秒',[['rec',.3]]],['話している',[['rec',2.51]]],['整えている',[['rec',1.4],['busy',.62]]],['入力した',[['rec',1.4],['busy',1],['done',.5]]],['失敗した',[['rec',1.4],['fail',.6]]],['しまう',[['rec',1.4],['busy',1],['done',.95],['idle',.09]]],['しまった',[['rec',1.4],['busy',1],['done',.95],['idle',1]]]];
+for(const[name,steps]of shots){const f=document.createElement('figure');f.innerHTML='<div class="bg"></div><figcaption>'+name+'</figcaption>';$('film').append(f);const t=new Tab(f.firstChild,true);t.t=.4;for(let i=0;i<100;i++)t.step(.004);for(const[p,d]of steps){t.go(p);for(let i=0;i<d/.004;i++)t.step(.004)}t.draw(true,0,8);t.el.style.right='calc(50% - '+t.box.w/2+'px)'}
+</script></body></html>

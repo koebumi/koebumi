@@ -1,0 +1,286 @@
+import AppKit
+import SwiftUI
+import Testing
+@testable import Koebumi
+
+@MainActor
+@Suite(.serialized) struct ReviewReproTests {
+    init() { TestHome.use() }
+
+    @MainActor final class Rig {
+        let bench = EdgeBench(), store: MeetingStore, meeting: Meeting, controller: MeetingController, indicator: MeetingIndicatorController
+        var next: Int
+        var dock: EdgeDock { indicator.dock }
+        var answers: MeetingWindowAnswers { indicator.answers }
+        var cues: [MeetingCue] = []
+
+        init(_ count: Int = 59, kind: Meeting.Kind = .online, opens: Bool = true) async throws {
+            bench.saved = EdgePosition(side: .right, height: 0.6, screen: "main")
+            meeting = Meeting(start: Date().addingTimeInterval(-60), kind: kind, stage: .recording)
+            next = count
+            store = MeetingStore(preview: [(meeting, MeetingContent(utterances: (0..<count).map(Self.utterance)))])
+            let store = store
+            controller = MeetingController(preview: .recording, meetingID: meeting.id, startedAt: meeting.start)
+            indicator = MeetingIndicatorController(controller: controller, settings: SettingsStore(preview: AppSettings()), navigation: Navigation(), store: { store },
+                                                   dock: EdgeDock(bench.environment()), isPageInFront: { false }, stop: {}, open: {})
+            indicator.update()
+            answers.asking = .init(ask: { _ in true }, answerNow: {})
+            if opens { try await open() }
+        }
+        func open() async throws {
+            dock.setPinned(true)
+            _ = await dock.rest()
+            try await settle()
+        }
+        static func utterance(_ id: Int) -> Utterance {
+            Utterance(id: id, speaker: id % 3 == 2 ? .me : .others, start: Double(id) * 10, end: Double(id) * 10 + 5, text: "\(id) " + String(repeating: "会場の準備の話をしています。", count: 1 + id % 4))
+        }
+        func settle(_ seconds: Double = 0.7) async throws {
+            try await Task.sleep(for: .seconds(seconds))
+            dock.windowPanel.contentView?.layoutSubtreeIfNeeded()
+            var last = offset
+            for _ in 0..<20 {
+                try await Task.sleep(for: .milliseconds(100))
+                if offset == last { return }
+                last = offset
+            }
+        }
+        func say(_ count: Int = 1) async throws {
+            for _ in 0..<count { store.append(Self.utterance(next), to: meeting.id); next += 1 }
+            try await settle()
+        }
+        /// row 番目の発言への答え
+        func show(_ id: Int, after row: Int, _ text: String? = "500 部の予定です。\n- 去年は 300 部でした") {
+            let place = Double(row) * 10 + 5
+            let cue = MeetingCue(id: id, utterances: [], question: "質問", place: place, request: CueRequest(context: [], utterance: "質問"), state: text == nil ? .running : .finished,
+                                 outcome: text.map { .answered($0) } ?? CueOutcome(isQuestion: true))
+            cues.removeAll { $0.id == id }
+            cues.append(cue)
+            cues.sort { $0.id < $1.id }
+            answers.show(cues, unchecked: nil)
+        }
+        var scroll: NSScrollView { dock.windowPanel.contentView!.allScrolls.max { ($0.documentView?.frame.height ?? 0) < ($1.documentView?.frame.height ?? 0) }! }
+        var offset: CGFloat { scroll.contentView.bounds.minY }
+        var height: CGFloat { scroll.documentView!.frame.height }
+        var space: CGFloat { offset + scroll.contentView.bounds.height - (height - ChatFollow.reserve) }
+        func move(_ distance: CGFloat) async throws {
+            scroll.contentView.scroll(to: NSPoint(x: 0, y: offset + distance))
+            scroll.reflectScrolledClipView(scroll.contentView)
+            try await settle()
+        }
+        func pointer(inside: Bool) async throws {
+            bench.point(dock, at: inside ? CGPoint(x: dock.windowPanel.frame.midX, y: dock.windowPanel.frame.maxY - 20) : CGPoint(x: -29280, y: -29900))
+            try await settle()
+        }
+        func shot(_ name: String) {
+            let view = dock.windowPanel.contentView!, rep = view.bitmapImageRepForCachingDisplay(in: view.bounds)!
+            view.cacheDisplay(in: view.bounds, to: rep)
+            try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: "/private/tmp/koebumi-review-chat/\(name).png"))
+        }
+        var dots: Int { dock.windowPanel.contentView!.allViews.filter { $0 is ChatDots.Dots && !$0.isHiddenOrHasHiddenAncestor }.count }
+    }
+
+    /// 1. 読んでいる間に、窓へポインタを載せる・離す・打ち始める
+    @Test func pointerMovesTheAnswer() async throws {
+        let rig = try await Rig()
+        defer { rig.dock.removeFromScreen() }
+        rig.show(1, after: 58)
+        rig.answers.reading = 1
+        try await rig.settle()
+        let a = rig.offset
+        try await rig.pointer(inside: true)
+        let b = rig.offset
+        try await rig.pointer(inside: false)
+        print("REPRO1 offset arrive=\(a) inside=\(b) outside=\(rig.offset)")
+        #expect(abs(a - b) < 1, "載せただけで \(b - a)pt 動く")
+    }
+
+    /// 2. 相手が話し終わり、両方の音が 0 のまま
+    @Test func dotsStayAfterSilence() async throws {
+        let rig = try await Rig()
+        defer { rig.dock.removeFromScreen() }
+        let levels = rig.controller.levels
+        func tick(_ me: Float, _ others: Float) async throws {
+            if levels.me != me { levels.me = me }
+            if levels.others != others { levels.others = others }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        for i in 0..<10 { try await tick(0, 0.5 + Float(i) * 0.01) }
+        let talking = rig.dots
+        for _ in 0..<50 { try await tick(0, 0) }
+        print("REPRO2 dots talking=\(talking) after 5s silence=\(rig.dots)")
+        #expect(talking == 1 && rig.dots == 0, "黙って 5 秒たっても点が残る")
+    }
+
+    /// 3. 遠くの答えで止める。窓を開いた時（opens false）と、開いている間
+    @Test(arguments: [false, true], [50, 40, 20, 5]) func farAnswerIsHeldThenReturns(opens: Bool, row: Int) async throws {
+        let rig = try await Rig(opens: opens)
+        defer { rig.dock.removeFromScreen() }
+        rig.show(1, after: row)
+        rig.answers.reading = 1
+        if opens { try await rig.settle(1.2) } else { try await rig.open(); rig.answers.reading = 1; try await rig.settle(1.2) }
+        let held = rig.space
+        rig.shot("far-\(opens)-\(row)")
+        rig.answers.reading = nil
+        try await rig.settle(1.6)
+        print("REPRO3 opens=\(opens) row=\(row) held space=\(held) after=\(rig.space) reading=\(String(describing: rig.answers.reading))")
+        #expect(held < -20, "答えで止まっていない")
+        #expect(abs(rig.space - ChatFollow.rest) < 1, "読む時間が過ぎても、最新へ戻らない \(rig.space)")
+    }
+
+    /// 3b. 点が先に出てから答えが届く、実際の順。distance は、質問の後に続いた発言の数
+    @Test(arguments: ["openBefore", "openAfter"], [1, 2, 3, 4, 6, 9]) func distance(mode: String, distance: Int) async throws {
+        let rig = try await Rig(opens: mode == "openBefore")
+        defer { rig.dock.removeFromScreen() }
+        let row = 58 - distance
+        rig.show(1, after: row, nil)
+        if mode == "openBefore" { try await rig.settle(0.4) }
+        rig.show(1, after: row)
+        rig.answers.reading = 1
+        if mode == "openAfter" { try await rig.open(); rig.answers.reading = 1 }
+        try await rig.settle(1)
+        let held = rig.space
+        rig.shot("distance-\(mode)-\(distance)")
+        rig.answers.reading = nil
+        try await rig.settle(1.3)
+        let after = rig.space
+        try await rig.say(1)
+        print("REPRO3b \(mode) distance=\(distance) held=\(held) afterReading=\(after) afterNextRemark=\(rig.space)")
+        #expect(abs(rig.space - ChatFollow.rest) < 1, "読む時間が過ぎても、最新へ戻らない")
+    }
+
+    /// 4b. 目に見える所だけを比べる
+    @Test func insertAboveWhileReadingBackSeen() async throws {
+        let rig = try await Rig()
+        defer { rig.dock.removeFromScreen() }
+        try await rig.move(-250)
+        rig.shot("back-0")
+        rig.show(1, after: 50, nil)
+        try await rig.settle()
+        rig.shot("back-1")
+        rig.show(1, after: 50)
+        try await rig.settle()
+        rig.shot("back-2")
+        rig.show(1, after: 50, "500 部の予定です。\n- 去年は 300 部でした\n- 印刷に 5 日かかります\n- 原稿は金曜まで")
+        try await rig.settle()
+        rig.shot("back-3")
+        print("REPRO4b done")
+    }
+
+    /// 4. 読み返している所より上に、答えが入る
+    @Test func insertAboveWhileReadingBack() async throws {
+        let rig = try await Rig()
+        defer { rig.dock.removeFromScreen() }
+        try await rig.move(-250)
+        rig.shot("back-0")
+        let before = (rig.offset, rig.height)
+        rig.show(1, after: 50, nil)
+        try await rig.settle()
+        let thinking = (rig.offset, rig.height)
+        rig.show(1, after: 50)
+        try await rig.settle()
+        rig.shot("back-1")
+        print("REPRO4 before=\(before) thinking=\(thinking) answered=\((rig.offset, rig.height))")
+        #expect(abs((rig.offset - before.0) - (rig.height - before.1)) < 2, "上に入った分だけ、読んでいる字が下へずれる")
+    }
+
+    /// 5. 読んでいる答えより上に、遅れて確定した発言が入る
+    @Test func lateRowAboveTheAnswer() async throws {
+        let rig = try await Rig()
+        defer { rig.dock.removeFromScreen() }
+        rig.show(1, after: 58)
+        rig.answers.reading = 1
+        try await rig.settle()
+        let before = (rig.offset, rig.height)
+        rig.store.append(Utterance(id: 900, speaker: .others, start: 581, end: 584, text: "遅れて確定した発言です。"), to: rig.meeting.id)
+        try await rig.settle()
+        print("REPRO5 before=\(before) after=\((rig.offset, rig.height))")
+        #expect(abs((rig.offset - before.0) - (rig.height - before.1)) < 2)
+    }
+
+    /// 6. 読んでいる間に、話している途中の文・点・知らせが出入りする
+    @Test func draftsAndNoticesWhileReading() async throws {
+        let rig = try await Rig()
+        defer { rig.dock.removeFromScreen() }
+        rig.show(1, after: 58)
+        rig.answers.reading = 1
+        try await rig.settle()
+        let before = rig.offset
+        var worst: CGFloat = 0
+        for i in 1...12 {
+            rig.controller.drafts.show([DraftSpan(id: 1, start: 600, end: 610, text: String(repeating: "次は受付の話です。", count: i))], for: .others)
+            try await Task.sleep(for: .milliseconds(120))
+            worst = max(worst, abs(rig.offset - before))
+        }
+        rig.controller.drafts.clear()
+        try await rig.settle()
+        print("REPRO6 drafts worst=\(worst) end=\(rig.offset - before)")
+        let view = rig.scroll.contentView.bounds.height
+        rig.answers.notice = .init(text: "3 件が順番を待っています")
+        try await rig.settle()
+        print("REPRO6 notice offset=\(rig.offset - before) view=\(rig.scroll.contentView.bounds.height - view)")
+        #expect(worst < 1)
+        #expect(abs((rig.offset - before) + (rig.scroll.contentView.bounds.height - view)) < 1)
+    }
+
+    /// 7. 答えだけの窓から開いたときの、答えの場所
+    @Test func answerPlaceFromPeekToOpen() async throws {
+        let rig = try await Rig(opens: false)
+        defer { rig.dock.removeFromScreen() }
+        rig.show(1, after: 58)
+        rig.answers.answer = rig.answers.cards[1]
+        rig.answers.peek(10)
+        _ = await rig.dock.rest()
+        try await Task.sleep(for: .milliseconds(500))
+        let peek = rig.dock.windowPanel.frame
+        rig.shot("peek")
+        rig.dock.setPinned(true)
+        rig.answers.reading = 1
+        _ = await rig.dock.rest()
+        try await rig.settle()
+        rig.shot("open")
+        print("REPRO7 peek=\(peek) open=\(rig.dock.windowPanel.frame) space=\(rig.space) (peek の答えの下の空き 14)")
+    }
+
+    /// 8. 長い会議。1 件増えるときの、描き直しの時間
+    @Test(arguments: [60, 1000, 4000]) func longMeeting(count: Int) async throws {
+        let rig = try await Rig(count)
+        defer { rig.dock.removeFromScreen() }
+        for id in 1...40 { rig.show(id, after: count - 1 - (40 - id) * (count / 60)) }
+        try await rig.settle(1)
+        var times: [Double] = []
+        for _ in 0..<12 {
+            let start = CACurrentMediaTime()
+            rig.store.append(Rig.utterance(rig.next), to: rig.meeting.id); rig.next += 1
+            // メインが空くまで
+            var worst = 0.0, last = CACurrentMediaTime()
+            while last - start < 0.35 {
+                try await Task.sleep(for: .milliseconds(1))
+                let now = CACurrentMediaTime()
+                worst = max(worst, now - last)
+                last = now
+            }
+            times.append(worst * 1000)
+        }
+        print("REPRO8 rows=\(count) longest main stall ms=\(times.map { Int($0) })")
+    }
+
+    /// 9. 質問が読む時間の途中で、別の質問に譲った後
+    @Test func oldAnswerComesBackAfterTheNewest() async throws {
+        let rig = try await Rig()
+        defer { rig.dock.removeFromScreen() }
+        rig.show(1, after: 40)
+        rig.show(2, after: 58)
+        rig.answers.reading = 2
+        try await rig.settle()
+        let newest = rig.space
+        rig.answers.reading = 1
+        try await rig.settle(1.4)
+        print("REPRO9 newest=\(newest) then old=\(rig.space)")
+    }
+}
+
+private extension NSView {
+    var allViews: [NSView] { [self] + subviews.flatMap(\.allViews) }
+    var allScrolls: [NSScrollView] { allViews.compactMap { $0 as? NSScrollView } }
+}

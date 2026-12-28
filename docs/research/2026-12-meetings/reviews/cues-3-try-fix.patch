@@ -1,0 +1,96 @@
+diff --git a/Sources/Koebumi/Meeting/Cue/CueGlance.swift b/Sources/Koebumi/Meeting/Cue/CueGlance.swift
+index a525157..83d98a7 100644
+--- a/Sources/Koebumi/Meeting/Cue/CueGlance.swift
++++ b/Sources/Koebumi/Meeting/Cue/CueGlance.swift
+@@ -20,6 +20,7 @@ final class CueGlance: ObservableObject {
+     private var answers: [MeetingCue] = []
+     /// もう出した答えと、閉じたか、もっと新しい答えを出したので出さない答え
+     private var seen: Set<Int> = []
++    private var postponed: Set<Int> = []
+     /// 今の答えが見えていた秒数。since は数え始めた時刻（止めている間は nil）
+     private var used = 0.0, since: ContinuousClock.Instant?
+     private var timer: Task<Void, Never>?
+@@ -75,6 +76,7 @@ final class CueGlance: ObservableObject {
+     /// 全部閉じる。次の新しい答えが来たら、また出す
+     func dismiss() {
+         seen.formUnion(answers.map(\.id))
++        postponed = []
+         shown = nil
+         changed()
+     }
+@@ -105,8 +107,8 @@ final class CueGlance: ObservableObject {
+         if let next, !mustWait(next) {
+             // 端の窓で頼んだ答えに譲った、読みかけの答えは、後でまた出す。右の列では、前の答えも見えたまま
+             let interrupted = window != .closed && remaining > 0 ? shown?.id : nil
++            if let interrupted { postponed.insert(interrupted); seen.remove(interrupted) }
+             show(next)
+-            if let interrupted { seen.remove(interrupted) }
+         }
+         let waits = shown != nil && next != nil
+         if hasNext != waits { hasNext = waits }
+@@ -129,7 +131,8 @@ final class CueGlance: ObservableObject {
+ 
+     private func show(_ cue: MeetingCue) {
+         shown = cue
+-        seen.formUnion(answers.map(\.id).filter { $0 <= cue.id })
++        postponed.remove(cue.id)
++        seen.formUnion(answers.map(\.id).filter { $0 <= cue.id && !postponed.contains($0) })
+         (used, since) = (0, nil)
+         tally()
+     }
+diff --git a/Sources/Koebumi/Meeting/Cue/MeetingCues.swift b/Sources/Koebumi/Meeting/Cue/MeetingCues.swift
+index 7859b7a..c7a0061 100644
+--- a/Sources/Koebumi/Meeting/Cue/MeetingCues.swift
++++ b/Sources/Koebumi/Meeting/Cue/MeetingCues.swift
+@@ -671,22 +671,23 @@ final class MeetingCues: ObservableObject {
+     /// 残りが 0.5 秒か、発言の半分より短ければ、時刻のずれとみなして捨てる。字が合わなければ、抜けるより重なるほうを選んで残す
+     private static func rest(of turn: Turn, after said: [Turn]) -> Turn? {
+         let length = turn.end - turn.start, least = min(0.5, length / 2)
+-        var rest = turn, overlaps: [(text: String, coversStart: Bool)] = []
++        var rest = turn, overlaps: [(text: String, coversStart: Bool, share: Double)] = []
+         for said in said where said.speaker == turn.speaker && min(said.end, rest.end) - max(said.start, rest.start) > min(0.3, length / 2) {
+             let coversStart = said.start < rest.start + 0.5
+             // 発言の中ほどだけの確定の文では、前と後ろのどちらも捨てられない
+             guard coversStart || said.end > rest.end - 0.5 else { continue }
++            let before = rest.end - rest.start
+             if coversStart { rest.start = said.end } else { rest.end = said.start }
+             guard rest.end - rest.start > least else { return nil }
+-            overlaps.append((said.text, coversStart))
++            overlaps.append((said.text, coversStart, 1 - (rest.end - rest.start) / before))
+         }
+         // 字を合わせるのは重いので、時刻で捨てる発言を除いた後にする
+-        func cut(_ text: String, _ said: String) -> String {
+-            guard let count = DraftText.reach(of: said, in: text) else { return text }
++        func cut(_ text: String, _ said: String, _ share: Double) -> String {
++            guard let count = DraftText.reach(of: said, in: text, limit: share + 0.2) else { return text }
+             return String(DraftText.split(text, after: count).rest.drop { !$0.isLetter && !$0.isNumber })
+         }
+-        for (said, coversStart) in overlaps {
+-            rest.text = coversStart ? cut(rest.text, said) : String(cut(String(rest.text.reversed()), String(said.reversed())).reversed())
++        for (said, coversStart, share) in overlaps {
++            rest.text = coversStart ? cut(rest.text, said, share) : String(cut(String(rest.text.reversed()), String(said.reversed()), share).reversed())
+         }
+         return rest.text.isEmpty ? nil : rest
+     }
+diff --git a/Sources/Koebumi/Meeting/MeetingDrafts.swift b/Sources/Koebumi/Meeting/MeetingDrafts.swift
+index 36464d5..ddec78f 100644
+--- a/Sources/Koebumi/Meeting/MeetingDrafts.swift
++++ b/Sources/Koebumi/Meeting/MeetingDrafts.swift
+@@ -192,14 +192,15 @@ enum DraftText {
+     }
+ 
+     /// head の終わりが、text の何字目まで来ているか。head の始まりは、text より前の話でもよい。合うところがなければ nil
+-    static func reach(of head: String, in text: String) -> Int? {
++    static func reach(of head: String, in text: String, limit: Double = 1) -> Int? {
+         let a = Letters(head).values, b = Letters(text).values
+         guard !a.isEmpty, !b.isEmpty else { return nil }
+         let column = differences(a, b, skipsHead: true)
+         // 違い 1 字は、合った 2.2 字で埋め合わせる（tolerance と同じ割合）。残りが 2 字に満たなければ、「〜きます」などが偶然合っただけかもしれない。
+         // 別々の文 12,037 組で取り違えたのは 2 組（下限がなければ 58 組）。下限を 4 字にすると、本物の続きも見逃した
+         func score(_ j: Int) -> Double { Double(j) - Double(column[j].cost) / tolerance }
+-        let best = (1...b.count).max { score($0) < score($1) }!
++        let last = min(b.count, max(2, Int((Double(b.count) * limit).rounded(.up))))
++        let best = (1...last).max { score($0) < score($1) }!
+         // その後ろは、聞き落とした字を次の文の字で埋めただけなので、次の文に残す
+         return score(best) >= 2 ? column[best].matched : nil
+     }

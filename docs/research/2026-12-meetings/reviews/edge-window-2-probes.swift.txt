@@ -1,0 +1,495 @@
+import AppKit
+import Combine
+import SwiftUI
+import Testing
+@testable import Koebumi
+
+private struct Rng: RandomNumberGenerator {
+    var s: UInt64
+    mutating func next() -> UInt64 {
+        s &+= 0x9E3779B97F4A7C15
+        var z = s
+        z = (z ^ (z >> 30)) &* 0xBF58476D1CE4E5B9
+        z = (z ^ (z >> 27)) &* 0x94D049BB133111EB
+        return z ^ (z >> 31)
+    }
+}
+private func u(_ id: Int, _ sp: Utterance.Speaker, _ start: Double, _ text: String) -> Utterance { Utterance(id: id, speaker: sp, start: start, end: start + 1, text: text) }
+private func ms(_ body: () -> Void) -> Double {
+    let c = ContinuousClock.now
+    body()
+    return (ContinuousClock.now - c) / .milliseconds(1)
+}
+private struct ProbePage: View {
+    @ObservedObject var search: TranscriptSearch
+    var rows: [TranscriptRow]
+    var body: some View { Page(top: 6, fade: 18) { TranscriptList(rows: rows, marks: search.found.marks, reveal: search.reveal) }.frame(width: 860, height: 600).background(Color.white) }
+}
+
+@MainActor @Suite(.serialized) struct ReviewProbe {
+    init() { TestHome.use() }
+    private func all(_ v: NSView) -> [NSView] { [v] + v.subviews.flatMap(all) }
+    private func nap(_ n: Int) async { try? await Task.sleep(for: .milliseconds(n)) }
+    private func away() -> CGPoint { CGPoint(x: -29280, y: -29900) }
+    private func onTab(_ d: EdgeDock) -> CGPoint { CGPoint(x: d.tabFrame.midX, y: d.tabFrame.maxY - 20) }
+
+    // 窓の中で押して、手を止めたまま窓が消える
+    @Test func p1_stationaryPointerAfterX() async {
+        for how in ["endPeek", "close"] {
+            let b = EdgeBench(), d = b.dock()
+            defer { d.removeFromScreen() }
+            d.show()
+            await nap(200)
+            if how == "close" { d.setPinned(true) } else { d.peek(for: 9) }
+            await nap(400)
+            b.pointer = CGPoint(x: d.windowPanel.frame.midX, y: d.windowPanel.frame.midY)
+            d.pointerMoved()
+            if how == "close" { d.close() } else { d.endPeek() }
+            _ = await EdgeBench.wait { !d.windowPanel.isVisible }
+            b.pointer = away() // 窓はもうないので、動いた知らせは来ない
+            b.now += 30
+            await nap(700)
+            print("P1 \(how): shown=\(d.state.shown) isInside=\(d.hover.isInside) expanded=\(d.state.isExpanded) tabH=\(d.tabPanel.frame.height)")
+            b.pointer = onTab(d)
+            d.pointerMoved()
+            b.now += 0.2
+            d.tick()
+            print("P1 \(how): 次に載せたとき stage=\(d.hover.stage)")
+        }
+    }
+
+    // 押して閉じた後、つまみの外へゆっくり離れる。知らせは、つまみのウインドウの中と、出た瞬間の 1 回だけ
+    @Test func p2_slowExit() async {
+        for step in [0.25, 0.5, 1.0, 2.0] {
+            let b = EdgeBench(), d = b.dock()
+            defer { d.removeFromScreen() }
+            d.show()
+            await nap(150)
+            b.pointer = CGPoint(x: d.tabFrame.minX + 3, y: d.tabFrame.maxY - 20)
+            d.pointerMoved()
+            d.pressed(); d.released(); d.pressed(); d.released()
+            _ = await EdgeBench.wait { !d.windowPanel.isVisible }
+            var was = true
+            while b.pointer.x > d.tabFrame.minX - 60 {
+                b.pointer.x -= step
+                let inside = d.tabPanel.frame.contains(b.pointer)
+                if inside || was { d.pointerMoved() }
+                was = inside
+            }
+            b.now += 5
+            await nap(500)
+            let stuck = "isInside=\(d.hover.isInside) expanded=\(d.state.isExpanded)"
+            b.pointer = onTab(d)
+            d.pointerMoved()
+            b.now += 1
+            d.tick()
+            print("P2 step \(step): \(stuck) 次に載せたとき stage=\(d.hover.stage)")
+        }
+    }
+
+    // 知らせの届き方を本物に合わせた、でたらめな並び
+    @Test func p3_fuzz() async {
+        var bad: [String: Int] = [:], sample: [String: String] = [:]
+        func run(_ seed: Int) async {
+            var r = Rng(s: UInt64(seed) &* 7919 &+ 3)
+            let b = EdgeBench()
+            b.screens = [EdgeBench.main, EdgeBench.second]
+            b.isMotionReduced = seed % 5 == 0
+            let d = b.dock()
+            defer { d.removeFromScreen() }
+            var log: [String] = [], inTab = false, inWin = false, held = false
+            func note(_ k: String) {
+                bad[k, default: 0] += 1
+                if sample[k] == nil { sample[k] = "seed \(seed): " + log.suffix(12).joined(separator: ",") }
+            }
+            func move(_ p: CGPoint) {
+                b.pointer = p
+                let t = d.tabPanel.isVisible && d.tabPanel.frame.contains(p), w = d.windowPanel.isVisible && d.windowPanel.frame.contains(p)
+                if t || w || inTab || inWin { d.pointerMoved() }
+                (inTab, inWin) = (t, w)
+            }
+            func screens(_ all: Bool) {
+                b.screens = all ? [EdgeBench.main, EdgeBench.second] : [EdgeBench.main]
+                NotificationCenter.default.post(name: NSApplication.didChangeScreenParametersNotification, object: nil)
+            }
+            d.show()
+            for _ in 0..<70 {
+                let op = Int.random(in: 0..<20, using: &r)
+                log.append("\(op)")
+                switch op {
+                case 0, 1, 2: move(onTab(d))
+                case 3, 4: move(CGPoint(x: d.windowPanel.frame.midX, y: d.windowPanel.frame.midY))
+                case 5, 6: move(away())
+                case 7: if inTab { d.pressed(); d.released() }
+                case 8:
+                    if inTab {
+                        d.pressed()
+                        b.pointer = CGPoint(x: .random(in: -29990 ... -27000, using: &r), y: .random(in: -29900 ... -29200, using: &r))
+                        d.dragged()
+                        if Bool.random(using: &r) { d.hide(); held = false; d.dragged() }
+                        d.released()
+                    }
+                case 9: d.peek(for: 9)
+                case 10: d.extendPeek(for: 9)
+                case 11: d.endPeek()
+                case 12: held.toggle(); d.setHeld(held)
+                case 13: if d.state.shown != .closed { d.windowPanel.beginTyping() }
+                case 14: d.windowPanel.endTyping()
+                case 15: d.hide(); held = false
+                case 16: d.show()
+                case 17: d.close()
+                case 18: d.setPinned(Bool.random(using: &r))
+                default: screens(b.screens.count == 1)
+                }
+                b.now += .random(in: 0...0.6, using: &r)
+                d.settle()
+                d.tick()
+                if Int.random(in: 0..<4, using: &r) == 0 { await nap(Int.random(in: 1...60, using: &r)) }
+            }
+            // 落ち着かせる
+            d.setHeld(false); d.windowPanel.endTyping(); d.setPinned(false); d.show()
+            b.now += 1
+            d.settle()
+            move(away())
+            for _ in 0..<3 { b.now += 20; d.tick() }
+            await nap(900)
+            if d.hover.stage != .closed || d.windowPanel.isVisible || d.state.shown != .closed { note("窓が残る") }
+            if d.state.isExpanded { note("取っ手が残る") }
+            if d.state.isPointerInWindow { note("isPointerInWindow が残る") }
+            if d.windowPanel.isTyping || d.state.isTyping || d.windowPanel.canBecomeKey { note("入力中が残る") }
+            if !d.tabPanel.isVisible || d.tabPanel.alphaValue < 1 { note("つまみが消える") }
+            if !b.screens.contains(where: { $0.visible.contains(d.tabFrame) }) { note("つまみが画面の外") }
+            b.pointer = onTab(d)
+            d.pointerMoved()
+            b.now += 0.2
+            d.tick()
+            if d.hover.stage != .open { note("載せても開かない") }
+            d.hide()
+            await nap(700)
+            if d.tabPanel.isVisible || d.windowPanel.isVisible { note("hide で消えない") }
+        }
+        await withTaskGroup(of: Void.self) { group in
+            for seed in 0..<40 { group.addTask { @MainActor in await run(seed) } }
+        }
+        for (k, n) in bad { print("P3 \(n) 回: \(k) / \(sample[k]!)") }
+        print("P3 fuzz 終わり 種類 \(bad.count)")
+    }
+
+    private func shot<V: View>(_ v: V, _ size: NSSize, _ name: String? = nil) async -> NSBitmapImageRep {
+        let h = NSHostingView(rootView: v)
+        h.frame = NSRect(origin: .zero, size: size)
+        let w = NSWindow(contentRect: h.frame, styleMask: .borderless, backing: .buffered, defer: false)
+        w.isReleasedWhenClosed = false
+        w.appearance = NSAppearance(named: .aqua)
+        w.contentView = h
+        await nap(500)
+        h.layoutSubtreeIfNeeded()
+        let rep = h.bitmapImageRepForCachingDisplay(in: h.bounds)!
+        h.cacheDisplay(in: h.bounds, to: rep)
+        if let name { try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: "/private/tmp/claude-501/probe-\(name).png")) }
+        return rep
+    }
+
+    // 根拠から飛んだときの色
+    @Test func p4_highlight() async {
+        let rows = TranscriptRow.rows([u(1, .others, 0, "相手の発言です。"), u(2, .me, 5, "自分の発言です。")])
+        for id in [1, 2] {
+            func view(_ on: Bool) -> some View {
+                VStack(spacing: 0) { ForEach(TranscriptPlace.places(TranscriptItem.items(rows, missed: []))) { TranscriptItemView(place: $0) } }
+                    .frame(width: 600, height: 160, alignment: .top).background(Color.white).environment(\.highlightedAnchor, on ? AnyHashable(id) : nil)
+            }
+            let size = NSSize(width: 600, height: 160)
+            let off = await shot(view(false), size), on = await shot(view(true), size, "highlight-\(id)")
+            var text = 0, whole = 0
+            let s = off.pixelsWide / 600
+            for y in 0..<off.pixelsHigh {
+                for x in 0..<off.pixelsWide where off.colorAt(x: x, y: y) != on.colorAt(x: x, y: y) {
+                    whole += 1
+                    if x > 56 * s, x < 590 * s { text += 1 }
+                }
+            }
+            print("P4 発言 \(id) (\(id == 2 ? "自分" : "相手")): 色が変わった画素 全体 \(whole)、文の側 \(text)")
+        }
+    }
+
+    @Test func p5_scale() async {
+        let many = (0..<5000).map { i in u(i, i / 3 % 2 == 0 ? .me : .others, Double(i) * 3, "発言 \(i)。" + String(repeating: "長さをそろえない文です。", count: i % 7)) }
+        let rows = TranscriptRow.rows(many), drafts = MeetingDrafts()
+        drafts.show([DraftSpan(id: 1, start: 15001, end: 15002, text: "あ")], for: .me)
+        var n = 0
+        print("P5 items+places 5000:", ms { n = TranscriptPlace.places(TranscriptItem.items(rows, missed: [], drafts: drafts.rows)).count }, n)
+        let search = TranscriptSearch()
+        search.update(rows)
+        print("P5 search 初回", ms { search.query = "そ" }, "2 字目", ms { search.query = "そろ" }, "次へ", ms { search.move(by: 1) }, search.found.hits.count)
+        search.query = ""
+        let host = NSHostingView(rootView: ProbePage(search: search, rows: rows))
+        host.frame = NSRect(x: 0, y: 0, width: 860, height: 600)
+        let w = NSWindow(contentRect: host.frame, styleMask: .borderless, backing: .buffered, defer: false)
+        w.isReleasedWhenClosed = false
+        print("P5 ページを開く", ms { w.contentView = host; host.layoutSubtreeIfNeeded() })
+        await nap(800)
+        for q in ["長", "長さ", "長さを", "発言 4321。"] {
+            print("P5 打って並べ直す \(q)", ms { search.query = q; RunLoop.main.run(until: Date()); host.layoutSubtreeIfNeeded() })
+            await nap(600)
+        }
+        print("P5 Enter", ms { search.move(by: 1); RunLoop.main.run(until: Date()); host.layoutSubtreeIfNeeded() })
+        for count in [10, 1000, 5000] {
+            let (ind, c, _) = make(Array(many.prefix(count)))
+            ind.update()
+            await nap(200)
+            let open = ms { ind.dock.setPinned(true) }
+            await nap(700)
+            var worst = 0.0
+            for i in 0..<20 {
+                let t = ms {
+                    c.drafts.show([DraftSpan(id: i, start: 20000 + Double(i), end: 20001, text: "あいう")], for: .others)
+                    RunLoop.main.run(until: Date())
+                    ind.dock.windowPanel.contentView!.layoutSubtreeIfNeeded()
+                }
+                worst = max(worst, t)
+            }
+            print("P5 窓 \(count) 発言: 開く \(open)、仮の行が替わる 最大 \(worst)")
+            ind.dock.removeFromScreen()
+        }
+    }
+
+    private final class Count { var stops = 0; var front = false }
+    private func make(_ list: [Utterance], side: EdgeSide = .right, _ count: Count = Count()) -> (MeetingIndicatorController, MeetingController, EdgeBench) {
+        let meeting = Meeting(start: Date().addingTimeInterval(-60), kind: .online, stage: .recording)
+        let store = MeetingStore(preview: [(meeting, MeetingContent(utterances: list))])
+        let c = MeetingController(preview: .recording, meetingID: meeting.id, startedAt: meeting.start), b = EdgeBench()
+        b.saved = EdgePosition(side: side, height: 0.4, screen: "main")
+        let ind = MeetingIndicatorController(controller: c, settings: SettingsStore(preview: AppSettings()), navigation: Navigation(), store: { store },
+                                             dock: EdgeDock(b.environment()), isPageInFront: { count.front }, stop: { count.stops += 1 }, open: {})
+        return (ind, c, b)
+    }
+
+    // とても長い発言の中の、終わりのほうに合う
+    @Test func p6_longHit() async {
+        for letters in [200, 600, 1500, 3000] {
+            var list = (0..<60).map { u($0, .others, Double($0), "ふつうの発言 \($0)。") }
+            list[30].text = String(repeating: "長い話が続きます。", count: letters / 9) + "目印"
+            let rows = TranscriptRow.rows(list), search = TranscriptSearch()
+            search.update(rows)
+            let h = NSHostingView(rootView: ProbePage(search: search, rows: rows))
+            h.frame = NSRect(x: 0, y: 0, width: 860, height: 600)
+            let w = NSWindow(contentRect: h.frame, styleMask: .borderless, backing: .buffered, defer: false)
+            w.isReleasedWhenClosed = false
+            w.appearance = NSAppearance(named: .aqua)
+            w.contentView = h
+            await nap(400)
+            search.query = "目印"
+            await nap(900)
+            h.layoutSubtreeIfNeeded()
+            let rep = h.bitmapImageRepForCachingDisplay(in: h.bounds)!
+            h.cacheDisplay(in: h.bounds, to: rep)
+            var yellow = 0
+            for y in stride(from: 0, to: rep.pixelsHigh, by: 2) {
+                for x in stride(from: 0, to: rep.pixelsWide, by: 2) {
+                    if let c = rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB), c.redComponent > 0.9, c.greenComponent > 0.6, c.blueComponent < 0.5 { yellow += 1 }
+                }
+            }
+            print("P6 \(letters) 字の発言の終わり: 濃い色の画素 \(yellow) \(search.status)")
+        }
+    }
+
+    // 検索の範囲が、いつも打った文と同じになるか
+    @Test func p7_searchFuzz() {
+        var r = Rng(s: 5), wrong = 0
+        let bits = ["か", "カ", "ｶ", "が", "ガ", "ｶﾞ", "か\u{3099}", "は", "ﾊﾟ", "ぱ", "A", "ａ", "a", " ", "　", "👩‍👩‍👧", "🇯🇵", "漢", "。", "ー", "ｰ", "é", "\n", "ﾞ", "ゔ", "ｳﾞ", "\u{FE0F}"]
+        for _ in 0..<20000 {
+            let text = (0..<Int.random(in: 0...14, using: &r)).map { _ in bits.randomElement(using: &r)! }.joined()
+            let q = (0..<Int.random(in: 1...3, using: &r)).map { _ in bits.randomElement(using: &r)! }.joined()
+            let n = FoldedText(q), found = FoldedText(text).ranges(of: n), sc = Array(text.unicodeScalars)
+            var last = 0
+            for x in found {
+                if x.lowerBound < last || x.upperBound > sc.count || x.isEmpty { wrong += 1 }
+                last = x.upperBound
+                var p = String.UnicodeScalarView()
+                p.append(contentsOf: sc[x])
+                if FoldedText(String(p)).scalars != n.scalars {
+                    wrong += 1
+                    if wrong < 5 { print("P7", text.debugDescription, q.debugDescription, x) }
+                }
+            }
+            if String(TranscriptMark(ranges: found, current: found.isEmpty ? nil : 0).highlighted(text).characters) != text { wrong += 1 }
+        }
+        let s = TranscriptSearch()
+        s.update(TranscriptRow.rows([u(0, .me, 0, "a b")]))
+        for q in [" ", "　", "\n", "\t "] {
+            s.query = q
+            if s.status != "" || !s.found.hits.isEmpty { wrong += 1; print("P7 空白", q.debugDescription, s.status) }
+        }
+        print("P7 食い違い \(wrong)")
+    }
+
+    // 変換の途中で、いろいろな終わり方
+    @Test func p8_composing() async throws {
+        for how in ["esc", "resign", "drag", "press", "close", "hide", "notice", "noAsking"] {
+            let count = Count(), (ind, _, b) = make(EdgeDemo.utterances(3), count)
+            let d = ind.dock, p = d.windowPanel
+            defer { d.removeFromScreen() }
+            ind.answers.asking = .init(ask: { _ in true }, answerNow: {})
+            ind.update()
+            d.setPinned(true)
+            await nap(500)
+            func field() -> NSTextField? { all(p.contentView!).compactMap { $0 as? NSTextField }.first { $0.isEditable } }
+            let f = try #require(field())
+            p.beginTyping()
+            p.makeFirstResponder(f)
+            let e = try #require(f.currentEditor() as? NSTextView)
+            e.insertText("ブースは", replacementRange: NSRange(location: NSNotFound, length: 0))
+            e.setMarkedText("どこ", selectedRange: NSRange(location: 2, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
+            await nap(60)
+            b.pointer = onTab(d)
+            switch how {
+            case "esc": p.cancelOperation(nil)
+            case "resign": p.resignKey()
+            case "drag": d.pressed(); b.pointer.x -= 200; d.dragged(); d.released(); b.land(d)
+            case "press": d.pressed(); d.released()
+            case "close": d.close()
+            case "hide": d.hide()
+            case "notice": ind.show(stopReason: "止まった")
+            default: ind.answers.asking = nil
+            }
+            await nap(500)
+            let typing = p.isTyping || d.hover.isTyping || d.state.isTyping || p.canBecomeKey
+            ind.answers.asking = .init(ask: { _ in true }, answerNow: {})
+            if how == "notice" { ind.show(stopReason: nil) }
+            ind.update()
+            d.setPinned(true)
+            await nap(600)
+            print("P8 \(how): 入力中が残る=\(typing) 次の欄の文=\(field()?.stringValue ?? "欄なし") stops=\(count.stops)")
+        }
+    }
+
+    // 隠れている間の棒の時計
+    @Test func p9_hiddenBars() async {
+        let count = Count(), (ind, c, _) = make([], count)
+        ind.update()
+        await nap(300)
+        count.front = true
+        ind.update()
+        await nap(500)
+        c.levels.others = 0.7
+        await nap(400)
+        let bars = all(ind.dock.tabPanel.contentView!).compactMap { $0 as? EdgeLevelBars.Bars }
+        print("P9 つまみ見えている=\(ind.dock.tabPanel.isVisible) 棒の時計=\(bars.map(\.isRunning)) 高さ=\(bars.map(\.heights))")
+        ind.dock.removeFromScreen()
+    }
+
+    // 確かめている間に何かが起きた後、「止める」のあった所を押す
+    @Test func p10_stopAfterInterruptions() async throws {
+        for side in [EdgeSide.right, .left] {
+            for how in ["leave", "esc", "reopen", "hideShow", "drag", "notice", "swapQuick", "closingClick", "control"] {
+                let count = Count(), (ind, _, b) = make(EdgeDemo.utterances(3), side: side, count)
+                let d = ind.dock, w = d.windowPanel
+                defer { d.removeFromScreen() }
+                func click(_ x: CGFloat) async {
+                    for t in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                        w.sendEvent(NSEvent.mouseEvent(with: t, location: NSPoint(x: x, y: w.frame.height - 22), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                                       windowNumber: w.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!)
+                    }
+                    await nap(50)
+                    w.contentView?.layoutSubtreeIfNeeded()
+                }
+                ind.update()
+                d.setPinned(true)
+                await nap(500)
+                b.point(d, at: CGPoint(x: w.frame.midX, y: w.frame.midY))
+                await click(side == .right ? 40 : w.frame.width - 40)
+                let asking = b.escapes
+                switch how {
+                case "leave": b.point(d, at: away()); await nap(60)
+                case "esc": d.state.escaped.send(); await nap(60)
+                case "reopen": d.close(); d.setPinned(true); await nap(60)
+                case "hideShow": d.hide(); d.show(); d.setPinned(true); await nap(60)
+                case "drag":
+                    b.pointer = onTab(d)
+                    d.pressed()
+                    b.pointer.x += side == .right ? -1000 : 1000
+                    d.dragged(); d.released(); b.land(d)
+                    await nap(400)
+                case "notice":
+                    ind.show(stopReason: "止まった"); await nap(100)
+                    ind.show(stopReason: nil); await nap(100)
+                    d.setPinned(true); await nap(300)
+                case "swapQuick": d.hide(); ind.update(); d.setPinned(true); await nap(400)
+                case "closingClick": d.close()
+                default: break
+                }
+                let escapes = b.escapes
+                await click(d.state.side == .right ? w.frame.width - 30 : 30)
+                print("P10 \(side) \(how): 確認中の Esc=\(asking) その後=\(escapes) stops=\(count.stops)")
+            }
+        }
+    }
+
+    @Test func p11_narrowHeader() async {
+        let old = L10n.current
+        defer { L10n.current = old }
+        for lang in [UILanguage.ja, .en] {
+            L10n.current = lang
+            let s = TranscriptSearch()
+            s.update(TranscriptRow.rows((0..<300).map { u($0, .me, Double($0), "資料 material") }))
+            s.query = lang == .ja ? "資料" : "material"
+            let v = HStack(spacing: 8) {
+                SegmentedControl(selection: .constant(MeetingTab.transcript), options: MeetingTab.allCases, title: \.title)
+                Spacer(minLength: 4)
+                TranscriptSearchField(search: s).layoutPriority(1)
+                MenuButton(trailing: true, entries: { [] }) { Label(t("書き出す", "Export"), systemImage: "square.and.arrow.up") }.buttonStyle(.aside)
+                MenuButton(trailing: true, entries: { [] }) { Image(systemName: "ellipsis").frame(width: 14) }.buttonStyle(.aside)
+            }.frame(width: 564).padding(10).background(Color.white)
+            _ = await shot(v, NSSize(width: 584, height: 60), "header-\(lang)")
+        }
+    }
+
+    private func cpu(_ body: () -> Void) -> Double {
+        let t = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
+        body()
+        return Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - t) / 1e6
+    }
+    @Test func p12_drafts() async {
+        let many = (0..<5000).map { i in u(i, i / 3 % 2 == 0 ? .me : .others, Double(i) * 3, "発言 \(i)。" + String(repeating: "長さをそろえない文です。", count: i % 7)) }
+        for count in [10, 1000, 2000, 5000] {
+            let (ind, c, _) = make(Array(many.prefix(count)))
+            ind.update()
+            await nap(200)
+            let open = cpu { ind.dock.setPinned(true) }
+            await nap(700)
+            var all: [Double] = []
+            for i in 0..<30 {
+                all.append(cpu {
+                    c.drafts.show([DraftSpan(id: 1, start: 20000, end: 20001, text: "あいう" + String(repeating: "え", count: i))], for: .others)
+                    RunLoop.main.run(until: Date())
+                    ind.dock.windowPanel.contentView!.layoutSubtreeIfNeeded()
+                })
+                await nap(20)
+            }
+            all.sort()
+            print("P12 窓 \(count): 開く \(open) 仮の行 中央 \(all[15]) 最大 \(all[29])（CPU ms）")
+            ind.dock.removeFromScreen()
+        }
+    }
+    @Test func p13_headerWidths() async {
+        let old = L10n.current
+        defer { L10n.current = old }
+        for lang in [UILanguage.ja, .en] {
+            L10n.current = lang
+            let s = TranscriptSearch()
+            s.update(TranscriptRow.rows((0..<30).map { u($0, .me, Double($0), "資料 material") }))
+            let v = VStack(alignment: .leading, spacing: 8) {
+                ForEach([564, 600, 640, 680, 720], id: \.self) { width in
+                    HStack(spacing: 8) {
+                        SegmentedControl(selection: .constant(MeetingTab.transcript), options: MeetingTab.allCases, title: \.title)
+                        Spacer(minLength: 4)
+                        TranscriptSearchField(search: s).layoutPriority(1)
+                        MenuButton(trailing: true, entries: { [] }) { Label(t("書き出す", "Export"), systemImage: "square.and.arrow.up") }.buttonStyle(.aside)
+                        MenuButton(trailing: true, entries: { [] }) { Image(systemName: "ellipsis").frame(width: 14) }.buttonStyle(.aside)
+                    }.frame(width: CGFloat(width))
+                }
+            }.padding(10).background(Color.white)
+            _ = await shot(v, NSSize(width: 740, height: 220), "widths-\(lang)")
+        }
+    }
+}

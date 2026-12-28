@@ -1,0 +1,46 @@
+import AppKit
+@MainActor
+final class MenuHiding: NSObject, NSMenuDelegate {
+    private let known: Set<ObjectIdentifier>
+
+    init(besides windows: [NSWindow]) { known = Set(windows.map { ObjectIdentifier($0) }) }
+
+    func menuWillOpen(_ menu: NSMenu) { hide(NSApp.windows) }
+
+    func hide(_ windows: [NSWindow]) {
+        for window in windows where !known.contains(ObjectIdentifier(window)) { window.sharingType = .none }
+    }
+}
+
+@MainActor enum MenuPresenter {
+    static func popUpUnshared(_ menu: NSMenu, at point: NSPoint) {
+        let hiding = MenuHiding(besides: NSApp.windows)
+        menu.delegate = hiding
+        // delegate は弱い参照なので、閉じるまで持っておく
+        withExtendedLifetime(hiding) { _ = menu.popUp(positioning: nil, at: point, in: nil) }
+    }
+
+}
+
+let app = NSApplication.shared
+app.setActivationPolicy(.accessory)
+func at(_ s: Double, _ f: @escaping @MainActor () -> Void) { RunLoop.main.add(Timer(timeInterval: s, repeats: false) { _ in MainActor.assumeIsolated { f() } }, forMode: .common) }
+at(8) { print("timeout"); exit(2) }
+DispatchQueue.main.async { MainActor.assumeIsolated {
+    let other = NSPanel(contentRect: NSRect(x: 60, y: 300, width: 40, height: 40), styleMask: [.borderless], backing: .buffered, defer: false)
+    other.orderFrontRegardless()
+    for round in 1...2 {
+        let menu = NSMenu()
+        for i in 1...5 { menu.addItem(NSMenuItem(title: "実験 \(i)", action: nil, keyEquivalent: "")) }
+        for wait in [0.02, 0.3] { at(wait) {
+            let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
+            for w in list where (w[kCGWindowOwnerPID as String] as? Int32) == getpid() { print("round", round, "t", wait, "layer", w[kCGWindowLayer as String]!, "sharing", w[kCGWindowSharingState as String] ?? "?") }
+        } }
+        at(0.5) { menu.cancelTracking() }
+        let v = NSScreen.main!.visibleFrame
+        MenuPresenter.popUpUnshared(menu, at: NSPoint(x: v.minX + 40, y: v.minY + 220))
+    }
+    print("other", other.sharingType.rawValue)
+    exit(0)
+} }
+app.run()

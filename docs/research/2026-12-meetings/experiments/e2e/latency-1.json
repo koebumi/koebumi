@@ -1,0 +1,1850 @@
+{
+  "conditions" : {
+    "audio_seconds" : 162.726,
+    "llm" : {
+      "answer_model" : "gpt-6-luna",
+      "answer_thinks" : true,
+      "effort" : "low",
+      "endpoint" : "https://api.openai.com/v1",
+      "fast" : false,
+      "hurry" : false,
+      "judge_model" : null,
+      "provider" : "openai",
+      "strategy" : "openai-luna"
+    },
+    "rpm" : null,
+    "silence" : 0.5,
+    "vad" : "silero"
+  },
+  "cost_usd" : 0.007999,
+  "extra_segments" : [
+
+  ],
+  "summary" : {
+    "answered_before_last_part" : [
+
+    ],
+    "answers_without_citation" : [
+
+    ],
+    "cue_errors" : [
+
+    ],
+    "early_cues" : [
+
+    ],
+    "extra_segments" : 0,
+    "failed_cues" : [
+
+    ],
+    "false_cues" : [
+
+    ],
+    "merged" : [
+
+    ],
+    "missed_cues" : [
+
+    ],
+    "missed_detection" : [
+
+    ],
+    "recognition_failed" : [
+
+    ],
+    "retried_cues" : [
+
+    ],
+    "seconds_after_end" : {
+      "completed" : {
+        "count" : 15,
+        "max" : 1.954,
+        "median" : 1.473,
+        "min" : 1.247,
+        "p90" : 1.662
+      },
+      "detected" : {
+        "count" : 21,
+        "max" : 0.633,
+        "median" : 0.597,
+        "min" : 0.453,
+        "p90" : 0.617
+      },
+      "first_line" : {
+        "count" : 15,
+        "max" : 1.954,
+        "median" : 1.452,
+        "min" : 1.247,
+        "p90" : 1.662
+      },
+      "first_text" : {
+        "count" : 15,
+        "max" : 1.825,
+        "median" : 1.301,
+        "min" : 1.185,
+        "p90" : 1.46
+      },
+      "judged" : {
+        "count" : 20,
+        "max" : 1.951,
+        "median" : 1.307,
+        "min" : 1.055,
+        "p90" : 1.499
+      },
+      "transcribed" : {
+        "count" : 21,
+        "max" : 0.74,
+        "median" : 0.692,
+        "min" : 0.592,
+        "p90" : 0.717
+      }
+    },
+    "split" : [
+
+    ],
+    "transcription_seconds" : {
+      "count" : 21,
+      "max" : 0.141,
+      "median" : 0.103,
+      "min" : 0.049,
+      "p90" : 0.126
+    },
+    "utterances" : 21,
+    "wrong_answers" : [
+      "g-in-16"
+    ]
+  },
+  "utterances" : [
+    {
+      "cue" : {
+        "answer" : "",
+        "calls" : [
+          {
+            "answered_model" : "gpt-6-luna",
+            "cost_usd" : 0.000313,
+            "is_estimated" : false,
+            "model" : "gpt-6-luna",
+            "retries" : 0,
+            "retry_wait_seconds" : 0,
+            "role" : "answer",
+            "seconds" : 0.481,
+            "service_tier" : "default",
+            "stop_reason" : "completed",
+            "usage" : {
+              "cache_creation_1h_tokens" : 0,
+              "cache_creation_5m_tokens" : 0,
+              "cache_creation_30m_tokens" : 0,
+              "cache_read_input_tokens" : 27415,
+              "input_tokens" : 272,
+              "output_tokens" : 24,
+              "reasoning_tokens" : 15
+            }
+          }
+        ],
+        "cancelled" : false,
+        "citations" : [
+
+        ],
+        "cost_usd" : 0.000313,
+        "error" : null,
+        "invalid_sources" : [
+
+        ],
+        "is_question" : false,
+        "lacks_citation" : false,
+        "queued_seconds" : 0,
+        "raw_text" : "[NONE]",
+        "seconds" : {
+          "completed" : 0.482,
+          "first_line" : null,
+          "first_text" : 0.397,
+          "judged" : 0.477
+        },
+        "stop_reason" : "completed"
+      },
+      "end" : 3.46,
+      "heard" : [
+        "お時間まだ大丈夫ですか。"
+      ],
+      "id" : "g-nq-06",
+      "joined_parts" : 1,
+      "kind" : "not_question",
+      "parts" : 1,
+      "recognition_failures" : [
+
+      ],
+      "restarted" : 0,
+      "seconds_after_end" : {
+        "completed" : null,
+        "detected" : 0.613,
+        "first_line" : null,
+        "first_text" : null,
+        "judged" : 1.157,
+        "transcribed" : 0.68
+      },
+      "shown" : [
+
+      ],
+      "start" : 1.5,
+      "text" : "お時間まだ大丈夫ですか？",
+      "voice_end_error" : 0.092
+    },
+    {
+      "cue" : {
+        "answer" : "管理者権限で動くアプリには入力できず、音声バーで知らせます。",
+        "calls" : [
+          {
+            "answered_model" : "gpt-6-luna",
+            "cost_usd" : 0.000389,
+            "is_estimated" : false,
+            "model" : "gpt-6-luna",
+            "retries" : 0,
+            "retry_wait_seconds" : 0,
+            "role" : "answer",
+            "seconds" : 1.235,
+            "service_tier" : "default",
+            "stop_reason" : "completed",
+            "usage" : {
+              "cache_creation_1h_tokens" : 0,
+              "cache_creation_5m_tokens" : 0,
+              "cache_creation_30m_tokens" : 0,
+              "cache_read_input_tokens" : 27415,
+              "input_tokens" : 301,
+              "output_tokens" : 169,
+              "reasoning_tokens" : 135
+            }
+          }
+        ],
+        "cancelled" : false,
+        "citations" : [
+          {
+            "cited_text" : "## 気をつけること\n- 管理者権限で動くアプリには、フックも貼り付けも届きません（UIPI）。そのアプリが前面のあいだは、ショートカットを押したことにも気づけません。前面の切り替え（`SetWinEventHook` の `EVENT_SYSTEM_FOREGROUND`）を受け取り、前面のプロセスの整合性レベルが自分より上なら、音声バーで「管理者として動いているアプリには入力できません」と知らせます。SendInput はこのとき、エラーを返さずにキーを捨てます",
+            "document" : "windows.md",
+            "number" : 330,
+            "page" : null
+          }
+        ],
+        "cost_usd" : 0.000389,
+        "error" : null,
+        "invalid_sources" : [
+
+        ],
+        "is_question" : true,
+        "lacks_citation" : false,
+        "queued_seconds" : 0,
+        "raw_text" : "出典: 330\n管理者権限で動くアプリには入力できず、音声バーで知らせます。",
+        "seconds" : {
+          "completed" : 1.237,
+          "first_line" : 1.237,
+          "first_text" : 1.108,
+          "judged" : 1.234
+        },
+        "stop_reason" : "completed"
+      },
+      "end" : 11.597,
+      "heard" : [
+        "管理者権限で立ち上げてるソフトに向かって喋ったら、どうなるんですか。"
+      ],
+      "id" : "g-in-27",
+      "joined_parts" : 1,
+      "kind" : "in_doc",
+      "parts" : 1,
+      "recognition_failures" : [
+
+      ],
+      "restarted" : 0,
+      "seconds_after_end" : {
+        "completed" : 1.954,
+        "detected" : 0.604,
+        "first_line" : 1.954,
+        "first_text" : 1.825,
+        "judged" : 1.951,
+        "transcribed" : 0.717
+      },
+      "shown" : [
+        {
+          "answer" : "管理者権限で動くアプリには入力できず、音声バーで知らせます。",
+          "first_line" : 1.954,
+          "question" : "管理者権限で立ち上げてるソフトに向かって喋ったら、どうなるんですか。"
+        }
+      ],
+      "start" : 6.147,
+      "text" : "管理者権限で立ち上げてるソフトに向かってしゃべったら、どうなるんですか",
+      "timing" : "counted",
+      "voice_end_error" : 0.083
+    },
+    {
+      "cue" : {
+        "answer" : "「いや」だけでは「いいえ」とみなされず、許可の確認には返事しません。",
+        "calls" : [
+          {
+            "answered_model" : "gpt-6-luna",
+            "cost_usd" : 0.000446,
+            "is_estimated" : false,
+            "model" : "gpt-6-luna",
+            "retries" : 0,
+            "retry_wait_seconds" : 0,
+            "role" : "answer",
+            "seconds" : 1.645,
+            "service_tier" : "default",
+            "stop_reason" : "completed",
+            "usage" : {
+              "cache_creation_1h_tokens" : 0,
+              "cache_creation_5m_tokens" : 0,
+              "cache_creation_30m_tokens" : 0,
+              "cache_read_input_tokens" : 27415,
+              "input_tokens" : 338,
+              "output_tokens" : 276,
+              "reasoning_tokens" : 240
+            }
+          }
+        ],
+        "cancelled" : false,
+        "citations" : [
+          {
+            "cited_text" : "- Claude Code が許可の確認を出しているときは、「はい」「今後は聞かないで」「いいえ」「2番」と話すと、その選択肢を選びます。「いいえ、先にビルドだけして」のように続けると、No を選んでから続きを整形して入力し、送ります。選択肢の並びは確認の種類で変わる（No は Bash では 4 番、ファイルの作成では 3 番）ので、番号で言ったとき以外は選択肢の文で選びます。auto mode に切り替える選択肢は、番号で言ったときだけ選びます。「いや」は言い直しにも使う語なので、「いいえ」とはみなしません。短い返事は音声認識が別の字で書くことがある（いいえ → イエ・伊え、はい → Hi）ので、読みでも比べます。選択肢に当てはまらない文は入力せずに知らせます（入力すると、文の中の数字で選択肢が決まってしまうため）。キーは矢印と Enter で押します（数字のキーは、日本語入力がオンだと変換中の文字になって届かないため）。押す前に画面を読み直し、話している間にキーボードで答えていたら押しません。herdr では、選んでいる区画の画面だけを `herdr pane read` で読みます",
+            "document" : "features.md",
+            "number" : 160,
+            "page" : null
+          }
+        ],
+        "cost_usd" : 0.000446,
+        "error" : null,
+        "invalid_sources" : [
+
+        ],
+        "is_question" : true,
+        "lacks_citation" : false,
+        "queued_seconds" : 0,
+        "raw_text" : "出典: 160\n「いや」だけでは「いいえ」とみなされず、許可の確認には返事しません。",
+        "seconds" : {
+          "completed" : 1.647,
+          "first_line" : 1.647,
+          "first_text" : 1.478,
+          "judged" : 1.621
+        },
+        "stop_reason" : "completed"
+      },
+      "end" : 21.568,
+      "heard" : [
+        "許可を求められたときに声で返事するじゃないですか。あのいやで言ったら立ったことになります。"
+      ],
+      "id" : "g-in-16",
+      "joined_parts" : 1,
+      "kind" : "in_doc",
+      "parts" : 1,
+      "recognition_failures" : [
+
+      ],
+      "restarted" : 0,
+      "seconds_after_end" : {
+        "completed" : 2.238,
+        "detected" : 0.453,
+        "first_line" : 2.238,
+        "first_text" : 2.069,
+        "judged" : 2.213,
+        "transcribed" : 0.592
+      },
+      "shown" : [
+        {
+          "answer" : "「いや」だけでは「いいえ」とみなされず、許可の確認には返事しません。",
+          "first_line" : 2.238,
+          "question" : "許可を求められたときに声で返事するじゃないですか。あのいやで言ったら立ったことになります。"
+        }
+      ],
+      "start" : 14.258,
+      "text" : "許可を求められたときに声で返事するじゃないですか、あの、いや、って言ったら断ったことになります？",
+      "timing" : "wrong_answers",
+      "voice_end_error" : -0.064
+    },
+    {
+      "cue" : {
+        "answer" : "資料にありません",
+        "calls" : [
+          {
+            "answered_model" : "gpt-6-luna",
+            "cost_usd" : 0.000327,
+            "is_estimated" : false,
+            "model" : "gpt-6-luna",
+            "retries" : 0,
+            "retry_wait_seconds" : 0,
+            "role" : "answer",
+            "seconds" : 0.54,
+            "service_tier" : "default",
+            "stop_reason" : "completed",
+            "usage" : {
+              "cache_creation_1h_tokens" : 0,
+              "cache_creation_5m_tokens" : 0,
+              "cache_creation_30m_tokens" : 0,
+              "cache_read_input_tokens" : 27415,
+              "input_tokens" : 364,
+              "output_tokens" : 33,
+              "reasoning_tokens" : 24
+            }
+          }
+        ],
+        "cancelled" : false,
+        "citations" : [
+
+        ],
+        "cost_usd" : 0.000327,
+        "error" : null,
+        "invalid_sources" : [
+
+        ],
+        "is_question" : true,
+        "lacks_citation" : false,
+        "queued_seconds" : 0,
+        "raw_text" : "資料にありません",
+        "seconds" : {
+          "completed" : 0.541,
+          "first_line" : 0.541,
+          "first_text" : 0.479,
+          "judged" : 0.479
+        },
+        "stop_reason" : "completed"
+      },
+      "end" : 29.705,
+      "heard" : [
+        "これって有料の法人向けプランみたいなのは出す予定あるんですか?"
+      ],
+      "id" : "g-nd-01",
+      "joined_parts" : 1,
+      "kind" : "not_in_doc",
+      "parts" : 1,
+      "recognition_failures" : [
+
+      ],
+      "restarted" : 0,
+      "seconds_after_end" : {
+        "completed" : 1.247,
+        "detected" : 0.607,
+        "first_line" : 1.247,
+        "first_text" : 1.185,
+        "judged" : 1.185,
+        "transcribed" : 0.706
+      },
+      "shown" : [
+        {
+          "answer" : "資料にありません",
+          "first_line" : 1.247,
+          "question" : "これって有料の法人向けプランみたいなのは出す予定あるんですか?"
+        }
+      ],
+      "start" : 24.165,
+      "text" : "えっと、これって有料の法人向けプランみたいなのは出す予定あるんですか",
+      "timing" : "counted",
+      "voice_end_error" : 0.087
+    },
+    {
+      "cue" : {
+        "answer" : "日本語で一番正確なローカルモデルのHaas ja v1.5は684 MBです。\n資料にないこと: 動かしたときのバッテリーの減り具合",
+        "calls" : [
+          {
+            "answered_model" : "gpt-6-luna",
+            "cost_usd" : 0.000372,
+            "is_estimated" : false,
+            "model" : "gpt-6-luna",
+            "retries" : 0,
+            "retry_wait_seconds" : 0,
+            "role" : "answer",
+            "seconds" : 0.911,
+            "service_tier" : "default",
+            "stop_reason" : "completed",
+            "usage" : {
+              "cache_creation_1h_tokens" : 0,
+              "cache_creation_5m_tokens" : 0,
+              "cache_creation_30m_tokens" : 0,
+              "cache_read_input_tokens" : 27415,
+              "input_tokens" : 409,
+              "output_tokens" : 113,
+              "reasoning_tokens" : 55
+            }
+          }
+        ],
+        "cancelled" : false,
+        "citations" : [
+          {
+            "cited_text" : "| Haas ja v1.5（speech.cpp） | 684 MB | — | 平均 4.5 秒の音声で約 0.05 秒 | 日本語だけ | 日本語で一番正確（読みの誤り率 0.70%。[測定](research/2026-12-models/README.md)）。フィラーと言い直しを除いて書き起こせる（`transcript_mode: intended`、既定でオン。「火曜日、じゃなくて水曜日」のような言い直しは残ることがある）。辞書に登録した語だけを、新しい順に 20 語まで読みと一緒に渡す。日本語だけを話す人へのおすすめ |",
+            "document" : "features.md",
+            "number" : 200,
+            "page" : null
+          }
+        ],
+        "cost_usd" : 0.000372,
+        "error" : null,
+        "invalid_sources" : [
+
+        ],
+        "is_question" : true,
+        "lacks_citation" : false,
+        "queued_seconds" : 0,
+        "raw_text" : "出典: 200\n日本語で一番正確なローカルモデルのHaas ja v1.5は684 MBです。\n資料にないこと: 動かしたときのバッテリーの減り具合\n",
+        "seconds" : {
+          "completed" : 0.912,
+          "first_line" : 0.765,
+          "first_text" : 0.589,
+          "judged" : 0.699
+        },
+        "stop_reason" : "completed"
+      },
+      "end" : 40.654,
+      "heard" : [
+        "日本語で一番正確なローカルのモデルだと、サイズはどれくらいで、それ動かすと、バッテリーはどのくらい減ります。"
+      ],
+      "id" : "g-pa-04",
+      "joined_parts" : 1,
+      "kind" : "partial",
+      "parts" : 1,
+      "recognition_failures" : [
+
+      ],
+      "restarted" : 0,
+      "seconds_after_end" : {
+        "completed" : 1.52,
+        "detected" : 0.467,
+        "first_line" : 1.373,
+        "first_text" : 1.197,
+        "judged" : 1.307,
+        "transcribed" : 0.608
+      },
+      "shown" : [
+        {
+          "answer" : "日本語で一番正確なローカルモデルのHaas ja v1.5は684 MBです。\n資料にないこと: 動かしたときのバッテリーの減り具合",
+          "first_line" : 1.373,
+          "question" : "日本語で一番正確なローカルのモデルだと、サイズはどれくらいで、それ動かすと、バッテリーはどのくらい減ります。"
+        }
+      ],
+      "start" : 32.284,
+      "text" : "日本語で一番正確なローカルのモデルだと、サイズはどれくらいで、それ動かすとバッテリーはどのくらい減ります",
+      "timing" : "counted",
+      "voice_end_error" : -0.046
+    },
+    {
+      "cue" : {
+        "answer" : "表示言語は日本語と英語です。\n資料にないこと: 今後追加する言語の予定",
+        "calls" : [
+          {
+            "answered_model" : "gpt-6-luna",
+            "cost_usd" : 0.000356,
+            "is_estimated" : false,
+            "model" : "gpt-6-luna",
+            "retries" : 0,
+            "retry_wait_seconds" : 0,
+            "role" : "answer",
+            "seconds" : 0.742,
+            "service_tier" : "default",
+            "stop_reason" : "completed",
+            "usage" : {
+              "cache_creation_1h_tokens" : 0,
+              "cache_creation_5m_tokens" : 0,
+              "cache_creation_30m_tokens" : 0,
+              "cache_read_input_tokens" : 27415,
+              "input_tokens" : 444,
+              "output_tokens" : 75,
+              "reasoning_tokens" : 39
+            }
+          }
+        ],
+        "cancelled" : false,
+        "citations" : [
+          {
+            "cited_text" : "- 表示言語は日本語と英語だけです",
+            "document" : "README.md",
+            "number" : 55,
+            "page" : null
+          }
+        ],
+        "cost_usd" : 0.000356,
+        "error" : null,
+        "invalid_sources" : [
+
+        ],
+        "is_question" : true,
+        "lacks_citation" : false,
+        "queued_seconds" : 0,
+        "raw_text" : "出典: 55\n表示言語は日本語と英語です。\n資料にないこと: 今後追加する言語の予定",
+        "seconds" : {
+          "completed" : 0.743,
+          "first_line" : 0.637,
+          "first_text" : 0.619,
+          "judged" : 0.636
+        },
+        "stop_reason" : "completed"
+      },
+      "end" : 49.825,
+      "heard" : [
+        "表示の言語は何が選べますか?あと、今後どの言語を足す予定かも教えてほしいです。"
+      ],
+      "id" : "g-pa-03",
+      "joined_parts" : 1,
+      "kind" : "partial",
+      "parts" : 1,
+      "recognition_failures" : [
+
+      ],
+      "restarted" : 0,
+      "seconds_after_end" : {
+        "completed" : 1.39,
+        "detected" : 0.52,
+        "first_line" : 1.284,
+        "first_text" : 1.265,
+        "judged" : 1.283,
+        "transcribed" : 0.647
+      },
+      "shown" : [
+        {
+          "answer" : "表示言語は日本語と英語です。\n資料にないこと: 今後追加する言語の予定",
+          "first_line" : 1.284,
+          "question" : "表示の言語は何が選べますか?あと、今後どの言語を足す予定かも教えてほしいです。"
+        }
+      ],
+      "start" : 43.315,
+      "text" : "表示の言語は何が選べますか、あと今後どの言語を足す予定かも教えてほしいです",
+      "timing" : "counted",
+      "voice_end_error" : -0.001
+    },
+    {
+      "cue" : {
+        "answer" : "Windows版の画面は、WPFで作ります。",
+        "calls" : [
+          {
+            "answered_model" : "gpt-6-luna",
+            "cost_usd" : 0.000357,
+            "is_estimated" : false,
+            "model" : "gpt-6-luna",
+            "retries" : 0,
+            "retry_wait_seconds" : 0,
+            "role" : "answer",
+            "seconds" : 0.765,
+            "service_tier" : "default",
+            "stop_reason" : "completed",
+            "usage" : {
+              "cache_creation_1h_tokens" : 0,
+              "cache_creation_5m_tokens" : 0,
+              "cache_creation_30m_tokens" : 0,
+              "cache_read_input_tokens" : 27415,
+              "input_tokens" : 471,
+              "output_tokens" : 72,
+              "reasoning_tokens" : 47
+            }
+          }
+        ],
+        "cancelled" : false,
+        "citations" : [
+          {
+            "cited_text" : "- 画面は WPF で作ります（理由は下）",
+            "document" : "windows.md",
+            "number" : 254,
+            "page" : null
+          }
+        ],
+        "cost_usd" : 0.000357,
+        "error" : null,
+        "invalid_sources" : [
+
+        ],
+        "is_question" : true,
+        "lacks_citation" : false,
+        "queued_seconds" : 0,
+        "raw_text" : "出典: 254\nWindows版の画面は、WPFで作ります。",
+        "seconds" : {
+          "completed" : 0.767,
+          "first_line" : 0.767,
+          "first_text" : 0.604,
+          "judged" : 0.762
+        },
+        "stop_reason" : "completed"
+      },
+      "end" : 57.453,
+      "heard" : [
+        "windowsの方は、画面まわりは何の技術で作るんでしたっけ。"
+      ],
+      "id" : "g-in-23",
+      "joined_parts" : 1,
+      "kind" : "in_doc",
+      "parts" : 1,
+      "recognition_failures" : [
+
+      ],
+      "restarted" : 0,
+      "seconds_after_end" : {
+        "completed" : 1.503,
+        "detected" : 0.628,
+        "first_line" : 1.503,
+        "first_text" : 1.34,
+        "judged" : 1.499,
+        "transcribed" : 0.736
+      },
+      "shown" : [
+        {
+          "answer" : "Windows版の画面は、WPFで作ります。",
+          "first_line" : 1.503,
+          "question" : "windowsの方は、画面まわりは何の技術で作るんでしたっけ。"
+        }
+      ],
+      "start" : 52.463,
+      "text" : "ウィンドウズのほうは、画面まわりは何の技術で作るんでしたっけ",
+      "timing" : "counted",
+      "voice_end_error" : 0.115
+    },
+    {
+      "cue" : {
+        "answer" : "",
+        "calls" : [
+          {
+            "answered_model" : "gpt-6-luna",
+            "cost_usd" : 0.000336,
+            "is_estimated" : false,
+            "model" : "gpt-6-luna",
+            "retries" : 0,
+            "retry_wait_seconds" : 0,
+            "role" : "answer",
+            "seconds" : 0.454,
+            "service_tier" : "default",
+            "stop_reason" : "completed",
+            "usage" : {
+              "cache_creation_1h_tokens" : 0,
+              "cache_creation_5m_tokens" : 0,
+              "cache_creation_30m_tokens" : 0,
+              "cache_read_input_tokens" : 27415,
+              "input_tokens" : 499,
+              "output_tokens" : 24,
+              "reasoning_tokens" : 15
+            }
+          }
+        ],
+        "cancelled" : false,
+        "citations" : [
+
+        ],
+        "cost_usd" : 0.000336,
+        "error" : null,
+        "invalid_sources" : [
+
+        ],
+        "is_question" : false,
+        "lacks_citation" : false,
+        "queued_seconds" : 0,
+        "raw_text" : "[NONE]",
+        "seconds" : {
+          "completed" : 0.455,
+          "first_line" : null,
+          "first_text" : 0.348,
+          "judged" : 0.348
+        },
+        "stop_reason" : "completed"
+      },
+      "end" : 65.129,
+      "heard" : [
+        "いわ自分タイピングが遅いんで、こういうの本当に助かるんですよね。"
+      ],
+      "id" : "g-nq-12",
+      "joined_parts" : 1,
+      "kind" : "not_question",
+      "parts" : 1,
+      "recognition_failures" : [
+
+      ],
+      "restarted" : 0,
+      "seconds_after_end" : {
+        "completed" : null,
+        "detected" : 0.602,
+        "first_line" : null,
+        "first_text" : null,
+        "judged" : 1.055,
+        "transcribed" : 0.707
+      },
+      "shown" : [
+
+      ],
+      "start" : 60.029,
+      "text" : "いやー自分タイピングが遅いんでこういうの本当に助かるんですよね",
+      "voice_end_error" : 0.087
+    },
+    {
+      "cue" : {
+        "answer" : "テストは635件あります。",
+        "calls" : [
+          {
+            "answered_model" : "gpt-6-luna",
+            "cost_usd" : 0.000348,
+            "is_estimated" : false,
+            "model" : "gpt-6-luna",
+            "retries" : 0,
+            "retry_wait_seconds" : 0,
+            "role" : "answer",
+            "seconds" : 0.618,
+            "service_tier" : "default",
+            "stop_reason" : "completed",
+            "usage" : {
+              "cache_creation_1h_tokens" : 0,
+              "cache_creation_5m_tokens" : 0,
+              "cache_creation_30m_tokens" : 0,
+              "cache_read_input_tokens" : 27415,
+              "input_tokens" : 519,
+              "output_tokens" : 43,
+              "reasoning_tokens" : 24
+            }
+          }
+        ],
+        "cancelled" : false,
+        "citations" : [
+          {
+            "cited_text" : "```sh\nswift build\nswift test                       # ショートカット判定、辞書の自動学習、表記の統一、出力の検証、プロンプト、画面の文脈、音声認識モデルの選択と読み込み、文体の学習、Claude Code・Codex の判定、送信・スラッシュコマンド・許可の確認・ファイル名の扱い、SSH 先のコマンドの読み込み、サブスクのエンジンの呼び出し、メールの返信先と定型文、AI の整形の取り消し、辞書のコマンドと Claude Code のスキル、録音しながらの書き起こし、speech.cpp のワーカーとのやりとり、Granite の特徴量と CTC の復号、モデルの置き場所の移動、既定のモデル名の移行、クラウドの音声認識に送る項目、Claude の応答の扱い、ダウンロードの取り消しと、終わってからのエンジンの切り替え、ファイルの書き起こし（読み込み、区切り、字幕、雑音の中の声の見分け、音声入力への譲り、続きから、サービスの回数制限の待ち方）、Ask anything の回答を届いた分から出すことと続けての質問、セットアップの段階など 635 件のテスト\nKOEBUMI_E2E_GRANITE=1 swift test --filter GraniteSpeech   # Granite の重み（約 0.95 GB）をダウンロードして、実際に書き起こす",
+            "document" : "development.md",
+            "number" : 73,
+            "page" : null
+          }
+        ],
+        "cost_usd" : 0.000348,
+        "error" : null,
+        "invalid_sources" : [
+
+        ],
+        "is_question" : true,
+        "lacks_citation" : false,
+        "queued_seconds" : 0,
+        "raw_text" : "出典: 73\nテストは635件あります。",
+        "seconds" : {
+          "completed" : 0.62,
+          "first_line" : 0.62,
+          "first_text" : 0.618,
+          "judged" : 0.619
+        },
+        "stop_reason" : "completed"
+      },
+      "end" : 70.981,
+      "heard" : [
+        "テストって今どのくらいの本数あるんですか。"
+      ],
+      "id" : "g-in-30",
+      "joined_parts" : 1,
+      "kind" : "in_doc",
+      "parts" : 1,
+      "recognition_failures" : [
+
+      ],
+      "restarted" : 0,
+      "seconds_after_end" : {
+        "completed" : 1.311,
+        "detected" : 0.614,
+        "first_line" : 1.311,
+        "first_text" : 1.31,
+        "judged" : 1.31,
+        "transcribed" : 0.692
+      },
+      "shown" : [
+        {
+          "answer" : "テストは635件あります。",
+          "first_line" : 1.311,
+          "question" : "テストって今どのくらいの本数あるんですか。"
+        }
+      ],
+      "start" : 67.791,
+      "text" : "テストって今どのくらいの本数あるんですか",
+      "timing" : "counted",
+      "voice_end_error" : 0.091
+    },
+    {
+      "cue" : {
+        "answer" : "一回の録音は最大10分です。",
+        "calls" : [
+          {
+            "answered_model" : "gpt-6-luna",
+            "cost_usd" : 0.000363,
+            "is_estimated" : false,
+            "model" : "gpt-6-luna",
+            "retries" : 0,
+            "retry_wait_seconds" : 0,
+            "role" : "answer",
+            "seconds" : 0.879,
+            "service_tier" : "default",
+            "stop_reason" : "completed",
+            "usage" : {
+              "cache_creation_1h_tokens" : 0,
+              "cache_creation_5m_tokens" : 0,
+              "cache_creation_30m_tokens" : 0,
+              "cache_read_input_tokens" : 27415,
+              "input_tokens" : 547,
+              "output_tokens" : 69,
+              "reasoning_tokens" : 46
+            }
+          }
+        ],
+        "cancelled" : false,
+        "citations" : [
+          {
+            "cited_text" : "- 10 秒を超えたら経過時間を出し、上限（10 分）の 1 分前からは残り時間に変えます。声が 3 秒以上入っていないときは「声が聞こえません」と出します",
+            "document" : "features.md",
+            "number" : 122,
+            "page" : null
+          }
+        ],
+        "cost_usd" : 0.000363,
+        "error" : null,
+        "invalid_sources" : [
+
+        ],
+        "is_question" : true,
+        "lacks_citation" : false,
+        "queued_seconds" : 0,
+        "raw_text" : "出典: 122\n一回の録音は最大10分です。",
+        "seconds" : {
+          "completed" : 0.881,
+          "first_line" : 0.881,
+          "first_text" : 0.699,
+          "judged" : 0.877
+        },
+        "stop_reason" : "completed"
+      },
+      "end" : 78.631,
+      "heard" : [
+        "あのずっと話し続けた場合、一回の録音はどこまで引っ張れます。"
+      ],
+      "id" : "g-in-08",
+      "joined_parts" : 1,
+      "kind" : "in_doc",
+      "parts" : 1,
+      "recognition_failures" : [
+
+      ],
+      "restarted" : 0,
+      "seconds_after_end" : {
+        "completed" : 1.473,
+        "detected" : 0.483,
+        "first_line" : 1.473,
+        "first_text" : 1.292,
+        "judged" : 1.47,
+        "transcribed" : 0.593
+      },
+      "shown" : [
+        {
+          "answer" : "一回の録音は最大10分です。",
+          "first_line" : 1.473,
+          "question" : "あのずっと話し続けた場合、一回の録音はどこまで引っ張れます。"
+        }
+      ],
+      "start" : 73.561,
+      "text" : "あのずっと話し続けた場合、一回の録音はどこまで引っ張れます",
+      "timing" : "counted",
+      "voice_end_error" : -0.039
+    },
+    {
+      "cue" : {
+        "answer" : "Claude CodeやCodexなら、文末に「送信」と言うとEnterまで押せます。",
+        "calls" : [
+          {
+            "answered_model" : "gpt-6-luna",
+            "cost_usd" : 0.000392,
+            "is_estimated" : false,
+            "model" : "gpt-6-luna",
+            "retries" : 0,
+            "retry_wait_seconds" : 0,
+            "role" : "answer",
+            "seconds" : 0.968,
+            "service_tier" : "default",
+            "stop_reason" : "completed",
+            "usage" : {
+              "cache_creation_1h_tokens" : 0,
+              "cache_creation_5m_tokens" : 0,
+              "cache_creation_30m_tokens" : 0,
+              "cache_read_input_tokens" : 27415,
+              "input_tokens" : 572,
+              "output_tokens" : 122,
+              "reasoning_tokens" : 84
+            }
+          }
+        ],
+        "cancelled" : false,
+        "citations" : [
+          {
+            "cited_text" : "Claude CodeとCodexは、声で操作できます。「スラッシュ コンパクト」と話すと/compactを入力し、許可の確認には「はい」や「いいえ、先にビルドだけして」と答えられます。文の最後に「送信」と言った場合は、Enterキーを押すところまでが自動です。話したファイル名は、作業フォルダにある実際の表記に直します。",
+            "document" : "README.md",
+            "number" : 6,
+            "page" : null
+          },
+          {
+            "cited_text" : "| Claude Code・Codex | スラッシュコマンドの入力、許可の確認への返事、ファイル名の表記の修正、「送信」でのEnterに対応しています |",
+            "document" : "README.md",
+            "number" : 33,
+            "page" : null
+          }
+        ],
+        "cost_usd" : 0.000392,
+        "error" : null,
+        "invalid_sources" : [
+
+        ],
+        "is_question" : true,
+        "lacks_citation" : false,
+        "queued_seconds" : 0,
+        "raw_text" : "出典: 6, 33\nClaude CodeやCodexなら、文末に「送信」と言うとEnterまで押せます。",
+        "seconds" : {
+          "completed" : 0.969,
+          "first_line" : 0.969,
+          "first_text" : 0.767,
+          "judged" : 0.869
+        },
+        "stop_reason" : "completed"
+      },
+      "end" : 86.127,
+      "heard" : [
+        "これ、しゃべって直接エンターまで押させることってできるんですか。"
+      ],
+      "id" : "g-in-18",
+      "joined_parts" : 1,
+      "kind" : "in_doc",
+      "parts" : 1,
+      "recognition_failures" : [
+
+      ],
+      "restarted" : 0,
+      "seconds_after_end" : {
+        "completed" : 1.662,
+        "detected" : 0.597,
+        "first_line" : 1.662,
+        "first_text" : 1.46,
+        "judged" : 1.562,
+        "transcribed" : 0.693
+      },
+      "shown" : [
+        {
+          "answer" : "Claude CodeやCodexなら、文末に「送信」と言うとEnterまで押せます。",
+          "first_line" : 1.662,
+          "question" : "これ、しゃべって直接エンターまで押させることってできるんですか。"
+        }
+      ],
+      "start" : 81.347,
+      "text" : "これ、しゃべって直接エンターまで押させることってできるんですか",
+      "timing" : "counted",
+      "voice_end_error" : 0.081
+    },
+    {
+      "cue" : {
+        "answer" : "ネット検索は、ClaudeのAPIキーを選んでいるときだけ使えます。",
+        "calls" : [
+          {
+            "answered_model" : "gpt-6-luna",
+            "cost_usd" : 0.000373,
+            "is_estimated" : false,
+            "model" : "gpt-6-luna",
+            "retries" : 0,
+            "retry_wait_seconds" : 0,
+            "role" : "answer",
+            "seconds" : 0.945,
+            "service_tier" : "default",
+            "stop_reason" : "completed",
+            "usage" : {
+              "cache_creation_1h_tokens" : 0,
+              "cache_creation_5m_tokens" : 0,
+              "cache_creation_30m_tokens" : 0,
+              "cache_read_input_tokens" : 27415,
+              "input_tokens" : 606,
+              "output_tokens" : 76,
+              "reasoning_tokens" : 44
+            }
+          }
+        ],
+        "cancelled" : false,
+        "citations" : [
+          {
+            "cited_text" : "- Web 検索は Claude（API キー）を選んだときだけ使えます。",
+            "document" : "features.md",
+            "number" : 226,
+            "page" : null
+          }
+        ],
+        "cost_usd" : 0.000373,
+        "error" : null,
+        "invalid_sources" : [
+
+        ],
+        "is_question" : true,
+        "lacks_citation" : false,
+        "queued_seconds" : 0,
+        "raw_text" : "出典: 226\nネット検索は、ClaudeのAPIキーを選んでいるときだけ使えます。",
+        "seconds" : {
+          "completed" : 0.947,
+          "first_line" : 0.947,
+          "first_text" : 0.727,
+          "judged" : 0.746
+        },
+        "stop_reason" : "completed"
+      },
+      "end" : 93.999,
+      "heard" : [
+        "ネットで調べて答えてもらうのは、どのエンジンを選んでてもできるんですか。"
+      ],
+      "id" : "g-in-21",
+      "joined_parts" : 1,
+      "kind" : "in_doc",
+      "parts" : 1,
+      "recognition_failures" : [
+
+      ],
+      "restarted" : 0,
+      "seconds_after_end" : {
+        "completed" : 1.653,
+        "detected" : 0.603,
+        "first_line" : 1.653,
+        "first_text" : 1.433,
+        "judged" : 1.452,
+        "transcribed" : 0.706
+      },
+      "shown" : [
+        {
+          "answer" : "ネット検索は、ClaudeのAPIキーを選んでいるときだけ使えます。",
+          "first_line" : 1.653,
+          "question" : "ネットで調べて答えてもらうのは、どのエンジンを選んでてもできるんですか。"
+        }
+      ],
+      "start" : 88.689,
+      "text" : "ネットで調べて答えてもらうのは、どのエンジンを選んでてもできるんですか",
+      "timing" : "counted",
+      "voice_end_error" : 0.081
+    },
+    {
+      "cue" : {
+        "answer" : "",
+        "calls" : [
+          {
+            "answered_model" : "gpt-6-luna",
+            "cost_usd" : 0.00036,
+            "is_estimated" : false,
+            "model" : "gpt-6-luna",
+            "retries" : 0,
+            "retry_wait_seconds" : 0,
+            "role" : "answer",
+            "seconds" : 0.771,
+            "service_tier" : "default",
+            "stop_reason" : "completed",
+            "usage" : {
+              "cache_creation_1h_tokens" : 0,
+              "cache_creation_5m_tokens" : 0,
+              "cache_creation_30m_tokens" : 0,
+              "cache_read_input_tokens" : 27415,
+              "input_tokens" : 629,
+              "output_tokens" : 45,
+              "reasoning_tokens" : 36
+            }
+          }
+        ],
+        "cancelled" : false,
+        "citations" : [
+
+        ],
+        "cost_usd" : 0.00036,
+        "error" : null,
+        "invalid_sources" : [
+
+        ],
+        "is_question" : false,
+        "lacks_citation" : false,
+        "queued_seconds" : 0,
+        "raw_text" : "[NONE]",
+        "seconds" : {
+          "completed" : 0.772,
+          "first_line" : null,
+          "first_text" : 0.593,
+          "judged" : 0.593
+        },
+        "stop_reason" : "completed"
+      },
+      "end" : 100.145,
+      "heard" : [
+        "聞こえてます。なんかこっちミュートになってたかも。"
+      ],
+      "id" : "g-nq-07",
+      "joined_parts" : 1,
+      "kind" : "not_question",
+      "parts" : 1,
+      "recognition_failures" : [
+
+      ],
+      "restarted" : 0,
+      "seconds_after_end" : {
+        "completed" : null,
+        "detected" : 0.596,
+        "first_line" : null,
+        "first_text" : null,
+        "judged" : 1.272,
+        "transcribed" : 0.679
+      },
+      "shown" : [
+
+      ],
+      "start" : 96.635,
+      "text" : "聞こえてます？、なんかこっちミュートになってたかも",
+      "voice_end_error" : 0.079
+    },
+    {
+      "cue" : {
+        "answer" : "Intel チップ搭載のMacには対応しておらず、Appleシリコン搭載のMacが必要です。",
+        "calls" : [
+          {
+            "answered_model" : "gpt-6-luna",
+            "cost_usd" : 0.000371,
+            "is_estimated" : false,
+            "model" : "gpt-6-luna",
+            "retries" : 0,
+            "retry_wait_seconds" : 0,
+            "role" : "answer",
+            "seconds" : 0.654,
+            "service_tier" : "default",
+            "stop_reason" : "completed",
+            "usage" : {
+              "cache_creation_1h_tokens" : 0,
+              "cache_creation_5m_tokens" : 0,
+              "cache_creation_30m_tokens" : 0,
+              "cache_read_input_tokens" : 27415,
+              "input_tokens" : 641,
+              "output_tokens" : 66,
+              "reasoning_tokens" : 28
+            }
+          }
+        ],
+        "cancelled" : false,
+        "citations" : [
+          {
+            "cited_text" : "## 入れ方\n必要な環境は、macOS 26以降のAppleシリコンのMacです。",
+            "document" : "README.md",
+            "number" : 10,
+            "page" : null
+          }
+        ],
+        "cost_usd" : 0.000371,
+        "error" : null,
+        "invalid_sources" : [
+
+        ],
+        "is_question" : true,
+        "lacks_citation" : false,
+        "queued_seconds" : 0,
+        "raw_text" : "出典: 10\nIntel チップ搭載のMacには対応しておらず、Appleシリコン搭載のMacが必要です。",
+        "seconds" : {
+          "completed" : 0.655,
+          "first_line" : 0.655,
+          "first_text" : 0.448,
+          "judged" : 0.562
+        },
+        "stop_reason" : "completed"
+      },
+      "end" : 107.732,
+      "heard" : [
+        "これ、インテルのチップが乗ったmacでも使えるんですかね。"
+      ],
+      "id" : "g-in-01",
+      "joined_parts" : 1,
+      "kind" : "in_doc",
+      "parts" : 1,
+      "recognition_failures" : [
+
+      ],
+      "restarted" : 0,
+      "seconds_after_end" : {
+        "completed" : 1.395,
+        "detected" : 0.633,
+        "first_line" : 1.395,
+        "first_text" : 1.188,
+        "judged" : 1.302,
+        "transcribed" : 0.74
+      },
+      "shown" : [
+        {
+          "answer" : "Intel チップ搭載のMacには対応しておらず、Appleシリコン搭載のMacが必要です。",
+          "first_line" : 1.395,
+          "question" : "これ、インテルのチップが乗ったmacでも使えるんですかね。"
+        }
+      ],
+      "start" : 102.722,
+      "text" : "えっとこれ、あの、インテルのチップが載ったマックでも使えるんですかね",
+      "timing" : "counted",
+      "voice_end_error" : 0.108
+    },
+    {
+      "cue" : {
+        "answer" : "新しいバージョンの確認のため、1日1回GitHubにアクセスします。",
+        "calls" : [
+          {
+            "answered_model" : "gpt-6-luna",
+            "cost_usd" : 0.000368,
+            "is_estimated" : false,
+            "model" : "gpt-6-luna",
+            "retries" : 0,
+            "retry_wait_seconds" : 0,
+            "role" : "answer",
+            "seconds" : 0.869,
+            "service_tier" : "default",
+            "stop_reason" : "completed",
+            "usage" : {
+              "cache_creation_1h_tokens" : 0,
+              "cache_creation_5m_tokens" : 0,
+              "cache_creation_30m_tokens" : 0,
+              "cache_read_input_tokens" : 27415,
+              "input_tokens" : 645,
+              "output_tokens" : 59,
+              "reasoning_tokens" : 26
+            }
+          }
+        ],
+        "cancelled" : false,
+        "citations" : [
+          {
+            "cited_text" : "- 新しい版を確かめるため、1日1回GitHubにアクセスします。設定 > 一般 でオフにできます",
+            "document" : "README.md",
+            "number" : 51,
+            "page" : null
+          }
+        ],
+        "cost_usd" : 0.000368,
+        "error" : null,
+        "invalid_sources" : [
+
+        ],
+        "is_question" : true,
+        "lacks_citation" : false,
+        "queued_seconds" : 0,
+        "raw_text" : "出典: 51\n新しいバージョンの確認のため、1日1回GitHubにアクセスします。",
+        "seconds" : {
+          "completed" : 0.871,
+          "first_line" : 0.871,
+          "first_text" : 0.691,
+          "judged" : 0.691
+        },
+        "stop_reason" : "completed"
+      },
+      "end" : 117.338,
+      "heard" : [
+        "新しいバージョンが出たかどうかの確認って、どのくらいの頻度で外に通信してるんですか?"
+      ],
+      "id" : "g-in-05",
+      "joined_parts" : 1,
+      "kind" : "in_doc",
+      "parts" : 1,
+      "recognition_failures" : [
+
+      ],
+      "restarted" : 0,
+      "seconds_after_end" : {
+        "completed" : 1.561,
+        "detected" : 0.585,
+        "first_line" : 1.561,
+        "first_text" : 1.381,
+        "judged" : 1.381,
+        "transcribed" : 0.69
+      },
+      "shown" : [
+        {
+          "answer" : "新しいバージョンの確認のため、1日1回GitHubにアクセスします。",
+          "first_line" : 1.561,
+          "question" : "新しいバージョンが出たかどうかの確認って、どのくらいの頻度で外に通信してるんですか?"
+        }
+      ],
+      "start" : 110.319,
+      "text" : "新しいバージョンが出たかどうかの確認って、どのくらいの頻度で外に通信してるんですか",
+      "timing" : "counted",
+      "voice_end_error" : 0.07
+    },
+    {
+      "cue" : {
+        "answer" : "資料にありません",
+        "calls" : [
+          {
+            "answered_model" : "gpt-6-luna",
+            "cost_usd" : 0.000354,
+            "is_estimated" : false,
+            "model" : "gpt-6-luna",
+            "retries" : 0,
+            "retry_wait_seconds" : 0,
+            "role" : "answer",
+            "seconds" : 0.573,
+            "service_tier" : "default",
+            "stop_reason" : "completed",
+            "usage" : {
+              "cache_creation_1h_tokens" : 0,
+              "cache_creation_5m_tokens" : 0,
+              "cache_creation_30m_tokens" : 0,
+              "cache_read_input_tokens" : 27415,
+              "input_tokens" : 633,
+              "output_tokens" : 34,
+              "reasoning_tokens" : 25
+            }
+          }
+        ],
+        "cancelled" : false,
+        "citations" : [
+
+        ],
+        "cost_usd" : 0.000354,
+        "error" : null,
+        "invalid_sources" : [
+
+        ],
+        "is_question" : true,
+        "lacks_citation" : false,
+        "queued_seconds" : 0,
+        "raw_text" : "資料にありません",
+        "seconds" : {
+          "completed" : 0.574,
+          "first_line" : 0.574,
+          "first_text" : 0.529,
+          "judged" : 0.529
+        },
+        "stop_reason" : "completed"
+      },
+      "end" : 124.694,
+      "heard" : [
+        "この履歴のファイル自体は暗号化されて保存されてるんですか。"
+      ],
+      "id" : "g-nd-03",
+      "joined_parts" : 1,
+      "kind" : "not_in_doc",
+      "parts" : 1,
+      "recognition_failures" : [
+
+      ],
+      "restarted" : 0,
+      "seconds_after_end" : {
+        "completed" : 1.265,
+        "detected" : 0.587,
+        "first_line" : 1.265,
+        "first_text" : 1.219,
+        "judged" : 1.22,
+        "transcribed" : 0.691
+      },
+      "shown" : [
+        {
+          "answer" : "資料にありません",
+          "first_line" : 1.265,
+          "question" : "この履歴のファイル自体は暗号化されて保存されてるんですか。"
+        }
+      ],
+      "start" : 119.984,
+      "text" : "この履歴のファイル自体は暗号化されて保存されてるんですか",
+      "timing" : "counted",
+      "voice_end_error" : 0.074
+    },
+    {
+      "cue" : {
+        "answer" : "自動アップデートには、Sparkleを使っています。",
+        "calls" : [
+          {
+            "answered_model" : "gpt-6-luna",
+            "cost_usd" : 0.000364,
+            "is_estimated" : false,
+            "model" : "gpt-6-luna",
+            "retries" : 0,
+            "retry_wait_seconds" : 0,
+            "role" : "answer",
+            "seconds" : 0.734,
+            "service_tier" : "default",
+            "stop_reason" : "completed",
+            "usage" : {
+              "cache_creation_1h_tokens" : 0,
+              "cache_creation_5m_tokens" : 0,
+              "cache_creation_30m_tokens" : 0,
+              "cache_read_input_tokens" : 27415,
+              "input_tokens" : 631,
+              "output_tokens" : 53,
+              "reasoning_tokens" : 28
+            }
+          }
+        ],
+        "cancelled" : false,
+        "citations" : [
+          {
+            "cited_text" : "- 自動アップデートは [Sparkle](https://sparkle-project.org) です（`System/Updater.swift`）。アプリは最新のリリースに添付した `appcast.xml` を見に行きます（`https://github.com/koebumi/koebumi/releases/latest/download/appcast.xml`）",
+            "document" : "development.md",
+            "number" : 97,
+            "page" : null
+          }
+        ],
+        "cost_usd" : 0.000364,
+        "error" : null,
+        "invalid_sources" : [
+
+        ],
+        "is_question" : true,
+        "lacks_citation" : false,
+        "queued_seconds" : 0,
+        "raw_text" : "出典: 97\n自動アップデートには、Sparkleを使っています。",
+        "seconds" : {
+          "completed" : 0.735,
+          "first_line" : 0.735,
+          "first_text" : 0.531,
+          "judged" : 0.6
+        },
+        "stop_reason" : "completed"
+      },
+      "end" : 131.858,
+      "heard" : [
+        "自動で更新する仕組みは何かライブラリ使ってるんですか。"
+      ],
+      "id" : "g-in-31",
+      "joined_parts" : 1,
+      "kind" : "in_doc",
+      "parts" : 1,
+      "recognition_failures" : [
+
+      ],
+      "restarted" : 0,
+      "seconds_after_end" : {
+        "completed" : 1.435,
+        "detected" : 0.597,
+        "first_line" : 1.435,
+        "first_text" : 1.231,
+        "judged" : 1.3,
+        "transcribed" : 0.7
+      },
+      "shown" : [
+        {
+          "answer" : "自動アップデートには、Sparkleを使っています。",
+          "first_line" : 1.435,
+          "question" : "自動で更新する仕組みは何かライブラリ使ってるんですか。"
+        }
+      ],
+      "start" : 127.258,
+      "text" : "自動で更新する仕組みは何かライブラリ使ってるんですか",
+      "timing" : "counted",
+      "voice_end_error" : 0.078
+    },
+    {
+      "cue" : {
+        "answer" : "入力してから1分以内に手で直すと、自動で覚えます。",
+        "calls" : [
+          {
+            "answered_model" : "gpt-6-luna",
+            "cost_usd" : 0.00037,
+            "is_estimated" : false,
+            "model" : "gpt-6-luna",
+            "retries" : 0,
+            "retry_wait_seconds" : 0,
+            "role" : "answer",
+            "seconds" : 0.806,
+            "service_tier" : "default",
+            "stop_reason" : "completed",
+            "usage" : {
+              "cache_creation_1h_tokens" : 0,
+              "cache_creation_5m_tokens" : 0,
+              "cache_creation_30m_tokens" : 0,
+              "cache_read_input_tokens" : 27415,
+              "input_tokens" : 624,
+              "output_tokens" : 67,
+              "reasoning_tokens" : 36
+            }
+          }
+        ],
+        "cancelled" : false,
+        "citations" : [
+          {
+            "cited_text" : "| 辞書の自動追加 | 入力後 1 分以内にユーザーが単語を直すと、それを検出して辞書に追加し、直される前の語を聞き取られ方として覚える（`System/CorrectionWatcher.swift`）。入力欄を 1 秒ごとに読み、内容が変わらなくなったときに入力した直後のテキストと比べるので、語を消してから打ち直した直しや、かな漢字変換の途中は取りこぼさない。入力した文の部分だけを見るので、画面のほかの行が書き換わり続けても追える。端末（Ghostty など）では、入力した文がある画面（左右に並べた画面の 1 つ）だけを切り出し、折り返した行をつないでから比べるので（Claude Code のように右端を空けて折り返すアプリでは、入力した文がつながる幅を探す）、2 行以上の文や、直して行が増え画面が上にずれた場合も追える。1 回の入力で何語直しても、それぞれ登録する。打ちかけで登録した語（Claude Co）は打ち終えた語に置き換え、元に戻した直しは取り消す。名前と一緒に敬称なども書き換えたとき（棚香さん → 田中部長）は、聞き間違えた名前（棚香 → 田中）だけを登録する。登録するのは、読みが近い修正（急 → キュー、スレッドカン → スレッド間）と、カタカナを英字に直した修正（クロードコード → Claude Code）だけで、文を消して別の文を書いた変更、数を書き換えた変更（3時 → 4時）、敬称だけを書き換えた変更（鈴木さん → 鈴木課長）、文頭で大文字になっただけの英単語（Their → There）は登録しない。同音の漢字（公園 → 講演）は置き換えず、AI に文脈を見て直してもらう |",
+            "document" : "features.md",
+            "number" : 108,
+            "page" : null
+          }
+        ],
+        "cost_usd" : 0.00037,
+        "error" : null,
+        "invalid_sources" : [
+
+        ],
+        "is_question" : true,
+        "lacks_citation" : false,
+        "queued_seconds" : 0,
+        "raw_text" : "出典: 108\n入力してから1分以内に手で直すと、自動で覚えます。",
+        "seconds" : {
+          "completed" : 0.807,
+          "first_line" : 0.807,
+          "first_text" : 0.645,
+          "judged" : 0.791
+        },
+        "stop_reason" : "completed"
+      },
+      "end" : 141.534,
+      "heard" : [
+        "うち、間違いを手で直したら覚えてくれるって話、直すのはいつまでに直せばいいんですか。"
+      ],
+      "id" : "g-in-11",
+      "joined_parts" : 1,
+      "kind" : "in_doc",
+      "parts" : 1,
+      "recognition_failures" : [
+
+      ],
+      "restarted" : 0,
+      "seconds_after_end" : {
+        "completed" : 1.499,
+        "detected" : 0.589,
+        "first_line" : 1.499,
+        "first_text" : 1.338,
+        "judged" : 1.483,
+        "transcribed" : 0.692
+      },
+      "shown" : [
+        {
+          "answer" : "入力してから1分以内に手で直すと、自動で覚えます。",
+          "first_line" : 1.499,
+          "question" : "うち、間違いを手で直したら覚えてくれるって話、直すのはいつまでに直せばいいんですか。"
+        }
+      ],
+      "start" : 134.424,
+      "text" : "打ち間違いを手で直したら覚えてくれるって話、直すのはいつまでに直せばいいんですか",
+      "timing" : "counted",
+      "voice_end_error" : 0.066
+    },
+    {
+      "cue" : {
+        "answer" : "",
+        "calls" : [
+          {
+            "answered_model" : "gpt-6-luna",
+            "cost_usd" : 0.000361,
+            "is_estimated" : false,
+            "model" : "gpt-6-luna",
+            "retries" : 0,
+            "retry_wait_seconds" : 0,
+            "role" : "answer",
+            "seconds" : 0.575,
+            "service_tier" : "default",
+            "stop_reason" : "completed",
+            "usage" : {
+              "cache_creation_1h_tokens" : 0,
+              "cache_creation_5m_tokens" : 0,
+              "cache_creation_30m_tokens" : 0,
+              "cache_read_input_tokens" : 27415,
+              "input_tokens" : 601,
+              "output_tokens" : 53,
+              "reasoning_tokens" : 44
+            }
+          }
+        ],
+        "cancelled" : false,
+        "citations" : [
+
+        ],
+        "cost_usd" : 0.000361,
+        "error" : null,
+        "invalid_sources" : [
+
+        ],
+        "is_question" : false,
+        "lacks_citation" : false,
+        "queued_seconds" : 0,
+        "raw_text" : "[NONE]",
+        "seconds" : {
+          "completed" : 0.576,
+          "first_line" : null,
+          "first_text" : 0.538,
+          "judged" : 0.539
+        },
+        "stop_reason" : "completed"
+      },
+      "end" : 145.853,
+      "heard" : [
+        "ベッド画面見えてますか?"
+      ],
+      "id" : "g-nq-04",
+      "joined_parts" : 1,
+      "kind" : "not_question",
+      "parts" : 1,
+      "recognition_failures" : [
+
+      ],
+      "restarted" : 0,
+      "seconds_after_end" : {
+        "completed" : null,
+        "detected" : 0.59,
+        "first_line" : null,
+        "first_text" : null,
+        "judged" : 1.178,
+        "transcribed" : 0.639
+      },
+      "shown" : [
+
+      ],
+      "start" : 144.103,
+      "text" : "えっと画面見えてますか？",
+      "voice_end_error" : 0.067
+    },
+    {
+      "cue" : {
+        "answer" : "",
+        "calls" : [
+          {
+            "answered_model" : "gpt-6-luna",
+            "cost_usd" : 0.000349,
+            "is_estimated" : false,
+            "model" : "gpt-6-luna",
+            "retries" : 0,
+            "retry_wait_seconds" : 0,
+            "role" : "answer",
+            "seconds" : 0.769,
+            "service_tier" : "default",
+            "stop_reason" : "completed",
+            "usage" : {
+              "cache_creation_1h_tokens" : 0,
+              "cache_creation_5m_tokens" : 0,
+              "cache_creation_30m_tokens" : 0,
+              "cache_read_input_tokens" : 27415,
+              "input_tokens" : 592,
+              "output_tokens" : 32,
+              "reasoning_tokens" : 23
+            }
+          }
+        ],
+        "cancelled" : false,
+        "citations" : [
+
+        ],
+        "cost_usd" : 0.000349,
+        "error" : null,
+        "invalid_sources" : [
+
+        ],
+        "is_question" : false,
+        "lacks_citation" : false,
+        "queued_seconds" : 0,
+        "raw_text" : "[NONE]",
+        "seconds" : {
+          "completed" : 0.769,
+          "first_line" : null,
+          "first_text" : 0.679,
+          "judged" : 0.679
+        },
+        "stop_reason" : "completed"
+      },
+      "end" : 151.518,
+      "heard" : [
+        "佐藤さん、議事録お願いしてもいいですか?"
+      ],
+      "id" : "g-nq-08",
+      "joined_parts" : 1,
+      "kind" : "not_question",
+      "parts" : 1,
+      "recognition_failures" : [
+
+      ],
+      "restarted" : 0,
+      "seconds_after_end" : {
+        "completed" : null,
+        "detected" : 0.617,
+        "first_line" : null,
+        "first_text" : null,
+        "judged" : 1.384,
+        "transcribed" : 0.705
+      },
+      "shown" : [
+
+      ],
+      "start" : 148.447,
+      "text" : "佐藤さん、議事録お願いしてもいいですか？",
+      "voice_end_error" : 0.098
+    },
+    {
+      "cue" : {
+        "answer" : "Claude APIの既定モデルは、Claude Opus 5.6です。",
+        "calls" : [
+          {
+            "answered_model" : "gpt-6-luna",
+            "cost_usd" : 0.000369,
+            "is_estimated" : false,
+            "model" : "gpt-6-luna",
+            "retries" : 0,
+            "retry_wait_seconds" : 0,
+            "role" : "answer",
+            "seconds" : 0.753,
+            "service_tier" : "default",
+            "stop_reason" : "completed",
+            "usage" : {
+              "cache_creation_1h_tokens" : 0,
+              "cache_creation_5m_tokens" : 0,
+              "cache_creation_30m_tokens" : 0,
+              "cache_read_input_tokens" : 27415,
+              "input_tokens" : 591,
+              "output_tokens" : 71,
+              "reasoning_tokens" : 42
+            }
+          }
+        ],
+        "cancelled" : false,
+        "citations" : [
+          {
+            "cited_text" : "- Claude（`claude-opus-5-6` が既定。Sonnet 5.6 / Haiku 5.5 も選べる）。安全性フィルタで断られたときは、サーバー側で推奨モデルに切り替える `fallbacks: \"default\"` を有効にしている。Claude Max・Team プランに毎月付く API クレジットでも払える（claude.ai の設定 > Billing の API credits で Console の組織をつなぎ、その組織で作ったキーを使う）",
+            "document" : "features.md",
+            "number" : 219,
+            "page" : null
+          }
+        ],
+        "cost_usd" : 0.000369,
+        "error" : null,
+        "invalid_sources" : [
+
+        ],
+        "is_question" : true,
+        "lacks_citation" : false,
+        "queued_seconds" : 0,
+        "raw_text" : "出典: 219\nClaude APIの既定モデルは、Claude Opus 5.6です。",
+        "seconds" : {
+          "completed" : 0.754,
+          "first_line" : 0.754,
+          "first_text" : 0.602,
+          "judged" : 0.692
+        },
+        "stop_reason" : "completed"
+      },
+      "end" : 160.148,
+      "heard" : [
+        "クロードのapiを使う設定にしたら、何も変えないとどのモデルになりますか。"
+      ],
+      "id" : "g-in-20",
+      "joined_parts" : 1,
+      "kind" : "in_doc",
+      "parts" : 1,
+      "recognition_failures" : [
+
+      ],
+      "restarted" : 0,
+      "seconds_after_end" : {
+        "completed" : 1.452,
+        "detected" : 0.599,
+        "first_line" : 1.452,
+        "first_text" : 1.301,
+        "judged" : 1.391,
+        "transcribed" : 0.699
+      },
+      "shown" : [
+        {
+          "answer" : "Claude APIの既定モデルは、Claude Opus 5.6です。",
+          "first_line" : 1.452,
+          "question" : "クロードのapiを使う設定にしたら、何も変えないとどのモデルになりますか。"
+        }
+      ],
+      "start" : 154.178,
+      "text" : "クロードのAPIを使う設定にしたら、何も変えないとどのモデルになりますか",
+      "timing" : "counted",
+      "voice_end_error" : 0.076
+    }
+  ],
+  "warm" : {
+    "answered_model" : "gpt-6-luna",
+    "cost_usd" : 0.000361,
+    "is_estimated" : false,
+    "model" : "gpt-6-luna",
+    "retries" : 0,
+    "retry_wait_seconds" : 0,
+    "role" : "warm",
+    "seconds" : 1.952,
+    "service_tier" : "default",
+    "stop_reason" : "completed",
+    "usage" : {
+      "cache_creation_1h_tokens" : 0,
+      "cache_creation_5m_tokens" : 0,
+      "cache_creation_30m_tokens" : 0,
+      "cache_read_input_tokens" : 27415,
+      "input_tokens" : 19,
+      "output_tokens" : 169,
+      "reasoning_tokens" : 160
+    }
+  }
+}

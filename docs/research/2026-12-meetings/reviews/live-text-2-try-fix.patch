@@ -1,0 +1,40 @@
+diff --git a/Sources/Koebumi/Meeting/StreamDraftTrack.swift b/Sources/Koebumi/Meeting/StreamDraftTrack.swift
+index 0e27324..ae3ce87 100644
+--- a/Sources/Koebumi/Meeting/StreamDraftTrack.swift
++++ b/Sources/Koebumi/Meeting/StreamDraftTrack.swift
+@@ -283,6 +283,8 @@ final class StreamDraftTrack {
+         var text = word.text
+         if let rest = DraftText.remainder(of: text, after: head) {
+             text = rest
++        } else if let rest = Self.tail(of: text, after: head) {
++            text = rest
+         } else if voices.reduce(0, { $0 + max(0, $1.upperBound - max($1.lowerBound, done)) }) < Double(letters) * Self.letter {
+             // 確定の文と合わないのに、確定した後の声だけでは話しきれない長さ。時間の割合で切る
+             text = DraftText.split(text, after: Int(Double(letters) * (done - word.start) / (word.end - word.start))).rest
+@@ -291,6 +293,26 @@ final class StreamDraftTrack {
+         return TimedText(text: text, start: max(done, voiceStart(of: text, from: done, to: word.end)), end: word.end)
+     }
+ 
++    /// 試し: head の始まりは、この語より前の話かもしれない。head の後ろの部分だけを、text の先頭と合わせる
++    private static func tail(of text: String, after head: String) -> String? {
++        let a = head.filter { $0.isLetter || $0.isNumber }.map { $0 }, b = text.filter { $0.isLetter || $0.isNumber }.map { $0 }
++        guard !a.isEmpty, !b.isEmpty else { return nil }
++        var column = Array(0...b.count)
++        for c in a {
++            var diagonal = column[0]
++            column[0] = 0
++            for j in 1...b.count {
++                let cost = min(diagonal + (b[j - 1] == c ? 0 : 1), column[j] + 1, column[j - 1] + 1)
++                diagonal = column[j]
++                column[j] = cost
++            }
++        }
++        // 合った字がいちばん多いところ
++        let best = (1...b.count).max { Double($0) - 2.2 * Double(column[$0]) < Double($1) - 2.2 * Double(column[$1]) }!
++        guard best >= 3, Double(best) - 2.2 * Double(column[best]) > 0 else { return nil }
++        return DraftText.split(text, after: best).rest
++    }
++
+     /// 字の数がこれを超える語は、長い文かもしれない
+     private static let longWord = 4
+ 

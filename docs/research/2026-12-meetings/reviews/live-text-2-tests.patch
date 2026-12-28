@@ -1,0 +1,471 @@
+diff --git a/Tests/KoebumiTests/ReviewLive2Tests.swift b/Tests/KoebumiTests/ReviewLive2Tests.swift
+new file mode 100644
+index 0000000..a63c997
+--- /dev/null
++++ b/Tests/KoebumiTests/ReviewLive2Tests.swift
+@@ -0,0 +1,465 @@
++import AppKit
++import AVFoundation
++import Combine
++import Foundation
++import SwiftUI
++import Testing
++@testable import Koebumi
++
++private struct RNG: RandomNumberGenerator {
++    var s: UInt64
++    mutating func next() -> UInt64 { s &+= 0x9E3779B97F4A7C15; var z = s; z = (z ^ (z >> 30)) &* 0xBF58476D1CE4E5B9; z = (z ^ (z >> 27)) &* 0x94D049BB133111EB; return z ^ (z >> 31) }
++    mutating func d(_ a: Double, _ b: Double) -> Double { Double.random(in: a...b, using: &self) }
++    mutating func chance(_ p: Double) -> Bool { d(0, 1) < p }
++}
++
++private let rate = 16000
++private func tone(_ a: Float, _ n: Int) -> [Float] { (0..<n).map { a * sin(Float($0) * 0.2) } }
++
++private final class SimStream: LiveSpeechStream, @unchecked Sendable {
++    let count = Locked(0); let stopped = Locked(false)
++    let result: @Sendable (LiveSpeechResult) -> Void; let end: @Sendable () -> Void
++    init(_ r: @escaping @Sendable (LiveSpeechResult) -> Void, _ e: @escaping @Sendable () -> Void) { (result, end) = (r, e) }
++    func append(_ s: [Float]) { count.withLock { $0 += s.count } }
++    func stop() { stopped.value = true }
++}
++
++/// 字 n: 正しい字は 0x4E00+n、Apple の誤りは 0xAC00+n、確定の誤りは 0x3400+n
++private func number(_ c: Character) -> Int? {
++    guard let v = c.unicodeScalars.first?.value else { return nil }
++    if v >= 0xAC00, v < 0xD7A3 { return Int(v - 0xAC00) }
++    if v >= 0x4E00, v < 0x9FFF { return Int(v - 0x4E00) }
++    return nil
++}
++
++private struct Talk {
++    var letters: [(start: Double, end: Double)] = []
++    var sentences: [Range<Int>] = []
++    var length = 0.0
++    init(_ g: inout RNG, seconds: Double, longPauses: Double) {
++        var t = 2.0
++        while t < seconds {
++            let n = Int(g.d(4, 40)), first = letters.count, speed = g.d(5.5, 8)
++            for _ in 0..<n { letters.append((t, t + 1 / speed)); t += 1 / speed }
++            sentences.append(first..<letters.count)
++            t += g.chance(longPauses) ? g.d(1.8, 6) : g.d(0.2, 1.0)
++        }
++        length = t + 10
++    }
++    func isVoice(_ t: Double) -> Bool { sentences.contains { letters[$0.lowerBound].start <= t && t < letters[$0.upperBound - 1].end } }
++    /// 確定の側の区間（区切りの位置と、字の範囲）
++    func sections(max: Double) -> [(cut: Double, letters: Range<Int>, at: Double)] {
++        var out: [(Double, Range<Int>, Double)] = [], from = 0
++        for i in letters.indices {
++            let isLast = i == letters.count - 1, gap = isLast ? 9 : letters[i + 1].start - letters[i].end
++            if gap >= 1.5 { out.append((letters[i].end + min(0.8, gap - 0.7), from..<i + 1, letters[i].end + 1.5)); from = i + 1; continue }
++            if letters[i + 1].end - letters[from].start > max - 1.4 {
++                // 後半で、いちばん長い間
++                let half = letters[from].start + max / 2
++                let j = (from...i).filter { letters[$0].end > half }.max { a, b in letters[a + 1].start - letters[a].end < letters[b + 1].start - letters[b].end } ?? i
++                out.append(((letters[j].end + letters[j + 1].start) / 2, from..<j + 1, letters[i].end)); from = j + 1
++            }
++        }
++        return out
++    }
++}
++
++@MainActor private func settle() async { for _ in 0..<12 { await Task.yield() } }
++
++struct SimOptions {
++    var seconds = 240.0, longPauses = 0.3, appleError = 0.05, finalError = 0.05, longWord = true, finalEvery = 0.5, maxSection = 20.0
++    var trace = false, toggles = false, breaks = false, noFinal = false, vadDelay = 3.0
++}
++struct SimReport { var dupSteps = 0, dupEvents = 0, dupLetters = 0, longestDup = 0, lost = 0, letters = 0, unsorted = 0, badTimes = 0, stale = 0, maxPieces = 0, maxVoices = 0, leftover = 0, examples: [String] = [], lostExamples: [String] = [] }
++
++@MainActor private func simulate(_ seed: UInt64, _ o: SimOptions) async -> SimReport {
++    var g = RNG(s: seed), rep = SimReport()
++    let talk = Talk(&g, seconds: o.seconds, longPauses: o.longPauses)
++    rep.letters = talk.letters.count
++    let made = Locked<[SimStream]>([])
++    var id = 0
++    let track = StreamDraftTrack(from: 0, isUnspaced: true, makeID: { id += 1; return id }, make: { r, e in let s = SimStream(r, e); made.withLock { $0.append(s) }; return s })
++    track.retryDelay = { _ in 2 }
++    var sections = talk.sections(max: o.maxSection).map { (cut: $0.cut, letters: $0.letters, at: $0.at + o.vadDelay + g.d(0.5, 3)) }
++    for i in sections.indices.dropFirst() { sections[i].at = max(sections[i].at, sections[i - 1].at + 0.2) }
++    let voice = tone(0.2, 1600), silent = [Float](repeating: 0.0001, count: 1600)
++    var step = 0, confirmed = 0.0, si = 0
++    var streamIndex = 0, segment = 0.0
++    var seen = Set<Int>(), missing: [Int: Int] = [:], dupRun = 0, counted = Set<Int>()
++    func apple(_ n: Int) -> Character { Character(UnicodeScalar(UInt32((n * 7919 + Int(seed)) % 1000 < Int(o.appleError * 1000) ? 0xAC00 : 0x4E00) + UInt32(n))!) }
++    func final(_ n: Int) -> Character { Character(UnicodeScalar(UInt32((n * 104729 + Int(seed)) % 1000 < Int(o.finalError * 1000) ? 0x3400 : 0x4E00) + UInt32(n))!) }
++    func check(_ what: String) {
++        let now = Double(step) / 10
++        let spans = track.list.spans
++        var visible = Set<Int>(), dup: [Int] = []
++        for s in spans { for c in s.text { if let n = number(c) { visible.insert(n); if talk.letters[n].end < confirmed - 0.3 { dup.append(n) } } } }
++        for (a, b) in zip(spans, spans.dropFirst()) where a.start > b.start { rep.unsorted += 1 }
++        for s in spans where s.start < 0 || s.end < s.start { rep.badTimes += 1 }
++        if o.trace, now > 30, now < 45 { print(String(format: "TRACE t=%.1f 確定=%.1f %@ 流れ %d %@", now, confirmed, what, made.value.count, spans.map { s in String(format: "%.1f-%.1f[%@]", s.start, s.end, s.text.compactMap(number).map { String(format: "%.0f", talk.letters[$0].start) }.reduce(into: [String]()) { if $0.last != $1 { $0.append($1) } }.joined(separator: ",")) }.joined(separator: " "))) }
++        if dup.count >= 3 {
++            rep.dupSteps += 1; dupRun += 1
++            if dupRun == 1 { rep.dupEvents += 1; if rep.examples.count < 4 { rep.examples.append(String(format: "seed %d t=%.1f 確定=%.1f %@ 二重 %d 字（字の時刻 %.1f〜%.1f）", seed, now, confirmed, what, dup.count, talk.letters[dup.min()!].start, talk.letters[dup.max()!].end)) } }
++            rep.dupLetters = max(rep.dupLetters, dup.count); rep.longestDup = max(rep.longestDup, dupRun)
++        } else { dupRun = 0 }
++        for n in seen where !visible.contains(n) && talk.letters[n].start > confirmed + 0.3 {
++            missing[n, default: 0] += 1
++            if missing[n]! >= 20, counted.insert(n).inserted { rep.lost += 1; if rep.lostExamples.count < 3 { rep.lostExamples.append(String(format: "消えた seed %d t=%.1f 確定=%.1f 字の時刻 %.1f 行 %@", seed, now, confirmed, talk.letters[n].start, spans.map { String(format: "%.1f-%.1f(%d)", $0.start, $0.end, $0.text.count) }.joined(separator: " "))) } }
++        }
++        for n in visible { missing[n] = 0 }
++        seen.formUnion(visible)
++        rep.maxPieces = max(rep.maxPieces, track.kept.pieces); rep.maxVoices = max(rep.maxVoices, track.kept.voices)
++    }
++    while Double(step) / 10 < talk.length {
++        let now = Double(step) / 10
++        track.append(talk.isVoice(now + 0.05) ? voice : silent)
++        await settle()
++        let streams = made.value
++        if streams.count != streamIndex { streamIndex = streams.count; segment = -1 }
++        if let s = streams.last, !s.stopped.value, s.count.value > 0 {
++            let t = now + 0.1, offset = t - Double(s.count.value) / Double(rate)
++            if segment < 0 { segment = offset }
++            if step % 4 == 0 {
++                let head = t - 0.3
++                func words(_ from: Double, _ to: Double) -> [TimedText] {
++                    let ns = talk.letters.indices.filter { talk.letters[$0].start >= from - 0.01 && talk.letters[$0].end <= to }
++                    guard !ns.isEmpty else { return [] }
++                    return stride(from: 0, to: ns.count, by: 3).enumerated().map { k, i in
++                        let part = ns[i..<min(i + 3, ns.count)]
++                        return TimedText(text: String(part.map(apple)), start: (k == 0 ? from : talk.letters[ns[i - 1]].end) - offset, end: talk.letters[part.last!].end - offset)
++                    }
++                }
++                // 話し終わった文を、もう書き直されない結果にする
++                if let sentence = talk.sentences.last(where: { talk.letters[$0.upperBound - 1].end < head - 0.8 && talk.letters[$0.upperBound - 1].end > segment + 0.01 }), g.chance(o.finalEvery) {
++                    let e = talk.letters[sentence.upperBound - 1].end, w = words(segment, e)
++                    if !w.isEmpty { s.result(LiveSpeechResult(start: segment - offset, end: e - offset, words: w, isFinal: true)) }
++                    segment = e
++                } else {
++                    var w = words(segment, head)
++                    if o.longWord, let f = w.first, let l = w.last { w = [TimedText(text: w.map(\.text).joined(), start: f.start, end: l.end)] }
++                    if let l = w.last { s.result(LiveSpeechResult(start: segment - offset, end: l.end, words: w, isFinal: false)) }
++                }
++                await settle()
++                check("結果")
++            }
++        }
++        while !o.noFinal, si < sections.count, sections[si].at <= now {
++            let s = sections[si]
++            si += 1
++            confirmed = s.cut
++            track.confirm(until: s.cut, text: String(s.letters.map(final)))
++            check("確定")
++        }
++        if o.toggles, g.chance(0.02) { track.isNeeded.toggle() }
++        if o.breaks, g.chance(0.004) { made.value.last?.end(); await settle() }
++        step += 1
++    }
++    rep.leftover = o.noFinal ? 0 : track.list.spans.count
++    return rep
++}
++
++@MainActor
++@Suite(.serialized) struct ReviewLive2Tests {
++    private func configs() -> [(String, SimOptions)] {
++        var configs: [(String, SimOptions)] = []
++        configs.append(("語ごと 誤り5%", { var o = SimOptions(); o.longWord = false; return o }()))
++        configs.append(("1語 誤り0%", { var o = SimOptions(); o.appleError = 0; o.finalError = 0; return o }()))
++        configs.append(("1語 誤り5%", SimOptions()))
++        configs.append(("1語 誤り20%", { var o = SimOptions(); o.appleError = 0.2; o.finalError = 0.2; return o }()))
++        configs.append(("1語 誤り35%", { var o = SimOptions(); o.appleError = 0.35; o.finalError = 0.35; return o }()))
++        configs.append(("1語 Appleの確定が遅い", { var o = SimOptions(); o.finalEvery = 0.03; return o }()))
++        configs.append(("1語 確定10秒区切り", { var o = SimOptions(); o.maxSection = 10; return o }()))
++        configs.append(("1語 続けて話す", { var o = SimOptions(); o.longPauses = 0.05; return o }()))
++        configs.append(("1語 切り替え", { var o = SimOptions(); o.toggles = true; return o }()))
++        configs.append(("1語 止まる", { var o = SimOptions(); o.breaks = true; return o }()))
++        configs.append(("1語 確定なし", { var o = SimOptions(); o.noFinal = true; return o }()))
++        return configs
++    }
++
++    private func report(_ only: [String]) async {
++        for (name, o) in configs() where only.contains(name) {
++            var total = SimReport()
++            for seed in 1...8 {
++                let r = await simulate(UInt64(seed), o)
++                total.dupSteps += r.dupSteps; total.dupEvents += r.dupEvents; total.dupLetters = max(total.dupLetters, r.dupLetters); total.longestDup = max(total.longestDup, r.longestDup)
++                total.lost += r.lost; total.letters += r.letters; total.unsorted += r.unsorted; total.badTimes += r.badTimes; total.leftover += r.leftover
++                total.maxPieces = max(total.maxPieces, r.maxPieces); total.maxVoices = max(total.maxVoices, r.maxVoices); total.examples += r.examples + r.lostExamples
++            }
++            print("FUZZ \(name): 二重 \(total.dupEvents) 回 最大 \(total.dupLetters) 字 最長 \(total.longestDup) 回分 / 2秒以上消えた字 \(total.lost)/\(total.letters) / 逆順 \(total.unsorted) 時刻 \(total.badTimes) 残り \(total.leftover) / pieces \(total.maxPieces) voices \(total.maxVoices)")
++            for e in total.examples.prefix(8) { print("   ", e) }
++        }
++    }
++
++    @Test func traceBreaks() async { var o = SimOptions(); o.breaks = true; o.trace = true; _ = await simulate(1, o) }
++    @Test func fuzzLate() async { await report(["1語 Appleの確定が遅い"]) }
++    @Test func fuzzBreaks() async { await report(["1語 止まる"]) }
++    @Test func fuzzToggles() async { await report(["1語 切り替え"]) }
++
++    /// Apple が A を先に確定し、B C が 1 語で届いているときに、A B の確定の文が届く
++    @Test func finalCoversMoreThanTheLongWord() async throws {
++        let made = Locked<[SimStream]>([])
++        var id = 0
++        let track = StreamDraftTrack(from: 0, isUnspaced: true, makeID: { id += 1; return id }, make: { r, e in let s = SimStream(r, e); made.withLock { $0.append(s) }; return s })
++        track.append(tone(0.2, 6 * rate) + [Float](repeating: 0.0001, count: rate / 2) + tone(0.2, 5 * rate) + [Float](repeating: 0.0001, count: rate / 2) + tone(0.2, 6 * rate))
++        for _ in 0..<100 where made.value.isEmpty { try await Task.sleep(for: .milliseconds(5)) }
++        let s = made.value[0]
++        let a = "自爆テロ犯は首相に向けて発砲したが球はそれた。", b = "ノルマン人が英国を征服したことが影響した。", c = "魚と肉の値段が上がって困っている人が多い"
++        s.result(LiveSpeechResult(start: 0, end: 6, words: [TimedText(text: a, start: 0, end: 6)], isFinal: true))
++        s.result(LiveSpeechResult(start: 6, end: 18, words: [TimedText(text: b + c, start: 6, end: 18)], isFinal: false))
++        try await Task.sleep(for: .milliseconds(100))
++        track.confirm(until: 11.75, text: a + b)
++        print("COVER 確定: \(a + b) / 仮: \(track.list.spans.map(\.text))")
++    }
++
++    /// 隠していた間にたまった区間を、新しいほうから認識したときの並び
++    @Test func localOrder() throws {
++        var id = 0
++        var track = LocalDraftTrack(from: 0) { id += 1; return id }
++        let quiet = [Float](repeating: 0.0001, count: 2 * rate)
++        track.append(tone(0.2, rate) + quiet + tone(0.3, rate) + quiet + tone(0.4, rate))
++        for text in ["三つ目", "二つ目", "一つ目"] { let r = track.request(); track.receive(text, for: try #require(r)) }
++        print("ORDER \(track.list.spans.map { "\($0.text)@\(String(format: "%.1f", $0.start))" })")
++    }
++
++    /// 1 語の仮の結果が 20 秒より前から続いているときに、隠して戻す
++    @Test func longDraftSurvivesHiding() async throws {
++        let made = Locked<[SimStream]>([])
++        var id = 0
++        let track = StreamDraftTrack(from: 0, isUnspaced: true, makeID: { id += 1; return id }, make: { r, e in let s = SimStream(r, e); made.withLock { $0.append(s) }; return s })
++        track.append(tone(0.2, 26 * rate))
++        for _ in 0..<100 where made.value.isEmpty { try await Task.sleep(for: .milliseconds(5)) }
++        made.value[0].result(LiveSpeechResult(start: 0, end: 25, words: (0..<25).map { TimedText(text: "語\($0)、", start: Double($0), end: Double($0 + 1)) }, isFinal: false))
++        try await Task.sleep(for: .milliseconds(100))
++        print("REPRO 隠す前: \(track.list.spans.map(\.text).joined())")
++        track.isNeeded = false
++        track.append(tone(0.2, rate))
++        track.isNeeded = true
++        for _ in 0..<100 where made.value.count < 2 { try await Task.sleep(for: .milliseconds(5)) }
++        made.value[1].result(LiveSpeechResult(start: 0, end: 1, words: [TimedText(text: "語7、", start: 0, end: 1)], isFinal: false))
++        try await Task.sleep(for: .milliseconds(100))
++        print("REPRO 戻した後の初めの結果: \(track.list.spans.map(\.text).joined())")
++    }
++
++    /// この Mac のモデルの側に、認識・確定・止める、をでたらめな順で流す
++    @Test func fuzzLocal() {
++        var dup = 0, longest = 0, lost = 0, letters = 0, order = 0, unread = 0, times = 0, maxWait = 0.0, notes: [String] = []
++        for seed in 1...24 {
++            var g = RNG(s: UInt64(seed) &+ 99)
++            let talk = Talk(&g, seconds: 200, longPauses: 0.4), error = [0, 0.05, 0.15][seed % 3]
++            letters += talk.letters.count
++            var id = 0, track = LocalDraftTrack(from: 0) { id += 1; return id }
++            var sections = talk.sections(max: 20).map { (cut: $0.cut, letters: $0.letters, at: $0.at + 3 + g.d(0.5, 3)) }
++            for i in sections.indices.dropFirst() { sections[i].at = max(sections[i].at, sections[i - 1].at + 0.2) }
++            let voice = tone(0.2, 1600), silent = [Float](repeating: 0.0001, count: 1600)
++            var si = 0, confirmed = 0.0, needed = true, inflight: (LocalDraftTrack.Request, Int)?, run = 0, shownAt = 0, seen = Set<Int>(), missing: [Int: Int] = [:], gone = Set<Int>()
++            func char(_ n: Int, _ salt: Int, _ alt: UInt32) -> Character { Character(UnicodeScalar((((n * 7919 + salt) % 1000 < Int(error * 1000)) ? alt : 0x4E00) + UInt32(n))!) }
++            for step in 0..<Int(talk.length * 10) {
++                let now = Double(step) / 10
++                track.append(talk.isVoice(now + 0.05) ? voice : silent)
++                if g.chance(needed ? 0.006 : 0.02) { needed.toggle(); shownAt = step }
++                if let (r, at) = inflight, at <= step {
++                    let from = Double(r.range.lowerBound) / 16000, to = Double(r.range.upperBound) / 16000
++                    track.receive(String(talk.letters.indices.filter { (talk.letters[$0].start + talk.letters[$0].end) / 2 >= from && (talk.letters[$0].start + talk.letters[$0].end) / 2 < to }.map { char($0, step, 0xAC00) }), for: r)
++                    inflight = nil
++                }
++                while si < sections.count, sections[si].at <= now {
++                    confirmed = sections[si].cut
++                    track.confirm(until: confirmed, text: String(sections[si].letters.map { char($0, 5, 0x3400) }))
++                    si += 1
++                }
++                if needed, inflight == nil, step % 5 == 0, let r = track.request() { inflight = (r, step + Int(g.d(2, 8))) }
++                let spans = track.list.spans.sorted { $0.start < $1.start }
++                if spans != track.list.spans { order += 1 }
++                let shown = spans.flatMap { $0.text.compactMap(number) }, visible = Set(shown)
++                for s in spans where s.start < 0 || s.end < s.start - 0.001 { times += 1 }
++                let old = visible.filter { talk.letters[$0].end < confirmed - 0.4 }
++                if old.count >= 3 { run += 1; if run == 15, notes.count < 6 { notes.append(String(format: "seed %d t=%.1f 確定=%.1f 二重 %d 字が 1.5 秒", seed, now, confirmed, old.count)) }; dup += run == 15 ? 1 : 0; longest = max(longest, run) } else { run = 0 }
++                if shown.count - visible.count >= 3, notes.count < 6 { notes.append(String(format: "seed %d t=%.1f 仮どうしで %d 字が二重", seed, now, shown.count - visible.count)) }
++                for n in seen where !visible.contains(n) && talk.letters[n].start > confirmed + 0.4 { missing[n, default: 0] += 1; if missing[n]! == 30, gone.insert(n).inserted { lost += 1 } }
++                for n in visible { missing[n] = 0 }
++                seen.formUnion(visible)
++                // 必要になって 12 秒たっても、話し終わった文が出ていない
++                if needed, step - shownAt > 120 {
++                    let late = talk.letters.indices.filter { talk.letters[$0].start > max(confirmed + 0.4, Double(shownAt) / 10) && talk.letters[$0].end < now - 12 && !visible.contains($0) }
++                    if late.count >= 4 { unread += 1; maxWait = max(maxWait, now - talk.letters[late[0]].end) }
++                }
++            }
++        }
++        print("FUZZ この Mac: 1.5 秒以上の二重 \(dup) 回 最長 \(longest) / 消えた字 \(lost)/\(letters) / 並びが時刻順でない \(order) / 時刻 \(times) / 12 秒出ない \(unread) 最長 \(maxWait)")
++        for n in notes { print("   ", n) }
++    }
++
++    /// 相手の側に小さな音だけがあるとき、門が閉じている割合
++    @Test func gateShare() {
++        func share(_ old: Bool, _ make: (inout RNG, Int) -> Float) -> Double {
++            var g = RNG(s: 7), gate = LiveEchoGate(), closed = 0, total = 0
++            var system: [Float] = (0..<(120 * rate)).map { make(&g, $0) }
++            if old { // 前の決め方（-50 dBFS だけ）と同じにするため、線より小さい枠を 0 にする
++                for i in stride(from: 0, to: system.count - 160, by: 160) where LiveVoice.level(system[i..<i + 160]) <= -50 { for j in i..<i + 160 { system[j] = 0 } }
++            }
++            for at in stride(from: 0, to: system.count, by: 1600) {
++                gate.hear(Array(system[at..<at + 1600]))
++                var mic = [Float](repeating: 0.1, count: 1600)
++                let from = at - 1600
++                if from < 0 { continue }
++                gate.close(&mic, at: from)
++                closed += mic.filter { $0 == 0 }.count; total += 1600
++            }
++            return Double(closed) / Double(total)
++        }
++        func db(_ x: Double) -> Float { Float(pow(10, x / 20)) }
++        func noise(_ g: inout RNG) -> Float { Float(g.d(-1, 1)) * 1.732 }
++        var cases: [(String, (inout RNG, Int) -> Float)] = []
++        cases.append(("一定の雑音 -52", { g, _ in db(-52) * noise(&g) }))
++        cases.append(("一定の雑音 -48", { g, _ in db(-48) * noise(&g) }))
++        for level in [-52.0, -54, -58] {
++            cases.append(("0.5 秒ごとに鳴って消える音楽 \(level)", { _, i in let t = Double(i) / 16000; return db(level) * 1.414 * Float(sin(t * 2764) * exp(-3 * t.truncatingRemainder(dividingBy: 0.5)) * 1.7) }))
++        }
++        cases.append(("ゆっくり揺れる音楽 平均 -53（±6 dB、4 秒）", { _, i in let t = Double(i) / 16000; return db(-53 + 6 * sin(t * 1.57)) * 1.414 * Float(sin(t * 2764)) }))
++        cases.append(("ざわざわした部屋 -54（0.3 秒ごとに ±6 dB）", { g, i in let k = Double((i / 4800 * 7919) % 13) - 6; return db(-54 + k) * noise(&g) }))
++        cases.append(("キーの音 -52、1 秒に 4 回、各 60 ミリ秒", { g, i in i % 4000 < 960 ? db(-52) * noise(&g) : db(-75) * noise(&g) }))
++        cases.append(("呼吸 -54、3 秒ごとに 1 秒", { g, i in i % 48000 < 16000 ? db(-54) * noise(&g) : db(-70) * noise(&g) }))
++        for (name, make) in cases { print(String(format: "GATE %@: 前 %.0f%% → 今 %.0f%%", name, share(true, make) * 100, share(false, make) * 100)) }
++    }
++
++    private struct Line: Codable { var start: Double, end: Double, text: String }
++    private struct Heard: Codable { var at: Double, offset: Double, start: Double, end: Double, isFinal: Bool, words: [[String]] }
++    private static var names: [String] { ProcessInfo.processInfo.environment["REVIEW_NAMES"]?.split(separator: ",").map(String.init) ?? ["data/others", "data/me", "data2/others", "data2/me"] }
++
++    /// 本物の Apple の認識に、作った会話を実際の速さで流し、届いた結果を時刻つきで残す
++    @Test(.enabled(if: ProcessInfo.processInfo.environment["REVIEW_RECORD"] != nil)) func recordApple() async throws {
++        let root = ProcessInfo.processInfo.environment["REVIEW_DATA"]!, out = ProcessInfo.processInfo.environment["REVIEW_RECORD"]!
++        await withTaskGroup(of: Void.self) { group in
++            for name in Self.names {
++                group.addTask {
++                    do {
++                        let file = try AVAudioFile(forReading: URL(fileURLWithPath: root + "/" + name + ".wav"))
++                        let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(file.length))!
++                        try file.read(into: buffer)
++                        let samples = Array(UnsafeBufferPointer(start: buffer.floatChannelData![0], count: Int(buffer.frameLength)))
++                        let heard = Locked<[Heard]>([]), began = Locked(ContinuousClock.now)
++                        let stream = try await AppleLiveStream.make("ja-JP", vocabulary: [], onResult: { r in
++                            let at = (ContinuousClock.now - began.value) / .seconds(1)
++                            heard.withLock { $0.append(Heard(at: at, offset: 0, start: r.start, end: r.end, isFinal: r.isFinal, words: r.words.map { [$0.text, String($0.start), String($0.end)] })) }
++                        }, onEnd: {})
++                        let start = ContinuousClock.now
++                        began.value = start
++                        for i in stride(from: 0, to: samples.count, by: 1600) {
++                            stream.append(Array(samples[i..<min(i + 1600, samples.count)]))
++                            try await Task.sleep(until: start + .seconds(Double(i + 1600) / 16000))
++                        }
++                        try await Task.sleep(for: .seconds(3))
++                        stream.stop()
++                        try JSONEncoder().encode(heard.value).write(to: URL(fileURLWithPath: out + "/" + name.replacingOccurrences(of: "/", with: "-") + ".json"))
++                        print("REPRO \(name): 結果 \(heard.value.count)、もう変わらない結果 \(heard.value.filter(\.isFinal).count)")
++                    } catch { print("REPRO \(name) 失敗 \(error)") }
++                }
++            }
++        }
++    }
++
++    /// 残した結果を、確定の文の届き方を変えて流し直す。確定の文は、正しい文を区間ごとにつないだもの
++    @Test(.enabled(if: ProcessInfo.processInfo.environment["REVIEW_REPLAY"] != nil)) func replayApple() async throws {
++        let root = ProcessInfo.processInfo.environment["REVIEW_DATA"]!, dir = ProcessInfo.processInfo.environment["REVIEW_REPLAY"]!
++        func letters(_ t: String) -> [Character] { t.filter { $0.isLetter || $0.isNumber }.map { $0 } }
++        func common(_ a: [Character], _ b: [Character]) -> (Int, String) {
++            var best = 0, end = 0, row = [Int](repeating: 0, count: b.count + 1)
++            for i in a.indices { var diagonal = 0; for j in b.indices { let old = row[j + 1]; row[j + 1] = a[i] == b[j] ? diagonal + 1 : 0; if row[j + 1] > best { (best, end) = (row[j + 1], i + 1) }; diagonal = old } }
++            return (best, String(a[(end - best)..<end]))
++        }
++        for name in Self.names {
++            let heard = try JSONDecoder().decode([Heard].self, from: Data(contentsOf: URL(fileURLWithPath: dir + "/" + name.replacingOccurrences(of: "/", with: "-") + ".json")))
++            let lines = try JSONDecoder().decode([Line].self, from: Data(contentsOf: URL(fileURLWithPath: root + "/" + name + ".json")))
++            let file = try AVAudioFile(forReading: URL(fileURLWithPath: root + "/" + name + ".wav")), buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(file.length))!
++            try file.read(into: buffer)
++            let samples = Array(UnsafeBufferPointer(start: buffer.floatChannelData![0], count: Int(buffer.frameLength)))
++            for limit in [10.0, 20.0] {
++                var events = 0, steps = 0, all = 0, seconds = 0.0, notes: [String] = [], runs = 0
++                for seed in 1...20 {
++                    var g = RNG(s: UInt64(seed)); runs += 1
++                    // 区間: 1.5 秒の間か、上限の長さの前の文の切れ目で区切る
++                    var sections: [(cut: Double, text: String, at: Double)] = [], from = 0
++                    // 会議のどこから区間が始まるかは決まっていないので、上限の後半のどの文の切れ目で区切るかも変える
++                    while from < lines.count {
++                        var last = from
++                        while last + 1 < lines.count, lines[last + 1].start - lines[last].end < 1.5 { last += 1 }
++                        if lines[last].end - lines[from].start <= limit {
++                            sections.append((lines[last].end + 0.5, lines[from...last].map(\.text).joined(), lines[last].end + 1.5 + g.d(0.3, 3)))
++                            from = last + 1
++                            continue
++                        }
++                        let choices = (from...last).filter { lines[$0].end - lines[from].start <= limit && lines[$0].end - lines[from].start >= limit / 2 }
++                        let cut = choices.randomElement(using: &g) ?? from
++                        let first = seed % 2 == 0 && sections.isEmpty ? from : cut
++                        sections.append((lines[first].end + 0.15, lines[from...first].map(\.text).joined(), max(lines[from].start + limit, lines[first].end) + g.d(0.3, 3)))
++                        from = first + 1
++                    }
++                    for i in sections.indices.dropFirst() { sections[i].at = max(sections[i].at, sections[i - 1].at + 0.2) }
++                    let made = Locked<[SimStream]>([])
++                    var id = 0
++                    let track = StreamDraftTrack(from: 0, isUnspaced: true, makeID: { id += 1; return id }, make: { r, e in let s = SimStream(r, e); made.withLock { $0.append(s) }; return s })
++                    var hi = 0, si = 0, final = "", isDouble = false, since = 0.0, cut = 0.0
++                    func check(_ now: Double, _ what: String) {
++                        all += 1
++                        let draft = track.list.spans.map(\.text).joined(), (n, text) = common(letters(draft), Array(letters(final).suffix(120)))
++                        if n >= 5 { steps += 1 }
++                        if n >= 5, !isDouble { events += 1; since = now; if notes.count < 5 { notes.append(String(format: "seed %d t=%.1f 確定=%.1f %@「%@」仮: %@", seed, now, cut, what, text, draft)) } }
++                        if n < 5, isDouble { seconds += now - since }
++                        isDouble = n >= 5
++                    }
++                    for step in 0..<780 {
++                        let now = Double(step + 1) / 10, i = step * 1600
++                        track.append(i < samples.count ? Array(samples[i..<min(i + 1600, samples.count)]) : [Float](repeating: 0, count: 1600))
++                        if step == 0 { for _ in 0..<200 where made.value.isEmpty { try await Task.sleep(for: .milliseconds(2)) } }
++                        var isNew = false
++                        while hi < heard.count, heard[hi].at <= now {
++                            let h = heard[hi]; hi += 1; isNew = true
++                            made.value[0].result(LiveSpeechResult(start: h.start, end: h.end, words: h.words.map { TimedText(text: $0[0], start: Double($0[1])!, end: Double($0[2])!) }, isFinal: h.isFinal))
++                            await settle()
++                        }
++                        if isNew { check(now, "結果") }
++                        while si < sections.count, sections[si].at <= now { final += sections[si].text; cut = sections[si].cut; track.confirm(until: cut, text: sections[si].text); si += 1; check(now, "確定") }
++                    }
++                }
++                print(String(format: "FUZZ 本物の結果 %@ 上限 %.0f 秒: %d 通りで 二重 %d 回、合計 %.1f 秒（%d/%d 回分）", name, limit, runs, events, seconds, steps, all))
++                for n in notes { print("   ", n) }
++            }
++        }
++    }
++
++    /// 認識が止まって作り直した後、新しい認識の「もう変わらない結果」が届くと、前の認識の仮の文が消えるか
++    @Test func draftsOfTheStoppedRecognizer() async throws {
++        let made = Locked<[SimStream]>([])
++        var id = 0
++        let track = StreamDraftTrack(from: 0, isUnspaced: true, makeID: { id += 1; return id }, make: { r, e in let s = SimStream(r, e); made.withLock { $0.append(s) }; return s })
++        track.retryDelay = { _ in 1 }
++        track.append(tone(0.2, 6 * rate))
++        for _ in 0..<100 where made.value.isEmpty { try await Task.sleep(for: .milliseconds(5)) }
++        made.value[0].result(LiveSpeechResult(start: 0, end: 5, words: [TimedText(text: "資料は私が明日までに作ります", start: 0, end: 5)], isFinal: false))
++        try await Task.sleep(for: .milliseconds(50))
++        made.value[0].end()
++        try await Task.sleep(for: .milliseconds(50))
++        for _ in 0..<5 { track.append(tone(0.2, rate)) }
++        for _ in 0..<100 where made.value.count < 2 { try await Task.sleep(for: .milliseconds(5)) }
++        made.value[1].result(LiveSpeechResult(start: 0, end: 2, words: [TimedText(text: "次の議題です", start: 0, end: 2)], isFinal: false))
++        try await Task.sleep(for: .milliseconds(50))
++        print("REPRO 作り直した後: \(track.list.spans.map(\.text))")
++        made.value[1].result(LiveSpeechResult(start: 0, end: 2, words: [TimedText(text: "次の議題です。", start: 0, end: 2)], isFinal: true))
++        try await Task.sleep(for: .milliseconds(50))
++        print("REPRO もう変わらない結果が届いた後: \(track.list.spans.map(\.text))")
++    }
++
++    /// 語の終わりが、声の始まりより 0.3 秒以内だけ早い（実際の Apple の結果で起きた並び）
++    @Test func aWordThatEndsJustBeforeItsVoice() async throws {
++        let made = Locked<[SimStream]>([])
++        var id = 0
++        let track = StreamDraftTrack(from: 0, isUnspaced: true, makeID: { id += 1; return id }, make: { r, e in let s = SimStream(r, e); made.withLock { $0.append(s) }; return s })
++        track.append([Float](repeating: 0.0001, count: 20 * rate) + tone(0.2, rate))
++        for _ in 0..<100 where made.value.isEmpty { try await Task.sleep(for: .milliseconds(5)) }
++        track.confirm(until: 5, text: nil)
++        made.value[0].result(LiveSpeechResult(start: 2, end: 19.85, words: [TimedText(text: "病院", start: 2, end: 19.85)], isFinal: false))
++        try await Task.sleep(for: .milliseconds(50))
++        print("REPRO 声は 20.0 秒から、確定は 5 秒まで: \(track.list.spans.map { "\($0.text)@\($0.start)" })")
++        track.confirm(until: 15, text: nil)
++        print("REPRO 確定が 15 秒まで進むと: \(track.list.spans.map { "\($0.text)@\($0.start)" })")
++    }
++}

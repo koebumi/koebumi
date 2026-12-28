@@ -1,0 +1,450 @@
+diff --git a/Sources/Koebumi/Meeting/WindowProbe/MeetingWindowProbe.swift b/Sources/Koebumi/Meeting/WindowProbe/MeetingWindowProbe.swift
+index d461f91..80561aa 100644
+--- a/Sources/Koebumi/Meeting/WindowProbe/MeetingWindowProbe.swift
++++ b/Sources/Koebumi/Meeting/WindowProbe/MeetingWindowProbe.swift
+@@ -1,5 +1,6 @@
+ import AppKit
+ import Foundation
++let MUT = ProcessInfo.processInfo.environment["MUT"] ?? ""
+ 
+ /// 会議の画面を記録するもの。録音の側からは、始めることと止めることだけができ、結果も失敗も受け取らない
+ protocol MeetingWindowProbing: AnyObject, Sendable {
+@@ -353,6 +354,7 @@ final class MeetingWindowProbe: MeetingWindowProbing, @unchecked Sendable {
+             guard !isStopped.value, let windows = sources.tree.windows(process.pid) else { continue }
+             // 一覧にないだけでは、閉じたとは言えない。要素がなくなるまで聞き続ける
+             for window in tracked.values where window.process == process && window.isListed != windows.contains(window.window) {
++                if MUT == "1" { forget(window.window); continue }
+                 tracked[window.window]?.isListed.toggle()
+                 tracked[window.window]?.asksAgainAt = -.infinity
+                 if let status = window.status { note(window.window, status.state, status.reason) }
+@@ -415,7 +417,7 @@ final class MeetingWindowProbe: MeetingWindowProbing, @unchecked Sendable {
+ 
+     /// 別のデスクトップにあって返事もないウインドウに、続けて聞かない
+     private func rest(_ window: inout Tracked) {
+-        if !window.isListed { window.asksAgainAt = sources.clock() + 2 }
++        if !window.isListed, MUT != "7" { window.asksAgainAt = sources.clock() + 2 }
+     }
+ 
+     private func place(app: String, title: String) -> Place? {
+@@ -453,21 +455,22 @@ final class MeetingWindowProbe: MeetingWindowProbing, @unchecked Sendable {
+             case .value(let url):
+                 tracked[element]?.noAddressSince = nil
+                 guard isSame(url) else { return .changed }
+-            case .gone: return .gone
++            case .gone: return MUT == "3" ? .unknown(.noAnswer) : .gone
+             case .busy: return .unknown(.noAnswer)
+             case .missing:
+                 // 少しの間だけなくなることがある。続くなら、ページの URL で確かめる
++                if MUT == "2" { return .changed }
+                 let since = window.noAddressSince ?? sources.clock()
+                 tracked[element]?.noAddressSince = since
+                 guard sources.clock() - since >= 5 else { return .unknown(.noAddress) }
+-                if let other = checkPage(window, isSame) { return other }
++                if MUT != "9", let other = checkPage(window, isSame) { return other }
+             }
+             // ページの要素は、裏のタブに移っても、別のページに移っても読める
+             guard let root = window.root else { break }
+             switch sources.tree.read(root) {
+             case .node(let node, _):
+                 guard node.url != nil else { return .unknown(.noAddress) }
+-                guard isSame(node.url) else { return .changed }
++                guard MUT == "13" || isSame(node.url) else { return .changed }
+             case .gone: return .changed
+             case .busy, .skipped: return .unknown(.noAnswer)
+             }
+@@ -590,7 +593,7 @@ final class MeetingWindowProbe: MeetingWindowProbing, @unchecked Sendable {
+             let result = search.step(hasTime: { sources.clock() < end && !isStopped.value }, read: sources.tree.read) { $0.url.flatMap(MeetingWindowRules.meetingPage) == place.page }
+             window.search = nil
+             switch result {
+-            case .found(let page, _): window.setRoot(page, sources.limits)
++            case .found(let page, _): window.setRoot(MUT == "6" ? element : page, sources.limits)
+             case .none: hasContent = false
+             case .more: window.search = search
+             }
+@@ -630,7 +633,7 @@ final class MeetingWindowProbe: MeetingWindowProbing, @unchecked Sendable {
+         let spent = sources.clock() - start
+         tracked[element] = window
+         if before == .meeting {
+-            let after = check(element)
++            let after = MUT == "4" ? .meeting : check(element)
+             if let reason = after.reason {
+                 log.value?.append([skipped(.discardedTree, reason, at: time, window: window.number)])
+                 close(element, reason)
+@@ -639,7 +642,7 @@ final class MeetingWindowProbe: MeetingWindowProbing, @unchecked Sendable {
+             }
+             tracked[element]?.logged = info
+             log.value?.append(events)
+-            note(element, hasContent == true ? .read : .empty)
++            note(element, MUT == "14" || hasContent == true ? .read : .empty)
+         }
+         if let hasContent, place.kind != MeetingWindowKind(service: .zoom, form: .app) { ask(window.process, hasContent) }
+         return spent
+@@ -650,7 +653,7 @@ final class MeetingWindowProbe: MeetingWindowProbing, @unchecked Sendable {
+         let result = access[process, default: ProbeAccess()].observe(hasContent: hasContent, at: sources.clock()) { attribute in
+             switch sources.tree.flag(process.pid, attribute) {
+             case .value(true): return .alreadyOn
+-            case .busy: return .noAnswer
++            case .busy: return MUT == "11" ? .unavailable : .noAnswer
+             case .missing, .gone:
+                 log.value?.append([skipped(.tree, .settingUnreadable, at: now())])
+                 return .unavailable
+@@ -712,7 +715,7 @@ final class MeetingWindowProbe: MeetingWindowProbing, @unchecked Sendable {
+         waiting.value = (start, .captureStuck)
+         do {
+             let image = try await sources.camera.capture(id), ms = (sources.clock() - start) * 1000
+-            let after = await onQueue { [self] in check(window) }
++            let after = MUT == "5" ? .meeting : await onQueue { [self] in check(window) }
+             // 録音が止まった後に届いた画像は残さない
+             guard !isStopped.value else { return }
+             if let reason = after.reason { return log.append([skipped(.discardedImage, reason, at: time, window: number)]) }
+diff --git a/Sources/Koebumi/Meeting/WindowProbe/ProbeLog.swift b/Sources/Koebumi/Meeting/WindowProbe/ProbeLog.swift
+index d403f69..16789bb 100644
+--- a/Sources/Koebumi/Meeting/WindowProbe/ProbeLog.swift
++++ b/Sources/Koebumi/Meeting/WindowProbe/ProbeLog.swift
+@@ -221,6 +221,7 @@ final class ProbeLog: @unchecked Sendable {
+     }
+ 
+     static func encode(_ image: CGImage) -> Data? {
++        if ProcessInfo.processInfo.environment["FAST"] != nil { return Data([1]) }
+         let data = NSMutableData()
+         guard let destination = CGImageDestinationCreateWithData(data, UTType.heic.identifier as CFString, 1, nil) else { return nil }
+         CGImageDestinationAddImage(destination, image, [kCGImageDestinationLossyCompressionQuality: 0.7] as CFDictionary)
+diff --git a/Sources/Koebumi/Meeting/WindowProbe/ProbeReport.swift b/Sources/Koebumi/Meeting/WindowProbe/ProbeReport.swift
+index 04eef07..0cec965 100644
+--- a/Sources/Koebumi/Meeting/WindowProbe/ProbeReport.swift
++++ b/Sources/Koebumi/Meeting/WindowProbe/ProbeReport.swift
+@@ -196,7 +196,7 @@ struct ProbeReport {
+                 if let status = event.status { windows[number]!.statuses.append((event.t, .infinity, status)) }
+             case .closed:
+                 // 理由がなければ、ウインドウそのものがなくなった
+-                if event.reason == nil, let last = windows[number]!.statuses.indices.last { windows[number]!.statuses[last].end = event.t }
++                if MUT != "12", event.reason == nil, let last = windows[number]!.statuses.indices.last { windows[number]!.statuses[last].end = event.t }
+                 for id in nodes[number].map({ $0.keys.sorted() }) ?? [] { set(id, nil, number, event.t) }
+                 windows[number]!.closed.append(event)
+                 windows[number]!.reading.append(event)
+@@ -346,7 +346,7 @@ struct ProbeReport {
+             }
+         }
+         // 中身が出ていない間に印がないのは、見えていないだけ
+-        for (start, end, status) in window.statuses where status.state == .empty {
++        for (start, end, status) in window.statuses where status.state == .empty && MUT != "8" {
+             for i in Int(start / ProbeCorrelation.step)..<Int(end / ProbeCorrelation.step) + 1 where isRead.indices.contains(i) { isRead[i] = false }
+         }
+         return isRead
+diff --git a/Sources/Koebumi/Meeting/WindowProbe/ProbeSettings.swift b/Sources/Koebumi/Meeting/WindowProbe/ProbeSettings.swift
+index 4347cdd..26ad7c4 100644
+--- a/Sources/Koebumi/Meeting/WindowProbe/ProbeSettings.swift
++++ b/Sources/Koebumi/Meeting/WindowProbe/ProbeSettings.swift
+@@ -78,7 +78,7 @@ final class ProbeSettings: @unchecked Sendable {
+                 running.contains(ProbeProcess(pid: $0.pid, bundleID: $0.bundleID, startedAt: $0.startedAt)) && !Self.turnOff($0, tree)
+             }.reversed()
+         }
+-        changed = turnOff(changed + load(me).filter { !changed.contains($0) })
++        changed = turnOff(MUT == "10" ? load(me) : changed + load(me).filter { !changed.contains($0) })
+         save(changed, me)
+         var failed = changed.count
+         // まだ動いている別の Koebumi が使っている設定は、戻さない
+diff --git a/Tests/KoebumiTests/MeetingWindowProbeTests.swift b/Tests/KoebumiTests/MeetingWindowProbeTests.swift
+index 22fd20f..098a68c 100644
+--- a/Tests/KoebumiTests/MeetingWindowProbeTests.swift
++++ b/Tests/KoebumiTests/MeetingWindowProbeTests.swift
+@@ -1482,3 +1482,299 @@ private final class Bench: @unchecked Sendable {
+         #expect(text.contains("読めなかった行: 1") && text.contains("途中で切れている") && text.contains("開けなかった画像: 1 枚") && text.contains("大きさの記録がない"))
+     }
+ }
++
++// ===== REVIEW3 (最後に戻す) =====
++private func solid(_ isMeeting: Bool) -> CGImage {
++    let c = CGContext(data: nil, width: 32, height: 32, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
++    c.setFillColor(CGColor(srgbRed: isMeeting ? 0 : 1, green: isMeeting ? 1 : 0, blue: 0, alpha: 1)); c.fill(CGRect(x: 0, y: 0, width: 32, height: 32))
++    return c.makeImage()!
++}
++private func isRed(_ url: URL) -> Bool {
++    guard let s = CGImageSourceCreateWithURL(url as CFURL, nil), let i = CGImageSourceCreateImageAtIndex(s, 0, nil) else { return false }
++    var p = [UInt8](repeating: 0, count: 4)
++    let c = CGContext(data: &p, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
++    c.draw(i, in: CGRect(x: 0, y: 0, width: 1, height: 1))
++    return p[0] > 128
++}
++
++private final class World: @unchecked Sendable {
++    let b: Bench
++    var r: SystemSeed
++    enum Tab: Int { case meet, bank, landing, teams }
++    var windows: [String] = [], current: [String: Tab] = [:], calls: Set<String> = [], gen: [String: Int] = [:], hidden: Set<String> = [], n = 0
++    var trace: [String] = []
++    init(_ seed: Int) throws { b = try Bench(); r = SystemSeed(UInt64(seed + 1)); for f in Bench.filler { b.tree.set(f, ProbeNode(role: "AXButton")) } }
++    func roll(_ k: Int) -> Int { Int(r.next() >> 7) % k }
++    func isMeeting(_ w: String) -> Bool { current[w] == .meet || (current[w] == .teams && calls.contains(w)) }
++    func page(_ w: String, _ t: Tab) -> String { "\(w)-\(t)-\(gen["\(w)\(t)"] ?? 0)" }
++    func fill(_ w: String, _ t: Tab, _ p: String) {
++        let url: String, kids: [String]
++        func text(_ s: String) -> String { let id = "\(p)-text-\(s)"; b.tree.set(id, ProbeNode(role: "AXStaticText", value: s)); return id }
++        switch t {
++        case .meet: url = "https://meet.google.com/abc-defg-hij"; kids = [text("参加者の名前")]
++        case .bank: url = "https://example.com/himitsu"; kids = [text("ひみつの残高")]
++        case .landing: url = "https://meet.google.com/landing"; kids = [text("ひみつの予定")]
++        case .teams:
++            url = "https://teams.microsoft.com/v2/"
++            if calls.contains(w) {
++                b.tree.set("\(p)-hang", ProbeNode(role: "AXButton", domID: "hangup-button")); b.tree.set("\(p)-mic", ProbeNode(role: "AXButton", domID: "microphone-button"))
++                kids = ["\(p)-hang", "\(p)-mic", text("参加者の名前")]
++            } else {
++                b.tree.state.withLock { $0.items["\(p)-hang"] = nil; $0.items["\(p)-mic"] = nil }
++                kids = [text("ひみつのチャット")]
++            }
++        }
++        b.tree.set(p, ProbeNode(role: ProbeNode.webArea, url: url, frame: rect(100, 50, 960, 600)), kids + Bench.filler)
++    }
++    func show(_ w: String, _ t: Tab) {
++        current[w] = t
++        let p = page(w, t); fill(w, t, p); alias[w] = p
++        b.tree.state.withLock {
++            $0.items[w]!.node.title = isMeeting(w) ? "会議" : "ひみつの題名"
++            $0.items[w]!.children = [p]
++            $0.documents[w] = hidden.contains(w) ? nil : $0.items[p]!.node.url
++        }
++    }
++    func open() {
++        let w = "win\(n)"; n += 1; windows.append(w)
++        b.tree.set(w, ProbeNode(role: "AXWindow", subrole: "AXStandardWindow", title: "", frame: rect(100, 50, 960, 600)))
++        let id = UInt32(100 + n)
++        b.tree.state.withLock { $0.windows[Bench.pid, default: []].append(w); $0.windowIDs[w] = id }
++        b.camera.list.withLock { $0.append(ProbeCameraWindow(id: id, size: CGSize(width: Int(id), height: 600), isOnScreen: true)) }
++        show(w, Tab(rawValue: roll(4))!)
++    }
++    func close(_ w: String, zombie: Bool) {
++        let id = b.tree.state.withLock { s -> UInt32 in
++            s.windows[Bench.pid]!.removeAll { $0 == w }
++            if !zombie { for k in s.items.keys where k == w || k.hasPrefix(w + "-") { s.items[k] = nil } }
++            return s.windowIDs[w]!
++        }
++        b.camera.list.withLock { $0.removeAll { $0.id == id } }
++        windows.removeAll { $0 == w }
++    }
++    /// 1 つ起こす
++    func act() {
++        guard let w = windows.isEmpty ? nil : windows[roll(windows.count)] else { return open() }
++        let k = roll(15)
++        trace.append("\(b.time.value):\(k):\(w)")
++        switch k {
++        case 0, 1, 2: show(w, .bank)
++        case 3, 4, 5: show(w, .meet)
++        case 6: show(w, .teams)
++        case 7: if calls.remove(w) == nil { calls.insert(w) }; if current[w] == .teams { fill(w, .teams, alias[w]!); b.tree.change(w) { $0.node.title = isMeeting(w) ? "会議" : "ひみつの題名" } }
++        case 8: b.tree.state.withLock { $0.isElsewhere.toggle() }
++        case 9: b.tree.state.withLock { if $0.windows[Bench.pid]!.contains(w) { $0.windows[Bench.pid]!.removeAll { $0 == w } } else { $0.windows[Bench.pid]!.append(w) } }
++        case 10: if hidden.remove(w) == nil { hidden.insert(w) }; b.tree.state.withLock { $0.documents[w] = hidden.contains(w) ? nil : $0.items[alias[w]!]!.node.url }
++        case 11: b.tree.state.withLock { $0.isBusy.toggle() }
++        case 12: // 再読み込み: 前の要素は消える
++            let t = current[w]!, old = alias[w]!; gen["\(w)\(t)", default: 0] += 1
++            b.tree.state.withLock { s in for key in s.items.keys where key.hasPrefix(old) { s.items[key] = nil } }
++            show(w, t)
++        case 13: close(w, zombie: roll(2) == 0); if windows.count < 2 { open() }
++        default: // 同じ要素のまま別のページへ
++            let t: Tab = [.meet, .bank, .landing][roll(3)], old = alias[w]!
++            if current[w] != .teams { fill(w, t, old); b.tree.state.withLock { $0.items[w]!.node.title = t == .meet ? "会議" : "ひみつの題名"; $0.documents[w] = hidden.contains(w) ? nil : $0.items[old]!.node.url }
++                current[w] = t }
++        }
++    }
++    var alias: [String: String] = [:]
++    func window(_ id: UInt32) -> String? { b.tree.state.withLock { s in s.windowIDs.first { $0.value == id }?.key } }
++    func calm() {
++        hidden = []
++        b.tree.state.withLock { $0.isElsewhere = false; $0.isBusy = false; $0.cost = 0.0005 }
++        if windows.isEmpty { open() }
++        let w = windows[0]
++        b.tree.state.withLock { if !$0.windows[Bench.pid]!.contains(w) { $0.windows[Bench.pid]!.append(w) } }
++        show(w, .meet)
++    }
++}
++
++@Suite struct Review3 {
++    /// mode 0: 回と回の間だけ 1: 読んでいる途中と撮っている途中にも 1 回だけ起きる 2: 撮っている間に読む側も進む・何度も起きる
++    @Test(arguments: 0..<3, [Int(ProcessInfo.processInfo.environment["PART"] ?? "0")!]) func fuzz(_ mode: Int, _ part: Int) async throws {
++        var leaks: [String: Int] = [:], dead = 0, sumErrors = 0, reportLeaks = 0, images = 0, adds = 0, first: [String: String] = [:]
++        for seed in (part * 100)..<(part * 100 + 100) {
++            let w = try World(seed * 3 + mode + 7), b = w.b
++            let bad = Locked<Set<String>>([])
++            w.open(); w.open()
++            b.camera.onCapture.value = {
++                let id = b.camera.captured.value.last!, window = w.window(id)
++                if !(window.map(w.isMeeting) ?? false) { bad.withLock { $0.insert("\(id) \(String(format: "%.3f", b.time.value))") } }
++                b.camera.image.value = solid(window.map(w.isMeeting) ?? false)
++                if mode == 1, w.roll(4) == 0 { w.act() }
++                if mode == 2, w.roll(3) == 0 { for _ in 0..<(1 + w.roll(5)) { w.act(); b.time.withLock { $0 += 0.5 }; b.probe.treeRound() } }
++            }
++            let budget = Locked(0)
++            b.tree.onRead.value = { _ in
++                if mode > 0, budget.value > 0, w.roll(12) == 0 { budget.withLock { $0 -= 1 }; w.act() }
++            }
++            b.tree.state.withLock { $0.cost = [0, 0.001, 0.01, 0.04][w.roll(4)] }
++            #expect(b.probe.open())
++            await b.run(until: 40) { _ in
++                budget.value = mode == 0 ? 0 : mode
++                if w.roll(3) == 0 { w.act() }
++            }
++            budget.value = 0; b.camera.onCapture.value = nil
++            w.calm(); b.camera.image.value = solid(true)
++            await b.run(until: 62)
++            b.finish()
++            let events = b.events
++            let raw = String(decoding: try Data(contentsOf: b.window.appendingPathComponent("events.jsonl")), as: UTF8.self)
++            for e in events {
++                func hit(_ k: String) { leaks[k, default: 0] += 1; if first[k] == nil { first[k] = "seed \(seed) t=\(e.t) w=\(e.w ?? -1) \(w.trace.filter { Double($0.split(separator: ":")[0])! > e.t - 3 && Double($0.split(separator: ":")[0])! < e.t + 3 })" } }
++                if e.window?.title?.contains("ひみつ") == true { hit("title") }
++                if let n = e.node, [n.title, n.label, n.value, n.url].contains(where: { $0?.contains("ひみつ") == true || $0?.contains("himitsu") == true || $0?.contains("landing") == true }) { hit("node") }
++                if e.k == .image { images += 1; if bad.value.contains("\(e.width!) " + String(format: "%.3f", e.t)) { hit("image") } }
++                if e.k == .add { adds += 1 }
++            }
++            _ = raw
++            if !(events.contains { $0.k == .image && $0.t > 55 } && events.contains { $0.k == .round && $0.t > 55 }) { dead += 1; if first["dead"] == nil { first["dead"] = "seed \(seed) \(w.trace.suffix(8))" } }
++            let text = try ProbeReport(b.folder).text()
++            if ["ひみつ", "himitsu", "参加者", "example", "abc-defg", "会議の名前"].contains(where: text.contains) { reportLeaks += 1 }
++            sumErrors += text.contains("秒（-") ? 1 : 0
++            // 時間の内訳
++            for line in text.split(separator: "\n") where line.hasPrefix("- 会議だと分かってからの") {
++                let numbers = line.components(separatedBy: " 秒").dropLast().compactMap { Double($0.split(whereSeparator: { !($0.isNumber || $0 == ".") }).last ?? "") }
++                if abs(numbers[0] - numbers.dropFirst().reduce(0, +)) > 0.25 { sumErrors += 1 }
++            }
++        }
++        print("REVIEW3 mode=\(mode) part=\(part) leaks=\(leaks) dead=\(dead) sum=\(sumErrors) reportLeaks=\(reportLeaks) images=\(images) adds=\(adds) first=\(first)")
++    }
++}
++
++private final class Wrap: ProbeTreeSource, @unchecked Sendable {
++    let base: FakeTree
++    var readHook: (String) -> Bool = { _ in false }, documentHook: () -> Bool = { false }
++    init(_ base: FakeTree) { self.base = base }
++    var isAllowed: Bool { true }
++    func windows(_ pid: pid_t) -> [ProbeElement]? { base.windows(pid) }
++    func read(_ e: ProbeElement) -> ProbeRead { readHook(e.raw.base as! String) ? .busy : base.read(e) }
++    func document(_ w: ProbeElement) -> ProbeAnswer<String> { documentHook() ? .busy : base.document(w) }
++    func windowID(_ w: ProbeElement) -> UInt32? { base.windowID(w) }
++    func flag(_ pid: pid_t, _ a: String) -> ProbeAnswer<Bool> { base.flag(pid, a) }
++    func setFlag(_ pid: pid_t, _ a: String, _ v: Bool) -> Bool { base.setFlag(pid, a, v) }
++}
++
++@Suite struct Review3Cases {
++    static let meet = "https://meet.google.com/abc-defg-hij"
++    func out(_ name: String, _ text: String) { print("CASE \(name): \(text)") }
++    private func brief(_ b: Bench) throws -> String {
++        let t = try ProbeReport(b.folder).text().split(separator: "\n").filter { $0.contains("見つけたウインドウ") || $0.contains("ページの中身") || $0.contains("分かってから") || $0.hasPrefix("- 画像") || $0.contains("最後まで") || $0.contains("移った") || $0.contains("捨てた") }
++        return "\n    " + t.joined(separator: "\n    ") + "\n    rounds=\(b.events.filter { $0.k == .round }.count) adds=\(b.events.filter { $0.k == .add }.count) skips=\(b.events.filter { $0.k == .skip }.count)"
++    }
++    /// 撮っている 2 秒の間に、銀行に移って戻る。読む側は銀行に移ったことを見ている
++    @Test func slowCapture() async throws {
++        let b = try Bench(); b.open(title: "Meet", url: Self.meet, content: [])
++        b.camera.onCapture.value = {
++            guard b.time.value >= 5, b.camera.shots < 1000, !b.camera.captured.value.isEmpty, b.time.value < 5.4 else { b.camera.image.value = solid(true); return }
++            b.showBank(); b.camera.image.value = solid(false)
++            b.time.withLock { $0 += 0.5 }; b.probe.treeRound()
++            b.time.withLock { $0 += 1 }; b.back(to: "page", title: "Meet")
++            b.probe.treeRound(); b.time.withLock { $0 += 0.5 }; b.probe.treeRound()
++        }
++        #expect(b.probe.open()); await b.run(until: 10); b.finish()
++        let red = b.events.filter { $0.k == .image && isRed(b.window.appendingPathComponent($0.file!)) }
++        out("slowCapture", "銀行の画像 \(red.count) 枚, closed=\(b.events.filter { $0.k == .closed }.map { "\($0.t) \($0.reason!)" }) image t=\(red.map(\.t))")
++    }
++    /// 印が、一覧にない 20 秒の間だけ更新されない
++    @Test(arguments: [false, true]) func frozenElsewhere(_ freezes: Bool) async throws {
++        let b = try Bench(); b.camera.allowed.value = false
++        b.tree.set("tile", ProbeNode(role: "AXGroup", classes: ["oZRSLe"]))
++        b.open(title: "Meet", url: Self.meet, content: ["tile"])
++        #expect(b.probe.open())
++        await b.run(until: 60) { t in
++            let away = t >= 20 && t < 50
++            b.tree.state.withLock { $0.isElsewhere = away }
++            if !(freezes && away) { b.tree.change("tile") { $0.node.classes = Int(t / 5) % 2 == 1 ? ["oZRSLe", "kssMZb"] : ["oZRSLe"] } }
++        }
++        b.finish()
++        let levels = (0..<6000).map { Float($0 / 500 % 2 == 1 ? 0.3 : 0.00001).bitPattern.littleEndian }
++        try levels.withUnsafeBytes { Data($0) }.write(to: b.window.appendingPathComponent(MeetingFiles.systemLevels))
++        out("frozenElsewhere \(freezes)", try ProbeReport(b.folder).text().split(separator: "\n").filter { $0.contains("kssMZb") || $0.contains("一覧にない") }.joined(separator: "\n    "))
++    }
++    private func wrapped(_ b: Bench, _ end: TimeInterval, _ set: (Wrap) -> Void) async -> MeetingWindowProbe {
++        let w = Wrap(b.tree); set(w); var s = b.sources; s.tree = w
++        let p = MeetingWindowProbe(folder: b.folder, now: { [time = b.time] in time.value }, sources: s)
++        #expect(p.open())
++        while b.time.value < end { let t = b.time.value; p.treeRound(); await p.imageRound(); b.time.value = max(b.time.value, t + 0.5) }
++        p.stop(); p.waitUntilFinished(); return p
++    }
++    @Test func windowReadAlwaysBusyLater() async throws {
++        let b = try Bench(); b.open(title: "Meet", url: Self.meet, content: [])
++        _ = await wrapped(b, 20) { $0.readHook = { $0 == "window" } }
++        out("windowBusy", try brief(b))
++        // ページが見つかった後から
++        let c = try Bench(); c.open(title: "Meet", url: Self.meet, content: []); let n = Locked(0)
++        _ = await wrapped(c, 20) { $0.readHook = { name in name == "window" && n.withLock { $0 += 1; return $0 > 1 } } }
++        out("windowBusyAfterFirst", try brief(c))
++    }
++    @Test func everySecondCheckIsBusy() async throws {
++        let b = try Bench(); b.open(title: "Meet", url: Self.meet, content: []); b.camera.allowed.value = false; let n = Locked(0)
++        _ = await wrapped(b, 20) { $0.documentHook = { n.withLock { $0 += 1; return $0 > 1 && $0 % 2 == 1 } } }
++        out("everySecondCheckIsBusy", try brief(b))
++    }
++    @Test func teamsWebWithoutContent() async throws {
++        for appears in [false, true] {
++            let b = try Bench()
++            b.tree.set("leave", ProbeNode(role: "AXButton", domID: "hangup-button")); b.tree.set("mic", ProbeNode(role: "AXButton", domID: "microphone-button"))
++            b.open(title: "Teams", url: "https://teams.microsoft.com/v2/", content: ["leave", "mic"])
++            if !appears { b.tree.change("page") { $0.children = [] } }
++            #expect(b.probe.open()); await b.run(until: 10)
++            b.tree.change("page") { $0.children = [] }; b.tree.state.withLock { $0.items["leave"] = nil; $0.items["mic"] = nil }
++            await b.run(until: 20); b.finish()
++            out("teamsWebWithoutContent firstAppears=\(appears)", try brief(b))
++        }
++    }
++    @Test func stuckMuteButton() async throws {
++        var dead = 0
++        for i in 0..<20 {
++            let b = try Bench(); b.camera.allowed.value = false
++            for k in ["leave\(i)", "mic\(i)"] { b.tree.set(k, ProbeNode(role: "AXButton", domID: k.hasPrefix("l") ? "hangup-button" : "microphone-button")) }
++            b.tree.set("other\(i)", ProbeNode(role: "AXButton", title: "Mute"))
++            b.open(title: "Teams", url: "https://teams.microsoft.com/v2/", content: ["leave\(i)", "mic\(i)", "other\(i)"])
++            // 5 秒たってから、参加者の行のボタンだけが返事をしなくなる
++            _ = await wrapped(b, 30) { w in w.readHook = { $0 == "other\(i)" && b.time.value > 5 } }
++            if !b.events.contains(where: { $0.k == .round && $0.t > 10 }) { dead += 1 }
++        }
++        out("stuckMuteButton", "20 回中 \(dead) 回、10 秒より後に 1 回も読めない")
++    }
++    /// ほかのアプリが真にしていた設定が、20 秒で偽になる
++    @Test(arguments: [0.0, 30.0]) func anotherAppTurnsTheSettingOff(_ contentFrom: TimeInterval) async throws {
++        let b = try Bench()
++        b.tree.state.withLock { $0.missing = ["AXManualAccessibility"]; $0.flags["AXEnhancedUserInterface"] = true; $0.needs = "AXEnhancedUserInterface" }
++        b.open(title: "Meet", url: Self.meet, content: [])
++        if contentFrom > 0 { b.tree.state.withLock { $0.needs = "never" } }
++        #expect(b.probe.open())
++        await b.run(until: 60) { t in
++            if t == 20 { b.tree.state.withLock { $0.flags["AXEnhancedUserInterface"] = false } }
++            if t == 30, contentFrom > 0 { b.tree.state.withLock { $0.needs = "AXEnhancedUserInterface" } }
++        }
++        b.finish()
++        out("anotherAppTurnsTheSettingOff \(contentFrom)", "sets=\(b.tree.state.value.sets)" + (try brief(b)))
++    }
++    /// 通話のボタンが 10 秒ごとに 0.5 秒消える、大きい Teams の木
++    @Test(arguments: [100, 5000]) func flickeringButtons(_ size: Int) async throws {
++        let b = try Bench(app: "com.microsoft.teams2"); b.camera.image.value = solid(true)
++        let many = (0..<size).map { "x\($0)" }; for x in many { b.tree.set(x, ProbeNode(role: "AXStaticText", value: x)) }
++        let groups = stride(from: 0, to: size, by: 500).map { i -> String in b.tree.set("g\(i)", ProbeNode(role: "AXGroup"), Array(many[i..<min(i + 500, size)])); return "g\(i)" }
++        b.tree.set("bar", ProbeNode(role: "AXGroup"), ["leave", "mic"])
++        b.open(title: "定例 | Microsoft Teams", content: groups + ["bar"])
++        #expect(b.probe.open())
++        await b.run(until: 100) { t in
++            let gone = t.truncatingRemainder(dividingBy: 10) == 9.5
++            for k in ["leave", "mic"] { if gone { b.tree.state.withLock { $0.items[k] = nil } } else { b.tree.set(k, ProbeNode(role: "AXButton", identifier: k == "leave" ? "hangup-button" : "microphone-button")) } }
++            b.tree.change("bar") { $0.children = gone ? [] : ["leave", "mic"] }
++        }
++        b.finish(); out("flickeringButtons \(size)", try brief(b))
++    }
++    /// 通話中に同じページでチャットへ移り、小さい通話の操作だけが残る
++    @Test func chatDuringTeamsCall() async throws {
++        let b = try Bench()
++        b.tree.set("leave", ProbeNode(role: "AXButton", title: "Leave")); b.tree.set("mic", ProbeNode(role: "AXButton", title: "Mute")); b.tree.set("chat", ProbeNode(role: "AXStaticText", value: "ひみつの話"))
++        b.open(title: "Teams", url: "https://teams.microsoft.com/v2/", content: ["leave", "mic"])
++        #expect(b.probe.open()); await b.run(until: 5)
++        b.tree.change("page") { $0.children = ["leave", "mic", "chat"] + Bench.filler }
++        await b.run(until: 10); b.finish()
++        out("chatDuringTeamsCall", "チャットの文=\(b.events.contains { $0.node?.value == "ひみつの話" }) 5 秒以後の画像=\(b.events.filter { $0.k == .image && $0.t >= 5 }.count)")
++    }
++}

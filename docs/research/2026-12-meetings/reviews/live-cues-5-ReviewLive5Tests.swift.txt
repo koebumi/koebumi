@@ -1,0 +1,225 @@
+import AppKit
+import Foundation
+import Testing
+@testable import Koebumi
+
+@MainActor
+@Suite(.serialized) struct ReviewLive5Tests {
+    init() { TestHome.use() }
+    private typealias Stage = MeetingCuesTests.Stage
+
+    private func partial(_ text: String) -> CueOutcome { CueOutcome(isQuestion: true, text: text, firstLine: 0.5) }
+    private func cue(_ id: Int, _ text: String, auto: Bool, done: Bool = true) -> MeetingCue {
+        MeetingCue(id: id, utterances: [], question: "q\(id)", request: CueRequest(kind: auto ? .automatic : .typed, context: [], utterance: "q\(id)"), state: done ? .finished : .running,
+                   outcome: CueOutcome(isQuestion: true, text: text, firstLine: 0.5, completed: done ? 1 : nil))
+    }
+    private func make(_ bench: EdgeBench, _ cues: MeetingCues, front: @escaping @MainActor () -> Bool = { false }) -> MeetingIndicatorController {
+        let meeting = Meeting(start: Date().addingTimeInterval(-60), kind: .online, stage: .recording)
+        let store = MeetingStore(preview: [(meeting, MeetingContent(utterances: EdgeDemo.utterances(3)))])
+        let controller = MeetingController(preview: .recording, meetingID: meeting.id, startedAt: meeting.start)
+        let indicator = MeetingIndicatorController(controller: controller, settings: SettingsStore(preview: AppSettings()), navigation: Navigation(), store: { store },
+                                                   dock: EdgeDock(bench.environment()), isPageInFront: front, stop: {}, open: {})
+        indicator.update()
+        let start = ContinuousClock.now
+        indicator.connect(cues, now: { start + .seconds(bench.now) })
+        return indicator
+    }
+    private func pass(_ bench: EdgeBench, _ i: MeetingIndicatorController, _ seconds: Double, _ seen: inout [Int: Double], _ trail: inout [String]) async {
+        for _ in 0..<Int(seconds * 2) {
+            if let s = i.link?.glance.shown, i.dock.state.shown != .closed {
+                seen[s.id, default: 0] += 0.5
+                let what = "\(s.id):\(s.answer?.text.count ?? 0)字"
+                if trail.last != what { trail.append(what) }
+            }
+            bench.now += 0.5
+            i.dock.tick(); i.link?.glance.refresh()
+            try? await Task.sleep(for: .milliseconds(15))
+        }
+    }
+    private func settle() async { try? await Task.sleep(for: .milliseconds(80)) }
+
+    /// 1. 初めの行だけが長く出ていて、別の答えに替わった後に残りが届く
+    @Test(arguments: [5.0, 12, 16, 25]) func grownAfterLongDisplay(seconds: Double) async throws {
+        let bench = EdgeBench(), stage = try await Stage(), i = make(bench, stage.cues)
+        defer { i.dock.removeFromScreen() }
+        await stage.begin()
+        i.dock.setPinned(true)
+        var seen: [Int: Double] = [:], trail: [String] = []
+        stage.say("質問0です", at: 0)
+        try await stage.sent(1)
+        stage.answers.progress(0, partial("できます。\n")); await settle()
+        await pass(bench, i, seconds, &seen, &trail)
+        stage.cues.ask("質問1"); try await stage.sent(2)
+        stage.answers.answer(1, .answered("次の答えです。")); await settle()
+        await pass(bench, i, 1, &seen, &trail)
+        let long = "できます。\n" + String(repeating: "ただし条件があります。", count: 6)
+        stage.answers.answer(0, .answered(long)); await settle()
+        await pass(bench, i, 40, &seen, &trail)
+        print("R1 pinned \(seconds)s: holding=\(CueGlance.holding(stage.cues.shown.last?.answer)) trail=\(trail) seen=\(seen)")
+    }
+
+    /// 1b. 替わらないまま、開いた窓を離れて閉じた後に残りが届く
+    @Test(arguments: [5.0, 25]) func grownAfterClosing(seconds: Double) async throws {
+        let bench = EdgeBench(), stage = try await Stage(), i = make(bench, stage.cues)
+        defer { i.dock.removeFromScreen() }
+        await stage.begin()
+        i.dock.setPinned(true)
+        var seen: [Int: Double] = [:], trail: [String] = []
+        stage.say("質問0です", at: 0)
+        try await stage.sent(1)
+        stage.answers.progress(0, partial("できます。\n")); await settle()
+        await pass(bench, i, seconds, &seen, &trail)
+        i.dock.setPinned(false); await settle()
+        await pass(bench, i, 10, &seen, &trail)
+        stage.answers.answer(0, .answered("できます。\n" + String(repeating: "ただし条件があります。", count: 6))); await settle()
+        await pass(bench, i, 40, &seen, &trail)
+        print("R1b \(seconds)s: trail=\(trail) seen=\(seen)")
+    }
+
+    /// 2. 頼んだ答えが、窓の見えない間に続けて届く
+    @Test(arguments: ["qq", "qa", "aa"], ["glanceOff", "listInFront", "dragging"]) func askedWhileHidden(order: String, mode: String) async throws {
+        var isFront = false
+        let bench = EdgeBench(), stage = try await Stage(), i = make(bench, stage.cues) { isFront }
+        defer { i.dock.removeFromScreen() }
+        await stage.begin()
+        if mode == "glanceOff" { stage.settings.settings.meetingCueGlance = false }
+        for (n, kind) in order.enumerated() {
+            if kind == "a" { stage.say("質問\(n)です", at: Double(n) * 10) } else { stage.cues.ask("質問\(n)") }
+            try await stage.sent(n + 1)
+        }
+        if mode == "listInFront" { isFront = true; i.update() }
+        if mode == "dragging" {
+            bench.pointer = CGPoint(x: i.dock.tabFrame.midX, y: i.dock.tabFrame.midY); i.dock.pressed(); bench.pointer.x -= 60; i.dock.dragged()
+        }
+        await settle()
+        for n in 0..<2 { stage.answers.answer(n, .answered("答え\(n)です。")); await settle(); bench.now += 2 }
+        var seen: [Int: Double] = [:], trail: [String] = []
+        if mode == "listInFront" { isFront = false; i.update() }
+        if mode == "dragging" { i.dock.released(); bench.land(i.dock); bench.point(i.dock, at: CGPoint(x: -29280, y: -29900)) }
+        if mode == "glanceOff" { i.dock.setPinned(true) }
+        await settle()
+        await pass(bench, i, 60, &seen, &trail)
+        print("R2 \(order) \(mode): trail=\(trail) seen=\(seen)")
+    }
+
+    /// 2b. 読みかけで隠れた
+    @Test(arguments: ["listInFront", "dragging"]) func halfReadThenHidden(mode: String) async throws {
+        var isFront = false
+        let bench = EdgeBench(), stage = try await Stage(), i = make(bench, stage.cues) { isFront }
+        defer { i.dock.removeFromScreen() }
+        await stage.begin()
+        var seen: [Int: Double] = [:], trail: [String] = []
+        stage.cues.ask("質問0"); try await stage.sent(1)
+        stage.answers.answer(0, .answered("答え0です。")); await settle()
+        await pass(bench, i, 1, &seen, &trail)
+        if mode == "listInFront" { isFront = true; i.update() } else {
+            bench.pointer = CGPoint(x: i.dock.tabFrame.midX, y: i.dock.tabFrame.midY); i.dock.pressed(); bench.pointer.x -= 60; i.dock.dragged()
+        }
+        await settle()
+        stage.say("質問1です", at: 10); try await stage.sent(2)
+        stage.answers.answer(1, .answered("答え1です。")); await settle()
+        if mode == "listInFront" { isFront = false; i.update() } else { i.dock.released(); bench.land(i.dock); bench.point(i.dock, at: CGPoint(x: -29280, y: -29900)) }
+        await settle()
+        await pass(bench, i, 60, &seen, &trail)
+        print("R2b \(mode): trail=\(trail) seen=\(seen)")
+    }
+
+    /// 3. 頼んだ質問が 2 つ失敗し、1 件しか出ていない案内を閉じる
+    @Test func twoFailuresOneNotice() async throws {
+        let stage = try await Stage()
+        await stage.begin()
+        stage.cues.ask("何部"); stage.cues.ask("いつ")
+        try await stage.sent(2)
+        for n in 0..<2 { stage.answers.answer(n, .failed("通信が切れました", isQuestion: true)) }
+        await MeetingCuesTests.wait { stage.cues.shown.allSatisfy { $0.outcome.error != nil } && stage.cues.shown.count == 2 }
+        let first = stage.cues.unseenFailure?.question
+        stage.cues.dismissFailures()
+        print("R3 notice=\(first ?? "-") after close: unseen=\(stage.cues.unseenFailure?.question ?? "nil") attention=\(stage.cues.needsAttention)")
+    }
+
+    /// 4. CueGlance だけを乱数で動かす。終わった答えの最後の字まで、見えている間に出たか
+    @Test func glanceFuzz() async throws {
+        var lost = 0, swaps = 0, worst = 0, total = 0, lostCapped: [String] = []
+        for seed in 0..<150 {
+            var g = SystemRandomNumberGenerator()
+            let base = ContinuousClock.now; var t = 0.0
+            let stage = MeetingCues(preview: [], settings: SettingsStore(preview: AppSettings()), materials: CueMaterialStore(preview: []))
+            let glance = CueGlance(stage, now: { base + .seconds(t) })
+            let mode = seed % 3   // 0: 開いたまま, 1: 答えだけの窓, 2: 開いて載せたまま（時々離れる）
+            var list: [MeetingCue] = [], pending: [Int: (String, Double)] = [:], full: [Int: Double] = [:], switches: [Int: Int] = [:], last: Int?, visibleOf: [Int: Double] = [:], log: [String] = []
+            func sync() {
+                if mode == 1 { glance.window = glance.remaining > 0 ? .peek : .closed } else { glance.window = .open; glance.isHovering = mode == 2 && Int(t / 15) % 3 != 2 }
+            }
+            for step in 0..<1600 {
+                if step < 160, Int.random(in: 0..<12, using: &g) == 0 {
+                    let id = list.count, isAuto = Bool.random(using: &g)
+                    list.append(cue(id, "はい\(id)。\n", auto: isAuto, done: false))
+                    pending[id] = ("はい\(id)。\n" + String(repeating: "説明です。", count: Int.random(in: 0..<25, using: &g)), t + Double.random(in: 0..<20, using: &g))
+                    log.append(String(format: "%.1f:%@%d", t, isAuto ? "a" : "q", id)); glance.receive(list); sync()
+                }
+                for (id, p) in pending where p.1 <= t {
+                    list[id] = cue(id, p.0, auto: list[id].isAutomatic); pending[id] = nil
+                    log.append(String(format: "%.1f:full%d", t, id)); glance.receive(list); sync()
+                }
+                if let s = glance.shown, glance.window != .closed {
+                    if s.id != last { switches[s.id, default: 0] += 1; last = s.id; log.append(String(format: "%.1f:show%d", t, s.id)) }
+                    visibleOf[s.id, default: 0] += 0.5
+                    if s.isComplete { full[s.id, default: 0] += 0.5 }
+                }
+                t += 0.5; glance.refresh(); sync()
+            }
+            for c in list where visibleOf[c.id] != nil {
+                total += 1
+                let grown = CueGlance.holding(c.answer) - 8
+                if full[c.id] == nil, grown > 0.5 { lost += 1; if lostCapped.count < 3 { lostCapped.append("mode\(mode) id\(c.id) h=\(CueGlance.holding(c.answer)) visible=\(visibleOf[c.id]!) " + log.prefix(40).joined(separator: " ")) } }
+            }
+            swaps += switches.values.reduce(0, +); worst = max(worst, switches.values.max() ?? 0)
+        }
+        print("R4 answers=\(total) lostFullText=\(lost) shows=\(swaps) worstShowsOfOne=\(worst)")
+        for l in lostCapped { print("R4 ex \(l)") }
+    }
+}
+
+private final class RStream: LiveSpeechStream, @unchecked Sendable {
+    let result: @Sendable (LiveSpeechResult) -> Void
+    init(_ r: @escaping @Sendable (LiveSpeechResult) -> Void) { result = r }
+    func append(_ samples: [Float]) {}
+    func stop() {}
+}
+
+@MainActor
+@Suite(.serialized) struct ReviewLive5DraftTests {
+    private func voice(_ s: Double) -> [Float] { (0..<Int(s * 16000)).map { 0.2 * sin(Float($0) * 0.2) } }
+    private func silence(_ s: Double) -> [Float] { [Float](repeating: 0.0001, count: Int(s * 16000)) }
+
+    /// 5. 前の文 → 間 p → 短い語 → 間 → 続き。確定は間の真ん中で切れる
+    @Test func shortNextWord() async throws {
+        defer { reviewOld = false }
+        var out: [String] = []
+        for old in [true, false] {
+            reviewOld = old
+            for (word, length) in [("はい", 0.35), ("では", 0.3), ("え", 0.15)] {
+                for contiguous in [true, false] {
+                    var lost = 0, n = 0, leftover = 0, ex: [String] = []
+                    for p in [0.16, 0.2, 0.26, 0.4, 0.7] { for early in [0.0, 0.1, 0.2, 0.3] { for where_ in [0.3, 0.5, 0.8] {
+                        let made = Locked<RStream?>(nil); var id = 0
+                        let track = StreamDraftTrack(from: 0, isUnspaced: true, makeID: { id += 1; return id }, make: { r, _ in let s = RStream(r); made.value = s; return s })
+                        let a = 5.0, b = a + p, c = b + length, d = c + 0.5, done = a + p * where_
+                        track.append(silence(2) + voice(3) + silence(p) + voice(length) + silence(0.5) + voice(1.5))
+                        while made.value == nil { try await Task.sleep(for: .milliseconds(1)) }
+                        let s = (contiguous ? a : b) - early, e = max(s + 0.06, c - early)
+                        let items: [(String, Double, Double)] = [("資料は私が", 2, 3.5), ("作ります", 3.5, s), (word, s, e), ("進めましょう", d - early, d + 1.5)]
+                        made.value!.result(LiveSpeechResult(start: 0, end: d + 1.5, words: items.map { TimedText(text: $0.0, start: $0.1, end: $0.2) }, isFinal: false))
+                        while track.list.spans.isEmpty { try await Task.sleep(for: .milliseconds(1)) }
+                        track.confirm(until: done, text: "資料は私が作ります。")
+                        let text = track.list.spans.map(\.text).joined(); n += 1
+                        if !text.hasPrefix(word) { lost += 1; if ex.count < 3 { ex.append("p\(p) early\(early) cut\(where_) → \(text)") } }
+                        if text.contains("ます") { leftover += 1 }
+                    } } }
+                    out.append("R5 \(old ? "前" : "今") \(word) 続けて=\(contiguous): 消えた \(lost)/\(n) 残り \(leftover) \(ex)")
+                }
+            }
+        }
+        print(out.joined(separator: "\n"))
+    }
+}

@@ -1,0 +1,4723 @@
+{
+ "auto-gain": {
+  "clean": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    3,
+    710
+   ],
+   "both": [
+    4,
+    759
+   ],
+   "near_lost": 1,
+   "both_lost": 1,
+   "missing": 0,
+   "spoken": 28
+  },
+  "mic": {
+   "leak": 436,
+   "leaked": 14,
+   "far": 14,
+   "near": [
+    3,
+    710
+   ],
+   "both": [
+    94,
+    759
+   ],
+   "near_lost": 1,
+   "both_lost": 2,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    3,
+    710
+   ],
+   "both": [
+    5,
+    759
+   ],
+   "near_lost": 1,
+   "both_lost": 1,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours-bab999e": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    3,
+    710
+   ],
+   "both": [
+    5,
+    759
+   ],
+   "near_lost": 1,
+   "both_lost": 1,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours-e6b051a": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    3,
+    710
+   ],
+   "both": [
+    4,
+    759
+   ],
+   "near_lost": 1,
+   "both_lost": 1,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours-before": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    3,
+    710
+   ],
+   "both": [
+    4,
+    759
+   ],
+   "near_lost": 1,
+   "both_lost": 1,
+   "missing": 0,
+   "spoken": 28
+  },
+  "vqe": {
+   "leak": 3,
+   "leaked": 1,
+   "far": 14,
+   "near": [
+    3,
+    710
+   ],
+   "both": [
+    4,
+    759
+   ],
+   "near_lost": 1,
+   "both_lost": 1,
+   "missing": 0,
+   "spoken": 28
+  },
+  "clean-kanaria": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    9,
+    710
+   ],
+   "both": [
+    7,
+    759
+   ],
+   "near_lost": 2,
+   "both_lost": 1,
+   "missing": 0,
+   "spoken": 28
+  },
+  "mic-kanaria": {
+   "leak": 434,
+   "leaked": 14,
+   "far": 14,
+   "near": [
+    9,
+    710
+   ],
+   "both": [
+    235,
+    759
+   ],
+   "near_lost": 2,
+   "both_lost": 1,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours-kanaria": {
+   "leak": 6,
+   "leaked": 5,
+   "far": 14,
+   "near": [
+    9,
+    710
+   ],
+   "both": [
+    7,
+    759
+   ],
+   "near_lost": 2,
+   "both_lost": 1,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours-bab999e-kanaria": {
+   "leak": 6,
+   "leaked": 5,
+   "far": 14,
+   "near": [
+    9,
+    710
+   ],
+   "both": [
+    7,
+    759
+   ],
+   "near_lost": 2,
+   "both_lost": 1,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours-e6b051a-kanaria": {
+   "leak": 7,
+   "leaked": 5,
+   "far": 14,
+   "near": [
+    9,
+    710
+   ],
+   "both": [
+    7,
+    759
+   ],
+   "near_lost": 2,
+   "both_lost": 1,
+   "missing": 0,
+   "spoken": 28
+  }
+ },
+ "bend-strong": {
+  "clean": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    2,
+    771
+   ],
+   "both": [
+    5,
+    654
+   ],
+   "near_lost": 1,
+   "both_lost": 3,
+   "missing": 0,
+   "spoken": 28
+  },
+  "mic": {
+   "leak": 428,
+   "leaked": 14,
+   "far": 14,
+   "near": [
+    2,
+    771
+   ],
+   "both": [
+    209,
+    654
+   ],
+   "near_lost": 1,
+   "both_lost": 3,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    8,
+    771
+   ],
+   "both": [
+    5,
+    654
+   ],
+   "near_lost": 2,
+   "both_lost": 3,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours-bab999e": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    8,
+    771
+   ],
+   "both": [
+    5,
+    654
+   ],
+   "near_lost": 2,
+   "both_lost": 3,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours-e6b051a": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    8,
+    771
+   ],
+   "both": [
+    5,
+    654
+   ],
+   "near_lost": 2,
+   "both_lost": 3,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours-before": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    8,
+    771
+   ],
+   "both": [
+    5,
+    654
+   ],
+   "near_lost": 2,
+   "both_lost": 3,
+   "missing": 0,
+   "spoken": 28
+  },
+  "vqe": {
+   "leak": 13,
+   "leaked": 2,
+   "far": 14,
+   "near": [
+    8,
+    771
+   ],
+   "both": [
+    4,
+    654
+   ],
+   "near_lost": 2,
+   "both_lost": 3,
+   "missing": 0,
+   "spoken": 28
+  },
+  "clean-kanaria": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    6,
+    771
+   ],
+   "both": [
+    6,
+    654
+   ],
+   "near_lost": 1,
+   "both_lost": 3,
+   "missing": 0,
+   "spoken": 28
+  },
+  "mic-kanaria": {
+   "leak": 419,
+   "leaked": 14,
+   "far": 14,
+   "near": [
+    6,
+    771
+   ],
+   "both": [
+    373,
+    654
+   ],
+   "near_lost": 1,
+   "both_lost": 3,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours-kanaria": {
+   "leak": 10,
+   "leaked": 7,
+   "far": 14,
+   "near": [
+    6,
+    771
+   ],
+   "both": [
+    7,
+    654
+   ],
+   "near_lost": 1,
+   "both_lost": 5,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours-bab999e-kanaria": {
+   "leak": 10,
+   "leaked": 7,
+   "far": 14,
+   "near": [
+    6,
+    771
+   ],
+   "both": [
+    7,
+    654
+   ],
+   "near_lost": 1,
+   "both_lost": 5,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours-e6b051a-kanaria": {
+   "leak": 8,
+   "leaked": 6,
+   "far": 14,
+   "near": [
+    6,
+    771
+   ],
+   "both": [
+    7,
+    654
+   ],
+   "near_lost": 1,
+   "both_lost": 3,
+   "missing": 0,
+   "spoken": 28
+  }
+ },
+ "clock-fix": {
+  "clean": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    5,
+    820
+   ],
+   "both": [
+    3,
+    697
+   ],
+   "near_lost": 0,
+   "both_lost": 0,
+   "missing": 0,
+   "spoken": 28
+  },
+  "mic": {
+   "leak": 341,
+   "leaked": 14,
+   "far": 14,
+   "near": [
+    5,
+    820
+   ],
+   "both": [
+    192,
+    697
+   ],
+   "near_lost": 0,
+   "both_lost": 0,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours": {
+   "leak": 122,
+   "leaked": 11,
+   "far": 14,
+   "near": [
+    5,
+    820
+   ],
+   "both": [
+    3,
+    697
+   ],
+   "near_lost": 0,
+   "both_lost": 0,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours-bab999e": {
+   "leak": 122,
+   "leaked": 11,
+   "far": 14,
+   "near": [
+    5,
+    820
+   ],
+   "both": [
+    3,
+    697
+   ],
+   "near_lost": 0,
+   "both_lost": 0,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours-e6b051a": {
+   "leak": 39,
+   "leaked": 4,
+   "far": 14,
+   "near": [
+    5,
+    820
+   ],
+   "both": [
+    3,
+    697
+   ],
+   "near_lost": 0,
+   "both_lost": 0,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours-before": {
+   "leak": 42,
+   "leaked": 4,
+   "far": 14,
+   "near": [
+    5,
+    820
+   ],
+   "both": [
+    3,
+    697
+   ],
+   "near_lost": 0,
+   "both_lost": 0,
+   "missing": 0,
+   "spoken": 28
+  },
+  "vqe": {
+   "leak": 235,
+   "leaked": 12,
+   "far": 14,
+   "near": [
+    5,
+    820
+   ],
+   "both": [
+    3,
+    697
+   ],
+   "near_lost": 0,
+   "both_lost": 0,
+   "missing": 0,
+   "spoken": 28
+  },
+  "clean-kanaria": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    6,
+    820
+   ],
+   "both": [
+    5,
+    697
+   ],
+   "near_lost": 1,
+   "both_lost": 0,
+   "missing": 0,
+   "spoken": 28
+  },
+  "mic-kanaria": {
+   "leak": 341,
+   "leaked": 14,
+   "far": 14,
+   "near": [
+    6,
+    820
+   ],
+   "both": [
+    372,
+    697
+   ],
+   "near_lost": 1,
+   "both_lost": 0,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours-kanaria": {
+   "leak": 122,
+   "leaked": 12,
+   "far": 14,
+   "near": [
+    6,
+    820
+   ],
+   "both": [
+    26,
+    697
+   ],
+   "near_lost": 1,
+   "both_lost": 0,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours-bab999e-kanaria": {
+   "leak": 122,
+   "leaked": 12,
+   "far": 14,
+   "near": [
+    6,
+    820
+   ],
+   "both": [
+    26,
+    697
+   ],
+   "near_lost": 1,
+   "both_lost": 0,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours-e6b051a-kanaria": {
+   "leak": 48,
+   "leaked": 6,
+   "far": 14,
+   "near": [
+    6,
+    820
+   ],
+   "both": [
+    25,
+    697
+   ],
+   "near_lost": 1,
+   "both_lost": 0,
+   "missing": 0,
+   "spoken": 28
+  }
+ },
+ "combined": {
+  "clean": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    8,
+    749
+   ],
+   "both": [
+    5,
+    798
+   ],
+   "near_lost": 3,
+   "both_lost": 1,
+   "missing": 0,
+   "spoken": 28
+  },
+  "mic": {
+   "leak": 473,
+   "leaked": 14,
+   "far": 14,
+   "near": [
+    7,
+    749
+   ],
+   "both": [
+    50,
+    798
+   ],
+   "near_lost": 3,
+   "both_lost": 1,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours": {
+   "leak": 36,
+   "leaked": 5,
+   "far": 14,
+   "near": [
+    8,
+    749
+   ],
+   "both": [
+    5,
+    798
+   ],
+   "near_lost": 3,
+   "both_lost": 1,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours-bab999e": {
+   "leak": 36,
+   "leaked": 5,
+   "far": 14,
+   "near": [
+    8,
+    749
+   ],
+   "both": [
+    5,
+    798
+   ],
+   "near_lost": 3,
+   "both_lost": 1,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours-e6b051a": {
+   "leak": 16,
+   "leaked": 2,
+   "far": 14,
+   "near": [
+    8,
+    749
+   ],
+   "both": [
+    11,
+    798
+   ],
+   "near_lost": 3,
+   "both_lost": 7,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours-before": {
+   "leak": 16,
+   "leaked": 2,
+   "far": 14,
+   "near": [
+    8,
+    749
+   ],
+   "both": [
+    17,
+    798
+   ],
+   "near_lost": 3,
+   "both_lost": 13,
+   "missing": 0,
+   "spoken": 28
+  },
+  "vqe": {
+   "leak": 91,
+   "leaked": 7,
+   "far": 14,
+   "near": [
+    8,
+    749
+   ],
+   "both": [
+    5,
+    798
+   ],
+   "near_lost": 3,
+   "both_lost": 1,
+   "missing": 0,
+   "spoken": 28
+  },
+  "clean-kanaria": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    5,
+    749
+   ],
+   "both": [
+    7,
+    798
+   ],
+   "near_lost": 3,
+   "both_lost": 1,
+   "missing": 0,
+   "spoken": 28
+  },
+  "mic-kanaria": {
+   "leak": 456,
+   "leaked": 14,
+   "far": 14,
+   "near": [
+    5,
+    749
+   ],
+   "both": [
+    188,
+    798
+   ],
+   "near_lost": 3,
+   "both_lost": 3,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours-kanaria": {
+   "leak": 45,
+   "leaked": 6,
+   "far": 14,
+   "near": [
+    5,
+    749
+   ],
+   "both": [
+    7,
+    798
+   ],
+   "near_lost": 3,
+   "both_lost": 1,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours-bab999e-kanaria": {
+   "leak": 45,
+   "leaked": 6,
+   "far": 14,
+   "near": [
+    5,
+    749
+   ],
+   "both": [
+    7,
+    798
+   ],
+   "near_lost": 3,
+   "both_lost": 1,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours-e6b051a-kanaria": {
+   "leak": 21,
+   "leaked": 5,
+   "far": 14,
+   "near": [
+    5,
+    749
+   ],
+   "both": [
+    16,
+    798
+   ],
+   "near_lost": 3,
+   "both_lost": 7,
+   "missing": 0,
+   "spoken": 28
+  }
+ },
+ "delay-20": {
+  "clean": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    4,
+    697
+   ],
+   "both": [
+    5,
+    913
+   ],
+   "near_lost": 1,
+   "both_lost": 2,
+   "missing": 0,
+   "spoken": 28
+  },
+  "mic": {
+   "leak": 378,
+   "leaked": 14,
+   "far": 14,
+   "near": [
+    4,
+    697
+   ],
+   "both": [
+    289,
+    913
+   ],
+   "near_lost": 1,
+   "both_lost": 2,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    10,
+    697
+   ],
+   "both": [
+    5,
+    913
+   ],
+   "near_lost": 2,
+   "both_lost": 2,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours-bab999e": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    10,
+    697
+   ],
+   "both": [
+    5,
+    913
+   ],
+   "near_lost": 2,
+   "both_lost": 2,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours-e6b051a": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    4,
+    697
+   ],
+   "both": [
+    5,
+    913
+   ],
+   "near_lost": 1,
+   "both_lost": 2,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours-before": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    4,
+    697
+   ],
+   "both": [
+    5,
+    913
+   ],
+   "near_lost": 1,
+   "both_lost": 2,
+   "missing": 0,
+   "spoken": 28
+  },
+  "vqe": {
+   "leak": 4,
+   "leaked": 2,
+   "far": 14,
+   "near": [
+    10,
+    697
+   ],
+   "both": [
+    5,
+    913
+   ],
+   "near_lost": 2,
+   "both_lost": 2,
+   "missing": 0,
+   "spoken": 28
+  },
+  "clean-kanaria": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    13,
+    697
+   ],
+   "both": [
+    4,
+    913
+   ],
+   "near_lost": 2,
+   "both_lost": 2,
+   "missing": 0,
+   "spoken": 28
+  },
+  "mic-kanaria": {
+   "leak": 377,
+   "leaked": 14,
+   "far": 14,
+   "near": [
+    13,
+    697
+   ],
+   "both": [
+    407,
+    913
+   ],
+   "near_lost": 2,
+   "both_lost": 4,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours-kanaria": {
+   "leak": 4,
+   "leaked": 2,
+   "far": 14,
+   "near": [
+    13,
+    697
+   ],
+   "both": [
+    4,
+    913
+   ],
+   "near_lost": 2,
+   "both_lost": 2,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours-bab999e-kanaria": {
+   "leak": 4,
+   "leaked": 2,
+   "far": 14,
+   "near": [
+    13,
+    697
+   ],
+   "both": [
+    4,
+    913
+   ],
+   "near_lost": 2,
+   "both_lost": 2,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours-e6b051a-kanaria": {
+   "leak": 5,
+   "leaked": 3,
+   "far": 14,
+   "near": [
+    13,
+    697
+   ],
+   "both": [
+    4,
+    913
+   ],
+   "near_lost": 2,
+   "both_lost": 2,
+   "missing": 0,
+   "spoken": 28
+  }
+ },
+ "delay-300": {
+  "clean": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    11,
+    738
+   ],
+   "both": [
+    2,
+    660
+   ],
+   "near_lost": 4,
+   "both_lost": 0,
+   "missing": 0,
+   "spoken": 28
+  },
+  "mic": {
+   "leak": 344,
+   "leaked": 14,
+   "far": 14,
+   "near": [
+    11,
+    738
+   ],
+   "both": [
+    336,
+    660
+   ],
+   "near_lost": 4,
+   "both_lost": 0,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours": {
+   "leak": 3,
+   "leaked": 1,
+   "far": 14,
+   "near": [
+    11,
+    738
+   ],
+   "both": [
+    3,
+    660
+   ],
+   "near_lost": 4,
+   "both_lost": 0,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours-bab999e": {
+   "leak": 3,
+   "leaked": 1,
+   "far": 14,
+   "near": [
+    11,
+    738
+   ],
+   "both": [
+    3,
+    660
+   ],
+   "near_lost": 4,
+   "both_lost": 0,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours-e6b051a": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    11,
+    738
+   ],
+   "both": [
+    3,
+    660
+   ],
+   "near_lost": 4,
+   "both_lost": 0,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours-before": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    11,
+    738
+   ],
+   "both": [
+    3,
+    660
+   ],
+   "near_lost": 4,
+   "both_lost": 0,
+   "missing": 0,
+   "spoken": 28
+  },
+  "vqe": {
+   "leak": 2,
+   "leaked": 1,
+   "far": 14,
+   "near": [
+    11,
+    738
+   ],
+   "both": [
+    2,
+    660
+   ],
+   "near_lost": 4,
+   "both_lost": 0,
+   "missing": 0,
+   "spoken": 28
+  },
+  "clean-kanaria": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    9,
+    738
+   ],
+   "both": [
+    3,
+    660
+   ],
+   "near_lost": 3,
+   "both_lost": 0,
+   "missing": 0,
+   "spoken": 28
+  },
+  "mic-kanaria": {
+   "leak": 336,
+   "leaked": 14,
+   "far": 14,
+   "near": [
+    9,
+    738
+   ],
+   "both": [
+    503,
+    660
+   ],
+   "near_lost": 3,
+   "both_lost": 0,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours-kanaria": {
+   "leak": 13,
+   "leaked": 5,
+   "far": 14,
+   "near": [
+    9,
+    738
+   ],
+   "both": [
+    3,
+    660
+   ],
+   "near_lost": 3,
+   "both_lost": 0,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours-bab999e-kanaria": {
+   "leak": 13,
+   "leaked": 5,
+   "far": 14,
+   "near": [
+    9,
+    738
+   ],
+   "both": [
+    3,
+    660
+   ],
+   "near_lost": 3,
+   "both_lost": 0,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours-e6b051a-kanaria": {
+   "leak": 2,
+   "leaked": 1,
+   "far": 14,
+   "near": [
+    9,
+    738
+   ],
+   "both": [
+    1,
+    660
+   ],
+   "near_lost": 3,
+   "both_lost": 0,
+   "missing": 0,
+   "spoken": 28
+  }
+ },
+ "delay-jump": {
+  "clean": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    10,
+    737
+   ],
+   "both": [
+    2,
+    752
+   ],
+   "near_lost": 2,
+   "both_lost": 0,
+   "missing": 0,
+   "spoken": 28
+  },
+  "mic": {
+   "leak": 411,
+   "leaked": 14,
+   "far": 14,
+   "near": [
+    10,
+    737
+   ],
+   "both": [
+    188,
+    752
+   ],
+   "near_lost": 2,
+   "both_lost": 0,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours": {
+   "leak": 22,
+   "leaked": 1,
+   "far": 14,
+   "near": [
+    10,
+    737
+   ],
+   "both": [
+    2,
+    752
+   ],
+   "near_lost": 2,
+   "both_lost": 0,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours-bab999e": {
+   "leak": 22,
+   "leaked": 1,
+   "far": 14,
+   "near": [
+    10,
+    737
+   ],
+   "both": [
+    2,
+    752
+   ],
+   "near_lost": 2,
+   "both_lost": 0,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours-e6b051a": {
+   "leak": 10,
+   "leaked": 1,
+   "far": 14,
+   "near": [
+    10,
+    737
+   ],
+   "both": [
+    2,
+    752
+   ],
+   "near_lost": 2,
+   "both_lost": 0,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours-before": {
+   "leak": 10,
+   "leaked": 1,
+   "far": 14,
+   "near": [
+    10,
+    737
+   ],
+   "both": [
+    2,
+    752
+   ],
+   "near_lost": 2,
+   "both_lost": 0,
+   "missing": 0,
+   "spoken": 28
+  },
+  "vqe": {
+   "leak": 3,
+   "leaked": 1,
+   "far": 14,
+   "near": [
+    10,
+    737
+   ],
+   "both": [
+    8,
+    752
+   ],
+   "near_lost": 2,
+   "both_lost": 0,
+   "missing": 0,
+   "spoken": 28
+  },
+  "clean-kanaria": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    14,
+    737
+   ],
+   "both": [
+    3,
+    752
+   ],
+   "near_lost": 2,
+   "both_lost": 0,
+   "missing": 0,
+   "spoken": 28
+  },
+  "mic-kanaria": {
+   "leak": 405,
+   "leaked": 14,
+   "far": 14,
+   "near": [
+    14,
+    737
+   ],
+   "both": [
+    409,
+    752
+   ],
+   "near_lost": 2,
+   "both_lost": 1,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours-kanaria": {
+   "leak": 24,
+   "leaked": 1,
+   "far": 14,
+   "near": [
+    14,
+    737
+   ],
+   "both": [
+    3,
+    752
+   ],
+   "near_lost": 2,
+   "both_lost": 0,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours-bab999e-kanaria": {
+   "leak": 24,
+   "leaked": 1,
+   "far": 14,
+   "near": [
+    14,
+    737
+   ],
+   "both": [
+    3,
+    752
+   ],
+   "near_lost": 2,
+   "both_lost": 0,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours-e6b051a-kanaria": {
+   "leak": 15,
+   "leaked": 2,
+   "far": 14,
+   "near": [
+    14,
+    737
+   ],
+   "both": [
+    3,
+    752
+   ],
+   "near_lost": 2,
+   "both_lost": 0,
+   "missing": 0,
+   "spoken": 28
+  }
+ },
+ "dictation": {
+  "clean": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    2,
+    681
+   ],
+   "both": [
+    7,
+    804
+   ],
+   "near_lost": 0,
+   "both_lost": 3,
+   "missing": 0,
+   "spoken": 28
+  },
+  "mic": {
+   "leak": 263,
+   "leaked": 12,
+   "far": 14,
+   "near": [
+    2,
+    681
+   ],
+   "both": [
+    69,
+    804
+   ],
+   "near_lost": 0,
+   "both_lost": 3,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    2,
+    681
+   ],
+   "both": [
+    7,
+    804
+   ],
+   "near_lost": 0,
+   "both_lost": 3,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours-bab999e": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    2,
+    681
+   ],
+   "both": [
+    7,
+    804
+   ],
+   "near_lost": 0,
+   "both_lost": 3,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours-e6b051a": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    2,
+    681
+   ],
+   "both": [
+    7,
+    804
+   ],
+   "near_lost": 0,
+   "both_lost": 3,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours-before": {
+   "leak": 63,
+   "leaked": 5,
+   "far": 14,
+   "near": [
+    2,
+    681
+   ],
+   "both": [
+    7,
+    804
+   ],
+   "near_lost": 0,
+   "both_lost": 3,
+   "missing": 0,
+   "spoken": 28
+  },
+  "clean-kanaria": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    5,
+    681
+   ],
+   "both": [
+    5,
+    804
+   ],
+   "near_lost": 0,
+   "both_lost": 2,
+   "missing": 0,
+   "spoken": 28
+  },
+  "mic-kanaria": {
+   "leak": 277,
+   "leaked": 13,
+   "far": 14,
+   "near": [
+    5,
+    681
+   ],
+   "both": [
+    305,
+    804
+   ],
+   "near_lost": 0,
+   "both_lost": 2,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours-kanaria": {
+   "leak": 4,
+   "leaked": 1,
+   "far": 14,
+   "near": [
+    5,
+    681
+   ],
+   "both": [
+    5,
+    804
+   ],
+   "near_lost": 0,
+   "both_lost": 2,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours-bab999e-kanaria": {
+   "leak": 2,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    5,
+    681
+   ],
+   "both": [
+    5,
+    804
+   ],
+   "near_lost": 0,
+   "both_lost": 2,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours-e6b051a-kanaria": {
+   "leak": 2,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    5,
+    681
+   ],
+   "both": [
+    5,
+    804
+   ],
+   "near_lost": 0,
+   "both_lost": 2,
+   "missing": 0,
+   "spoken": 28
+  }
+ },
+ "drift-50ppm": {
+  "clean": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    2,
+    670
+   ],
+   "both": [
+    2,
+    703
+   ],
+   "near_lost": 1,
+   "both_lost": 0,
+   "missing": 0,
+   "spoken": 28
+  },
+  "mic": {
+   "leak": 386,
+   "leaked": 14,
+   "far": 14,
+   "near": [
+    2,
+    670
+   ],
+   "both": [
+    187,
+    703
+   ],
+   "near_lost": 1,
+   "both_lost": 1,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours": {
+   "leak": 7,
+   "leaked": 2,
+   "far": 14,
+   "near": [
+    2,
+    670
+   ],
+   "both": [
+    2,
+    703
+   ],
+   "near_lost": 1,
+   "both_lost": 0,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours-bab999e": {
+   "leak": 7,
+   "leaked": 2,
+   "far": 14,
+   "near": [
+    2,
+    670
+   ],
+   "both": [
+    2,
+    703
+   ],
+   "near_lost": 1,
+   "both_lost": 0,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours-e6b051a": {
+   "leak": 2,
+   "leaked": 1,
+   "far": 14,
+   "near": [
+    2,
+    670
+   ],
+   "both": [
+    2,
+    703
+   ],
+   "near_lost": 1,
+   "both_lost": 0,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours-before": {
+   "leak": 2,
+   "leaked": 1,
+   "far": 14,
+   "near": [
+    2,
+    670
+   ],
+   "both": [
+    2,
+    703
+   ],
+   "near_lost": 1,
+   "both_lost": 0,
+   "missing": 0,
+   "spoken": 28
+  },
+  "vqe": {
+   "leak": 143,
+   "leaked": 6,
+   "far": 14,
+   "near": [
+    2,
+    670
+   ],
+   "both": [
+    2,
+    703
+   ],
+   "near_lost": 1,
+   "both_lost": 0,
+   "missing": 0,
+   "spoken": 28
+  },
+  "clean-kanaria": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    3,
+    670
+   ],
+   "both": [
+    9,
+    703
+   ],
+   "near_lost": 1,
+   "both_lost": 1,
+   "missing": 0,
+   "spoken": 28
+  },
+  "mic-kanaria": {
+   "leak": 381,
+   "leaked": 14,
+   "far": 14,
+   "near": [
+    3,
+    670
+   ],
+   "both": [
+    465,
+    703
+   ],
+   "near_lost": 1,
+   "both_lost": 2,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours-kanaria": {
+   "leak": 11,
+   "leaked": 4,
+   "far": 14,
+   "near": [
+    3,
+    670
+   ],
+   "both": [
+    9,
+    703
+   ],
+   "near_lost": 1,
+   "both_lost": 1,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours-bab999e-kanaria": {
+   "leak": 11,
+   "leaked": 4,
+   "far": 14,
+   "near": [
+    3,
+    670
+   ],
+   "both": [
+    9,
+    703
+   ],
+   "near_lost": 1,
+   "both_lost": 1,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours-e6b051a-kanaria": {
+   "leak": 7,
+   "leaked": 3,
+   "far": 14,
+   "near": [
+    3,
+    670
+   ],
+   "both": [
+    9,
+    703
+   ],
+   "near_lost": 1,
+   "both_lost": 1,
+   "missing": 0,
+   "spoken": 28
+  }
+ },
+ "early": {
+  "clean": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    0,
+    721
+   ],
+   "both": [
+    6,
+    661
+   ],
+   "near_lost": 0,
+   "both_lost": 2,
+   "missing": 0,
+   "spoken": 28
+  },
+  "mic": {
+   "leak": 428,
+   "leaked": 14,
+   "far": 14,
+   "near": [
+    0,
+    721
+   ],
+   "both": [
+    87,
+    661
+   ],
+   "near_lost": 0,
+   "both_lost": 10,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    0,
+    721
+   ],
+   "both": [
+    6,
+    661
+   ],
+   "near_lost": 0,
+   "both_lost": 2,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours-bab999e": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    0,
+    721
+   ],
+   "both": [
+    6,
+    661
+   ],
+   "near_lost": 0,
+   "both_lost": 2,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours-e6b051a": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    0,
+    721
+   ],
+   "both": [
+    6,
+    661
+   ],
+   "near_lost": 0,
+   "both_lost": 2,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours-before": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    0,
+    721
+   ],
+   "both": [
+    6,
+    661
+   ],
+   "near_lost": 0,
+   "both_lost": 2,
+   "missing": 0,
+   "spoken": 28
+  },
+  "vqe": {
+   "leak": 412,
+   "leaked": 14,
+   "far": 14,
+   "near": [
+    0,
+    721
+   ],
+   "both": [
+    72,
+    661
+   ],
+   "near_lost": 0,
+   "both_lost": 10,
+   "missing": 0,
+   "spoken": 28
+  },
+  "clean-kanaria": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    0,
+    721
+   ],
+   "both": [
+    6,
+    661
+   ],
+   "near_lost": 0,
+   "both_lost": 2,
+   "missing": 0,
+   "spoken": 28
+  },
+  "mic-kanaria": {
+   "leak": 409,
+   "leaked": 14,
+   "far": 14,
+   "near": [
+    0,
+    721
+   ],
+   "both": [
+    375,
+    661
+   ],
+   "near_lost": 0,
+   "both_lost": 1,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours-kanaria": {
+   "leak": 1,
+   "leaked": 1,
+   "far": 14,
+   "near": [
+    0,
+    721
+   ],
+   "both": [
+    8,
+    661
+   ],
+   "near_lost": 0,
+   "both_lost": 2,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours-bab999e-kanaria": {
+   "leak": 1,
+   "leaked": 1,
+   "far": 14,
+   "near": [
+    0,
+    721
+   ],
+   "both": [
+    8,
+    661
+   ],
+   "near_lost": 0,
+   "both_lost": 2,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours-e6b051a-kanaria": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    0,
+    721
+   ],
+   "both": [
+    6,
+    661
+   ],
+   "near_lost": 0,
+   "both_lost": 2,
+   "missing": 0,
+   "spoken": 28
+  }
+ },
+ "headphone-noisy": {
+  "clean": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    56,
+    586
+   ],
+   "both": [
+    28,
+    566
+   ],
+   "near_lost": 20,
+   "both_lost": 9,
+   "missing": 0,
+   "spoken": 28
+  },
+  "mic": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    56,
+    586
+   ],
+   "both": [
+    28,
+    566
+   ],
+   "near_lost": 20,
+   "both_lost": 9,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    56,
+    586
+   ],
+   "both": [
+    28,
+    566
+   ],
+   "near_lost": 20,
+   "both_lost": 9,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours-bab999e": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    56,
+    586
+   ],
+   "both": [
+    28,
+    566
+   ],
+   "near_lost": 20,
+   "both_lost": 9,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours-e6b051a": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    56,
+    586
+   ],
+   "both": [
+    28,
+    566
+   ],
+   "near_lost": 20,
+   "both_lost": 9,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours-before": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    56,
+    586
+   ],
+   "both": [
+    28,
+    566
+   ],
+   "near_lost": 20,
+   "both_lost": 9,
+   "missing": 0,
+   "spoken": 28
+  },
+  "vqe": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    56,
+    586
+   ],
+   "both": [
+    28,
+    566
+   ],
+   "near_lost": 20,
+   "both_lost": 9,
+   "missing": 0,
+   "spoken": 28
+  },
+  "clean-kanaria": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    49,
+    586
+   ],
+   "both": [
+    32,
+    566
+   ],
+   "near_lost": 4,
+   "both_lost": 7,
+   "missing": 0,
+   "spoken": 28
+  },
+  "mic-kanaria": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    49,
+    586
+   ],
+   "both": [
+    32,
+    566
+   ],
+   "near_lost": 4,
+   "both_lost": 7,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours-kanaria": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    49,
+    586
+   ],
+   "both": [
+    32,
+    566
+   ],
+   "near_lost": 4,
+   "both_lost": 7,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours-bab999e-kanaria": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    49,
+    586
+   ],
+   "both": [
+    32,
+    566
+   ],
+   "near_lost": 4,
+   "both_lost": 7,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours-e6b051a-kanaria": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    49,
+    586
+   ],
+   "both": [
+    32,
+    566
+   ],
+   "near_lost": 4,
+   "both_lost": 7,
+   "missing": 0,
+   "spoken": 28
+  }
+ },
+ "headphone": {
+  "clean": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    9,
+    837
+   ],
+   "both": [
+    2,
+    727
+   ],
+   "near_lost": 4,
+   "both_lost": 0,
+   "missing": 0,
+   "spoken": 28
+  },
+  "mic": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    9,
+    837
+   ],
+   "both": [
+    2,
+    727
+   ],
+   "near_lost": 4,
+   "both_lost": 0,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    9,
+    837
+   ],
+   "both": [
+    2,
+    727
+   ],
+   "near_lost": 4,
+   "both_lost": 0,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours-bab999e": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    9,
+    837
+   ],
+   "both": [
+    2,
+    727
+   ],
+   "near_lost": 4,
+   "both_lost": 0,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours-e6b051a": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    9,
+    837
+   ],
+   "both": [
+    2,
+    727
+   ],
+   "near_lost": 4,
+   "both_lost": 0,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours-before": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    9,
+    837
+   ],
+   "both": [
+    2,
+    727
+   ],
+   "near_lost": 4,
+   "both_lost": 0,
+   "missing": 0,
+   "spoken": 28
+  },
+  "vqe": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    9,
+    837
+   ],
+   "both": [
+    8,
+    727
+   ],
+   "near_lost": 4,
+   "both_lost": 1,
+   "missing": 0,
+   "spoken": 28
+  },
+  "clean-kanaria": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    8,
+    837
+   ],
+   "both": [
+    11,
+    727
+   ],
+   "near_lost": 4,
+   "both_lost": 1,
+   "missing": 0,
+   "spoken": 28
+  },
+  "mic-kanaria": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    8,
+    837
+   ],
+   "both": [
+    11,
+    727
+   ],
+   "near_lost": 4,
+   "both_lost": 1,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours-kanaria": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    8,
+    837
+   ],
+   "both": [
+    11,
+    727
+   ],
+   "near_lost": 4,
+   "both_lost": 1,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours-bab999e-kanaria": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    8,
+    837
+   ],
+   "both": [
+    11,
+    727
+   ],
+   "near_lost": 4,
+   "both_lost": 1,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours-e6b051a-kanaria": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    8,
+    837
+   ],
+   "both": [
+    11,
+    727
+   ],
+   "near_lost": 4,
+   "both_lost": 1,
+   "missing": 0,
+   "spoken": 28
+  }
+ },
+ "level-06": {
+  "clean": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    11,
+    893
+   ],
+   "both": [
+    3,
+    716
+   ],
+   "near_lost": 4,
+   "both_lost": 0,
+   "missing": 0,
+   "spoken": 28
+  },
+  "mic": {
+   "leak": 453,
+   "leaked": 14,
+   "far": 14,
+   "near": [
+    11,
+    893
+   ],
+   "both": [
+    213,
+    716
+   ],
+   "near_lost": 4,
+   "both_lost": 0,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    11,
+    893
+   ],
+   "both": [
+    3,
+    716
+   ],
+   "near_lost": 4,
+   "both_lost": 0,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours-bab999e": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    11,
+    893
+   ],
+   "both": [
+    3,
+    716
+   ],
+   "near_lost": 4,
+   "both_lost": 0,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours-e6b051a": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    11,
+    893
+   ],
+   "both": [
+    14,
+    716
+   ],
+   "near_lost": 4,
+   "both_lost": 11,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours-before": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    11,
+    893
+   ],
+   "both": [
+    14,
+    716
+   ],
+   "near_lost": 4,
+   "both_lost": 11,
+   "missing": 0,
+   "spoken": 28
+  },
+  "vqe": {
+   "leak": 6,
+   "leaked": 3,
+   "far": 14,
+   "near": [
+    11,
+    893
+   ],
+   "both": [
+    3,
+    716
+   ],
+   "near_lost": 4,
+   "both_lost": 0,
+   "missing": 0,
+   "spoken": 28
+  },
+  "clean-kanaria": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    6,
+    893
+   ],
+   "both": [
+    2,
+    716
+   ],
+   "near_lost": 3,
+   "both_lost": 0,
+   "missing": 0,
+   "spoken": 28
+  },
+  "mic-kanaria": {
+   "leak": 446,
+   "leaked": 14,
+   "far": 14,
+   "near": [
+    6,
+    893
+   ],
+   "both": [
+    338,
+    716
+   ],
+   "near_lost": 3,
+   "both_lost": 9,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours-kanaria": {
+   "leak": 1,
+   "leaked": 1,
+   "far": 14,
+   "near": [
+    6,
+    893
+   ],
+   "both": [
+    2,
+    716
+   ],
+   "near_lost": 3,
+   "both_lost": 0,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours-bab999e-kanaria": {
+   "leak": 1,
+   "leaked": 1,
+   "far": 14,
+   "near": [
+    6,
+    893
+   ],
+   "both": [
+    2,
+    716
+   ],
+   "near_lost": 3,
+   "both_lost": 0,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours-e6b051a-kanaria": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    6,
+    893
+   ],
+   "both": [
+    6,
+    716
+   ],
+   "near_lost": 3,
+   "both_lost": 4,
+   "missing": 0,
+   "spoken": 28
+  }
+ },
+ "level-12": {
+  "clean": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    6,
+    659
+   ],
+   "both": [
+    2,
+    993
+   ],
+   "near_lost": 2,
+   "both_lost": 0,
+   "missing": 0,
+   "spoken": 28
+  },
+  "mic": {
+   "leak": 366,
+   "leaked": 14,
+   "far": 14,
+   "near": [
+    6,
+    659
+   ],
+   "both": [
+    157,
+    993
+   ],
+   "near_lost": 2,
+   "both_lost": 0,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    6,
+    659
+   ],
+   "both": [
+    4,
+    993
+   ],
+   "near_lost": 2,
+   "both_lost": 0,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours-bab999e": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    6,
+    659
+   ],
+   "both": [
+    4,
+    993
+   ],
+   "near_lost": 2,
+   "both_lost": 0,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours-e6b051a": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    6,
+    659
+   ],
+   "both": [
+    4,
+    993
+   ],
+   "near_lost": 2,
+   "both_lost": 0,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours-before": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    6,
+    659
+   ],
+   "both": [
+    4,
+    993
+   ],
+   "near_lost": 2,
+   "both_lost": 0,
+   "missing": 0,
+   "spoken": 28
+  },
+  "vqe": {
+   "leak": 6,
+   "leaked": 2,
+   "far": 14,
+   "near": [
+    6,
+    659
+   ],
+   "both": [
+    4,
+    993
+   ],
+   "near_lost": 2,
+   "both_lost": 0,
+   "missing": 0,
+   "spoken": 28
+  },
+  "clean-kanaria": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    7,
+    659
+   ],
+   "both": [
+    2,
+    993
+   ],
+   "near_lost": 1,
+   "both_lost": 0,
+   "missing": 0,
+   "spoken": 28
+  },
+  "mic-kanaria": {
+   "leak": 364,
+   "leaked": 14,
+   "far": 14,
+   "near": [
+    7,
+    659
+   ],
+   "both": [
+    315,
+    993
+   ],
+   "near_lost": 1,
+   "both_lost": 0,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours-kanaria": {
+   "leak": 2,
+   "leaked": 1,
+   "far": 14,
+   "near": [
+    7,
+    659
+   ],
+   "both": [
+    1,
+    993
+   ],
+   "near_lost": 1,
+   "both_lost": 0,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours-bab999e-kanaria": {
+   "leak": 2,
+   "leaked": 1,
+   "far": 14,
+   "near": [
+    7,
+    659
+   ],
+   "both": [
+    1,
+    993
+   ],
+   "near_lost": 1,
+   "both_lost": 0,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours-e6b051a-kanaria": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    7,
+    659
+   ],
+   "both": [
+    1,
+    993
+   ],
+   "near_lost": 1,
+   "both_lost": 0,
+   "missing": 0,
+   "spoken": 28
+  }
+ },
+ "level-18": {
+  "clean": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    6,
+    863
+   ],
+   "both": [
+    2,
+    768
+   ],
+   "near_lost": 2,
+   "both_lost": 1,
+   "missing": 0,
+   "spoken": 28
+  },
+  "mic": {
+   "leak": 465,
+   "leaked": 14,
+   "far": 14,
+   "near": [
+    6,
+    863
+   ],
+   "both": [
+    49,
+    768
+   ],
+   "near_lost": 2,
+   "both_lost": 1,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    6,
+    863
+   ],
+   "both": [
+    2,
+    768
+   ],
+   "near_lost": 2,
+   "both_lost": 1,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours-bab999e": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    6,
+    863
+   ],
+   "both": [
+    2,
+    768
+   ],
+   "near_lost": 2,
+   "both_lost": 1,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours-e6b051a": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    6,
+    863
+   ],
+   "both": [
+    2,
+    768
+   ],
+   "near_lost": 2,
+   "both_lost": 1,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours-before": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    6,
+    863
+   ],
+   "both": [
+    2,
+    768
+   ],
+   "near_lost": 2,
+   "both_lost": 1,
+   "missing": 0,
+   "spoken": 28
+  },
+  "vqe": {
+   "leak": 19,
+   "leaked": 3,
+   "far": 14,
+   "near": [
+    6,
+    863
+   ],
+   "both": [
+    2,
+    768
+   ],
+   "near_lost": 2,
+   "both_lost": 1,
+   "missing": 0,
+   "spoken": 28
+  },
+  "clean-kanaria": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    4,
+    863
+   ],
+   "both": [
+    2,
+    768
+   ],
+   "near_lost": 2,
+   "both_lost": 1,
+   "missing": 0,
+   "spoken": 28
+  },
+  "mic-kanaria": {
+   "leak": 463,
+   "leaked": 14,
+   "far": 14,
+   "near": [
+    4,
+    863
+   ],
+   "both": [
+    413,
+    768
+   ],
+   "near_lost": 2,
+   "both_lost": 1,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours-kanaria": {
+   "leak": 12,
+   "leaked": 3,
+   "far": 14,
+   "near": [
+    4,
+    863
+   ],
+   "both": [
+    2,
+    768
+   ],
+   "near_lost": 2,
+   "both_lost": 1,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours-bab999e-kanaria": {
+   "leak": 12,
+   "leaked": 3,
+   "far": 14,
+   "near": [
+    4,
+    863
+   ],
+   "both": [
+    2,
+    768
+   ],
+   "near_lost": 2,
+   "both_lost": 1,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours-e6b051a-kanaria": {
+   "leak": 5,
+   "leaked": 2,
+   "far": 14,
+   "near": [
+    4,
+    863
+   ],
+   "both": [
+    2,
+    768
+   ],
+   "near_lost": 2,
+   "both_lost": 1,
+   "missing": 0,
+   "spoken": 28
+  }
+ },
+ "level-30": {
+  "clean": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    2,
+    706
+   ],
+   "both": [
+    4,
+    652
+   ],
+   "near_lost": 0,
+   "both_lost": 1,
+   "missing": 0,
+   "spoken": 28
+  },
+  "mic": {
+   "leak": 398,
+   "leaked": 14,
+   "far": 14,
+   "near": [
+    2,
+    706
+   ],
+   "both": [
+    4,
+    652
+   ],
+   "near_lost": 0,
+   "both_lost": 1,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    3,
+    706
+   ],
+   "both": [
+    4,
+    652
+   ],
+   "near_lost": 0,
+   "both_lost": 1,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours-bab999e": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    3,
+    706
+   ],
+   "both": [
+    4,
+    652
+   ],
+   "near_lost": 0,
+   "both_lost": 1,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours-e6b051a": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    3,
+    706
+   ],
+   "both": [
+    4,
+    652
+   ],
+   "near_lost": 0,
+   "both_lost": 1,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours-before": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    3,
+    706
+   ],
+   "both": [
+    4,
+    652
+   ],
+   "near_lost": 0,
+   "both_lost": 1,
+   "missing": 0,
+   "spoken": 28
+  },
+  "vqe": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    3,
+    706
+   ],
+   "both": [
+    2,
+    652
+   ],
+   "near_lost": 0,
+   "both_lost": 0,
+   "missing": 0,
+   "spoken": 28
+  },
+  "clean-kanaria": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    4,
+    706
+   ],
+   "both": [
+    5,
+    652
+   ],
+   "near_lost": 0,
+   "both_lost": 0,
+   "missing": 0,
+   "spoken": 28
+  },
+  "mic-kanaria": {
+   "leak": 416,
+   "leaked": 14,
+   "far": 14,
+   "near": [
+    4,
+    706
+   ],
+   "both": [
+    159,
+    652
+   ],
+   "near_lost": 0,
+   "both_lost": 0,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours-kanaria": {
+   "leak": 6,
+   "leaked": 2,
+   "far": 14,
+   "near": [
+    4,
+    706
+   ],
+   "both": [
+    5,
+    652
+   ],
+   "near_lost": 0,
+   "both_lost": 0,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours-bab999e-kanaria": {
+   "leak": 6,
+   "leaked": 2,
+   "far": 14,
+   "near": [
+    4,
+    706
+   ],
+   "both": [
+    5,
+    652
+   ],
+   "near_lost": 0,
+   "both_lost": 0,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours-e6b051a-kanaria": {
+   "leak": 6,
+   "leaked": 3,
+   "far": 14,
+   "near": [
+    4,
+    706
+   ],
+   "both": [
+    5,
+    652
+   ],
+   "near_lost": 0,
+   "both_lost": 0,
+   "missing": 0,
+   "spoken": 28
+  }
+ },
+ "mic-denoise": {
+  "clean": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    7,
+    650
+   ],
+   "both": [
+    2,
+    845
+   ],
+   "near_lost": 4,
+   "both_lost": 0,
+   "missing": 0,
+   "spoken": 28
+  },
+  "mic": {
+   "leak": 447,
+   "leaked": 14,
+   "far": 14,
+   "near": [
+    7,
+    650
+   ],
+   "both": [
+    84,
+    845
+   ],
+   "near_lost": 4,
+   "both_lost": 2,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours": {
+   "leak": 13,
+   "leaked": 3,
+   "far": 14,
+   "near": [
+    7,
+    650
+   ],
+   "both": [
+    4,
+    845
+   ],
+   "near_lost": 4,
+   "both_lost": 0,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours-bab999e": {
+   "leak": 13,
+   "leaked": 3,
+   "far": 14,
+   "near": [
+    7,
+    650
+   ],
+   "both": [
+    4,
+    845
+   ],
+   "near_lost": 4,
+   "both_lost": 0,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours-e6b051a": {
+   "leak": 16,
+   "leaked": 2,
+   "far": 14,
+   "near": [
+    7,
+    650
+   ],
+   "both": [
+    4,
+    845
+   ],
+   "near_lost": 4,
+   "both_lost": 0,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours-before": {
+   "leak": 16,
+   "leaked": 2,
+   "far": 14,
+   "near": [
+    7,
+    650
+   ],
+   "both": [
+    4,
+    845
+   ],
+   "near_lost": 4,
+   "both_lost": 0,
+   "missing": 0,
+   "spoken": 28
+  },
+  "vqe": {
+   "leak": 2,
+   "leaked": 1,
+   "far": 14,
+   "near": [
+    7,
+    650
+   ],
+   "both": [
+    2,
+    845
+   ],
+   "near_lost": 4,
+   "both_lost": 0,
+   "missing": 0,
+   "spoken": 28
+  },
+  "clean-kanaria": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    10,
+    650
+   ],
+   "both": [
+    2,
+    845
+   ],
+   "near_lost": 4,
+   "both_lost": 0,
+   "missing": 0,
+   "spoken": 28
+  },
+  "mic-kanaria": {
+   "leak": 453,
+   "leaked": 14,
+   "far": 14,
+   "near": [
+    10,
+    650
+   ],
+   "both": [
+    277,
+    845
+   ],
+   "near_lost": 4,
+   "both_lost": 0,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours-kanaria": {
+   "leak": 17,
+   "leaked": 9,
+   "far": 14,
+   "near": [
+    10,
+    650
+   ],
+   "both": [
+    5,
+    845
+   ],
+   "near_lost": 4,
+   "both_lost": 0,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours-bab999e-kanaria": {
+   "leak": 17,
+   "leaked": 9,
+   "far": 14,
+   "near": [
+    10,
+    650
+   ],
+   "both": [
+    5,
+    845
+   ],
+   "near_lost": 4,
+   "both_lost": 0,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours-e6b051a-kanaria": {
+   "leak": 7,
+   "leaked": 4,
+   "far": 14,
+   "near": [
+    10,
+    650
+   ],
+   "both": [
+    5,
+    845
+   ],
+   "near_lost": 4,
+   "both_lost": 0,
+   "missing": 0,
+   "spoken": 28
+  }
+ },
+ "moving": {
+  "clean": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    0,
+    843
+   ],
+   "both": [
+    5,
+    666
+   ],
+   "near_lost": 0,
+   "both_lost": 3,
+   "missing": 0,
+   "spoken": 28
+  },
+  "mic": {
+   "leak": 424,
+   "leaked": 14,
+   "far": 14,
+   "near": [
+    0,
+    843
+   ],
+   "both": [
+    210,
+    666
+   ],
+   "near_lost": 0,
+   "both_lost": 3,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    6,
+    843
+   ],
+   "both": [
+    4,
+    666
+   ],
+   "near_lost": 1,
+   "both_lost": 3,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours-bab999e": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    6,
+    843
+   ],
+   "both": [
+    4,
+    666
+   ],
+   "near_lost": 1,
+   "both_lost": 3,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours-e6b051a": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    6,
+    843
+   ],
+   "both": [
+    4,
+    666
+   ],
+   "near_lost": 1,
+   "both_lost": 3,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours-before": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    6,
+    843
+   ],
+   "both": [
+    4,
+    666
+   ],
+   "near_lost": 1,
+   "both_lost": 3,
+   "missing": 0,
+   "spoken": 28
+  },
+  "vqe": {
+   "leak": 13,
+   "leaked": 2,
+   "far": 14,
+   "near": [
+    6,
+    843
+   ],
+   "both": [
+    5,
+    666
+   ],
+   "near_lost": 1,
+   "both_lost": 3,
+   "missing": 0,
+   "spoken": 28
+  },
+  "clean-kanaria": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    6,
+    843
+   ],
+   "both": [
+    5,
+    666
+   ],
+   "near_lost": 1,
+   "both_lost": 3,
+   "missing": 0,
+   "spoken": 28
+  },
+  "mic-kanaria": {
+   "leak": 415,
+   "leaked": 14,
+   "far": 14,
+   "near": [
+    6,
+    843
+   ],
+   "both": [
+    331,
+    666
+   ],
+   "near_lost": 1,
+   "both_lost": 3,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours-kanaria": {
+   "leak": 3,
+   "leaked": 2,
+   "far": 14,
+   "near": [
+    6,
+    843
+   ],
+   "both": [
+    4,
+    666
+   ],
+   "near_lost": 1,
+   "both_lost": 3,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours-bab999e-kanaria": {
+   "leak": 3,
+   "leaked": 2,
+   "far": 14,
+   "near": [
+    6,
+    843
+   ],
+   "both": [
+    4,
+    666
+   ],
+   "near_lost": 1,
+   "both_lost": 3,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours-e6b051a-kanaria": {
+   "leak": 3,
+   "leaked": 2,
+   "far": 14,
+   "near": [
+    6,
+    843
+   ],
+   "both": [
+    4,
+    666
+   ],
+   "near_lost": 1,
+   "both_lost": 3,
+   "missing": 0,
+   "spoken": 28
+  }
+ },
+ "noise-48": {
+  "clean": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    3,
+    930
+   ],
+   "both": [
+    7,
+    721
+   ],
+   "near_lost": 0,
+   "both_lost": 4,
+   "missing": 0,
+   "spoken": 28
+  },
+  "mic": {
+   "leak": 464,
+   "leaked": 14,
+   "far": 14,
+   "near": [
+    3,
+    930
+   ],
+   "both": [
+    75,
+    721
+   ],
+   "near_lost": 0,
+   "both_lost": 11,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    3,
+    930
+   ],
+   "both": [
+    6,
+    721
+   ],
+   "near_lost": 0,
+   "both_lost": 4,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours-bab999e": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    3,
+    930
+   ],
+   "both": [
+    6,
+    721
+   ],
+   "near_lost": 0,
+   "both_lost": 4,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours-e6b051a": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    3,
+    930
+   ],
+   "both": [
+    6,
+    721
+   ],
+   "near_lost": 0,
+   "both_lost": 4,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours-before": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    3,
+    930
+   ],
+   "both": [
+    6,
+    721
+   ],
+   "near_lost": 0,
+   "both_lost": 4,
+   "missing": 0,
+   "spoken": 28
+  },
+  "vqe": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    3,
+    930
+   ],
+   "both": [
+    10,
+    721
+   ],
+   "near_lost": 0,
+   "both_lost": 4,
+   "missing": 0,
+   "spoken": 28
+  },
+  "clean-kanaria": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    8,
+    930
+   ],
+   "both": [
+    10,
+    721
+   ],
+   "near_lost": 1,
+   "both_lost": 4,
+   "missing": 0,
+   "spoken": 28
+  },
+  "mic-kanaria": {
+   "leak": 458,
+   "leaked": 14,
+   "far": 14,
+   "near": [
+    8,
+    930
+   ],
+   "both": [
+    230,
+    721
+   ],
+   "near_lost": 1,
+   "both_lost": 4,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours-kanaria": {
+   "leak": 4,
+   "leaked": 3,
+   "far": 14,
+   "near": [
+    8,
+    930
+   ],
+   "both": [
+    10,
+    721
+   ],
+   "near_lost": 1,
+   "both_lost": 4,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours-bab999e-kanaria": {
+   "leak": 4,
+   "leaked": 3,
+   "far": 14,
+   "near": [
+    8,
+    930
+   ],
+   "both": [
+    10,
+    721
+   ],
+   "near_lost": 1,
+   "both_lost": 4,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours-e6b051a-kanaria": {
+   "leak": 6,
+   "leaked": 5,
+   "far": 14,
+   "near": [
+    8,
+    930
+   ],
+   "both": [
+    10,
+    721
+   ],
+   "near_lost": 1,
+   "both_lost": 4,
+   "missing": 0,
+   "spoken": 28
+  }
+ },
+ "other-voices": {
+  "clean": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    58,
+    690
+   ],
+   "both": [
+    99,
+    765
+   ],
+   "near_lost": 21,
+   "both_lost": 42,
+   "missing": 0,
+   "spoken": 28
+  },
+  "mic": {
+   "leak": 501,
+   "leaked": 14,
+   "far": 14,
+   "near": [
+    58,
+    690
+   ],
+   "both": [
+    487,
+    765
+   ],
+   "near_lost": 21,
+   "both_lost": 17,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    59,
+    690
+   ],
+   "both": [
+    102,
+    765
+   ],
+   "near_lost": 23,
+   "both_lost": 46,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours-bab999e": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    59,
+    690
+   ],
+   "both": [
+    102,
+    765
+   ],
+   "near_lost": 23,
+   "both_lost": 46,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours-e6b051a": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    59,
+    690
+   ],
+   "both": [
+    102,
+    765
+   ],
+   "near_lost": 23,
+   "both_lost": 46,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours-before": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    59,
+    690
+   ],
+   "both": [
+    102,
+    765
+   ],
+   "near_lost": 23,
+   "both_lost": 46,
+   "missing": 0,
+   "spoken": 28
+  },
+  "vqe": {
+   "leak": 21,
+   "leaked": 2,
+   "far": 14,
+   "near": [
+    59,
+    690
+   ],
+   "both": [
+    95,
+    765
+   ],
+   "near_lost": 23,
+   "both_lost": 39,
+   "missing": 0,
+   "spoken": 28
+  },
+  "clean-kanaria": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    79,
+    690
+   ],
+   "both": [
+    45,
+    765
+   ],
+   "near_lost": 18,
+   "both_lost": 23,
+   "missing": 0,
+   "spoken": 28
+  },
+  "mic-kanaria": {
+   "leak": 500,
+   "leaked": 14,
+   "far": 14,
+   "near": [
+    79,
+    690
+   ],
+   "both": [
+    688,
+    765
+   ],
+   "near_lost": 18,
+   "both_lost": 10,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours-kanaria": {
+   "leak": 10,
+   "leaked": 3,
+   "far": 14,
+   "near": [
+    79,
+    690
+   ],
+   "both": [
+    52,
+    765
+   ],
+   "near_lost": 18,
+   "both_lost": 29,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours-bab999e-kanaria": {
+   "leak": 10,
+   "leaked": 3,
+   "far": 14,
+   "near": [
+    79,
+    690
+   ],
+   "both": [
+    52,
+    765
+   ],
+   "near_lost": 18,
+   "both_lost": 29,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours-e6b051a-kanaria": {
+   "leak": 6,
+   "leaked": 2,
+   "far": 14,
+   "near": [
+    79,
+    690
+   ],
+   "both": [
+    49,
+    765
+   ],
+   "near_lost": 18,
+   "both_lost": 29,
+   "missing": 0,
+   "spoken": 28
+  }
+ },
+ "reverb-0.6": {
+  "clean": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    8,
+    655
+   ],
+   "both": [
+    5,
+    941
+   ],
+   "near_lost": 2,
+   "both_lost": 3,
+   "missing": 0,
+   "spoken": 28
+  },
+  "mic": {
+   "leak": 500,
+   "leaked": 14,
+   "far": 14,
+   "near": [
+    8,
+    655
+   ],
+   "both": [
+    183,
+    941
+   ],
+   "near_lost": 2,
+   "both_lost": 3,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    8,
+    655
+   ],
+   "both": [
+    5,
+    941
+   ],
+   "near_lost": 2,
+   "both_lost": 3,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours-bab999e": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    8,
+    655
+   ],
+   "both": [
+    5,
+    941
+   ],
+   "near_lost": 2,
+   "both_lost": 3,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours-e6b051a": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    8,
+    655
+   ],
+   "both": [
+    4,
+    941
+   ],
+   "near_lost": 2,
+   "both_lost": 3,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours-before": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    8,
+    655
+   ],
+   "both": [
+    4,
+    941
+   ],
+   "near_lost": 2,
+   "both_lost": 3,
+   "missing": 0,
+   "spoken": 28
+  },
+  "vqe": {
+   "leak": 2,
+   "leaked": 1,
+   "far": 14,
+   "near": [
+    8,
+    655
+   ],
+   "both": [
+    4,
+    941
+   ],
+   "near_lost": 2,
+   "both_lost": 3,
+   "missing": 0,
+   "spoken": 28
+  },
+  "clean-kanaria": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    8,
+    655
+   ],
+   "both": [
+    4,
+    941
+   ],
+   "near_lost": 2,
+   "both_lost": 2,
+   "missing": 0,
+   "spoken": 28
+  },
+  "mic-kanaria": {
+   "leak": 480,
+   "leaked": 14,
+   "far": 14,
+   "near": [
+    8,
+    655
+   ],
+   "both": [
+    378,
+    941
+   ],
+   "near_lost": 2,
+   "both_lost": 4,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours-kanaria": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    8,
+    655
+   ],
+   "both": [
+    4,
+    941
+   ],
+   "near_lost": 2,
+   "both_lost": 2,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours-bab999e-kanaria": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    8,
+    655
+   ],
+   "both": [
+    4,
+    941
+   ],
+   "near_lost": 2,
+   "both_lost": 2,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours-e6b051a-kanaria": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    8,
+    655
+   ],
+   "both": [
+    4,
+    941
+   ],
+   "near_lost": 2,
+   "both_lost": 2,
+   "missing": 0,
+   "spoken": 28
+  }
+ },
+ "tight": {
+  "clean": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    0,
+    561
+   ],
+   "both": [
+    4,
+    903
+   ],
+   "near_lost": 0,
+   "both_lost": 1,
+   "missing": 0,
+   "spoken": 21
+  },
+  "mic": {
+   "leak": 186,
+   "leaked": 4,
+   "far": 8,
+   "near": [
+    38,
+    143
+   ],
+   "both": [
+    591,
+    1321
+   ],
+   "near_lost": 0,
+   "both_lost": 1,
+   "missing": 0,
+   "spoken": 17
+  },
+  "ours": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    0,
+    561
+   ],
+   "both": [
+    4,
+    903
+   ],
+   "near_lost": 0,
+   "both_lost": 1,
+   "missing": 0,
+   "spoken": 21
+  },
+  "ours-bab999e": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    0,
+    561
+   ],
+   "both": [
+    4,
+    903
+   ],
+   "near_lost": 0,
+   "both_lost": 1,
+   "missing": 0,
+   "spoken": 21
+  },
+  "ours-e6b051a": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    0,
+    561
+   ],
+   "both": [
+    4,
+    903
+   ],
+   "near_lost": 0,
+   "both_lost": 1,
+   "missing": 0,
+   "spoken": 21
+  },
+  "ours-before": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    0,
+    561
+   ],
+   "both": [
+    4,
+    903
+   ],
+   "near_lost": 0,
+   "both_lost": 1,
+   "missing": 0,
+   "spoken": 21
+  },
+  "vqe": {
+   "leak": 6,
+   "leaked": 2,
+   "far": 14,
+   "near": [
+    0,
+    561
+   ],
+   "both": [
+    8,
+    903
+   ],
+   "near_lost": 0,
+   "both_lost": 1,
+   "missing": 0,
+   "spoken": 21
+  },
+  "clean-kanaria": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    1,
+    561
+   ],
+   "both": [
+    4,
+    903
+   ],
+   "near_lost": 0,
+   "both_lost": 1,
+   "missing": 0,
+   "spoken": 21
+  },
+  "mic-kanaria": {
+   "leak": 195,
+   "leaked": 4,
+   "far": 8,
+   "near": [
+    38,
+    143
+   ],
+   "both": [
+    846,
+    1321
+   ],
+   "near_lost": 0,
+   "both_lost": 3,
+   "missing": 0,
+   "spoken": 17
+  },
+  "ours-kanaria": {
+   "leak": 1,
+   "leaked": 1,
+   "far": 14,
+   "near": [
+    1,
+    561
+   ],
+   "both": [
+    10,
+    903
+   ],
+   "near_lost": 0,
+   "both_lost": 2,
+   "missing": 0,
+   "spoken": 21
+  },
+  "ours-bab999e-kanaria": {
+   "leak": 1,
+   "leaked": 1,
+   "far": 14,
+   "near": [
+    1,
+    561
+   ],
+   "both": [
+    10,
+    903
+   ],
+   "near_lost": 0,
+   "both_lost": 2,
+   "missing": 0,
+   "spoken": 21
+  },
+  "ours-e6b051a-kanaria": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    1,
+    561
+   ],
+   "both": [
+    10,
+    903
+   ],
+   "near_lost": 0,
+   "both_lost": 2,
+   "missing": 0,
+   "spoken": 21
+  }
+ },
+ "unplug": {
+  "clean": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    2,
+    728
+   ],
+   "both": [
+    2,
+    804
+   ],
+   "near_lost": 1,
+   "both_lost": 0,
+   "missing": 0,
+   "spoken": 28
+  },
+  "mic": {
+   "leak": 261,
+   "leaked": 7,
+   "far": 14,
+   "near": [
+    2,
+    728
+   ],
+   "both": [
+    144,
+    804
+   ],
+   "near_lost": 1,
+   "both_lost": 0,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    2,
+    728
+   ],
+   "both": [
+    2,
+    804
+   ],
+   "near_lost": 1,
+   "both_lost": 0,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours-bab999e": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    2,
+    728
+   ],
+   "both": [
+    2,
+    804
+   ],
+   "near_lost": 1,
+   "both_lost": 0,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours-e6b051a": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    2,
+    728
+   ],
+   "both": [
+    2,
+    804
+   ],
+   "near_lost": 1,
+   "both_lost": 0,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours-before": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    2,
+    728
+   ],
+   "both": [
+    2,
+    804
+   ],
+   "near_lost": 1,
+   "both_lost": 0,
+   "missing": 0,
+   "spoken": 28
+  },
+  "vqe": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    2,
+    728
+   ],
+   "both": [
+    3,
+    804
+   ],
+   "near_lost": 1,
+   "both_lost": 0,
+   "missing": 0,
+   "spoken": 28
+  },
+  "clean-kanaria": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    6,
+    728
+   ],
+   "both": [
+    2,
+    804
+   ],
+   "near_lost": 1,
+   "both_lost": 0,
+   "missing": 0,
+   "spoken": 28
+  },
+  "mic-kanaria": {
+   "leak": 252,
+   "leaked": 7,
+   "far": 14,
+   "near": [
+    6,
+    728
+   ],
+   "both": [
+    220,
+    804
+   ],
+   "near_lost": 1,
+   "both_lost": 0,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours-kanaria": {
+   "leak": 2,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    6,
+    728
+   ],
+   "both": [
+    2,
+    804
+   ],
+   "near_lost": 1,
+   "both_lost": 0,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours-bab999e-kanaria": {
+   "leak": 2,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    6,
+    728
+   ],
+   "both": [
+    2,
+    804
+   ],
+   "near_lost": 1,
+   "both_lost": 0,
+   "missing": 0,
+   "spoken": 28
+  },
+  "ours-e6b051a-kanaria": {
+   "leak": 0,
+   "leaked": 0,
+   "far": 14,
+   "near": [
+    6,
+    728
+   ],
+   "both": [
+    2,
+    804
+   ],
+   "near_lost": 1,
+   "both_lost": 0,
+   "missing": 0,
+   "spoken": 28
+  }
+ }
+}

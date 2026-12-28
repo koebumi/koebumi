@@ -1,0 +1,66 @@
+<!doctype html><html lang="ja"><head><meta charset="utf-8"><style>
+*{box-sizing:border-box}
+body{margin:0;font-size:14px;line-height:1.6}
+.cap{font-size:12.5px;color:var(--muted-foreground);margin:0 0 8px}
+.win{border:1px solid var(--border);border-radius:14px;background:var(--card);overflow:hidden}
+.bar{display:flex;align-items:center;gap:14px;padding:10px 16px;border-bottom:1px solid var(--border);font-size:13px}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--foreground);margin-right:-6px}
+.time{font-weight:600;font-variant-numeric:tabular-nums}
+.sp{flex:1}
+.mut{color:var(--muted-foreground)}
+.sw{display:inline-flex;align-items:center;gap:8px;white-space:nowrap}
+.sw i{width:28px;height:16px;border-radius:8px;background:var(--foreground);position:relative;display:inline-block}
+.sw i:after{content:"";position:absolute;right:2px;top:2px;width:12px;height:12px;border-radius:50%;background:var(--card)}
+.cols{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.05fr)}
+.col{padding:14px 16px;min-width:0}
+.col+.col{border-left:1px solid var(--border)}
+h3{margin:0 0 10px;font-size:12.5px;font-weight:500;color:var(--muted-foreground)}
+.row{display:grid;grid-template-columns:38px minmax(0,1fr);gap:8px;margin-bottom:10px}
+.row time{font-size:12px;color:var(--muted-foreground);text-align:right;padding-top:1px;font-variant-numeric:tabular-nums}
+.who{font-size:12px;font-weight:600;display:block}
+.live{color:var(--muted-foreground)}
+.cue{border:1px solid var(--border);border-radius:12px;padding:12px 14px;margin-bottom:10px;background:var(--background)}
+.cue:last-child{margin-bottom:0}
+.q{font-size:12.5px;color:var(--muted-foreground);margin-bottom:4px}
+.a{font-size:15.5px;font-weight:600;line-height:1.5}
+.cue ul{margin:6px 0 0;padding-left:18px;font-size:13px}
+.src{margin-top:8px;font-size:12px;color:var(--muted-foreground)}
+.src b{font-weight:500;color:var(--foreground)}
+.warn{margin-top:8px;font-size:12px;font-weight:600;display:flex;gap:6px;align-items:center}
+.warn:before{content:"!";width:15px;height:15px;border-radius:50%;border:1.5px solid currentColor;font-size:10px;line-height:1;display:grid;place-items:center;flex:none}
+@media(max-width:560px){.cols{grid-template-columns:1fr}.col+.col{border-left:0;border-bottom:1px solid var(--border);order:-1}}
+.float{width:min(340px,100%);margin-left:auto;border:1px solid var(--border);border-radius:14px;background:var(--card);padding:10px 14px 12px}
+.fh{display:flex;align-items:center;gap:9px;font-size:13px;margin-bottom:8px}
+.stop{width:22px;height:22px;border-radius:50%;background:var(--foreground);display:grid;place-items:center}
+.stop:after{content:"";width:8px;height:8px;border-radius:1.5px;background:var(--card)}
+.gap{margin-top:20px}
+</style></head><body>
+<p class="cap">録音中の画面の案（会話と資料は作り物の例）</p>
+<div class="win">
+ <div class="bar"><span class="dot"></span><span class="time">12:42</span><span class="sp"></span><span class="mut">資料 3 件</span><span class="sw">質問に答える <i></i></span></div>
+ <div class="cols">
+  <div class="col"><h3>書き起こし</h3>
+   <div class="row"><time>12:20</time><div><span class="who">自分</span>では、準備の話に移ります。</div></div>
+   <div class="row"><time>12:27</time><div><span class="who">相手</span>パンフレットって、何部刷る予定でしたっけ。</div></div>
+   <div class="row"><time>12:32</time><div><span class="who">自分</span>500 部です。</div></div>
+   <div class="row"><time>12:35</time><div><span class="who">相手</span>ありがとうございます。そういえば、インボイス制度って<span class="live">そもそも何でしたっけ</span></div></div>
+  </div>
+  <div class="col"><h3>質問への答え</h3>
+   <div class="cue"><div class="q">12:35　「インボイス制度ってそもそも何でしたっけ」</div>
+    <div class="a">消費税の控除に、登録番号の入った請求書が要る制度です。</div>
+    <div class="warn">資料にない答え。言う前に確かめてください</div></div>
+   <div class="cue"><div class="q">12:27　「パンフレットって、何部刷る予定でしたっけ」</div>
+    <div class="a">500 部の予定です。</div>
+    <ul><li>去年は昼に足りなくなったので増やした</li></ul>
+    <div class="src">出典: <b>準備メモ.pdf</b>　2 ページ</div></div>
+  </div>
+ </div>
+</div>
+<p class="cap gap">Zoom などを見ているとき: 画面の端の小さな窓に、最新の答えを 1 つだけ出す</p>
+<div class="float">
+ <div class="fh"><span class="dot" style="margin:0"></span><span class="time">12:28</span><span class="sp"></span><span class="stop"></span></div>
+ <div class="q">「パンフレットって、何部刷る予定でしたっけ」</div>
+ <div class="a">500 部の予定です。</div>
+ <div class="src">出典: <b>準備メモ.pdf</b>　2 ページ</div>
+</div>
+</body></html>

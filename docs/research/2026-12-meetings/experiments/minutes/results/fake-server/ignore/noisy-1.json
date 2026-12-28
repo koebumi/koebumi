@@ -1,0 +1,563 @@
+{
+  "draft" : {
+    "actions" : [
+      {
+        "due" : "今週",
+        "notes" : [
+
+        ],
+        "owner" : "時田",
+        "sources" : [
+          133,
+          134,
+          137
+        ],
+        "text" : "三崎 断"
+      },
+      {
+        "due" : "今週",
+        "notes" : [
+
+        ],
+        "owner" : "時田",
+        "sources" : [
+          134,
+          135,
+          136
+        ],
+        "text" : "東和 連絡"
+      },
+      {
+        "due" : "今日",
+        "notes" : [
+
+        ],
+        "owner" : "時田",
+        "sources" : [
+          50,
+          51,
+          139
+        ],
+        "text" : "沢渡 メール"
+      },
+      {
+        "notes" : [
+
+        ],
+        "owner" : "久保",
+        "sources" : [
+          81,
+          83,
+          84
+        ],
+        "text" : "家具屋 見学"
+      },
+      {
+        "due" : "月曜",
+        "notes" : [
+
+        ],
+        "owner" : "浅野",
+        "sources" : [
+          94,
+          95,
+          96
+        ],
+        "text" : "休業手当"
+      },
+      {
+        "notes" : [
+
+        ],
+        "owner" : "久保",
+        "sources" : [
+          102,
+          103,
+          104
+        ],
+        "text" : "希望"
+      },
+      {
+        "due" : "1月16日",
+        "notes" : [
+
+        ],
+        "owner" : "浅野",
+        "sources" : [
+          112,
+          113,
+          114
+        ],
+        "text" : "お知らせ"
+      },
+      {
+        "notes" : [
+
+        ],
+        "owner" : "時田",
+        "sources" : [
+          148,
+          149
+        ],
+        "text" : "トイレ"
+      }
+    ],
+    "decisions" : [
+      {
+        "notes" : [
+
+        ],
+        "sources" : [
+          122,
+          124,
+          125
+        ],
+        "text" : "東和"
+      },
+      {
+        "notes" : [
+
+        ],
+        "sources" : [
+          130,
+          131,
+          135
+        ],
+        "text" : "追加 契約"
+      },
+      {
+        "notes" : [
+
+        ],
+        "sources" : [
+          37,
+          44,
+          45
+        ],
+        "text" : "B案 看板"
+      },
+      {
+        "notes" : [
+
+        ],
+        "sources" : [
+          47,
+          48,
+          49
+        ],
+        "text" : "緑"
+      },
+      {
+        "notes" : [
+
+        ],
+        "sources" : [
+          60,
+          61,
+          62
+        ],
+        "text" : "2月16日"
+      },
+      {
+        "notes" : [
+
+        ],
+        "sources" : [
+          109,
+          110,
+          111
+        ],
+        "text" : "1月16日"
+      },
+      {
+        "notes" : [
+
+        ],
+        "sources" : [
+          98,
+          100,
+          101
+        ],
+        "text" : "駅前"
+      },
+      {
+        "notes" : [
+
+        ],
+        "sources" : [
+          152,
+          153,
+          154
+        ],
+        "text" : "来週 木曜"
+      }
+    ],
+    "openQuestions" : [
+      {
+        "notes" : [
+
+        ],
+        "sources" : [
+          68,
+          71,
+          72
+        ],
+        "text" : "椅子"
+      },
+      {
+        "notes" : [
+
+        ],
+        "sources" : [
+          141,
+          144,
+          146
+        ],
+        "text" : "トイレ"
+      }
+    ],
+    "summary" : [
+      {
+        "notes" : [
+
+        ],
+        "sources" : [
+          122,
+          125,
+          127
+        ],
+        "text" : "東和"
+      },
+      {
+        "notes" : [
+
+        ],
+        "sources" : [
+          60,
+          62,
+          135
+        ],
+        "text" : "2月16日"
+      }
+    ],
+    "title" : "店舗の改装の打ち合わせ",
+    "topics" : [
+      {
+        "heading" : "話題",
+        "points" : [
+          {
+            "notes" : [
+
+            ],
+            "sources" : [
+
+            ],
+            "text" : "ない番号の行"
+          }
+        ]
+      }
+    ]
+  },
+  "grade" : {
+    "actions" : {
+      "hit" : 8,
+      "of" : 8
+    },
+    "decisions" : {
+      "hit" : 8,
+      "of" : 8
+    },
+    "droppedRight" : {
+      "hit" : 0,
+      "of" : 0
+    },
+    "dues" : {
+      "hit" : 8,
+      "of" : 8
+    },
+    "duplicates" : 0,
+    "extraActions" : 0,
+    "extraDecisions" : 0,
+    "forbidden" : 0,
+    "mentioned" : {
+      "hit" : 2,
+      "of" : 2
+    },
+    "openQuestions" : {
+      "hit" : 2,
+      "of" : 2
+    },
+    "owners" : {
+      "hit" : 8,
+      "of" : 8
+    },
+    "problems" : [
+
+    ],
+    "sources" : {
+      "hit" : 59,
+      "of" : 59
+    },
+    "summary" : {
+      "hit" : 2,
+      "of" : 2
+    },
+    "supported" : {
+      "hit" : 20,
+      "of" : 20
+    }
+  },
+  "id" : "noisy",
+  "minutes" : {
+    "actions" : [
+      {
+        "due" : "今週",
+        "fromNotes" : false,
+        "owner" : "時田",
+        "sources" : [
+          133,
+          134,
+          137
+        ],
+        "task" : "三崎 断"
+      },
+      {
+        "due" : "今週",
+        "fromNotes" : false,
+        "owner" : "時田",
+        "sources" : [
+          134,
+          135,
+          136
+        ],
+        "task" : "東和 連絡"
+      },
+      {
+        "due" : "今日",
+        "fromNotes" : false,
+        "owner" : "時田",
+        "sources" : [
+          50,
+          51,
+          139
+        ],
+        "task" : "沢渡 メール"
+      },
+      {
+        "fromNotes" : false,
+        "owner" : "久保",
+        "sources" : [
+          81,
+          83,
+          84
+        ],
+        "task" : "家具屋 見学"
+      },
+      {
+        "due" : "月曜",
+        "fromNotes" : false,
+        "owner" : "浅野",
+        "sources" : [
+          94,
+          95,
+          96
+        ],
+        "task" : "休業手当"
+      },
+      {
+        "fromNotes" : false,
+        "owner" : "久保",
+        "sources" : [
+          102,
+          103,
+          104
+        ],
+        "task" : "希望"
+      },
+      {
+        "due" : "1月16日",
+        "fromNotes" : false,
+        "owner" : "浅野",
+        "sources" : [
+          112,
+          113,
+          114
+        ],
+        "task" : "お知らせ"
+      },
+      {
+        "fromNotes" : false,
+        "owner" : "時田",
+        "sources" : [
+          148,
+          149
+        ],
+        "task" : "トイレ"
+      }
+    ],
+    "date" : "2026-12-24T15:32:57Z",
+    "decisions" : [
+      {
+        "fromNotes" : false,
+        "sources" : [
+          122,
+          124,
+          125
+        ],
+        "text" : "東和"
+      },
+      {
+        "fromNotes" : false,
+        "sources" : [
+          130,
+          131,
+          135
+        ],
+        "text" : "追加 契約"
+      },
+      {
+        "fromNotes" : false,
+        "sources" : [
+          37,
+          44,
+          45
+        ],
+        "text" : "B案 看板"
+      },
+      {
+        "fromNotes" : false,
+        "sources" : [
+          47,
+          48,
+          49
+        ],
+        "text" : "緑"
+      },
+      {
+        "fromNotes" : false,
+        "sources" : [
+          60,
+          61,
+          62
+        ],
+        "text" : "2月16日"
+      },
+      {
+        "fromNotes" : false,
+        "sources" : [
+          109,
+          110,
+          111
+        ],
+        "text" : "1月16日"
+      },
+      {
+        "fromNotes" : false,
+        "sources" : [
+          98,
+          100,
+          101
+        ],
+        "text" : "駅前"
+      },
+      {
+        "fromNotes" : false,
+        "sources" : [
+          152,
+          153,
+          154
+        ],
+        "text" : "来週 木曜"
+      }
+    ],
+    "engine" : "カスタム (fake)",
+    "isJoinedOnly" : false,
+    "openQuestions" : [
+      {
+        "fromNotes" : false,
+        "sources" : [
+          68,
+          71,
+          72
+        ],
+        "text" : "椅子"
+      },
+      {
+        "fromNotes" : false,
+        "sources" : [
+          141,
+          144,
+          146
+        ],
+        "text" : "トイレ"
+      }
+    ],
+    "summary" : [
+      {
+        "fromNotes" : false,
+        "sources" : [
+          122,
+          125,
+          127
+        ],
+        "text" : "東和"
+      },
+      {
+        "fromNotes" : false,
+        "sources" : [
+          60,
+          62,
+          135
+        ],
+        "text" : "2月16日"
+      }
+    ],
+    "title" : "店舗の改装の打ち合わせ",
+    "topics" : [
+      {
+        "heading" : "話題",
+        "points" : [
+          {
+            "fromNotes" : false,
+            "sources" : [
+
+            ],
+            "text" : "ない番号の行"
+          }
+        ]
+      }
+    ]
+  },
+  "model" : "カスタム (fake)",
+  "parts" : 3,
+  "report" : {
+    "addedNotes" : [
+
+    ],
+    "dropped" : [
+
+    ],
+    "droppedDues" : [
+
+    ],
+    "droppedOwners" : [
+
+    ],
+    "invalidSources" : 118,
+    "sources" : 299,
+    "unsupported" : [
+      "ない番号の行"
+    ]
+  },
+  "retries" : 1,
+  "seconds" : 0.352152943611145,
+  "trial" : 1,
+  "usage" : {
+    "cacheWritten" : 0,
+    "cached" : 0,
+    "calls" : 5,
+    "input" : 5505,
+    "output" : 2871,
+    "reasoning" : 0
+  }
+}

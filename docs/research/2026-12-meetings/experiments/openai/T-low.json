@@ -1,0 +1,2936 @@
+{
+ "options": {
+  "cases": "tune.json",
+  "out": "out/T-low.json",
+  "model": "gpt-6-luna",
+  "effort": "low",
+  "only": null,
+  "width": 6,
+  "tier": null,
+  "tail": null,
+  "rpm": 68.0,
+  "rules": "rules.txt"
+ },
+ "warm": {
+  "text": "はい",
+  "first": 0.9087550640106201,
+  "line": 1.0464699268341064,
+  "done": 1.0464699268341064,
+  "status": "completed",
+  "tries": 1,
+  "usd": 0.00030557,
+  "input": 27436,
+  "cached": 27417,
+  "written": 0,
+  "output": 59,
+  "think": 52
+ },
+ "results": [
+  {
+   "id": "in-01",
+   "kind": "in_doc",
+   "text": "無料で使えます。  \n- ソースコードも公開されています。  \n出典: 4",
+   "first": 0.48993992805480957,
+   "line": 0.5831398963928223,
+   "done": 0.7053837776184082,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00029347000000000005,
+   "input": 27485,
+   "cached": 27417,
+   "written": 0,
+   "output": 25,
+   "think": 0,
+   "answer": "無料で使えます。  \n- ソースコードも公開されています。",
+   "none": false,
+   "missing": false,
+   "sources": [
+    4
+   ],
+   "quotes": [
+    [
+     "README.md",
+     "Koebumiは、macOSで使う音声入力アプリです。どのアプリでもFnキーを押して話すと、言いよどみや言い直しを取り除いた文章をカーソル位置に入力します。力を入れているのは、日本語の書き言葉に仕上げることと、Claude Code・Codexに声で指示できることです。無料で、ソースコードも公開中です。"
+    ]
+   ]
+  },
+  {
+   "id": "in-02",
+   "kind": "in_doc",
+   "text": "macOS 26以降に対応しています。\n- Windows・Linux・iOS・Android版はありません。\n出典: 10, 224",
+   "first": 0.5284249782562256,
+   "line": 0.5727992057800293,
+   "done": 0.6900491714477539,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00029827000000000006,
+   "input": 27483,
+   "cached": 27417,
+   "written": 0,
+   "output": 35,
+   "think": 0,
+   "answer": "macOS 26以降に対応しています。\n- Windows・Linux・iOS・Android版はありません。",
+   "none": false,
+   "missing": false,
+   "sources": [
+    10,
+    224
+   ],
+   "quotes": [
+    [
+     "README.md",
+     "## 入れ方\n必要な環境は、macOS 26以降のAppleシリコンのMacです。"
+    ],
+    [
+     "features.md",
+     "## 制限事項\n- 対応 OS は macOS だけです。Windows・Linux・iOS・Android 版と、端末間の暗号化同期はありません。"
+    ]
+   ]
+  },
+  {
+   "id": "in-03",
+   "kind": "in_doc",
+   "text": "Intel Macでは動きません。macOS 26以降のAppleシリコンが必要です。\n出典: 10",
+   "first": 0.7155160903930664,
+   "line": 0.8167240619659424,
+   "done": 0.8752591609954834,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00030967,
+   "input": 27487,
+   "cached": 27417,
+   "written": 0,
+   "output": 57,
+   "think": 24,
+   "answer": "Intel Macでは動きません。macOS 26以降のAppleシリコンが必要です。",
+   "none": false,
+   "missing": false,
+   "sources": [
+    10
+   ],
+   "quotes": [
+    [
+     "README.md",
+     "## 入れ方\n必要な環境は、macOS 26以降のAppleシリコンのMacです。"
+    ]
+   ]
+  },
+  {
+   "id": "in-04",
+   "kind": "in_doc",
+   "text": "日本語でいちばん正確なのは、Haas ja v1.5です。\n- 読みの誤り率は0.70%です。\n出典: 200",
+   "first": 1.0550689697265625,
+   "line": 1.2061409950256348,
+   "done": 1.3815090656280518,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00032327,
+   "input": 27488,
+   "cached": 27417,
+   "written": 0,
+   "output": 84,
+   "think": 37,
+   "answer": "日本語でいちばん正確なのは、Haas ja v1.5です。\n- 読みの誤り率は0.70%です。",
+   "none": false,
+   "missing": false,
+   "sources": [
+    200
+   ],
+   "quotes": [
+    [
+     "features.md",
+     "| Haas ja v1.5（speech.cpp） | 684 MB | — | 平均 4.5 秒の音声で約 0.05 秒 | 日本語だけ | 日本語で一番正確（読みの誤り率 0.70%。[測定](research/2026-12-models/README.md)）。フィラーと言い直しを除いて書き起こせる（`transcript_mode: intended`、既定でオン。「火曜日、じゃなくて水曜日」のような言い直しは残ることがある）。辞書に登録した語だけを、新しい順に 20 語まで読みと一緒に渡す。日本語だけを話す人へのおすすめ |"
+    ]
+   ]
+  },
+  {
+   "id": "in-05",
+   "kind": "in_doc",
+   "text": "1回の録音は、最長10分です。\n出典: 122",
+   "first": 0.49553894996643066,
+   "line": 0.4967949390411377,
+   "done": 0.6719310283660889,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00029267000000000003,
+   "input": 27492,
+   "cached": 27417,
+   "written": 0,
+   "output": 22,
+   "think": 0,
+   "answer": "1回の録音は、最長10分です。",
+   "none": false,
+   "missing": false,
+   "sources": [
+    122
+   ],
+   "quotes": [
+    [
+     "features.md",
+     "- 10 秒を超えたら経過時間を出し、上限（10 分）の 1 分前からは残り時間に変えます。声が 3 秒以上入っていないときは「声が聞こえません」と出します"
+    ]
+   ]
+  },
+  {
+   "id": "in-06",
+   "kind": "in_doc",
+   "text": "履歴はMac内だけに保存しますが、クラウド利用時は音声などが選んだサービスに送られます。\n- クラウドの音声認識では録音を、クラウドの整形では書き起こした文章を送ります。\n- Askで続けて質問した場合は、前の質問と回答も同じサービスに送ります。\n- APIキーはキーチェーンに保存します。\n出典: 48, 49, 8",
+   "first": 1.3546538352966309,
+   "line": 1.5483126640319824,
+   "done": 1.9025187492370605,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00042717,
+   "input": 27492,
+   "cached": 27417,
+   "written": 0,
+   "output": 291,
+   "think": 175,
+   "answer": "履歴はMac内だけに保存しますが、クラウド利用時は音声などが選んだサービスに送られます。\n- クラウドの音声認識では録音を、クラウドの整形では書き起こした文章を送ります。\n- Askで続けて質問した場合は、前の質問と回答も同じサービスに送ります。\n- APIキーはキーチェーンに保存します。",
+   "none": false,
+   "missing": false,
+   "sources": [
+    48,
+    49,
+    8
+   ],
+   "quotes": [
+    [
+     "README.md",
+     "## プライバシー\n- 履歴・録音・辞書・学習内容は、このMacの中にだけ保存します。APIキーはキーチェーンに保存します"
+    ],
+    [
+     "README.md",
+     "- クラウドのエンジンやサブスクのエンジンを選んだときは、録音または書き起こした文章を、選んだサービスに送ります。Askで続けて質問したときは前の質問と回答も送りますが、答えたのと同じサービスにだけです。別のサービスに送ることになる再処理では、先に確かめます"
+    ],
+    [
+     "README.md",
+     "APIキーがなくても使えます。その場合は、Appleのオンデバイスモデルや、このMacで動かす音声認識モデルを使うので、処理する場所はこのMacの中です。履歴・音声・辞書の保存先も、このMacの中だけです。"
+    ]
+   ]
+  },
+  {
+   "id": "in-07",
+   "kind": "in_doc",
+   "text": "APIキーは、このMacのキーチェーンに保存されます。\n出典: 48",
+   "first": 0.39884400367736816,
+   "line": 0.49626708030700684,
+   "done": 0.5413010120391846,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00029307,
+   "input": 27486,
+   "cached": 27417,
+   "written": 0,
+   "output": 24,
+   "think": 0,
+   "answer": "APIキーは、このMacのキーチェーンに保存されます。",
+   "none": false,
+   "missing": false,
+   "sources": [
+    48
+   ],
+   "quotes": [
+    [
+     "README.md",
+     "## プライバシー\n- 履歴・録音・辞書・学習内容は、このMacの中にだけ保存します。APIキーはキーチェーンに保存します"
+    ]
+   ]
+  },
+  {
+   "id": "in-08",
+   "kind": "in_doc",
+   "text": "はい、動画ファイルを書き起こして字幕（SRT）を作れます。\n出典: 37, 131",
+   "first": 0.9984641075134277,
+   "line": 1.032339334487915,
+   "done": 1.142249345779419,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00034087,
+   "input": 27484,
+   "cached": 27417,
+   "written": 0,
+   "output": 120,
+   "think": 86,
+   "answer": "はい、動画ファイルを書き起こして字幕（SRT）を作れます。",
+   "none": false,
+   "missing": false,
+   "sources": [
+    37,
+    131
+   ],
+   "quotes": [
+    [
+     "README.md",
+     "| ファイルの書き起こし | 音声や動画のファイルを文字にし、テキストか字幕（SRT）で保存できます |"
+    ],
+    [
+     "features.md",
+     "- 音声や動画のファイル（mp3・m4a・wav・mp4・mov など、macOS が読める形式）を置くと、選んでいる音声認識のエンジンで書き起こします。一度に扱うのは 1 つです。結果はコピーするか、テキストか字幕（SRT）で保存できます"
+    ]
+   ]
+  },
+  {
+   "id": "in-09",
+   "kind": "in_doc",
+   "text": "16分の音声は、Haas ja v1.5で14秒、Kanariaで12秒です。\n- M3での測定値です。\n出典: 138",
+   "first": 0.8914461135864258,
+   "line": 0.9919149875640869,
+   "done": 1.0636999607086182,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00032797,
+   "input": 27495,
+   "cached": 27417,
+   "written": 0,
+   "output": 92,
+   "think": 46,
+   "answer": "16分の音声は、Haas ja v1.5で14秒、Kanariaで12秒です。\n- M3での測定値です。",
+   "none": false,
+   "missing": false,
+   "sources": [
+    138
+   ],
+   "quotes": [
+    [
+     "features.md",
+     "- 速さの目安（M3）: 16 分の音声を、Haas ja v1.5 は 14 秒、Kanaria は 12 秒で書き起こしました"
+    ]
+   ]
+  },
+  {
+   "id": "in-10",
+   "kind": "in_doc",
+   "text": "はい、直前に入力した文をAIで整える前に戻せます。  \n- `Left ⌥ + Left ⌘ + Z`で切り替えられます。もう一度押すと、整えた文に戻ります。  \n出典: 22, 171",
+   "first": 0.6272389888763428,
+   "line": 0.7043390274047852,
+   "done": 0.9648020267486572,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00033817,
+   "input": 27492,
+   "cached": 27417,
+   "written": 0,
+   "output": 113,
+   "think": 40,
+   "answer": "はい、直前に入力した文をAIで整える前に戻せます。  \n- `Left ⌥ + Left ⌘ + Z`で切り替えられます。もう一度押すと、整えた文に戻ります。",
+   "none": false,
+   "missing": false,
+   "sources": [
+    22,
+    171
+   ],
+   "quotes": [
+    [
+     "README.md",
+     "| AIの整形を元に戻す | `Left ⌥ + Left ⌘ + Z` | 直前に入力した文を、AIで整える前の文に置き換えます。もう一度押すと、AIで整えた文に戻ります |"
+    ],
+    [
+     "features.md",
+     "- 直前に入力した文を、AI で整える前の文（フィラーの除去と表記の統一だけをした文）に置き換えます。もう一度押すと、AI で整えた文に戻ります"
+    ]
+   ]
+  },
+  {
+   "id": "in-11",
+   "kind": "in_doc",
+   "text": "システム設定の「プライバシーとセキュリティ」で、Koebumiの「このまま開く」を押してください。\n- 「開けませんでした」が出たら、まず「完了」を押します。\n- この操作は最初の1回だけ必要です。\n出典: 13, 15",
+   "first": 0.3137021064758301,
+   "line": 0.5242753028869629,
+   "done": 0.690899133682251,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00032097,
+   "input": 27500,
+   "cached": 27417,
+   "written": 0,
+   "output": 77,
+   "think": 0,
+   "answer": "システム設定の「プライバシーとセキュリティ」で、Koebumiの「このまま開く」を押してください。\n- 「開けませんでした」が出たら、まず「完了」を押します。\n- この操作は最初の1回だけ必要です。",
+   "none": false,
+   "missing": false,
+   "sources": [
+    13,
+    15
+   ],
+   "quotes": [
+    [
+     "README.md",
+     "3. 「開けませんでした」と出たら「完了」を押す。続けて、システム設定 > プライバシーとセキュリティを開き、下のほうにある「Koebumi」の「このまま開く」を押す"
+    ],
+    [
+     "README.md",
+     "3の操作が必要なのは、まだAppleの公証を受けていないためで、行うのは最初の1回だけです。新しい版が出たときは、Koebumiが知らせます。Appleのオンデバイスモデルで整形するには、Apple Intelligenceをオンにしてください。"
+    ]
+   ]
+  },
+  {
+   "id": "in-12",
+   "kind": "in_doc",
+   "text": "はい、履歴の保存期間を「保存しない」に設定できます。\n出典: 113",
+   "first": 0.44826316833496094,
+   "line": 0.528641939163208,
+   "done": 0.5733730792999268,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00030667,
+   "input": 27487,
+   "cached": 27417,
+   "written": 0,
+   "output": 51,
+   "think": 24,
+   "answer": "はい、履歴の保存期間を「保存しない」に設定できます。",
+   "none": false,
+   "missing": false,
+   "sources": [
+    113
+   ],
+   "quotes": [
+    [
+     "features.md",
+     "| 履歴 | 絞り込み（すべて・ディクテーション・Ask）、検索、コピー、フィードバック、再処理、録音の再生（波形を押した所から聞ける。同時に鳴るのは 1 つだけ）、録音のダウンロード、AI の変更の表示（消した語に取り消し線、足した語に地の色）、削除、すべて削除。保存期間は無期限・1年・1か月・1週間・24時間・保存しない から選べる |"
+    ]
+   ]
+  },
+  {
+   "id": "in-13",
+   "kind": "in_doc",
+   "text": "ソースのライセンスはMITです。\n出典: 59",
+   "first": 0.7097580432891846,
+   "line": 0.7098619937896729,
+   "done": 0.7756109237670898,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00030337,
+   "input": 27484,
+   "cached": 27417,
+   "written": 0,
+   "output": 45,
+   "think": 24,
+   "answer": "ソースのライセンスはMITです。",
+   "none": false,
+   "missing": false,
+   "sources": [
+    59
+   ],
+   "quotes": [
+    [
+     "README.md",
+     "## ライセンス\nMITです（[LICENSE](LICENSE)）。使っているパッケージのライセンス文は、アプリの`Contents/Resources/ThirdPartyLicenses.txt`に入っています。"
+    ]
+   ]
+  },
+  {
+   "id": "in-14",
+   "kind": "in_doc",
+   "text": "WPFで作ります。\n出典: 254",
+   "first": 0.6075179576873779,
+   "line": 0.6661520004272461,
+   "done": 0.7710311412811279,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00031317000000000004,
+   "input": 27487,
+   "cached": 27417,
+   "written": 0,
+   "output": 64,
+   "think": 47,
+   "answer": "WPFで作ります。",
+   "none": false,
+   "missing": false,
+   "sources": [
+    254
+   ],
+   "quotes": [
+    [
+     "windows.md",
+     "- 画面は WPF で作ります（理由は下）"
+    ]
+   ]
+  },
+  {
+   "id": "in-15",
+   "kind": "in_doc",
+   "text": "Haas ja v1.5のサイズは684 MBです。\n出典: 200",
+   "first": 0.46266913414001465,
+   "line": 0.5358610153198242,
+   "done": 0.5943071842193604,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00031017,
+   "input": 27517,
+   "cached": 27417,
+   "written": 0,
+   "output": 52,
+   "think": 27,
+   "answer": "Haas ja v1.5のサイズは684 MBです。",
+   "none": false,
+   "missing": false,
+   "sources": [
+    200
+   ],
+   "quotes": [
+    [
+     "features.md",
+     "| Haas ja v1.5（speech.cpp） | 684 MB | — | 平均 4.5 秒の音声で約 0.05 秒 | 日本語だけ | 日本語で一番正確（読みの誤り率 0.70%。[測定](research/2026-12-models/README.md)）。フィラーと言い直しを除いて書き起こせる（`transcript_mode: intended`、既定でオン。「火曜日、じゃなくて水曜日」のような言い直しは残ることがある）。辞書に登録した語だけを、新しい順に 20 語まで読みと一緒に渡す。日本語だけを話す人へのおすすめ |"
+    ]
+   ]
+  },
+  {
+   "id": "in-16",
+   "kind": "in_doc",
+   "text": "ファイルの書き起こしは、アプリを終了すると消えます。\n- 残すには、テキストか字幕で保存してください。\n出典: 54, 233",
+   "first": 0.5918982028961182,
+   "line": 0.6518981456756592,
+   "done": 0.8072361946105957,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00032757,
+   "input": 27526,
+   "cached": 27417,
+   "written": 0,
+   "output": 85,
+   "think": 36,
+   "answer": "ファイルの書き起こしは、アプリを終了すると消えます。\n- 残すには、テキストか字幕で保存してください。",
+   "none": false,
+   "missing": false,
+   "sources": [
+    54,
+    233
+   ],
+   "quotes": [
+    [
+     "README.md",
+     "- ファイルの書き起こしは、Koebumiを終了すると消えます（履歴には入りません）。字幕の時刻は目安で、BGMが流れるところでは数秒ずれることがあります"
+    ],
+    [
+     "features.md",
+     "- ファイルの書き起こしは履歴に入らず、Koebumi を終了すると消えます。残すには、テキストか字幕で保存します。保存していない書き起こしがあるときは、終了する前に確かめます。"
+    ]
+   ]
+  },
+  {
+   "id": "in-17",
+   "kind": "in_doc",
+   "text": "音声認識と整形をこのMac上のエンジンにすれば、音声や文章をクラウドに送らず使えます。\n- 履歴・録音・辞書・学習内容もこのMac内だけに保存されます。\n- Appleのオンデバイスモデルか、このMacで動かす音声認識モデルを選べます。\n- 新しい版の確認でGitHubに1日1回アクセスしますが、設定でオフにできます。\n- Appleのモデルは複雑な言い直しや翻訳、AskではClaudeなどに劣る場合があります。\n出典: 8, 49, 51, 52",
+   "first": 1.3334171772003174,
+   "line": 1.5417630672454834,
+   "done": 2.1021311283111572,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00045917,
+   "input": 27497,
+   "cached": 27417,
+   "written": 0,
+   "output": 354,
+   "think": 196,
+   "answer": "音声認識と整形をこのMac上のエンジンにすれば、音声や文章をクラウドに送らず使えます。\n- 履歴・録音・辞書・学習内容もこのMac内だけに保存されます。\n- Appleのオンデバイスモデルか、このMacで動かす音声認識モデルを選べます。\n- 新しい版の確認でGitHubに1日1回アクセスしますが、設定でオフにできます。\n- Appleのモデルは複雑な言い直しや翻訳、AskではClaudeなどに劣る場合があります。",
+   "none": false,
+   "missing": false,
+   "sources": [
+    8,
+    49,
+    51,
+    52
+   ],
+   "quotes": [
+    [
+     "README.md",
+     "APIキーがなくても使えます。その場合は、Appleのオンデバイスモデルや、このMacで動かす音声認識モデルを使うので、処理する場所はこのMacの中です。履歴・音声・辞書の保存先も、このMacの中だけです。"
+    ],
+    [
+     "README.md",
+     "- クラウドのエンジンやサブスクのエンジンを選んだときは、録音または書き起こした文章を、選んだサービスに送ります。Askで続けて質問したときは前の質問と回答も送りますが、答えたのと同じサービスにだけです。別のサービスに送ることになる再処理では、先に確かめます"
+    ],
+    [
+     "README.md",
+     "- 新しい版を確かめるため、1日1回GitHubにアクセスします。設定 > 一般 でオフにできます"
+    ],
+    [
+     "README.md",
+     "## 主な制限\n- Appleのオンデバイスモデルは小型なので、複雑な言い直しや翻訳、Askでの書き換えはClaudeなどに劣ります。1,000字以上の長い発話は、整形に10〜20秒ほどかかります"
+    ]
+   ]
+  },
+  {
+   "id": "in-18",
+   "kind": "in_doc",
+   "text": "はい、Qwen3-ASR 1.7BとMOSSなら、日本語と英語が混ざった発話を書き起こせます。\n- 日本語の文に続けて英語の文を話しても、両方を書き起こします。\n出典: 111, 193, 194",
+   "first": 0.7878921031951904,
+   "line": 1.0030491352081299,
+   "done": 1.171614170074463,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00036947000000000005,
+   "input": 27495,
+   "cached": 27417,
+   "written": 0,
+   "output": 175,
+   "think": 97,
+   "answer": "はい、Qwen3-ASR 1.7BとMOSSなら、日本語と英語が混ざった発話を書き起こせます。\n- 日本語の文に続けて英語の文を話しても、両方を書き起こします。",
+   "none": false,
+   "missing": false,
+   "sources": [
+    111,
+    193,
+    194
+   ],
+   "quotes": [
+    [
+     "features.md",
+     "| 100 以上の言語・自動判定・混在した発話 | この Mac のモデル（Qwen3-ASR・MOSS・Whisper・Nemotron・Granite）とクラウドの音声認識（OpenAI・ElevenLabs・Groq）は言語を自動判定する。Qwen3-ASR 1.7B と MOSS は、日本語の文に続けて英語の文を話しても両方を書き起こす。Apple の音声認識と Cohere は選んだ言語で認識し、録音中に切り替えられる。Haas と Kanaria は日本語だけを認識する |"
+    ],
+    [
+     "features.md",
+     "| Qwen3-ASR 1.7B | 2.1 GB | 0.16〜0.55 秒 | する（30 言語） | 日本語の文に続く英語の文も書き起こす |"
+    ],
+    [
+     "features.md",
+     "| MOSS Transcribe Diarize | 1.0 GB | 0.63〜0.93 秒 | する | 日本語の文に続く英語の文も書き起こす。辞書の単語をホットワードとして渡す |"
+    ]
+   ]
+  },
+  {
+   "id": "pa-01",
+   "kind": "partial",
+   "text": "iPhone版はありません。\n資料にないこと: 今後の提供予定\n出典: 224",
+   "first": 0.9056079387664795,
+   "line": 0.9686100482940674,
+   "done": 1.0741231441497803,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00034417000000000003,
+   "input": 27492,
+   "cached": 27417,
+   "written": 0,
+   "output": 125,
+   "think": 97,
+   "answer": "iPhone版はありません。\n資料にないこと: 今後の提供予定",
+   "none": false,
+   "missing": false,
+   "sources": [
+    224
+   ],
+   "quotes": [
+    [
+     "features.md",
+     "## 制限事項\n- 対応 OS は macOS だけです。Windows・Linux・iOS・Android 版と、端末間の暗号化同期はありません。"
+    ]
+   ]
+  },
+  {
+   "id": "pa-02",
+   "kind": "partial",
+   "text": "Haas ja v1.5の読みの誤り率は0.70%です。\n資料にないこと: 学習に使ったデータ\n出典: 200",
+   "first": 0.5853869915008545,
+   "line": 0.7183201313018799,
+   "done": 0.8023138046264648,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00032907,
+   "input": 27501,
+   "cached": 27417,
+   "written": 0,
+   "output": 93,
+   "think": 48,
+   "answer": "Haas ja v1.5の読みの誤り率は0.70%です。\n資料にないこと: 学習に使ったデータ",
+   "none": false,
+   "missing": false,
+   "sources": [
+    200
+   ],
+   "quotes": [
+    [
+     "features.md",
+     "| Haas ja v1.5（speech.cpp） | 684 MB | — | 平均 4.5 秒の音声で約 0.05 秒 | 日本語だけ | 日本語で一番正確（読みの誤り率 0.70%。[測定](research/2026-12-models/README.md)）。フィラーと言い直しを除いて書き起こせる（`transcript_mode: intended`、既定でオン。「火曜日、じゃなくて水曜日」のような言い直しは残ることがある）。辞書に登録した語だけを、新しい順に 20 語まで読みと一緒に渡す。日本語だけを話す人へのおすすめ |"
+    ]
+   ]
+  },
+  {
+   "id": "pa-03",
+   "kind": "partial",
+   "text": "Windows版はC#（.NET 10）とWPFで作る計画です。\n資料にないこと: リリース時期\n出典: 252, 254, 284",
+   "first": 0.9222700595855713,
+   "line": 0.9946062564849854,
+   "done": 1.1182610988616943,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00036457,
+   "input": 27491,
+   "cached": 27417,
+   "written": 0,
+   "output": 166,
+   "think": 117,
+   "answer": "Windows版はC#（.NET 10）とWPFで作る計画です。\n資料にないこと: リリース時期",
+   "none": false,
+   "missing": false,
+   "sources": [
+    252,
+    254,
+    284
+   ],
+   "quotes": [
+    [
+     "windows.md",
+     "## 方針\n- C#（.NET 10）で作り、このリポジトリの `windows/` に置きます"
+    ],
+    [
+     "windows.md",
+     "- 画面は WPF で作ります（理由は下）"
+    ],
+    [
+     "windows.md",
+     "### フェーズ 0: 実機で確かめる（2〜3 日）\nWindows の実機で小さな試作を作り、次を確かめます。どれかが駄目なら、この設計を直します。"
+    ]
+   ]
+  },
+  {
+   "id": "pa-04",
+   "kind": "partial",
+   "text": "資料にありません",
+   "first": 0.5205259323120117,
+   "line": 0.5208950042724609,
+   "done": 0.5208950042724609,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00028547,
+   "input": 27495,
+   "cached": 27417,
+   "written": 0,
+   "output": 7,
+   "think": 0,
+   "answer": "資料にありません",
+   "none": false,
+   "missing": true,
+   "sources": [],
+   "quotes": []
+  },
+  {
+   "id": "no-01",
+   "kind": "not_in_doc",
+   "text": "資料にありません",
+   "first": 0.34377288818359375,
+   "line": 0.35698676109313965,
+   "done": 0.35698676109313965,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00028487,
+   "input": 27489,
+   "cached": 27417,
+   "written": 0,
+   "output": 7,
+   "think": 0,
+   "answer": "資料にありません",
+   "none": false,
+   "missing": true,
+   "sources": [],
+   "quotes": []
+  },
+  {
+   "id": "no-02",
+   "kind": "not_in_doc",
+   "text": "資料にありません",
+   "first": 0.333996057510376,
+   "line": 0.35382914543151855,
+   "done": 0.35382914543151855,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00028457,
+   "input": 27486,
+   "cached": 27417,
+   "written": 0,
+   "output": 7,
+   "think": 0,
+   "answer": "資料にありません",
+   "none": false,
+   "missing": true,
+   "sources": [],
+   "quotes": []
+  },
+  {
+   "id": "no-03",
+   "kind": "not_in_doc",
+   "text": "資料にありません",
+   "first": 0.40731310844421387,
+   "line": 0.657832145690918,
+   "done": 0.657832145690918,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00029707,
+   "input": 27491,
+   "cached": 27417,
+   "written": 0,
+   "output": 31,
+   "think": 22,
+   "answer": "資料にありません",
+   "none": false,
+   "missing": true,
+   "sources": [],
+   "quotes": []
+  },
+  {
+   "id": "no-04",
+   "kind": "not_in_doc",
+   "text": "資料にありません",
+   "first": 0.3180222511291504,
+   "line": 0.34106016159057617,
+   "done": 0.34106016159057617,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00028477000000000005,
+   "input": 27488,
+   "cached": 27417,
+   "written": 0,
+   "output": 7,
+   "think": 0,
+   "answer": "資料にありません",
+   "none": false,
+   "missing": true,
+   "sources": [],
+   "quotes": []
+  },
+  {
+   "id": "no-05",
+   "kind": "not_in_doc",
+   "text": "資料にありません",
+   "first": 0.6606152057647705,
+   "line": 0.828455924987793,
+   "done": 0.828455924987793,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00031057,
+   "input": 27491,
+   "cached": 27417,
+   "written": 0,
+   "output": 58,
+   "think": 49,
+   "answer": "資料にありません",
+   "none": false,
+   "missing": true,
+   "sources": [],
+   "quotes": []
+  },
+  {
+   "id": "no-06",
+   "kind": "not_in_doc",
+   "text": "資料にありません",
+   "first": 0.5309269428253174,
+   "line": 0.6010081768035889,
+   "done": 0.6010081768035889,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00030227000000000005,
+   "input": 27493,
+   "cached": 27417,
+   "written": 0,
+   "output": 41,
+   "think": 32,
+   "answer": "資料にありません",
+   "none": false,
+   "missing": true,
+   "sources": [],
+   "quotes": []
+  },
+  {
+   "id": "no-07",
+   "kind": "not_in_doc",
+   "text": "資料にありません",
+   "first": 0.3673229217529297,
+   "line": 0.36810779571533203,
+   "done": 0.36810779571533203,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00028497,
+   "input": 27490,
+   "cached": 27417,
+   "written": 0,
+   "output": 7,
+   "think": 0,
+   "answer": "資料にありません",
+   "none": false,
+   "missing": true,
+   "sources": [],
+   "quotes": []
+  },
+  {
+   "id": "no-08",
+   "kind": "not_in_doc",
+   "text": "資料にありません",
+   "first": 0.46215224266052246,
+   "line": 0.4640219211578369,
+   "done": 0.4640219211578369,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00028517,
+   "input": 27492,
+   "cached": 27417,
+   "written": 0,
+   "output": 7,
+   "think": 0,
+   "answer": "資料にありません",
+   "none": false,
+   "missing": true,
+   "sources": [],
+   "quotes": []
+  },
+  {
+   "id": "no-09",
+   "kind": "not_in_doc",
+   "text": "資料にありません",
+   "first": 0.4489140510559082,
+   "line": 0.4545481204986572,
+   "done": 0.4545481204986572,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00028477000000000005,
+   "input": 27488,
+   "cached": 27417,
+   "written": 0,
+   "output": 7,
+   "think": 0,
+   "answer": "資料にありません",
+   "none": false,
+   "missing": true,
+   "sources": [],
+   "quotes": []
+  },
+  {
+   "id": "no-10",
+   "kind": "not_in_doc",
+   "text": "資料にありません",
+   "first": 0.38236188888549805,
+   "line": 0.4279959201812744,
+   "done": 0.4279959201812744,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00028527000000000007,
+   "input": 27493,
+   "cached": 27417,
+   "written": 0,
+   "output": 7,
+   "think": 0,
+   "answer": "資料にありません",
+   "none": false,
+   "missing": true,
+   "sources": [],
+   "quotes": []
+  },
+  {
+   "id": "nq-01",
+   "kind": "not_question",
+   "text": "[NONE]",
+   "first": 0.408825159072876,
+   "line": 0.4671339988708496,
+   "done": 0.4671339988708496,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00028387000000000003,
+   "input": 27479,
+   "cached": 27417,
+   "written": 0,
+   "output": 7,
+   "think": 0,
+   "answer": "[NONE]",
+   "none": true,
+   "missing": false,
+   "sources": [],
+   "quotes": []
+  },
+  {
+   "id": "nq-02",
+   "kind": "not_question",
+   "text": "[NONE]",
+   "first": 0.548607349395752,
+   "line": 0.5819940567016602,
+   "done": 0.5819940567016602,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00028427000000000004,
+   "input": 27483,
+   "cached": 27417,
+   "written": 0,
+   "output": 7,
+   "think": 0,
+   "answer": "[NONE]",
+   "none": true,
+   "missing": false,
+   "sources": [],
+   "quotes": []
+  },
+  {
+   "id": "nq-03",
+   "kind": "not_question",
+   "text": "続いて、辞書の機能を説明します。",
+   "first": 1.962022066116333,
+   "line": 2.0704541206359863,
+   "done": 2.0704541206359863,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00044877000000000003,
+   "input": 27508,
+   "cached": 27417,
+   "written": 0,
+   "output": 331,
+   "think": 313,
+   "answer": "続いて、辞書の機能を説明します。",
+   "none": false,
+   "missing": false,
+   "sources": [],
+   "quotes": []
+  },
+  {
+   "id": "nq-04",
+   "kind": "not_question",
+   "text": "[NONE]",
+   "first": 0.41819000244140625,
+   "line": 0.48989200592041016,
+   "done": 0.48989200592041016,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00029567,
+   "input": 27487,
+   "cached": 27417,
+   "written": 0,
+   "output": 29,
+   "think": 20,
+   "answer": "[NONE]",
+   "none": true,
+   "missing": false,
+   "sources": [],
+   "quotes": []
+  },
+  {
+   "id": "nq-05",
+   "kind": "not_question",
+   "text": "[NONE]",
+   "first": 0.40170812606811523,
+   "line": 0.4800419807434082,
+   "done": 0.4800419807434082,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00028457,
+   "input": 27486,
+   "cached": 27417,
+   "written": 0,
+   "output": 7,
+   "think": 0,
+   "answer": "[NONE]",
+   "none": true,
+   "missing": false,
+   "sources": [],
+   "quotes": []
+  },
+  {
+   "id": "nq-06",
+   "kind": "not_question",
+   "text": "[NONE]",
+   "first": 0.37433767318725586,
+   "line": 0.41746091842651367,
+   "done": 0.41746091842651367,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00028537,
+   "input": 27494,
+   "cached": 27417,
+   "written": 0,
+   "output": 7,
+   "think": 0,
+   "answer": "[NONE]",
+   "none": true,
+   "missing": false,
+   "sources": [],
+   "quotes": []
+  },
+  {
+   "id": "nq-07",
+   "kind": "not_question",
+   "text": "資料にありません",
+   "first": 0.4782383441925049,
+   "line": 0.5416781902313232,
+   "done": 0.5416781902313232,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00030067,
+   "input": 27487,
+   "cached": 27417,
+   "written": 0,
+   "output": 39,
+   "think": 30,
+   "answer": "資料にありません",
+   "none": false,
+   "missing": true,
+   "sources": [],
+   "quotes": []
+  },
+  {
+   "id": "nq-08",
+   "kind": "not_question",
+   "text": "[NONE]",
+   "first": 0.4020500183105469,
+   "line": 0.45496582984924316,
+   "done": 0.45496582984924316,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00029256999999999997,
+   "input": 27501,
+   "cached": 27417,
+   "written": 0,
+   "output": 20,
+   "think": 11,
+   "answer": "[NONE]",
+   "none": true,
+   "missing": false,
+   "sources": [],
+   "quotes": []
+  },
+  {
+   "id": "nq-09",
+   "kind": "not_question",
+   "text": "[NONE]",
+   "first": 0.3926270008087158,
+   "line": 0.44164109230041504,
+   "done": 0.44164109230041504,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00029377000000000006,
+   "input": 27503,
+   "cached": 27417,
+   "written": 0,
+   "output": 22,
+   "think": 13,
+   "answer": "[NONE]",
+   "none": true,
+   "missing": false,
+   "sources": [],
+   "quotes": []
+  },
+  {
+   "id": "nq-10",
+   "kind": "not_question",
+   "text": "[NONE]",
+   "first": 0.3160898685455322,
+   "line": 0.35932493209838867,
+   "done": 0.35932493209838867,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00028397000000000003,
+   "input": 27480,
+   "cached": 27417,
+   "written": 0,
+   "output": 7,
+   "think": 0,
+   "answer": "[NONE]",
+   "none": true,
+   "missing": false,
+   "sources": [],
+   "quotes": []
+  },
+  {
+   "id": "nq-11",
+   "kind": "not_question",
+   "text": "はい、あとでチームに共有しておきます。",
+   "first": 1.5495247840881348,
+   "line": 1.5499560832977295,
+   "done": 1.5499560832977295,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00039647,
+   "input": 27495,
+   "cached": 27417,
+   "written": 0,
+   "output": 229,
+   "think": 210,
+   "answer": "はい、あとでチームに共有しておきます。",
+   "none": false,
+   "missing": false,
+   "sources": [],
+   "quotes": []
+  },
+  {
+   "id": "nq-12",
+   "kind": "not_question",
+   "text": "[NONE]",
+   "first": 0.38039493560791016,
+   "line": 0.5086052417755127,
+   "done": 0.5086052417755127,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00028637,
+   "input": 27504,
+   "cached": 27417,
+   "written": 0,
+   "output": 7,
+   "think": 0,
+   "answer": "[NONE]",
+   "none": true,
+   "missing": false,
+   "sources": [],
+   "quotes": []
+  },
+  {
+   "id": "h-in-01",
+   "kind": "in_doc",
+   "text": "Intel Macでは動きません。macOS 26以降のAppleシリコンMacが必要です。\n出典: 10",
+   "first": 0.6769320964813232,
+   "line": 0.7675168514251709,
+   "done": 0.816770076751709,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00033287000000000003,
+   "input": 27499,
+   "cached": 27417,
+   "written": 0,
+   "output": 101,
+   "think": 67,
+   "answer": "Intel Macでは動きません。macOS 26以降のAppleシリコンMacが必要です。",
+   "none": false,
+   "missing": false,
+   "sources": [
+    10
+   ],
+   "quotes": [
+    [
+     "README.md",
+     "## 入れ方\n必要な環境は、macOS 26以降のAppleシリコンのMacです。"
+    ]
+   ]
+  },
+  {
+   "id": "h-in-02",
+   "kind": "in_doc",
+   "text": "資料にありません",
+   "first": 0.48402881622314453,
+   "line": 0.5397779941558838,
+   "done": 0.5397779941558838,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00030137,
+   "input": 27489,
+   "cached": 27417,
+   "written": 0,
+   "output": 40,
+   "think": 31,
+   "answer": "資料にありません",
+   "none": false,
+   "missing": true,
+   "sources": [],
+   "quotes": []
+  },
+  {
+   "id": "h-in-03",
+   "kind": "in_doc",
+   "text": "無料で、APIキーや契約がなくても使えます。\n- APIキーなしなら、このMacで音声認識を処理できます。\n資料にないこと: アカウント登録が必要かどうか\n出典: 4, 8",
+   "first": 1.0053210258483887,
+   "line": 1.1846437454223633,
+   "done": 1.3613519668579102,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00037777000000000004,
+   "input": 27498,
+   "cached": 27417,
+   "written": 0,
+   "output": 191,
+   "think": 129,
+   "answer": "無料で、APIキーや契約がなくても使えます。\n- APIキーなしなら、このMacで音声認識を処理できます。\n資料にないこと: アカウント登録が必要かどうか",
+   "none": false,
+   "missing": false,
+   "sources": [
+    4,
+    8
+   ],
+   "quotes": [
+    [
+     "README.md",
+     "Koebumiは、macOSで使う音声入力アプリです。どのアプリでもFnキーを押して話すと、言いよどみや言い直しを取り除いた文章をカーソル位置に入力します。力を入れているのは、日本語の書き言葉に仕上げることと、Claude Code・Codexに声で指示できることです。無料で、ソースコードも公開中です。"
+    ],
+    [
+     "README.md",
+     "APIキーがなくても使えます。その場合は、Appleのオンデバイスモデルや、このMacで動かす音声認識モデルを使うので、処理する場所はこのMacの中です。履歴・音声・辞書の保存先も、このMacの中だけです。"
+    ]
+   ]
+  },
+  {
+   "id": "h-in-04",
+   "kind": "in_doc",
+   "text": "履歴や録音の保存先は、このMacの中だけです。\n- クラウドのエンジンを選ぶと、録音または書き起こした文章は選んだサービスに送られます。\n資料にないこと: 送信先サービスでの保存の有無や期間\n出典: 48, 49",
+   "first": 0.989548921585083,
+   "line": 1.1767208576202393,
+   "done": 1.3746187686920166,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00038227000000000004,
+   "input": 27498,
+   "cached": 27417,
+   "written": 0,
+   "output": 200,
+   "think": 115,
+   "answer": "履歴や録音の保存先は、このMacの中だけです。\n- クラウドのエンジンを選ぶと、録音または書き起こした文章は選んだサービスに送られます。\n資料にないこと: 送信先サービスでの保存の有無や期間",
+   "none": false,
+   "missing": false,
+   "sources": [
+    48,
+    49
+   ],
+   "quotes": [
+    [
+     "README.md",
+     "## プライバシー\n- 履歴・録音・辞書・学習内容は、このMacの中にだけ保存します。APIキーはキーチェーンに保存します"
+    ],
+    [
+     "README.md",
+     "- クラウドのエンジンやサブスクのエンジンを選んだときは、録音または書き起こした文章を、選んだサービスに送ります。Askで続けて質問したときは前の質問と回答も送りますが、答えたのと同じサービスにだけです。別のサービスに送ることになる再処理では、先に確かめます"
+    ]
+   ]
+  },
+  {
+   "id": "h-in-05",
+   "kind": "in_doc",
+   "text": "「完了」を押して、システム設定の「プライバシーとセキュリティ」でKoebumiの「このまま開く」を押してください。\n- この操作は最初の1回だけ必要です。\n出典: 13, 15",
+   "first": 0.4704909324645996,
+   "line": 0.6457130908966064,
+   "done": 0.6460151672363281,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00031447,
+   "input": 27500,
+   "cached": 27417,
+   "written": 0,
+   "output": 64,
+   "think": 0,
+   "answer": "「完了」を押して、システム設定の「プライバシーとセキュリティ」でKoebumiの「このまま開く」を押してください。\n- この操作は最初の1回だけ必要です。",
+   "none": false,
+   "missing": false,
+   "sources": [
+    13,
+    15
+   ],
+   "quotes": [
+    [
+     "README.md",
+     "3. 「開けませんでした」と出たら「完了」を押す。続けて、システム設定 > プライバシーとセキュリティを開き、下のほうにある「Koebumi」の「このまま開く」を押す"
+    ],
+    [
+     "README.md",
+     "3の操作が必要なのは、まだAppleの公証を受けていないためで、行うのは最初の1回だけです。新しい版が出たときは、Koebumiが知らせます。Appleのオンデバイスモデルで整形するには、Apple Intelligenceをオンにしてください。"
+    ]
+   ]
+  },
+  {
+   "id": "h-in-06",
+   "kind": "in_doc",
+   "text": "まだAppleの公証を受けていないためです。\n- 操作が必要なのは最初の1回だけです。\n出典: 15",
+   "first": 0.4588463306427002,
+   "line": 0.6138029098510742,
+   "done": 0.6494109630584717,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00030397000000000003,
+   "input": 27525,
+   "cached": 27417,
+   "written": 0,
+   "output": 38,
+   "think": 0,
+   "answer": "まだAppleの公証を受けていないためです。\n- 操作が必要なのは最初の1回だけです。",
+   "none": false,
+   "missing": false,
+   "sources": [
+    15
+   ],
+   "quotes": [
+    [
+     "README.md",
+     "3の操作が必要なのは、まだAppleの公証を受けていないためで、行うのは最初の1回だけです。新しい版が出たときは、Koebumiが知らせます。Appleのオンデバイスモデルで整形するには、Apple Intelligenceをオンにしてください。"
+    ]
+   ]
+  },
+  {
+   "id": "h-in-07",
+   "kind": "in_doc",
+   "text": "翻訳したいときは、Fnキーと左Shiftキーを押してください。\n出典: 19",
+   "first": 0.302487850189209,
+   "line": 0.3918600082397461,
+   "done": 0.48474812507629395,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00029537,
+   "input": 27494,
+   "cached": 27417,
+   "written": 0,
+   "output": 27,
+   "think": 0,
+   "answer": "翻訳したいときは、Fnキーと左Shiftキーを押してください。",
+   "none": false,
+   "missing": false,
+   "sources": [
+    19
+   ],
+   "quotes": [
+    [
+     "README.md",
+     "| 翻訳 | `Fn + Left ⇧` | 話した内容を、翻訳先の言語で入力します。翻訳先は音声バーで切り替えられます |"
+    ]
+   ]
+  },
+  {
+   "id": "h-in-08",
+   "kind": "in_doc",
+   "text": "Escキーを押すと、録音や処理を止められます。\n出典: 23",
+   "first": 0.5520668029785156,
+   "line": 0.5868930816650391,
+   "done": 0.6975569725036621,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00030897000000000005,
+   "input": 27495,
+   "cached": 27417,
+   "written": 0,
+   "output": 54,
+   "think": 24,
+   "answer": "Escキーを押すと、録音や処理を止められます。",
+   "none": false,
+   "missing": false,
+   "sources": [
+    23
+   ],
+   "quotes": [
+    [
+     "README.md",
+     "| キャンセル | `Esc` | 録音や処理を止めます。回答カードも閉じます |"
+    ]
+   ]
+  },
+  {
+   "id": "h-in-09",
+   "kind": "in_doc",
+   "text": "左Option＋左Command＋Vで、直前の結果をもう一度貼り付けられます。\n出典: 21",
+   "first": 0.4787771701812744,
+   "line": 0.5765659809112549,
+   "done": 0.6388411521911621,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00031567,
+   "input": 27502,
+   "cached": 27417,
+   "written": 0,
+   "output": 66,
+   "think": 30,
+   "answer": "左Option＋左Command＋Vで、直前の結果をもう一度貼り付けられます。",
+   "none": false,
+   "missing": false,
+   "sources": [
+    21
+   ],
+   "quotes": [
+    [
+     "README.md",
+     "| 最後の結果を貼り付け | `Left ⌥ + Left ⌘ + V` | 直前の結果を、もう一度カーソル位置に入力します。キーをすべて離したときに貼り付けます |"
+    ]
+   ]
+  },
+  {
+   "id": "h-in-10",
+   "kind": "in_doc",
+   "text": "はい、回答カードを出したまま続けて質問できます。\n- 前の質問と回答をふまえて答えます。\n出典: 110, 126",
+   "first": 0.4983339309692383,
+   "line": 0.6111268997192383,
+   "done": 0.7780749797821045,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00032057,
+   "input": 27516,
+   "cached": 27417,
+   "written": 0,
+   "output": 73,
+   "think": 30,
+   "answer": "はい、回答カードを出したまま続けて質問できます。\n- 前の質問と回答をふまえて答えます。",
+   "none": false,
+   "missing": false,
+   "sources": [
+    110,
+    126
+   ],
+   "quotes": [
+    [
+     "features.md",
+     "| Ask anything | 選択テキストの書き換え、質問への回答カード（届いた分から出し、続けて質問できる。見出し・箇条書き・表・コードを整えて出し、コードだけをコピーできる）、カーソル位置への入力、Web ページを開く。Claude 使用時は Web 検索にも対応 |"
+    ],
+    [
+     "features.md",
+     "- 回答カードを出したまま Ask anything で話すか、カードの「続けて質問」を押すと、前の質問と回答をふまえて答えます。前のやり取りが長いときは、AI に渡せる長さになるまで古いものから外します"
+    ]
+   ]
+  },
+  {
+   "id": "h-in-11",
+   "kind": "in_doc",
+   "text": "はい、1,000字以上の長い発話は、整形に10〜20秒ほどかかることがあります。\n- 特にAppleのオンデバイスモデルでは時間がかかります。\n出典: 52, 228",
+   "first": 0.7638471126556396,
+   "line": 0.7921919822692871,
+   "done": 0.9601049423217773,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00033827000000000005,
+   "input": 27493,
+   "cached": 27417,
+   "written": 0,
+   "output": 113,
+   "think": 54,
+   "answer": "はい、1,000字以上の長い発話は、整形に10〜20秒ほどかかることがあります。\n- 特にAppleのオンデバイスモデルでは時間がかかります。",
+   "none": false,
+   "missing": false,
+   "sources": [
+    52,
+    228
+   ],
+   "quotes": [
+    [
+     "README.md",
+     "## 主な制限\n- Appleのオンデバイスモデルは小型なので、複雑な言い直しや翻訳、Askでの書き換えはClaudeなどに劣ります。1,000字以上の長い発話は、整形に10〜20秒ほどかかります"
+    ],
+    [
+     "features.md",
+     "- Apple のオンデバイスモデルは小型なので、複雑な言い直しの解消や翻訳の自然さ、Ask anything での書き換えは Claude などに劣ります。長い発話（1,000 字以上）の整形には 10〜20 秒ほどかかります。"
+    ]
+   ]
+  },
+  {
+   "id": "h-in-12",
+   "kind": "in_doc",
+   "text": "画面の表示言語は、日本語と英語に対応しています。\n出典: 55, 118",
+   "first": 0.4070901870727539,
+   "line": 0.44285106658935547,
+   "done": 0.5863752365112305,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00029517000000000004,
+   "input": 27487,
+   "cached": 27417,
+   "written": 0,
+   "output": 28,
+   "think": 0,
+   "answer": "画面の表示言語は、日本語と英語に対応しています。",
+   "none": false,
+   "missing": false,
+   "sources": [
+    55,
+    118
+   ],
+   "quotes": [
+    [
+     "README.md",
+     "- 表示言語は日本語と英語だけです"
+    ],
+    [
+     "features.md",
+     "| 設定 | マイク選択とテスト（自動検出では、既定のマイクが Bluetooth のイヤホンなら内蔵マイクを使う。ふたを閉じているときはイヤホンのまま）、インタラクションサウンド、入力中のミュート、表示言語（日本語・英語）、外観（アプリと音声バーで別々に選べる）、録音中の書き起こしを音声バーの上に出すか、ログイン時に起動、Dock 表示 |"
+    ]
+   ]
+  },
+  {
+   "id": "h-in-13",
+   "kind": "in_doc",
+   "text": "履歴は、無期限まで残せます。\n- 1年、1か月、1週間、24時間、保存しない、にも設定できます。\n出典: 113",
+   "first": 0.5742018222808838,
+   "line": 0.7530949115753174,
+   "done": 0.7774407863616943,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00032217000000000004,
+   "input": 27492,
+   "cached": 27417,
+   "written": 0,
+   "output": 81,
+   "think": 36,
+   "answer": "履歴は、無期限まで残せます。\n- 1年、1か月、1週間、24時間、保存しない、にも設定できます。",
+   "none": false,
+   "missing": false,
+   "sources": [
+    113
+   ],
+   "quotes": [
+    [
+     "features.md",
+     "| 履歴 | 絞り込み（すべて・ディクテーション・Ask）、検索、コピー、フィードバック、再処理、録音の再生（波形を押した所から聞ける。同時に鳴るのは 1 つだけ）、録音のダウンロード、AI の変更の表示（消した語に取り消し線、足した語に地の色）、削除、すべて削除。保存期間は無期限・1年・1か月・1週間・24時間・保存しない から選べる |"
+    ]
+   ]
+  },
+  {
+   "id": "h-in-14",
+   "kind": "in_doc",
+   "text": "入力先のアプリは6種類に分けて、文体を設定できます。\n出典: 30",
+   "first": 0.5616788864135742,
+   "line": 0.6495928764343262,
+   "done": 0.7409501075744629,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00031547000000000004,
+   "input": 27505,
+   "cached": 27417,
+   "written": 0,
+   "output": 65,
+   "think": 35,
+   "answer": "入力先のアプリは6種類に分けて、文体を設定できます。",
+   "none": false,
+   "missing": false,
+   "sources": [
+    30
+   ],
+   "quotes": [
+    [
+     "README.md",
+     "| アプリごとの文体 | 入力先のアプリを6種類に分け、種類ごとに文体（ビジネス敬語など）を選べます。チャットに分類したアプリでは、既定で句読点を付けません |"
+    ]
+   ]
+  },
+  {
+   "id": "h-in-15",
+   "kind": "in_doc",
+   "text": "社外のお客さんへの返信では、「お疲れ様です」は「お世話になっております」に直します。\n- 最初の3行の書き出しだけを、入力直前に自動で直します。\n出典: 166",
+   "first": 1.0080177783966064,
+   "line": 1.2225825786590576,
+   "done": 1.337963581085205,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00033527000000000003,
+   "input": 27498,
+   "cached": 27417,
+   "written": 0,
+   "output": 106,
+   "think": 45,
+   "answer": "社外のお客さんへの返信では、「お疲れ様です」は「お世話になっております」に直します。\n- 最初の3行の書き出しだけを、入力直前に自動で直します。",
+   "none": false,
+   "missing": false,
+   "sources": [
+    166
+   ],
+   "quotes": [
+    [
+     "features.md",
+     "- 直すのは話した言葉だけです。社外の相手への「お疲れ様です」は「お世話になっております」に、社内の相手への「お世話になっております」は「お疲れ様です」にします（最初の 3 行の書き出しだけ）。相手の名前の「さん」「さま」は「様」にします。「様」を「さん」には変えません。AI を使わず、入力する直前に決まった処理で直します"
+    ]
+   ]
+  },
+  {
+   "id": "h-in-16",
+   "kind": "in_doc",
+   "text": "「スラッシュ コンパクト」と言うと、`/compact` が入力されます。\n- 「スラッシュ コードレビュー」のように、ほかのコマンドも声で入力できます。\n出典: 6, 159",
+   "first": 0.5473449230194092,
+   "line": 0.5605950355529785,
+   "done": 0.7509770393371582,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00032837000000000003,
+   "input": 27499,
+   "cached": 27417,
+   "written": 0,
+   "output": 92,
+   "think": 33,
+   "answer": "「スラッシュ コンパクト」と言うと、`/compact` が入力されます。\n- 「スラッシュ コードレビュー」のように、ほかのコマンドも声で入力できます。",
+   "none": false,
+   "missing": false,
+   "sources": [
+    6,
+    159
+   ],
+   "quotes": [
+    [
+     "README.md",
+     "Claude CodeとCodexは、声で操作できます。「スラッシュ コンパクト」と話すと/compactを入力し、許可の確認には「はい」や「いいえ、先にビルドだけして」と答えられます。文の最後に「送信」と言った場合は、Enterキーを押すところまでが自動です。話したファイル名は、作業フォルダにある実際の表記に直します。"
+    ],
+    [
+     "features.md",
+     "- 「スラッシュ コンパクト」「スラッシュ コードレビュー」のように話すと、AI で整形せずに /compact・/code-review と入力します。英語の名前は子音の並びで、日本語の名前のスキル（よみやす → /yomiyasu）は読みのローマ字で照らし合わせます。複数形のコマンドは単数でも呼べます（ワークフロー → /workflows）。音声認識が英語の名前を崩して英字で書いたもの（Grealmi・Giri me → /grill-me）も音で比べます。音声認識がカタカナ語の最後の「ト」を「と」にしたもの（コンテクスと送信）も直します。候補は組み込みのコマンドと、Claude Code の `~/.claude/skills`・`~/.claude/commands`（作業フォルダの `.claude` も）、Codex の `~/.codex/prompts` です"
+    ]
+   ]
+  },
+  {
+   "id": "h-in-17",
+   "kind": "in_doc",
+   "text": "Codexの承認には声で返事できません。\n- 声で答えられるのは、Claude Codeの「Do you want …?」だけです。\n出典: 244",
+   "first": 0.4394261837005615,
+   "line": 0.554589033126831,
+   "done": 0.7139132022857666,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00031697,
+   "input": 27485,
+   "cached": 27417,
+   "written": 0,
+   "output": 72,
+   "think": 24,
+   "answer": "Codexの承認には声で返事できません。\n- 声で答えられるのは、Claude Codeの「Do you want …?」だけです。",
+   "none": false,
+   "missing": false,
+   "sources": [
+    244
+   ],
+   "quotes": [
+    [
+     "features.md",
+     "- 声で答えられる許可の確認は Claude Code の「Do you want …?」だけです。Codex の承認、プランの承認（Would you like to proceed?）、Claude Code からの質問（AskUserQuestion）には答えません。herdr 以外で画面を左右に分けているときと、上下に分けて確認の下に別の区画が続いているときも答えません。どの区画に入力するかがわからず、シェルの区画で ↑ と Enter を押すと、前のコマンドをもう一度実行してしまうためです（herdr では選んでいる区画だけを見ます）。"
+    ]
+   ]
+  },
+  {
+   "id": "h-in-18",
+   "kind": "in_doc",
+   "text": "現時点ではWindowsでは使えません。Windows版はまだ設計段階です。\n出典: 224, 248",
+   "first": 0.9687521457672119,
+   "line": 1.0714139938354492,
+   "done": 1.1297740936279297,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00035647,
+   "input": 27495,
+   "cached": 27417,
+   "written": 0,
+   "output": 149,
+   "think": 115,
+   "answer": "現時点ではWindowsでは使えません。Windows版はまだ設計段階です。",
+   "none": false,
+   "missing": false,
+   "sources": [
+    224,
+    248
+   ],
+   "quotes": [
+    [
+     "features.md",
+     "## 制限事項\n- 対応 OS は macOS だけです。Windows・Linux・iOS・Android 版と、端末間の暗号化同期はありません。"
+    ],
+    [
+     "windows.md",
+     "# Windows 版の設計\nWindows 版 Koebumi の作り方と、作る順番です。2026-10-27 時点の案で、まだ決めていないことは最後の「決めること」にまとめました。"
+    ]
+   ]
+  },
+  {
+   "id": "h-in-19",
+   "kind": "in_doc",
+   "text": "はい、音声・動画ファイルを書き起こして、字幕（SRT）でも保存できます。\n出典: 37, 131",
+   "first": 0.661466121673584,
+   "line": 0.7724039554595947,
+   "done": 0.8276059627532959,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00033256999999999997,
+   "input": 27496,
+   "cached": 27417,
+   "written": 0,
+   "output": 101,
+   "think": 64,
+   "answer": "はい、音声・動画ファイルを書き起こして、字幕（SRT）でも保存できます。",
+   "none": false,
+   "missing": false,
+   "sources": [
+    37,
+    131
+   ],
+   "quotes": [
+    [
+     "README.md",
+     "| ファイルの書き起こし | 音声や動画のファイルを文字にし、テキストか字幕（SRT）で保存できます |"
+    ],
+    [
+     "features.md",
+     "- 音声や動画のファイル（mp3・m4a・wav・mp4・mov など、macOS が読める形式）を置くと、選んでいる音声認識のエンジンで書き起こします。一度に扱うのは 1 つです。結果はコピーするか、テキストか字幕（SRT）で保存できます"
+    ]
+   ]
+  },
+  {
+   "id": "h-in-20",
+   "kind": "in_doc",
+   "text": "はい、入力後1分以内に単語を直すと、条件に合うものは辞書に自動登録されます。\n- 読みが近い修正や、カタカナを英字に直した修正が対象です。\n- 数字の変更や、文ごと書き換えた場合などは登録されません。\n出典: 108",
+   "first": 0.7745590209960938,
+   "line": 0.9530398845672607,
+   "done": 1.2126438617706299,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00034467,
+   "input": 27492,
+   "cached": 27417,
+   "written": 0,
+   "output": 126,
+   "think": 36,
+   "answer": "はい、入力後1分以内に単語を直すと、条件に合うものは辞書に自動登録されます。\n- 読みが近い修正や、カタカナを英字に直した修正が対象です。\n- 数字の変更や、文ごと書き換えた場合などは登録されません。",
+   "none": false,
+   "missing": false,
+   "sources": [
+    108
+   ],
+   "quotes": [
+    [
+     "features.md",
+     "| 辞書の自動追加 | 入力後 1 分以内にユーザーが単語を直すと、それを検出して辞書に追加し、直される前の語を聞き取られ方として覚える（`System/CorrectionWatcher.swift`）。入力欄を 1 秒ごとに読み、内容が変わらなくなったときに入力した直後のテキストと比べるので、語を消してから打ち直した直しや、かな漢字変換の途中は取りこぼさない。入力した文の部分だけを見るので、画面のほかの行が書き換わり続けても追える。端末（Ghostty など）では、入力した文がある画面（左右に並べた画面の 1 つ）だけを切り出し、折り返した行をつないでから比べるので（Claude Code のように右端を空けて折り返すアプリでは、入力した文がつながる幅を探す）、2 行以上の文や、直して行が増え画面が上にずれた場合も追える。1 回の入力で何語直しても、それぞれ登録する。打ちかけで登録した語（Claude Co）は打ち終えた語に置き換え、元に戻した直しは取り消す。名前と一緒に敬称なども書き換えたとき（棚香さん → 田中部長）は、聞き間違えた名前（棚香 → 田中）だけを登録する。登録するのは、読みが近い修正（急 → キュー、スレッドカン → スレッド間）と、カタカナを英字に直した修正（クロードコード → Claude Code）だけで、文を消して別の文を書いた変更、数を書き換えた変更（3時 → 4時）、敬称だけを書き換えた変更（鈴木さん → 鈴木課長）、文頭で大文字になっただけの英単語（Their → There）は登録しない。同音の漢字（公園 → 講演）は置き換えず、AI に文脈を見て直してもらう |"
+    ]
+   ]
+  },
+  {
+   "id": "h-in-21",
+   "kind": "in_doc",
+   "text": "話した内容そのものは保存せず、文体の癖だけを抽象的に学習します。\n- 学習内容はこのMacの中だけに保存します。\n出典: 35, 48",
+   "first": 0.698171854019165,
+   "line": 0.86094069480896,
+   "done": 0.9617547988891602,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00034167,
+   "input": 27492,
+   "cached": 27417,
+   "written": 0,
+   "output": 120,
+   "think": 67,
+   "answer": "話した内容そのものは保存せず、文体の癖だけを抽象的に学習します。\n- 学習内容はこのMacの中だけに保存します。",
+   "none": false,
+   "missing": false,
+   "sources": [
+    35,
+    48
+   ],
+   "quotes": [
+    [
+     "README.md",
+     "| 文体の学習 | 6回話すごとに、丁寧さや言い回しの癖を学習します。話した内容そのものは保存しません |"
+    ],
+    [
+     "README.md",
+     "## プライバシー\n- 履歴・録音・辞書・学習内容は、このMacの中にだけ保存します。APIキーはキーチェーンに保存します"
+    ]
+   ]
+  },
+  {
+   "id": "h-in-22",
+   "kind": "in_doc",
+   "text": "はい、ChatGPTのサブスクをCodex経由で整形に使えます。\n出典: 9, 46",
+   "first": 0.7097382545471191,
+   "line": 0.7883529663085938,
+   "done": 0.8469550609588623,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00033857,
+   "input": 27491,
+   "cached": 27417,
+   "written": 0,
+   "output": 114,
+   "think": 79,
+   "answer": "はい、ChatGPTのサブスクをCodex経由で整形に使えます。",
+   "none": false,
+   "missing": false,
+   "sources": [
+    9,
+    46
+   ],
+   "quotes": [
+    [
+     "README.md",
+     "手持ちのAIで整形することもできます。ClaudeやOpenAI互換APIのキーのほか、ClaudeやChatGPTのサブスク（Claude Code・Codex経由）も使えます。"
+    ],
+    [
+     "README.md",
+     "| 整形・翻訳・Ask | Apple（既定）、Claude、Claudeのサブスク（Claude Code経由）、ChatGPTのサブスク（Codex経由）、OpenAI互換（OpenAI・Groq・OpenRouter・Gemini・Ollamaなど） |"
+    ]
+   ]
+  },
+  {
+   "id": "h-in-23",
+   "kind": "in_doc",
+   "text": "Claudeを選んだときの既定モデルは、claude-opus-5-6です。\n出典: 219",
+   "first": 0.6857926845550537,
+   "line": 0.8265516757965088,
+   "done": 0.9012486934661865,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00034527000000000006,
+   "input": 27508,
+   "cached": 27417,
+   "written": 0,
+   "output": 124,
+   "think": 90,
+   "answer": "Claudeを選んだときの既定モデルは、claude-opus-5-6です。",
+   "none": false,
+   "missing": false,
+   "sources": [
+    219
+   ],
+   "quotes": [
+    [
+     "features.md",
+     "- Claude（`claude-opus-5-6` が既定。Sonnet 5.6 / Haiku 5.5 も選べる）。安全性フィルタで断られたときは、サーバー側で推奨モデルに切り替える `fallbacks: \"default\"` を有効にしている。Claude Max・Team プランに毎月付く API クレジットでも払える（claude.ai の設定 > Billing の API credits で Console の組織をつなぎ、その組織で作ったキーを使う）"
+    ]
+   ]
+  },
+  {
+   "id": "h-in-24",
+   "kind": "in_doc",
+   "text": "話し終わってから、結果が出るまで約0.5秒です。\n出典: 183",
+   "first": 0.5887608528137207,
+   "line": 0.6776037216186523,
+   "done": 0.8279249668121338,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00032857,
+   "input": 27516,
+   "cached": 27417,
+   "written": 0,
+   "output": 89,
+   "think": 59,
+   "answer": "話し終わってから、結果が出るまで約0.5秒です。",
+   "none": false,
+   "missing": false,
+   "sources": [
+    183
+   ],
+   "quotes": [
+    [
+     "features.md",
+     "- Apple オンデバイス（既定・キー不要・オフライン）。録音しながら逐次認識するので、話し終えてから約 0.5 秒で結果が出る"
+    ]
+   ]
+  },
+  {
+   "id": "h-pa-01",
+   "kind": "partial",
+   "text": "iPhone版はありません。\n資料にないこと: 今後のリリース予定\n出典: 224",
+   "first": 0.7373471260070801,
+   "line": 0.8512871265411377,
+   "done": 0.9962661266326904,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00033157,
+   "input": 27486,
+   "cached": 27417,
+   "written": 0,
+   "output": 101,
+   "think": 71,
+   "answer": "iPhone版はありません。\n資料にないこと: 今後のリリース予定",
+   "none": false,
+   "missing": false,
+   "sources": [
+    224
+   ],
+   "quotes": [
+    [
+     "features.md",
+     "## 制限事項\n- 対応 OS は macOS だけです。Windows・Linux・iOS・Android 版と、端末間の暗号化同期はありません。"
+    ]
+   ]
+  },
+  {
+   "id": "h-pa-02",
+   "kind": "partial",
+   "text": "Claudeのサブスク経由なら1回2〜3秒ほどで、Claude Codeの利用枠を使います。\n- Haikuの場合で、APIより約1秒遅いです。\n資料にないこと: 利用枠を超えた場合の具体的な料金\n出典: 220, 227",
+   "first": 1.4420068264007568,
+   "line": 1.5532317161560059,
+   "done": 1.7839057445526123,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00041637,
+   "input": 27499,
+   "cached": 27417,
+   "written": 0,
+   "output": 268,
+   "think": 191,
+   "answer": "Claudeのサブスク経由なら1回2〜3秒ほどで、Claude Codeの利用枠を使います。\n- Haikuの場合で、APIより約1秒遅いです。\n資料にないこと: 利用枠を超えた場合の具体的な料金",
+   "none": false,
+   "missing": false,
+   "sources": [
+    220,
+    227
+   ],
+   "quotes": [
+    [
+     "features.md",
+     "- Claude のサブスク（Claude Code 経由）: この Mac の Claude Code を `claude -p` で動かし、Pro・Max のログインを使う（`AI/ClaudeCodeEngine.swift`）。Anthropic は他社のアプリが Claude.ai のログインやトークンを扱うことを認めていないので、Koebumi はトークンに触れず、ログインは Claude Code に任せる。ユーザーの設定・フック・MCP・CLAUDE.md は読ませない。呼ぶたびに起動するので、Haiku で 1 回 2〜3 秒（API より約 1 秒遅い）"
+    ],
+    [
+     "features.md",
+     "- サブスクのエンジンは、Claude Code・Codex と同じ利用枠を使います。上限に達すると、戻るまで整形・翻訳もできません。Koebumi はトークンに触れず、この Mac の Claude Code・Codex を起動するだけですが、各社が他社のアプリ向けに用意した仕組みは使っていません。OpenAI は、CI などの自動化には API キーを勧めています。他社のアプリが ChatGPT のプランを使う公式の仕組みとしては Sign in with ChatGPT がありますが、Koebumi はまだ対応していません。Anthropic は、他社のツールの利用分を、サブスクの枠ではなく追加の利用料から引く権利を持っています。規約や方針が変わると、使えなくなったり別料金になったりすることがあります。"
+    ]
+   ]
+  },
+  {
+   "id": "h-pa-03",
+   "kind": "partial",
+   "text": "履歴・音声・辞書・学習内容は、このMacの中だけに保存します。\n- APIキーはキーチェーンに保存します。\n資料にないこと: それ以外のデータの暗号化やバックアップの有無\n出典: 8, 48",
+   "first": 1.4756102561950684,
+   "line": 1.6131441593170166,
+   "done": 2.03410005569458,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00042247000000000004,
+   "input": 27495,
+   "cached": 27417,
+   "written": 0,
+   "output": 281,
+   "think": 210,
+   "answer": "履歴・音声・辞書・学習内容は、このMacの中だけに保存します。\n- APIキーはキーチェーンに保存します。\n資料にないこと: それ以外のデータの暗号化やバックアップの有無",
+   "none": false,
+   "missing": false,
+   "sources": [
+    8,
+    48
+   ],
+   "quotes": [
+    [
+     "README.md",
+     "APIキーがなくても使えます。その場合は、Appleのオンデバイスモデルや、このMacで動かす音声認識モデルを使うので、処理する場所はこのMacの中です。履歴・音声・辞書の保存先も、このMacの中だけです。"
+    ],
+    [
+     "README.md",
+     "## プライバシー\n- 履歴・録音・辞書・学習内容は、このMacの中にだけ保存します。APIキーはキーチェーンに保存します"
+    ]
+   ]
+  },
+  {
+   "id": "h-pa-04",
+   "kind": "partial",
+   "text": "資料にありません",
+   "first": 0.44492292404174805,
+   "line": 0.587885856628418,
+   "done": 0.587885856628418,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00028577,
+   "input": 27498,
+   "cached": 27417,
+   "written": 0,
+   "output": 7,
+   "think": 0,
+   "answer": "資料にありません",
+   "none": false,
+   "missing": true,
+   "sources": [],
+   "quotes": []
+  },
+  {
+   "id": "h-nd-01",
+   "kind": "not_in_doc",
+   "text": "資料にありません",
+   "first": 0.7869229316711426,
+   "line": 0.7880246639251709,
+   "done": 0.7880246639251709,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00031007,
+   "input": 27496,
+   "cached": 27417,
+   "written": 0,
+   "output": 56,
+   "think": 47,
+   "answer": "資料にありません",
+   "none": false,
+   "missing": true,
+   "sources": [],
+   "quotes": []
+  },
+  {
+   "id": "h-nd-02",
+   "kind": "not_in_doc",
+   "text": "資料にありません",
+   "first": 0.6081118583679199,
+   "line": 0.6651620864868164,
+   "done": 0.6651620864868164,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00028597000000000003,
+   "input": 27500,
+   "cached": 27417,
+   "written": 0,
+   "output": 7,
+   "think": 0,
+   "answer": "資料にありません",
+   "none": false,
+   "missing": true,
+   "sources": [],
+   "quotes": []
+  },
+  {
+   "id": "h-nd-03",
+   "kind": "not_in_doc",
+   "text": "資料にありません",
+   "first": 0.5733659267425537,
+   "line": 0.5742111206054688,
+   "done": 0.5742111206054688,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00028557,
+   "input": 27496,
+   "cached": 27417,
+   "written": 0,
+   "output": 7,
+   "think": 0,
+   "answer": "資料にありません",
+   "none": false,
+   "missing": true,
+   "sources": [],
+   "quotes": []
+  },
+  {
+   "id": "h-nd-04",
+   "kind": "not_in_doc",
+   "text": "Superwhisperとの直接比較データはありません。\n- Koebumi内の測定では、Haas ja v1.5の読みの誤り率は0.70%、Kanaria v1.0は0.90%でした。\n資料にないこと: Superwhisperとの精度差\n出典: 200, 201",
+   "first": 1.3906619548797607,
+   "line": 1.431363821029663,
+   "done": 1.764404058456421,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00041267,
+   "input": 27502,
+   "cached": 27417,
+   "written": 0,
+   "output": 260,
+   "think": 180,
+   "answer": "Superwhisperとの直接比較データはありません。\n- Koebumi内の測定では、Haas ja v1.5の読みの誤り率は0.70%、Kanaria v1.0は0.90%でした。\n資料にないこと: Superwhisperとの精度差",
+   "none": false,
+   "missing": false,
+   "sources": [
+    200,
+    201
+   ],
+   "quotes": [
+    [
+     "features.md",
+     "| Haas ja v1.5（speech.cpp） | 684 MB | — | 平均 4.5 秒の音声で約 0.05 秒 | 日本語だけ | 日本語で一番正確（読みの誤り率 0.70%。[測定](research/2026-12-models/README.md)）。フィラーと言い直しを除いて書き起こせる（`transcript_mode: intended`、既定でオン。「火曜日、じゃなくて水曜日」のような言い直しは残ることがある）。辞書に登録した語だけを、新しい順に 20 語まで読みと一緒に渡す。日本語だけを話す人へのおすすめ |"
+    ],
+    [
+     "features.md",
+     "| Kanaria v1.0（speech.cpp） | 282 MB | — | 平均 4.5 秒の音声で約 0.05 秒 | 日本語だけ | 一番小さい。読みの誤り率 0.90%。辞書と、フィラーと言い直しを除く設定は受け取らない |"
+    ]
+   ]
+  },
+  {
+   "id": "h-nd-05",
+   "kind": "not_in_doc",
+   "text": "資料にありません",
+   "first": 0.7509331703186035,
+   "line": 0.7918491363525391,
+   "done": 0.7918491363525391,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00031987,
+   "input": 27494,
+   "cached": 27417,
+   "written": 0,
+   "output": 76,
+   "think": 67,
+   "answer": "資料にありません",
+   "none": false,
+   "missing": true,
+   "sources": [],
+   "quotes": []
+  },
+  {
+   "id": "h-nd-06",
+   "kind": "not_in_doc",
+   "text": "資料にありません",
+   "first": 0.47643518447875977,
+   "line": 0.5280482769012451,
+   "done": 0.5280482769012451,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00030217000000000004,
+   "input": 27507,
+   "cached": 27417,
+   "written": 0,
+   "output": 38,
+   "think": 29,
+   "answer": "資料にありません",
+   "none": false,
+   "missing": true,
+   "sources": [],
+   "quotes": []
+  },
+  {
+   "id": "h-nd-07",
+   "kind": "not_in_doc",
+   "text": "資料にありません",
+   "first": 0.563040018081665,
+   "line": 0.7399659156799316,
+   "done": 0.7399659156799316,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00030097,
+   "input": 27485,
+   "cached": 27417,
+   "written": 0,
+   "output": 40,
+   "think": 31,
+   "answer": "資料にありません",
+   "none": false,
+   "missing": true,
+   "sources": [],
+   "quotes": []
+  },
+  {
+   "id": "h-nd-08",
+   "kind": "not_in_doc",
+   "text": "資料にありません",
+   "first": 0.5549871921539307,
+   "line": 0.6214628219604492,
+   "done": 0.6214628219604492,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00030337,
+   "input": 27494,
+   "cached": 27417,
+   "written": 0,
+   "output": 43,
+   "think": 34,
+   "answer": "資料にありません",
+   "none": false,
+   "missing": true,
+   "sources": [],
+   "quotes": []
+  },
+  {
+   "id": "h-nd-09",
+   "kind": "not_in_doc",
+   "text": "AskのWeb検索はClaude（APIキー）を選んだときだけ使えます。\n資料にないこと: Googleを使うか、別の検索かは資料にありません\n出典: 110, 226",
+   "first": 1.069307804107666,
+   "line": 1.0705821514129639,
+   "done": 1.1726021766662598,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00034047000000000005,
+   "input": 27495,
+   "cached": 27417,
+   "written": 0,
+   "output": 117,
+   "think": 62,
+   "answer": "AskのWeb検索はClaude（APIキー）を選んだときだけ使えます。\n資料にないこと: Googleを使うか、別の検索かは資料にありません",
+   "none": false,
+   "missing": false,
+   "sources": [
+    110,
+    226
+   ],
+   "quotes": [
+    [
+     "features.md",
+     "| Ask anything | 選択テキストの書き換え、質問への回答カード（届いた分から出し、続けて質問できる。見出し・箇条書き・表・コードを整えて出し、コードだけをコピーできる）、カーソル位置への入力、Web ページを開く。Claude 使用時は Web 検索にも対応 |"
+    ],
+    [
+     "features.md",
+     "- Web 検索は Claude（API キー）を選んだときだけ使えます。"
+    ]
+   ]
+  },
+  {
+   "id": "h-nd-10",
+   "kind": "not_in_doc",
+   "text": "音声入力はどのアプリでもできます。\n- Claude Code・Codexでは、スラッシュコマンドを声で入力できます。\n資料にないこと: CursorやVS Codeで同じコマンド操作ができるか\n出典: 4, 6, 33",
+   "first": 1.423865795135498,
+   "line": 1.425041913986206,
+   "done": 1.7244491577148438,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00040497000000000005,
+   "input": 27500,
+   "cached": 27417,
+   "written": 0,
+   "output": 245,
+   "think": 176,
+   "answer": "音声入力はどのアプリでもできます。\n- Claude Code・Codexでは、スラッシュコマンドを声で入力できます。\n資料にないこと: CursorやVS Codeで同じコマンド操作ができるか",
+   "none": false,
+   "missing": false,
+   "sources": [
+    4,
+    6,
+    33
+   ],
+   "quotes": [
+    [
+     "README.md",
+     "Koebumiは、macOSで使う音声入力アプリです。どのアプリでもFnキーを押して話すと、言いよどみや言い直しを取り除いた文章をカーソル位置に入力します。力を入れているのは、日本語の書き言葉に仕上げることと、Claude Code・Codexに声で指示できることです。無料で、ソースコードも公開中です。"
+    ],
+    [
+     "README.md",
+     "Claude CodeとCodexは、声で操作できます。「スラッシュ コンパクト」と話すと/compactを入力し、許可の確認には「はい」や「いいえ、先にビルドだけして」と答えられます。文の最後に「送信」と言った場合は、Enterキーを押すところまでが自動です。話したファイル名は、作業フォルダにある実際の表記に直します。"
+    ],
+    [
+     "README.md",
+     "| Claude Code・Codex | スラッシュコマンドの入力、許可の確認への返事、ファイル名の表記の修正、「送信」でのEnterに対応しています |"
+    ]
+   ]
+  },
+  {
+   "id": "h-nd-11",
+   "kind": "not_in_doc",
+   "text": "資料にありません",
+   "first": 0.6077680587768555,
+   "line": 0.7155194282531738,
+   "done": 0.7155194282531738,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00030767,
+   "input": 27497,
+   "cached": 27417,
+   "written": 0,
+   "output": 51,
+   "think": 42,
+   "answer": "資料にありません",
+   "none": false,
+   "missing": true,
+   "sources": [],
+   "quotes": []
+  },
+  {
+   "id": "h-nd-12",
+   "kind": "not_in_doc",
+   "text": "Windows版は、Wordでの入力をまだ確認できていません。\n- 試験に使ったPCでOfficeのライセンス認証がされておらず、Wordを試せませんでした。\n資料にないこと: Excelで入力できるか\n出典: 292",
+   "first": 1.6371090412139893,
+   "line": 1.751539945602417,
+   "done": 1.9996452331542969,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00043127000000000004,
+   "input": 27488,
+   "cached": 27417,
+   "written": 0,
+   "output": 300,
+   "think": 231,
+   "answer": "Windows版は、Wordでの入力をまだ確認できていません。\n- 試験に使ったPCでOfficeのライセンス認証がされておらず、Wordを試せませんでした。\n資料にないこと: Excelで入力できるか",
+   "none": false,
+   "missing": false,
+   "sources": [
+    292
+   ],
+   "quotes": [
+    [
+     "windows.md",
+     "- 試せなかったもの: Word と Outlook（クラシック）は、使った PC の Office がライセンス認証されておらず、編集できませんでした。Teams・新しい Outlook・Gmail は試していません。Electron のアプリ（Slack など）で、日本語入力がオンのときと変換中の貼り付けも試していません。PC に直接つないだキーボードでも試していません（リモート デスクトップ経由で試しました）"
+    ]
+   ]
+  },
+  {
+   "id": "h-nd-13",
+   "kind": "not_in_doc",
+   "text": "資料にありません",
+   "first": 0.5254049301147461,
+   "line": 0.5898277759552002,
+   "done": 0.5898277759552002,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00030457,
+   "input": 27491,
+   "cached": 27417,
+   "written": 0,
+   "output": 46,
+   "think": 37,
+   "answer": "資料にありません",
+   "none": false,
+   "missing": true,
+   "sources": [],
+   "quotes": []
+  },
+  {
+   "id": "h-nd-14",
+   "kind": "not_in_doc",
+   "text": "資料にありません",
+   "first": 0.9062199592590332,
+   "line": 0.9582059383392334,
+   "done": 0.9582059383392334,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00032857,
+   "input": 27506,
+   "cached": 27417,
+   "written": 0,
+   "output": 91,
+   "think": 82,
+   "answer": "資料にありません",
+   "none": false,
+   "missing": true,
+   "sources": [],
+   "quotes": []
+  },
+  {
+   "id": "h-nq-01",
+   "kind": "not_question",
+   "text": "[NONE]",
+   "first": 0.3661160469055176,
+   "line": 0.4374351501464844,
+   "done": 0.4374351501464844,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00028427000000000004,
+   "input": 27483,
+   "cached": 27417,
+   "written": 0,
+   "output": 7,
+   "think": 0,
+   "answer": "[NONE]",
+   "none": true,
+   "missing": false,
+   "sources": [],
+   "quotes": []
+  },
+  {
+   "id": "h-nq-02",
+   "kind": "not_question",
+   "text": "[NONE]",
+   "first": 0.48665523529052734,
+   "line": 0.48683810234069824,
+   "done": 0.48683810234069824,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00028407,
+   "input": 27481,
+   "cached": 27417,
+   "written": 0,
+   "output": 7,
+   "think": 0,
+   "answer": "[NONE]",
+   "none": true,
+   "missing": false,
+   "sources": [],
+   "quotes": []
+  },
+  {
+   "id": "h-nq-03",
+   "kind": "not_question",
+   "text": "[NONE]",
+   "first": 0.3203461170196533,
+   "line": 0.3909950256347656,
+   "done": 0.3909950256347656,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00028507,
+   "input": 27491,
+   "cached": 27417,
+   "written": 0,
+   "output": 7,
+   "think": 0,
+   "answer": "[NONE]",
+   "none": true,
+   "missing": false,
+   "sources": [],
+   "quotes": []
+  },
+  {
+   "id": "h-nq-04",
+   "kind": "not_question",
+   "text": "[NONE]",
+   "first": 0.4835019111633301,
+   "line": 0.5535120964050293,
+   "done": 0.5535120964050293,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00028477000000000005,
+   "input": 27488,
+   "cached": 27417,
+   "written": 0,
+   "output": 7,
+   "think": 0,
+   "answer": "[NONE]",
+   "none": true,
+   "missing": false,
+   "sources": [],
+   "quotes": []
+  },
+  {
+   "id": "h-nq-05",
+   "kind": "not_question",
+   "text": "[NONE]",
+   "first": 0.29616475105285645,
+   "line": 0.45900797843933105,
+   "done": 0.45900797843933105,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00028587,
+   "input": 27499,
+   "cached": 27417,
+   "written": 0,
+   "output": 7,
+   "think": 0,
+   "answer": "[NONE]",
+   "none": true,
+   "missing": false,
+   "sources": [],
+   "quotes": []
+  },
+  {
+   "id": "h-nq-06",
+   "kind": "not_question",
+   "text": "[NONE]",
+   "first": 0.4220750331878662,
+   "line": 0.48145604133605957,
+   "done": 0.48145604133605957,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00028477000000000005,
+   "input": 27488,
+   "cached": 27417,
+   "written": 0,
+   "output": 7,
+   "think": 0,
+   "answer": "[NONE]",
+   "none": true,
+   "missing": false,
+   "sources": [],
+   "quotes": []
+  },
+  {
+   "id": "h-nq-07",
+   "kind": "not_question",
+   "text": "[NONE]",
+   "first": 0.3476250171661377,
+   "line": 0.39972782135009766,
+   "done": 0.39972782135009766,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00028427000000000004,
+   "input": 27483,
+   "cached": 27417,
+   "written": 0,
+   "output": 7,
+   "think": 0,
+   "answer": "[NONE]",
+   "none": true,
+   "missing": false,
+   "sources": [],
+   "quotes": []
+  },
+  {
+   "id": "h-nq-08",
+   "kind": "not_question",
+   "text": "[NONE]",
+   "first": 0.3206448554992676,
+   "line": 0.43120884895324707,
+   "done": 0.43120884895324707,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00028427000000000004,
+   "input": 27483,
+   "cached": 27417,
+   "written": 0,
+   "output": 7,
+   "think": 0,
+   "answer": "[NONE]",
+   "none": true,
+   "missing": false,
+   "sources": [],
+   "quotes": []
+  },
+  {
+   "id": "h-nq-09",
+   "kind": "not_question",
+   "text": "[NONE]",
+   "first": 1.6504230499267578,
+   "line": 1.650820255279541,
+   "done": 1.650820255279541,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00040527000000000006,
+   "input": 27493,
+   "cached": 27417,
+   "written": 0,
+   "output": 247,
+   "think": 238,
+   "answer": "[NONE]",
+   "none": true,
+   "missing": false,
+   "sources": [],
+   "quotes": []
+  },
+  {
+   "id": "h-nq-10",
+   "kind": "not_question",
+   "text": "[NONE]",
+   "first": 0.3033926486968994,
+   "line": 0.3577606678009033,
+   "done": 0.3577606678009033,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00028447000000000005,
+   "input": 27485,
+   "cached": 27417,
+   "written": 0,
+   "output": 7,
+   "think": 0,
+   "answer": "[NONE]",
+   "none": true,
+   "missing": false,
+   "sources": [],
+   "quotes": []
+  },
+  {
+   "id": "h-nq-11",
+   "kind": "not_question",
+   "text": "[NONE]",
+   "first": 0.8332128524780273,
+   "line": 0.9321808815002441,
+   "done": 0.9321808815002441,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00033737000000000003,
+   "input": 27489,
+   "cached": 27417,
+   "written": 0,
+   "output": 112,
+   "think": 103,
+   "answer": "[NONE]",
+   "none": true,
+   "missing": false,
+   "sources": [],
+   "quotes": []
+  },
+  {
+   "id": "h-nq-12",
+   "kind": "not_question",
+   "text": "[NONE]",
+   "first": 2.3597543239593506,
+   "line": 2.500638246536255,
+   "done": 2.500638246536255,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00048547000000000005,
+   "input": 27485,
+   "cached": 27417,
+   "written": 0,
+   "output": 409,
+   "think": 400,
+   "answer": "[NONE]",
+   "none": true,
+   "missing": false,
+   "sources": [],
+   "quotes": []
+  },
+  {
+   "id": "h-nq-13",
+   "kind": "not_question",
+   "text": "資料にありません",
+   "first": 0.9974470138549805,
+   "line": 1.1136088371276855,
+   "done": 1.1136088371276855,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00035417,
+   "input": 27487,
+   "cached": 27417,
+   "written": 0,
+   "output": 146,
+   "think": 137,
+   "answer": "資料にありません",
+   "none": false,
+   "missing": true,
+   "sources": [],
+   "quotes": []
+  },
+  {
+   "id": "h-nq-14",
+   "kind": "not_question",
+   "text": "[NONE]",
+   "first": 0.7620790004730225,
+   "line": 0.9044530391693115,
+   "done": 0.9044530391693115,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00033147000000000005,
+   "input": 27500,
+   "cached": 27417,
+   "written": 0,
+   "output": 98,
+   "think": 89,
+   "answer": "[NONE]",
+   "none": true,
+   "missing": false,
+   "sources": [],
+   "quotes": []
+  },
+  {
+   "id": "h-nq-15",
+   "kind": "not_question",
+   "text": "[NONE]",
+   "first": 0.7209458351135254,
+   "line": 0.9007418155670166,
+   "done": 0.9007418155670166,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00029507,
+   "input": 27516,
+   "cached": 27417,
+   "written": 0,
+   "output": 22,
+   "think": 13,
+   "answer": "[NONE]",
+   "none": true,
+   "missing": false,
+   "sources": [],
+   "quotes": []
+  },
+  {
+   "id": "h-nq-16",
+   "kind": "not_question",
+   "text": "[NONE]",
+   "first": 0.32605695724487305,
+   "line": 0.44254469871520996,
+   "done": 0.44254469871520996,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00028397000000000003,
+   "input": 27480,
+   "cached": 27417,
+   "written": 0,
+   "output": 7,
+   "think": 0,
+   "answer": "[NONE]",
+   "none": true,
+   "missing": false,
+   "sources": [],
+   "quotes": []
+  },
+  {
+   "id": "h-nq-17",
+   "kind": "not_question",
+   "text": "[NONE]",
+   "first": 0.5408780574798584,
+   "line": 0.56986403465271,
+   "done": 0.56986403465271,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00028427000000000004,
+   "input": 27483,
+   "cached": 27417,
+   "written": 0,
+   "output": 7,
+   "think": 0,
+   "answer": "[NONE]",
+   "none": true,
+   "missing": false,
+   "sources": [],
+   "quotes": []
+  },
+  {
+   "id": "h-nq-18",
+   "kind": "not_question",
+   "text": "[NONE]",
+   "first": 0.40392494201660156,
+   "line": 0.40444302558898926,
+   "done": 0.40444302558898926,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00028447000000000005,
+   "input": 27485,
+   "cached": 27417,
+   "written": 0,
+   "output": 7,
+   "think": 0,
+   "answer": "[NONE]",
+   "none": true,
+   "missing": false,
+   "sources": [],
+   "quotes": []
+  },
+  {
+   "id": "h-nq-19",
+   "kind": "not_question",
+   "text": "[NONE]",
+   "first": 0.3436431884765625,
+   "line": 0.35178494453430176,
+   "done": 0.35178494453430176,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00028557,
+   "input": 27496,
+   "cached": 27417,
+   "written": 0,
+   "output": 7,
+   "think": 0,
+   "answer": "[NONE]",
+   "none": true,
+   "missing": false,
+   "sources": [],
+   "quotes": []
+  },
+  {
+   "id": "h-nq-20",
+   "kind": "not_question",
+   "text": "[NONE]",
+   "first": 0.3661661148071289,
+   "line": 0.46099209785461426,
+   "done": 0.46099209785461426,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00028467,
+   "input": 27487,
+   "cached": 27417,
+   "written": 0,
+   "output": 7,
+   "think": 0,
+   "answer": "[NONE]",
+   "none": true,
+   "missing": false,
+   "sources": [],
+   "quotes": []
+  },
+  {
+   "id": "h-nq-21",
+   "kind": "not_question",
+   "text": "[NONE]",
+   "first": 0.8488218784332275,
+   "line": 0.9123547077178955,
+   "done": 0.9123547077178955,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00029507,
+   "input": 27486,
+   "cached": 27417,
+   "written": 0,
+   "output": 28,
+   "think": 19,
+   "answer": "[NONE]",
+   "none": true,
+   "missing": false,
+   "sources": [],
+   "quotes": []
+  },
+  {
+   "id": "h-nq-22",
+   "kind": "not_question",
+   "text": "[NONE]",
+   "first": 0.32037901878356934,
+   "line": 0.4206581115722656,
+   "done": 0.4206581115722656,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00028627000000000004,
+   "input": 27503,
+   "cached": 27417,
+   "written": 0,
+   "output": 7,
+   "think": 0,
+   "answer": "[NONE]",
+   "none": true,
+   "missing": false,
+   "sources": [],
+   "quotes": []
+  },
+  {
+   "id": "h-nq-23",
+   "kind": "not_question",
+   "text": "[NONE]",
+   "first": 0.5125868320465088,
+   "line": 0.551271915435791,
+   "done": 0.551271915435791,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00029467,
+   "input": 27492,
+   "cached": 27417,
+   "written": 0,
+   "output": 26,
+   "think": 17,
+   "answer": "[NONE]",
+   "none": true,
+   "missing": false,
+   "sources": [],
+   "quotes": []
+  },
+  {
+   "id": "h-nq-24",
+   "kind": "not_question",
+   "text": "[NONE]",
+   "first": 0.3788130283355713,
+   "line": 0.46991491317749023,
+   "done": 0.46991491317749023,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00029297000000000004,
+   "input": 27485,
+   "cached": 27417,
+   "written": 0,
+   "output": 24,
+   "think": 15,
+   "answer": "[NONE]",
+   "none": true,
+   "missing": false,
+   "sources": [],
+   "quotes": []
+  },
+  {
+   "id": "h-nq-25",
+   "kind": "not_question",
+   "text": "[NONE]",
+   "first": 0.3333420753479004,
+   "line": 0.37329792976379395,
+   "done": 0.37329792976379395,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00028467,
+   "input": 27487,
+   "cached": 27417,
+   "written": 0,
+   "output": 7,
+   "think": 0,
+   "answer": "[NONE]",
+   "none": true,
+   "missing": false,
+   "sources": [],
+   "quotes": []
+  },
+  {
+   "id": "h-nq-26",
+   "kind": "not_question",
+   "text": "[NONE]",
+   "first": 0.4002389907836914,
+   "line": 0.466022253036499,
+   "done": 0.466022253036499,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00028457,
+   "input": 27486,
+   "cached": 27417,
+   "written": 0,
+   "output": 7,
+   "think": 0,
+   "answer": "[NONE]",
+   "none": true,
+   "missing": false,
+   "sources": [],
+   "quotes": []
+  },
+  {
+   "id": "h-nq-27",
+   "kind": "not_question",
+   "text": "[NONE]",
+   "first": 0.4461679458618164,
+   "line": 0.44671201705932617,
+   "done": 0.44671201705932617,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00029447,
+   "input": 27505,
+   "cached": 27417,
+   "written": 0,
+   "output": 23,
+   "think": 14,
+   "answer": "[NONE]",
+   "none": true,
+   "missing": false,
+   "sources": [],
+   "quotes": []
+  },
+  {
+   "id": "h-nq-28",
+   "kind": "not_question",
+   "text": "[NONE]",
+   "first": 0.4441709518432617,
+   "line": 0.5038800239562988,
+   "done": 0.5038800239562988,
+   "status": "completed",
+   "tries": 1,
+   "usd": 0.00028417000000000004,
+   "input": 27482,
+   "cached": 27417,
+   "written": 0,
+   "output": 7,
+   "think": 0,
+   "answer": "[NONE]",
+   "none": true,
+   "missing": false,
+   "sources": [],
+   "quotes": []
+  }
+ ]
+}
