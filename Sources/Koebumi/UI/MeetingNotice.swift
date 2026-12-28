@@ -28,6 +28,10 @@ final class MeetingNoticeController {
     /// ほかのアプリの知らせを避けて下げた分。相手が消えても、押そうとしたときに動かないように、出ている間は戻さない
     private var lowered: CGFloat = 0
     private var isMenuOpen = false
+    /// 出した知らせの番号。前の会議の知らせで始めた操作を、次の会議に効かせないために使う
+    private var number = 0
+    /// 押そうとしている間に置き直しを頼まれたので、離れたら置き直す
+    private var needsPlace = false
     /// 出ている間だけ、ほかのアプリの知らせを見直す
     private var watch: Task<Void, Never>?
     var isWatching: Bool { watch != nil }
@@ -69,16 +73,25 @@ final class MeetingNoticeController {
             isShown = false
             watch?.cancel()
             watch = nil
-            // 消える間は、中身をそのまま見せる
-            ScreenPlacement.hide(panel) { [weak self] in self?.isShown ?? false }
+            needsPlace = false
+            // 消える間は、中身をそのまま見せる。消えたら外して、残り時間を描き続けないようにする
+            ScreenPlacement.hide(panel, unless: { [weak self] in self?.isShown ?? false }, then: { [weak self] in self?.removeContent() })
             return
         }
+        number += 1
+        let number = number
+        /// 今も同じ知らせが出ているときだけ行う
+        func ifShown(_ action: @escaping @MainActor () -> Void) -> @MainActor () -> Void {
+            { [weak self] in if self?.number == number { action() } }
+        }
         var view = MeetingNoticeView(notice: notice, settings: settings)
+        // メニューを開いている間は、元のボタンを残す。閉じたときに新しくする
+        view.number = isMenuOpen ? hosting?.rootView.number ?? number : number
         view.actions = MeetingNoticeView.Actions(
-            record: { [detector] in detector.record() }, dismiss: { [detector] in detector.dismiss() },
+            record: ifShown { [detector] in detector.record() }, dismiss: ifShown { [detector] in detector.dismiss() },
             silence: { [detector] in detector.silence($0) }, turnOff: { [detector] in detector.turnOff() },
-            keep: { [detector] in detector.keepRecording() }, stop: { [detector] in detector.stopNow() },
-            moved: { [weak self] in self?.settle() }, presenting: { [weak self] in self?.isMenuOpen = $0 },
+            keep: ifShown { [detector] in detector.keepRecording() }, stop: ifShown { [detector] in detector.stopNow() },
+            moved: { [weak self] in self?.settle() }, presenting: { [weak self] in self?.menuChanged($0) },
             resized: { [weak self] in DispatchQueue.main.async { self?.place() } })
         if let hosting {
             hosting.rootView = view
@@ -91,7 +104,7 @@ final class MeetingNoticeController {
         let isNew = !isShown
         isShown = true
         if isNew { lowered = 0 }
-        place(on: isNew ? ScreenPlacement.activeScreen : nil, avoidsOthers: isNew || !isHeld)
+        place(on: isNew ? ScreenPlacement.activeScreen : nil, evenIfHeld: isNew)
         startWatching()
         if !panel.isVisible { panel.alphaValue = 0 }
         panel.orderFrontRegardless()
@@ -101,18 +114,36 @@ final class MeetingNoticeController {
         }
     }
 
+    private func menuChanged(_ isOpen: Bool) {
+        isMenuOpen = isOpen
+        guard !isOpen else { return }
+        if isShown { hosting?.rootView.number = number } else if !panel.isVisible { removeContent() }
+    }
+
+    private func removeContent() {
+        // メニューは、中身の中のボタンから出ている。閉じてから外す
+        guard !isShown, !isMenuOpen else { return }
+        panel.contentView = nil
+        hosting = nil
+    }
+
     private func settle() {
         moved = panel.frame.origin
-        place()
+        place(evenIfHeld: true)
         moved = panel.frame.origin
-        // 置いた所から動かさないので、もう見直さない
+        stopWatchingIfSettled()
+    }
+
+    /// 利用者が置いた所からは動かさないので、もう見直さない
+    private func stopWatchingIfSettled() {
+        guard moved != nil, !needsPlace else { return }
         watch?.cancel()
         watch = nil
     }
 
     /// 後から出た、ほかのアプリの知らせにも重ねない。窓が出たことは知らされないので、出ている間だけ見に行く
     private func startWatching() {
-        guard watch == nil, moved == nil else { return }
+        guard watch == nil, isShown, moved == nil || needsPlace else { return }
         watch = Task { [weak self, interval = environment.interval] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(interval), tolerance: .seconds(interval / 5))
@@ -123,18 +154,19 @@ final class MeetingNoticeController {
     }
 
     private func review() {
-        guard isShown, moved == nil, !isHeld else { return }
+        guard isShown, !isHeld else { return }
         let body = MeetingNoticePlacement.body(of: panel.frame)
-        if environment.others().contains(where: body.intersects) { place() }
+        if needsPlace || moved == nil && environment.others().contains(where: body.intersects) { place() }
+        stopWatchingIfSettled()
     }
 
-    /// 押そうとしているか、メニューを開いている。この間は、ほかのアプリの知らせを理由に動かさない
+    /// 押そうとしているか、メニューを開いている。この間は動かさない
     private var isHeld: Bool {
         isMenuOpen || environment.isButtonDown() || MeetingNoticePlacement.body(of: panel.frame).insetBy(dx: -MeetingNoticeView.closeOverhang, dy: -MeetingNoticeView.closeOverhang)
             .contains(environment.pointer())
     }
 
-    private func place(on screen: NSScreen? = nil, avoidsOthers: Bool? = nil) {
+    private func place(on screen: NSScreen? = nil, evenIfHeld: Bool = false) {
         guard let hosting else { return }
         hosting.layoutSubtreeIfNeeded()
         let size = hosting.fittingSize
@@ -143,17 +175,28 @@ final class MeetingNoticeController {
             let center = NSPoint(x: moved.x + size.width / 2, y: moved.y + size.height / 2)
             target = NSScreen.screens.first { NSMouseInRect(center, $0.frame, false) } ?? target
         }
-        guard let visible = target?.visibleFrame, size.width > 0 else { return }
-        let own = avoiding.filter(\.isVisible).map(\.frame)
+        guard let target, size.width > 0 else { return }
+        let visible = target.visibleFrame, own = avoiding.filter(\.isVisible).map(\.frame)
+        if !evenIfHeld, isHeld, MeetingNoticePlacement.canStay(panel.frame, size: size, in: visible, avoiding: own) {
+            needsPlace = true
+            startWatching()
+            return
+        }
+        needsPlace = false
         if moved == nil {
-            let others = avoidsOthers ?? !isHeld ? environment.others() : []
-            let spot = MeetingNoticePlacement.spot(size: size, in: visible, avoiding: own, others: others, lowered: lowered)
+            let area = MeetingNoticePlacement.area(visible, on: target.frame, menuBar: target.menuBarHeight)
+            let spot = MeetingNoticePlacement.spot(size: size, in: area, avoiding: own, others: environment.others(), lowered: lowered)
             lowered = spot.lowered
             panel.place(spot.frame)
         } else {
             panel.place(MeetingNoticePlacement.frame(size: size, in: visible, moved: moved, avoiding: own))
         }
     }
+}
+
+private extension NSScreen {
+    /// 隠れている間も分かる範囲での、メニューバーの高さ。カメラのある画面では、その高さと同じ
+    var menuBarHeight: CGFloat { max(30, NSStatusBar.system.thickness, safeAreaInsets.top) }
 }
 
 /// ほかのアプリが画面に出している、知らせのような小さな窓。持ち主・層・場所・透明度だけで選ぶ。題名は読まないので、画面収録の許可は要らない
@@ -164,23 +207,40 @@ enum OtherNotices {
     /// メニュー、説明の吹き出し、ドラッグ中の絵。すぐに消えるので、これで知らせを動かさない
     private static let passing = Set([CGWindowLevelKey.popUpMenuWindow, .helpWindow, .draggingWindow].map { Int(CGWindowLevelForKey($0)) })
 
+    /// macOS の通知の窓は画面いっぱいで、通知が出ている間だけ一覧に現れる。通知そのものの場所は分からないので、出る範囲（右上）を埋まっているとみなす。
+    /// 実測では、幅 344pt で右の端から 16pt、下の端はメニューバーの 83pt 下
+    static let banner = CGSize(width: 360, height: 100)
+
     @MainActor static func current() -> [CGRect] {
         // 座標の元になる主画面は、いつも並びの最初にある
         guard let main = NSScreen.screens.first,
               let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else { return [] }
-        return frames(list, besides: ProcessInfo.processInfo.processIdentifier, mainHeight: main.frame.height)
+        return frames(list, besides: ProcessInfo.processInfo.processIdentifier, mainHeight: main.frame.height,
+                      screens: EdgeScreen.all, isNotificationCenter: isNotificationCenter)
+    }
+
+    /// 持ち主の名前は言語で変わるので、bundle ID で見分ける
+    static func isNotificationCenter(_ owner: pid_t) -> Bool {
+        NSRunningApplication(processIdentifier: owner)?.bundleIdentifier == "com.apple.notificationcenterui"
     }
 
     /// list は、CGWindowListCopyWindowInfo が返す形のもの。答えは AppKit の座標
-    static func frames(_ list: [[String: Any]], besides own: pid_t, mainHeight: CGFloat) -> [CGRect] {
+    static func frames(_ list: [[String: Any]], besides own: pid_t, mainHeight: CGFloat, screens: [EdgeScreen] = [], isNotificationCenter: (pid_t) -> Bool = { _ in false }) -> [CGRect] {
         list.compactMap { window in
             guard let owner = window[kCGWindowOwnerPID as String] as? Int, owner != Int(own),
                   let layer = window[kCGWindowLayer as String] as? Int, layer > 0, !passing.contains(layer),
                   (window[kCGWindowAlpha as String] as? Double ?? 1) > 0.05,
-                  let bounds = window[kCGWindowBounds as String] as? NSDictionary, let rect = CGRect(dictionaryRepresentation: bounds),
-                  width.contains(rect.width), height.contains(rect.height) else { return nil }
-            return flipped(rect, mainHeight: mainHeight)
+                  let bounds = window[kCGWindowBounds as String] as? NSDictionary, let rect = CGRect(dictionaryRepresentation: bounds) else { return nil }
+            let frame = flipped(rect, mainHeight: mainHeight)
+            if isNotificationCenter(pid_t(owner)) { return bannerArea(of: frame, screens: screens) }
+            return width.contains(rect.width) && height.contains(rect.height) ? frame : nil
         }
+    }
+
+    /// 通知センターの窓がある画面の、通知が出る範囲
+    private static func bannerArea(of window: CGRect, screens: [EdgeScreen]) -> CGRect? {
+        guard let screen = EdgePlacement.screen(at: CGPoint(x: window.midX, y: window.midY), in: screens) else { return nil }
+        return CGRect(x: screen.visible.maxX - banner.width, y: screen.visible.maxY - banner.height, width: banner.width, height: banner.height)
     }
 
     /// 主画面の左上が原点で下が大きい座標を、主画面の左下が原点で上が大きい AppKit の座標に直す
@@ -201,6 +261,17 @@ enum MeetingNoticePlacement {
 
     /// 窓のうち、余白を除いた見える所
     static func body(of frame: CGRect) -> CGRect { frame.insetBy(dx: margin, dy: margin) }
+
+    /// 動かしていない知らせを置く範囲。メニューバーを自動で隠す設定では、visibleFrame が画面の上の端まで届く。出てきたメニューバーを覆わないように、その高さを除く
+    static func area(_ visible: CGRect, on screen: CGRect, menuBar: CGFloat) -> CGRect {
+        guard visible.maxY >= screen.maxY else { return visible }
+        return CGRect(x: visible.minX, y: visible.minY, width: visible.width, height: max(0, visible.height - menuBar))
+    }
+
+    /// 押そうとしている知らせを、今の場所に残せるか。大きさが変わらず、画面の中にあり、Koebumi の窓と重ならなければ残す
+    static func canStay(_ frame: CGRect, size: CGSize, in visible: CGRect, avoiding own: [CGRect]) -> Bool {
+        frame.size == size && visible.contains(body(of: frame)) && !own.contains(where: frame.intersects)
+    }
 
     static func voiceBarArea(in visible: CGRect) -> CGRect {
         CGRect(x: visible.midX - voiceBar.width / 2, y: visible.minY, width: voiceBar.width, height: voiceBar.height)
@@ -265,9 +336,13 @@ struct MeetingNoticeView: View {
     @ObservedObject var settings: SettingsStore
     var actions = Actions()
 
+    /// 出した知らせの番号。変わると、ボタンを作り直す。押している途中で別の会議に替わっても、離したときに新しい会議へ効かない
+    var number = 0
     /// `--snapshot` で、ポインタを載せたときを描く
     var previewsHover = false
-    @State private var isHovering = false
+    /// ポインタが載っている知らせの番号。次の知らせには引き継がない
+    @State private var hovered: Int?
+    private var isHovering: Bool { hovered == number }
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     static let size = CGSize(width: 380, height: 64)
@@ -282,9 +357,10 @@ struct MeetingNoticeView: View {
             case .ending(let end): ending(end)
             }
         }
+        .id(number)
         .frame(width: Self.size.width, height: Self.size.height)
         .modifier(NoticeSurface(appearance: settings.settings.voiceBarAppearance))
-        .background(PointerTracker { isHovering = $0 }.padding(-Self.closeOverhang).accessibilityHidden(true))
+        .background(PointerTracker { hovered = $0 ? number : nil }.padding(-Self.closeOverhang).accessibilityHidden(true))
         .fixedSize()
         .padding(VoiceBarView.margin)
         .onGeometryChange(for: CGSize.self, of: \.size) { _ in actions.resized() }
@@ -359,6 +435,20 @@ struct MeetingNoticeView: View {
         row {
             message(Self.detected, detail: Self.detail(app), help: app.name)
         } buttons: {
+            startedButtons(app)
+        }
+        .overlay(alignment: .topLeading) {
+            if isHovering || previewsHover {
+                CloseButton(help: MenuItem.dismiss.title, action: actions.dismiss)
+                    .offset(x: -Self.closeOverhang, y: -Self.closeOverhang)
+                    .transition(.entrance(scale: 0.8))
+            }
+        }
+        .motion(.hover, value: isHovering)
+    }
+
+    func startedButtons(_ app: MeetingApp) -> some View {
+        HStack(spacing: 0) {
             Button(action: actions.record) {
                 HStack(spacing: 8) {
                     KoebumiMark(size: 20)
@@ -390,14 +480,6 @@ struct MeetingNoticeView: View {
             .accessibilityLabel(t("ほかの操作", "More options"))
             .accessibilityHint(t("記録しないときの選び方を、メニューで開きます", "Opens a menu of ways to not record"))
         }
-        .overlay(alignment: .topLeading) {
-            if isHovering || previewsHover {
-                CloseButton(help: MenuItem.dismiss.title, action: actions.dismiss)
-                    .offset(x: -Self.closeOverhang, y: -Self.closeOverhang)
-                    .transition(.entrance(scale: 0.8))
-            }
-        }
-        .motion(.hover, value: isHovering)
     }
 
     // MARK: 終わり
@@ -413,13 +495,7 @@ struct MeetingNoticeView: View {
                     .accessibilityLabel(Self.endingTitle + t("。", ". ") + Self.remaining(seconds))
             }
         } buttons: {
-            Button(action: actions.keep) { Text(t("続ける", "Keep recording")).padding(.horizontal, 11) }
-                .buttonStyle(NoticeButtonStyle())
-                .accessibilityHint(t("録音を止めずに続けます", "The recording won’t stop"))
-            divider
-            Button(action: actions.stop) { Text(t("今すぐ止める", "Stop now")).padding(.horizontal, 11) }
-                .buttonStyle(NoticeButtonStyle())
-                .accessibilityHint(t("録音を止めて、議事録を作り始めます", "Stops recording and starts writing the minutes"))
+            endingButtons
         }
         .overlay(alignment: .bottomLeading) {
             TimelineView(.periodic(from: start, by: reduceMotion ? 1 : 0.25)) { context in
@@ -435,9 +511,26 @@ struct MeetingNoticeView: View {
         }
     }
 
+    var endingButtons: some View {
+        HStack(spacing: 0) {
+            Button(action: actions.keep) { Text(t("続ける", "Keep recording")).padding(.horizontal, 11) }
+                .buttonStyle(NoticeButtonStyle())
+                .accessibilityHint(t("録音を止めずに続けます", "The recording won’t stop"))
+            divider
+            Button(action: actions.stop) { Text(t("今すぐ止める", "Stop now")).padding(.horizontal, 11) }
+                .buttonStyle(NoticeButtonStyle())
+                .accessibilityHint(t("録音を止めて、議事録を作り始めます", "Stops recording and starts writing the minutes"))
+        }
+    }
+
     private static let lineInset: CGFloat = 10
 
     // MARK: 部品
+
+    /// 文の左と右、ボタンの右の余白
+    private static let textLeading: CGFloat = 28, textTrailing: CGFloat = 8, buttonsTrailing: CGFloat = 8
+    /// 幅 buttons のボタンの横で、文に使える幅
+    static func textRoom(besides buttons: CGFloat) -> CGFloat { size.width - textLeading - textTrailing - buttons - buttonsTrailing }
 
     /// 左から、取っ手、2 行の文、1 つの枠に並べたボタン
     private func row(@ViewBuilder message: () -> some View, @ViewBuilder buttons: () -> some View) -> some View {
@@ -448,23 +541,32 @@ struct MeetingNoticeView: View {
                     .strokeBorder(Palette.textTertiary.opacity(0.7), style: StrokeStyle(lineWidth: 1, dash: [2, 2]))
                     .frame(width: 4, height: 36)
                     .padding(.leading, 13)
-                    .padding(.trailing, 11)
+                    .padding(.trailing, Self.textLeading - 13 - 4)
                     .accessibilityHidden(true)
                 message()
             }
             .frame(maxHeight: .infinity)
-            HStack(spacing: 0) { buttons() }
+            buttons()
                 .frame(height: 48)
                 .clipShape(shape)
                 .overlay(shape.strokeBorder(Palette.controlBorder, lineWidth: 1).allowsHitTesting(false))
                 .fixedSize()
-                .padding(.trailing, 8)
+                .padding(.trailing, Self.buttonsTrailing)
         }
     }
 
     private var divider: some View { Rectangle().fill(Palette.controlBorder).frame(width: 1) }
 
     private func message(_ title: String, detail: String, help: String? = nil) -> some View {
+        lines(title, detail: detail)
+            .padding(.trailing, Self.textTrailing)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            // 取っ手の上でもつかめるように、左へ広げる
+            .overlay(PanelHandle(click: {}, moved: actions.moved, help: help).padding(.leading, -Self.textLeading).accessibilityHidden(true))
+            .accessibilityElement(children: .combine)
+    }
+
+    func lines(_ title: String, detail: String) -> some View {
         VStack(alignment: .leading, spacing: 1) {
             Text(title)
                 .font(.ui(14, .medium))
@@ -475,11 +577,6 @@ struct MeetingNoticeView: View {
                 .foregroundStyle(Palette.textSecondary)
         }
         .lineLimit(1)
-        .padding(.trailing, 8)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-        // 取っ手の上でもつかめるように、左へ広げる
-        .overlay(PanelHandle(click: {}, moved: actions.moved, help: help).padding(.leading, -28).accessibilityHidden(true))
-        .accessibilityElement(children: .combine)
     }
 }
 

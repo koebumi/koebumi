@@ -859,9 +859,10 @@ private final class FakeMonitor: AudioUseMonitoring, @unchecked Sendable {
         #expect(await bench.wait { notice.panel.frame.maxY < first.maxY })
         let lowered = notice.panel.frame
         #expect(MeetingNoticePlacement.body(of: lowered).maxY == body.minY - 8 && lowered.minX == first.minX)
-        // 相手が消えても戻さない
+        // 相手が消えても戻さない。画面の並びが変わって置き直しても、同じ所に置く
         outside.frames = []
         let reads = outside.reads
+        NotificationCenter.default.post(name: NSApplication.didChangeScreenParametersNotification, object: nil)
         #expect(await bench.wait { outside.reads > reads + 3 })
         #expect(notice.panel.frame == lowered)
         // 消えたら見直しも止め、次の知らせは元の所に出す
@@ -877,6 +878,186 @@ private final class FakeMonitor: AudioUseMonitoring, @unchecked Sendable {
         bench.pass(5)
         #expect(await bench.wait { notice.panel.isVisible })
         #expect(notice.panel.frame == first)
+    }
+
+    /// ポインタを載せている間に Koebumi の窓が閉じても、動かさない。離れてから、1 回だけ動かす
+    @Test(arguments: [false, true]) func aNoticeUnderThePointerDoesNotRunAway(_ isDragged: Bool) async throws {
+        guard let screen = NSScreen.main?.visibleFrame else { return }
+        final class Outside { var frames: [CGRect] = [], pointer = CGPoint(x: -99999, y: -99999) }
+        let bench = Bench(), outside = Outside(), window = FloatingPanel()
+        let notice = MeetingNoticeController(detector: bench.detector, settings: bench.settings, avoiding: [window], .init(
+            others: { outside.frames }, pointer: { outside.pointer }, isButtonDown: { false }, interval: 0.02))
+        defer {
+            notice.panel.orderOut(nil)
+            window.orderOut(nil)
+        }
+        await bench.use(both(zoom))
+        bench.pass(5)
+        #expect(await bench.wait { notice.panel.isVisible })
+        let corner = notice.panel.frame
+        if isDragged { (notice.panel.contentView as? FirstMouseHostingView<MeetingNoticeView>)?.rootView.actions.moved() }
+        // 右上に会議の窓が開き、知らせは下へよける
+        window.setFrame(CGRect(x: screen.maxX - 420, y: corner.minY - 200, width: 400, height: 300), display: false)
+        window.orderFrontRegardless()
+        #expect(await bench.wait { !notice.panel.frame.intersects(window.frame) })
+        let low = notice.panel.frame
+        outside.pointer = CGPoint(x: low.midX, y: low.midY)
+        let granola = MeetingNoticePlacement.body(of: corner)
+        outside.frames = [granola]
+        var places: [CGRect] = []
+        let moves = NotificationCenter.default.addObserver(forName: NSWindow.didMoveNotification, object: notice.panel, queue: nil) { [panel = notice.panel] _ in
+            MainActor.assumeIsolated { places.append(panel.frame) }
+        }
+        defer { NotificationCenter.default.removeObserver(moves) }
+        window.orderOut(nil)
+        NotificationCenter.default.post(name: NSWindow.didChangeOcclusionStateNotification, object: window)
+        try await Task.sleep(for: .milliseconds(150))
+        #expect(notice.panel.frame == low && places.isEmpty)
+        outside.pointer = away
+        #expect(await bench.wait { notice.panel.frame != low })
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(places.count == 1, "\(places)")
+        // 置いた所なら、そこへ戻す。そうでなければ、右上の知らせのすぐ下へ動かす
+        if isDragged {
+            #expect(notice.panel.frame == corner && !notice.isWatching)
+        } else {
+            #expect(MeetingNoticePlacement.body(of: notice.panel.frame).maxY == granola.minY - 8)
+        }
+    }
+
+    @Test func aHeldNoticeStillLeavesTheScreenEdgeAndOurWindows() {
+        let screen = CGRect(x: 0, y: 0, width: 1440, height: 800), size = CGSize(width: 404, height: 88), frame = CGRect(x: 500, y: 400, width: 404, height: 88)
+        #expect(MeetingNoticePlacement.canStay(frame, size: size, in: screen, avoiding: [CGRect(x: 0, y: 0, width: 300, height: 300)]))
+        #expect(!MeetingNoticePlacement.canStay(frame, size: size, in: screen, avoiding: [CGRect(x: 600, y: 450, width: 300, height: 300)]))
+        #expect(!MeetingNoticePlacement.canStay(frame.offsetBy(dx: 900, dy: 0), size: size, in: screen, avoiding: []))
+    }
+
+    private func press(_ panel: NSPanel, _ types: [NSEvent.EventType] = [.leftMouseDown, .leftMouseUp], x: CGFloat, top: CGFloat = 44) throws {
+        for type in types {
+            panel.sendEvent(try #require(NSEvent.mouseEvent(with: type, location: NSPoint(x: x, y: panel.frame.height - top), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                                            windowNumber: panel.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)))
+        }
+    }
+
+    private func controller(_ bench: Bench) -> MeetingNoticeController {
+        MeetingNoticeController(detector: bench.detector, settings: bench.settings, avoiding: [], .init(others: { [] }, pointer: { away }, isButtonDown: { false }))
+    }
+
+    /// 画面のボタンを本当に押す。左が「続ける」、右が「今すぐ止める」
+    @Test(arguments: [UILanguage.ja, .en]) func theEndingButtonsDoWhatTheySay(_ language: UILanguage) async throws {
+        guard NSScreen.main != nil else { return }
+        let old = L10n.current
+        defer { L10n.current = old }
+        L10n.current = language
+        for (x, keeps) in [(250.0, true), (350, false)] {
+            let bench = Bench(), notice = controller(bench)
+            defer { notice.panel.orderOut(nil) }
+            bench.controller.start(.online)
+            #expect(await bench.wait { bench.controller.phase == .recording })
+            await bench.use(both(zoom))
+            bench.pass(5)
+            await bench.use()
+            bench.pass(10)
+            #expect(bench.detector.isEnding)
+            #expect(await bench.wait { notice.panel.isVisible && notice.panel.alphaValue == 1 })
+            let id = try #require(bench.controller.meetingID)
+            try press(notice.panel, x: x)
+            #expect(await bench.wait { bench.detector.notice == nil })
+            #expect(bench.controller.phase == (keeps ? .recording : .idle))
+            if bench.controller.phase == .recording { bench.controller.stop() }
+            await bench.controller.finishWork(id)
+        }
+    }
+
+    /// 前の会議の知らせで始めた操作は、替わった後の会議には効かない
+    @Test func actionsBelongToTheMeetingTheyStartedIn() async throws {
+        guard NSScreen.main != nil else { return }
+        let bench = Bench(), notice = controller(bench)
+        defer { notice.panel.orderOut(nil) }
+        var view: MeetingNoticeView? { (notice.panel.contentView as? FirstMouseHostingView<MeetingNoticeView>)?.rootView }
+        await bench.use(both(zoom))
+        bench.pass(5)
+        #expect(await bench.wait { notice.panel.isVisible && notice.panel.alphaValue == 1 })
+        let first = try #require(view)
+        // Zoom のメニューを開き、「記録する」も押したまま、Chrome の会議に替わる
+        first.actions.presenting(true)
+        await bench.use(both(chrome))
+        bench.pass(5)
+        await bench.use(both(chrome))
+        bench.pass(60)
+        #expect(bench.detector.notice == .started(chrome))
+        #expect(view?.number == first.number, "メニューが出ているボタンは、作り直さない")
+        first.actions.dismiss()
+        first.actions.record()
+        #expect(bench.detector.notice == .started(chrome) && bench.controller.phase == .idle)
+        first.actions.presenting(false)
+        #expect(view?.number != first.number)
+        view?.actions.dismiss()
+        #expect(bench.detector.notice == nil)
+    }
+
+    @Test func aPressDoesNotCarryOverToTheNextMeeting() async throws {
+        guard NSScreen.main != nil else { return }
+        let bench = Bench(), notice = controller(bench)
+        defer { notice.panel.orderOut(nil) }
+        await bench.use(both(zoom))
+        bench.pass(5)
+        #expect(await bench.wait { notice.panel.isVisible && notice.panel.alphaValue == 1 })
+        try press(notice.panel, [.leftMouseDown], x: 290)
+        await bench.use(both(chrome))
+        bench.pass(60)
+        #expect(bench.detector.notice == .started(chrome))
+        try await Task.sleep(for: .milliseconds(50))
+        try press(notice.panel, [.leftMouseUp], x: 290)
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(bench.detector.notice == .started(chrome) && bench.controller.phase == .idle)
+        // 改めて押せば、今の会議を記録する
+        try press(notice.panel, x: 290)
+        #expect(await bench.wait { bench.controller.phase == .recording })
+        let id = try #require(bench.controller.meetingID)
+        bench.controller.stop()
+        await bench.controller.finishWork(id)
+    }
+
+    /// 消える間は中身を見せ、消えたら外す。消える途中で次が出たら外さず、「×」は隠した状態から始める
+    @Test func theContentLeavesWithTheNoticeAndTheCloseButtonStartsHidden() async throws {
+        guard NSScreen.main != nil else { return }
+        func tracker(in view: NSView?) -> PointerTracker.TrackingView? {
+            guard let view else { return nil }
+            return view as? PointerTracker.TrackingView ?? view.subviews.lazy.compactMap { tracker(in: $0) }.first
+        }
+        let bench = Bench(), notice = controller(bench)
+        defer { notice.panel.orderOut(nil) }
+        await bench.use(both(zoom), both(chrome))
+        bench.pass(5)
+        #expect(bench.detector.notice == .started(zoom))
+        #expect(await bench.wait { notice.panel.isVisible && notice.panel.alphaValue == 1 })
+        // 載せていなければ、「×」の所を押しても何も起きない
+        try press(notice.panel, x: 16, top: 16)
+        #expect(bench.detector.notice == .started(zoom))
+        try #require(tracker(in: notice.panel.contentView)).onChange(true)
+        try await Task.sleep(for: .milliseconds(200))
+        try press(notice.panel, x: 16, top: 16)
+        #expect(await bench.wait { bench.detector.notice != .started(zoom) }, "載せると「×」が出て、押せる")
+        // Chrome の会議が続けて出る。ポインタは動いていない
+        #expect(await bench.wait { bench.detector.notice == .started(chrome) })
+        try await Task.sleep(for: .milliseconds(200))
+        try press(notice.panel, x: 16, top: 16)
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(bench.detector.notice == .started(chrome))
+        // 消える途中で、次が出る
+        bench.detector.dismiss()
+        #expect(notice.panel.contentView != nil && notice.panel.isVisible)
+        await bench.use()
+        bench.pass(200)
+        await bench.use(both(zoom))
+        bench.pass(5)
+        #expect(bench.detector.notice == .started(zoom))
+        try await Task.sleep(for: .milliseconds(400))
+        #expect(notice.panel.isVisible && notice.panel.alphaValue == 1 && notice.panel.contentView is FirstMouseHostingView<MeetingNoticeView>)
+        bench.detector.dismiss()
+        #expect(await bench.wait { !notice.panel.isVisible })
+        #expect(notice.panel.contentView == nil)
     }
 
     @Test func aNoticeThatWasDraggedOrIsShowingItsMenuStaysPut() async throws {
@@ -955,6 +1136,44 @@ private final class FakeMonitor: AudioUseMonitoring, @unchecked Sendable {
         #expect(frames([:]).isEmpty)
     }
 
+    /// 通知センターの窓は画面いっぱい。出ている間だけ、その画面の右上を避ける
+    @Test func theNoticeGoesBelowSystemNotifications() {
+        let main = EdgeScreen(id: "main", frame: CGRect(x: 0, y: 0, width: 1710, height: 1112), visible: CGRect(x: 0, y: 0, width: 1710, height: 1074.5))
+        let left = EdgeScreen(id: "left", frame: CGRect(x: -1920, y: 200, width: 1920, height: 1080), visible: CGRect(x: -1920, y: 200, width: 1920, height: 1050))
+        let size = CGSize(width: 404, height: 88)
+        for (screen, other) in [(main, left), (left, main)] {
+            let bounds = CGRect(x: screen.frame.minX, y: main.frame.height - screen.frame.maxY, width: screen.frame.width, height: screen.frame.height)
+            func frames(owner: Int, layer: Int = 23) -> [CGRect] {
+                OtherNotices.frames([[kCGWindowOwnerPID as String: owner, kCGWindowLayer as String: layer, kCGWindowAlpha as String: 1.0, kCGWindowBounds as String: bounds.dictionaryRepresentation as NSDictionary]],
+                                    besides: 7, mainHeight: main.frame.height, screens: [main, left], isNotificationCenter: { $0 == 99 })
+            }
+            #expect(frames(owner: 42).isEmpty, "ほかのアプリの、画面いっぱいの窓")
+            #expect(frames(owner: 99, layer: 0).isEmpty)
+            let area = frames(owner: 99)
+            #expect(area == [CGRect(x: screen.visible.maxX - 360, y: screen.visible.maxY - 100, width: 360, height: 100)])
+            // 実測した通知（右の端から 16pt、メニューバーの下 8.5〜82.5pt、幅 344pt）が入る
+            #expect(area.first?.contains(CGRect(x: screen.visible.maxX - 360, y: screen.visible.maxY - 82.5, width: 344, height: 74)) == true)
+            let place = MeetingNoticePlacement.spot(size: size, in: screen.visible, avoiding: [], others: area)
+            #expect(MeetingNoticePlacement.body(of: place.frame).maxY == screen.visible.maxY - 108)
+            #expect(MeetingNoticePlacement.spot(size: size, in: other.visible, avoiding: [], others: area).lowered == 0, "ほかの画面では動かない")
+        }
+        #expect(!OtherNotices.isNotificationCenter(ProcessInfo.processInfo.processIdentifier))
+    }
+
+    /// メニューバーを自動で隠していても、出てきたメニューバーを覆わない
+    @Test func theNoticeLeavesRoomForAHiddenMenuBar() {
+        let size = CGSize(width: 404, height: 88)
+        for screen in [CGRect(x: 0, y: 0, width: 1710, height: 1112), CGRect(x: -1280, y: 300, width: 1280, height: 720)] {
+            let shown = CGRect(x: screen.minX, y: screen.minY, width: screen.width, height: screen.height - 37.5)
+            #expect(MeetingNoticePlacement.area(shown, on: screen, menuBar: 37.5) == shown, "見えていれば、もう除かれている")
+            for visible in [screen, CGRect(x: screen.minX, y: screen.minY + 70, width: screen.width, height: screen.height - 70)] {
+                let area = MeetingNoticePlacement.area(visible, on: screen, menuBar: 37.5)
+                let body = MeetingNoticePlacement.body(of: MeetingNoticePlacement.spot(size: size, in: area, avoiding: [], others: []).frame)
+                #expect(body.maxY == screen.maxY - 37.5 - 16 && body.maxX == screen.maxX - 16 && screen.contains(body))
+            }
+        }
+    }
+
     /// 相手の座標は主画面の左上が原点で、下が大きい。主画面の左と上に、大きさの違う画面があるとき
     @Test func otherNoticesAreFoundOnEveryScreen() {
         let main = CGRect(x: 0, y: 0, width: 1710, height: 1112)
@@ -1030,7 +1249,23 @@ private final class FakeMonitor: AudioUseMonitoring, @unchecked Sendable {
         }
     }
 
-    /// どの知らせも、日本語でも英語でも同じ大きさ。ボタンの横に、文が切れずに入る
+    /// ボタンの横に、文が切れずに入る
+    @Test(arguments: [UILanguage.ja, .en]) func theTextFitsBesideTheButtons(_ language: UILanguage) {
+        let old = L10n.current
+        defer { L10n.current = old }
+        L10n.current = language
+        func width(_ view: some View) -> CGFloat { NSHostingView(rootView: view.fixedSize()).fittingSize.width }
+        let view = MeetingNoticeView(notice: .started(zoom), settings: SettingsStore(preview: AppSettings()))
+        let started = MeetingNoticeView.textRoom(besides: width(view.startedButtons(zoom))), ending = MeetingNoticeView.textRoom(besides: width(view.endingButtons))
+        for app in [zoom, chrome, MeetingApp(id: "x")] {
+            let text = width(view.lines(MeetingNoticeView.detected, detail: MeetingNoticeView.detail(app)))
+            #expect(text > 50 && text <= started, "\(text) \(started)")
+        }
+        let text = width(view.lines(MeetingNoticeView.shortEndingTitle, detail: MeetingNoticeView.shortRemaining(60)))
+        #expect(text > 50 && text <= ending, "\(text) \(ending)")
+    }
+
+    /// どの知らせも、日本語でも英語でも同じ大きさ
     @Test func everyNoticeHasTheSameSize() {
         let old = L10n.current
         defer { L10n.current = old }
