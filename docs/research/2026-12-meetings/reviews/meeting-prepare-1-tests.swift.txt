@@ -1,0 +1,121 @@
+import AppKit
+import SwiftUI
+import Testing
+@testable import Koebumi
+
+@MainActor @Suite(.serialized) struct ZZReviewTests {
+    init() { TestHome.use() }
+    typealias Samples = SnapshotCues
+
+    struct Part {
+        var object: NSObject
+        func read(_ key: String) -> Any? { object.responds(to: NSSelectorFromString(key)) ? object.value(forKey: key) : nil }
+        var role: String? { read("accessibilityRole") as? String }
+        var label: String? { read("accessibilityLabel") as? String }
+        var value: String? { read("accessibilityValue") as? String }
+        var all: [Part] { [self] + ((read("accessibilityChildren") as? [Any]) ?? []).compactMap { $0 as? NSObject }.flatMap { Part(object: $0).all } }
+        func press() { _ = object.perform(NSSelectorFromString("accessibilityPerformPress")) }
+    }
+    func aloud(_ on: Bool) { _ = NSApplication.shared.perform(NSSelectorFromString("accessibilitySetValue:forAttribute:"), with: on as NSNumber, with: "AXEnhancedUserInterface") }
+    func parts(_ w: NSWindow) -> [Part] { w.contentView?.layoutSubtreeIfNeeded(); return w.contentView.map { Part(object: $0).all } ?? [] }
+
+    func show(_ view: some View, _ cues: MeetingCues) -> NSWindow {
+        let w = NSWindow(contentRect: NSRect(x: -30000, y: -30000, width: 860, height: 900), styleMask: .titled, backing: .buffered, defer: false)
+        w.isReleasedWhenClosed = false
+        w.contentView = NSHostingView(rootView: view.environment(\.meetingCues, cues).environmentObject(cues.settings).environmentObject(Navigation.shared).frame(width: 860, height: 900))
+        w.orderBack(nil)
+        return w
+    }
+
+    @Test func R1_AIエンジンのページにキーの欄があるか() {
+        final class Box { var found: [String: Bool] = [:] }
+        for (name, change) in [("既定", { _ in }), ("整形 Claude", { $0.llmProvider = .claude }), ("整形 OpenAI", { ($0.llmProvider, $0.compatService) = (.openAICompatible, .openai) }), ("議事録 Claude Code", { $0.minutesProvider = .claudeCode })] as [(String, (inout AppSettings) -> Void)] {
+            var s = AppSettings(); change(&s)
+            let box = Box()
+            let store = SettingsStore(preview: s, readKey: { _ in "" }, writeKey: { _, _ in })
+            let h = NSHostingView(rootView: EngineSettingsPage(models: LocalModelStore(preview: [:]))
+                .onPreferenceChange(SettingAnchorsKey.self) { v in MainActor.assumeIsolated { box.found = v } }
+                .environmentObject(store).environmentObject(Navigation.shared).environment(\.isSnapshot, true).frame(width: 860, height: 2400))
+            h.frame = NSRect(x: 0, y: 0, width: 860, height: 2400)
+            h.layoutSubtreeIfNeeded()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+            print("R1 \(name): place=\(CueKey.place(s) { _ in "" }) rows=\(box.found.count) keys=\(box.found.keys.filter { $0.contains("API") })")
+        }
+    }
+
+    @Test func R2_多すぎる資料のシートの高さ() {
+        for (n, tokens) in [(14, CueMaterials.limit / 10), (30, CueMaterials.limit / 5), (50, CueMaterials.limit / 5), (50, CueMaterials.limit / 2)] {
+            for long in [false, true] {
+                let store = CueMaterialStore(preview: (1...n).map { ("\(long ? "2026年度 第2四半期 営業本部 定例会議 配布資料 改訂版" : "資料") \($0).docx", .ready(tokens: tokens)) })
+                let size = NSHostingView(rootView: MeetingPrepareSheet(outlook: CueOutlook(Samples.beforeRecording(materials: store)))).fittingSize
+                print("R2 n=\(n) tokens=\(tokens) long=\(long) height=\(size.height)")
+            }
+        }
+        print("R2 screen=\(NSScreen.main?.visibleFrame ?? .zero)")
+    }
+
+    struct Pages: View {
+        @EnvironmentObject var navigation: Navigation
+        var body: some View {
+            ZStack { if navigation.selection == .meetings { MeetingPrepareRow().transition(.opacity) } else { Text("other") } }
+                .animation(.default, value: navigation.selection)
+        }
+    }
+
+    @Test func R3_移ると行も消えるときシートは閉じるか() async throws {
+        aloud(true); defer { aloud(false) }
+        Navigation.shared.go(.meetings)
+        let cues = Samples.beforeRecording(key: nil), w = show(Pages(), cues)
+        defer { w.orderOut(nil) }
+        try await Task.sleep(for: .milliseconds(300))
+        try #require(parts(w).first { $0.role == "AXButton" && $0.label == t("質問への答え", "Answers") }).press()
+        await MeetingCuesTests.wait(10) { w.attachedSheet != nil }
+        let sheet = try #require(w.attachedSheet)
+        try await Task.sleep(for: .milliseconds(300))
+        try #require(parts(sheet).first { $0.role == "AXButton" && $0.label == t("AI エンジンを開く", "Open AI engines") }).press()
+        await MeetingCuesTests.wait(5) { w.attachedSheet == nil }
+        print("R3 sheet closed=\(w.attachedSheet == nil) page=\(Navigation.shared.selection)")
+        Navigation.shared.go(.home)
+    }
+
+    @Test func R4_ファイルを消して戻ると行が変わるか() async throws {
+        aloud(true); defer { aloud(false) }
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("zz-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appendingPathComponent("a.md")
+        try "月額は 1,200 円。".write(to: file, atomically: true, encoding: .utf8)
+        let materials = CueMaterialStore(file: folder.appendingPathComponent("list.json"), reader: MeetingCuesTests.Stage.read)
+        await materials.add([file]).value
+        let cues = Samples.beforeRecording(materials: materials), w = show(MeetingPrepareRow(), cues)
+        defer { w.orderOut(nil) }
+        func text() -> String { parts(w).first { $0.role == "AXButton" && $0.label == t("質問への答え", "Answers") }?.value ?? "-" }
+        await MeetingCuesTests.wait(5) { text().contains("1") }
+        print("R4 before: \(text())")
+        try FileManager.default.removeItem(at: file)
+        NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApplication.shared)
+        let good = text()
+        await MeetingCuesTests.wait(5) { text() != good }
+        print("R4 after: \(text())")
+    }
+
+    @Test func R5_キーを入れても使えない組み合わせ() {
+        var saved: [String: String] = [:]
+        var s = Samples.settings(isOn: true, isGeneral: true)
+        s.sttBaseURLs[STTProvider.openai.rawValue] = "https://proxy.example/v1"
+        let store = SettingsStore(preview: s, readKey: { saved[$0] ?? "" }, writeKey: { saved[$1] = $0 })
+        let cues = MeetingCues(.init(settings: store, materials: Samples.noMaterials, announce: { _ in }))
+        print("R5 before \(cues.foresee())")
+        store.setAPIKey("sk-real", for: CompatService.openai.keyAccount)
+        print("R5 after \(cues.foresee()) saved=\(saved.keys)")
+    }
+
+    @Test func R6_キーを読む回数() async throws {
+        var reads = 0
+        let store = SettingsStore(preview: Samples.settings(isOn: true), readKey: { _ in reads += 1; return "" }, writeKey: { _, _ in })
+        let outlook = CueOutlook(MeetingCues(.init(settings: store, materials: Samples.materials(), announce: { _ in })))
+        print("R6 open reads=\(reads)")
+        for i in 0..<10 { store.settings.minutesModels["x"] = "\(i)"; try await Task.sleep(for: .milliseconds(10)) }
+        print("R6 after 10 unrelated changes reads=\(reads) \(outlook.preparation)")
+    }
+}

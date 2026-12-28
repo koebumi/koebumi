@@ -1,0 +1,325 @@
+{
+  "conditions" : {
+    "audio_seconds" : 155.28,
+    "llm" : null,
+    "silence" : 0.5,
+    "vad" : "silero"
+  },
+  "cost_usd" : 0,
+  "extra_segments" : [
+
+  ],
+  "summary" : {
+    "cue_errors" : [
+
+    ],
+    "early_cues" : [
+
+    ],
+    "extra_segments" : 0,
+    "false_cues" : [
+
+    ],
+    "merged" : [
+
+    ],
+    "missed_cues" : [
+
+    ],
+    "missed_detection" : [
+
+    ],
+    "seconds_after_end" : {
+      "detected" : {
+        "count" : 16,
+        "max" : 0.624,
+        "median" : 0.594,
+        "min" : 0.573,
+        "p90" : 0.62
+      },
+      "transcribed" : {
+        "count" : 16,
+        "max" : 0.711,
+        "median" : 0.675,
+        "min" : 0.649,
+        "p90" : 0.71
+      }
+    },
+    "split" : [
+      "in-07",
+      "in-09",
+      "in-11"
+    ],
+    "transcription_seconds" : {
+      "count" : 19,
+      "max" : 0.112,
+      "median" : 0.081,
+      "min" : 0.055,
+      "p90" : 0.108
+    },
+    "utterances" : 16
+  },
+  "transcription_error" : null,
+  "utterances" : [
+    {
+      "end" : 3.76,
+      "heard" : [
+        "はい、よろしくお願いします。"
+      ],
+      "id" : "nq-01",
+      "kind" : "not_question",
+      "parts" : 1,
+      "seconds_after_end" : {
+        "detected" : 0.601,
+        "transcribed" : 0.671
+      },
+      "start" : 2,
+      "text" : "はい、よろしくお願いします。",
+      "voice_end_error" : 0.08
+    },
+    {
+      "end" : 12.59,
+      "heard" : [
+        "これって無料で使えるんですか?"
+      ],
+      "id" : "in-01",
+      "kind" : "in_doc",
+      "parts" : 1,
+      "seconds_after_end" : {
+        "detected" : 0.575,
+        "transcribed" : 0.649
+      },
+      "start" : 9.76,
+      "text" : "あの、これって無料で使えるんですか？",
+      "voice_end_error" : 0.05
+    },
+    {
+      "end" : 20.38,
+      "heard" : [
+        "なるほど、そうなんですね。"
+      ],
+      "id" : "nq-02",
+      "kind" : "not_question",
+      "parts" : 1,
+      "seconds_after_end" : {
+        "detected" : 0.624,
+        "transcribed" : 0.692
+      },
+      "start" : 18.59,
+      "text" : "なるほど、そうなんですね。",
+      "voice_end_error" : 0.1
+    },
+    {
+      "end" : 30.85,
+      "heard" : [
+        "一回の録音って、最長で何分まで話せるんですか?"
+      ],
+      "id" : "in-05",
+      "kind" : "in_doc",
+      "parts" : 1,
+      "seconds_after_end" : {
+        "detected" : 0.584,
+        "transcribed" : 0.678
+      },
+      "start" : 26.38,
+      "text" : "一回の録音って、最長で何分まで話せるんですか？",
+      "voice_end_error" : 0.062
+    },
+    {
+      "end" : 40.36,
+      "heard" : [
+        "導入してる企業って何社ぐらいあるんですか。"
+      ],
+      "id" : "no-01",
+      "kind" : "not_in_doc",
+      "parts" : 1,
+      "seconds_after_end" : {
+        "detected" : 0.573,
+        "transcribed" : 0.664
+      },
+      "start" : 36.85,
+      "text" : "導入してる企業って、何社ぐらいあるんですか？",
+      "voice_end_error" : 0.056
+    },
+    {
+      "end" : 50.28,
+      "heard" : [
+        "apidって",
+        "どこに保存されるんですか。"
+      ],
+      "id" : "in-07",
+      "kind" : "in_doc",
+      "parts" : 2,
+      "seconds_after_end" : {
+        "detected" : 0.604,
+        "transcribed" : 0.683
+      },
+      "start" : 46.36,
+      "text" : "APIキーって、どこに保存されるんですか？",
+      "voice_end_error" : 0.088
+    },
+    {
+      "end" : 58.58,
+      "heard" : [
+        "画面って見えてますか?"
+      ],
+      "id" : "nq-03",
+      "kind" : "not_question",
+      "parts" : 1,
+      "seconds_after_end" : {
+        "detected" : 0.592,
+        "transcribed" : 0.662
+      },
+      "start" : 56.28,
+      "text" : "えっと、画面って見えてますか？",
+      "voice_end_error" : 0.076
+    },
+    {
+      "end" : 68.15,
+      "heard" : [
+        "日本語で一番正確なモデルってどれですか?"
+      ],
+      "id" : "in-04",
+      "kind" : "in_doc",
+      "parts" : 1,
+      "seconds_after_end" : {
+        "detected" : 0.591,
+        "transcribed" : 0.658
+      },
+      "start" : 64.58,
+      "text" : "日本語でいちばん正確なモデルってどれですか？",
+      "voice_end_error" : 0.074
+    },
+    {
+      "end" : 76.76,
+      "heard" : [
+        "それってサイズはどれぐらいですか?"
+      ],
+      "id" : "in-15",
+      "kind" : "in_doc",
+      "parts" : 1,
+      "seconds_after_end" : {
+        "detected" : 0.594,
+        "transcribed" : 0.675
+      },
+      "start" : 74.15,
+      "text" : "それって、サイズはどれぐらいですか？",
+      "voice_end_error" : 0.072
+    },
+    {
+      "end" : 86.47,
+      "heard" : [
+        "開発してるのは何人ぐらいのチームなんですか?"
+      ],
+      "id" : "no-03",
+      "kind" : "not_in_doc",
+      "parts" : 1,
+      "seconds_after_end" : {
+        "detected" : 0.573,
+        "transcribed" : 0.657
+      },
+      "start" : 82.76,
+      "text" : "開発してるのは、何人ぐらいのチームなんですか？",
+      "voice_end_error" : 0.058
+    },
+    {
+      "end" : 97.2,
+      "heard" : [
+        "16分の音声だと、",
+        "書き起こしにどれぐらいかかります。"
+      ],
+      "id" : "in-09",
+      "kind" : "in_doc",
+      "parts" : 2,
+      "seconds_after_end" : {
+        "detected" : 0.602,
+        "transcribed" : 0.71
+      },
+      "start" : 92.47,
+      "text" : "16分の音声だと、書き起こしにどれぐらいかかります？",
+      "voice_end_error" : 0.08
+    },
+    {
+      "end" : 108.34,
+      "heard" : [
+        "前の会社でも音声入力を使ってたんですけど、全然ダメで。"
+      ],
+      "id" : "nq-04",
+      "kind" : "not_question",
+      "parts" : 1,
+      "seconds_after_end" : {
+        "detected" : 0.62,
+        "transcribed" : 0.711
+      },
+      "start" : 103.2,
+      "text" : "前の会社でも音声入力を使ってたんですけど、全然だめで。",
+      "voice_end_error" : 0.108
+    },
+    {
+      "end" : 120.89,
+      "heard" : [
+        "最初に開こうとしたら、開けませんでしたって出たんですけど。",
+        "どうすればいいですか。"
+      ],
+      "id" : "in-11",
+      "kind" : "in_doc",
+      "parts" : 2,
+      "seconds_after_end" : {
+        "detected" : 0.594,
+        "transcribed" : 0.666
+      },
+      "start" : 114.34,
+      "text" : "最初に開こうとしたら、開けませんでしたって出たんですけど、どうすればいいですか？",
+      "voice_end_error" : 0.07
+    },
+    {
+      "end" : 130.64,
+      "heard" : [
+        "1日使うと、バッテリーってどれぐらい減りますか?"
+      ],
+      "id" : "no-08",
+      "kind" : "not_in_doc",
+      "parts" : 1,
+      "seconds_after_end" : {
+        "detected" : 0.605,
+        "transcribed" : 0.702
+      },
+      "start" : 126.89,
+      "text" : "一日使うと、バッテリーってどれぐらい減りますか？",
+      "voice_end_error" : 0.08
+    },
+    {
+      "end" : 140.13,
+      "heard" : [
+        "windows版の画面って何で作るんですか?"
+      ],
+      "id" : "in-14",
+      "kind" : "in_doc",
+      "parts" : 1,
+      "seconds_after_end" : {
+        "detected" : 0.614,
+        "transcribed" : 0.705
+      },
+      "start" : 136.64,
+      "text" : "ウィンドウズ版の画面って、何で作るんですか？",
+      "voice_end_error" : 0.094
+    },
+    {
+      "end" : 149.28,
+      "heard" : [
+        "私からは以上です。ありがとうございました。"
+      ],
+      "id" : "nq-05",
+      "kind" : "not_question",
+      "parts" : 1,
+      "seconds_after_end" : {
+        "detected" : 0.613,
+        "transcribed" : 0.708
+      },
+      "start" : 146.13,
+      "text" : "私からは以上です。ありがとうございました。",
+      "voice_end_error" : 0.096
+    }
+  ],
+  "warm" : null
+}

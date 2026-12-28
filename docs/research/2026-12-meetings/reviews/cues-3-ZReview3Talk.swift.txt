@@ -1,0 +1,90 @@
+import Foundation
+import Testing
+@testable import Koebumi
+
+/// 3 回目のレビューの再現（会話）。認識は 2 回とも同じ字とし、切り方だけを見る
+@MainActor @Suite struct ZReview3Talk {
+    private typealias Stage = MeetingCuesTests.Stage
+
+    struct Talk: Sendable, CustomTestStringConvertible {
+        var name: String
+        /// 前の発言（間は 0.8 秒）、今の発言のうち確定の文に入った所と、まだの所
+        var before: String, head: String, tail: String
+        var testDescription: String { name }
+    }
+    nonisolated static let talks = [
+        Talk(name: "対照: 違う言い回し", before: "先週の件ですが、印刷所から返事が来ました。", head: "納期は二週間かかるそうで、", tail: "色の見本を先に送ってほしいと言っています。"),
+        Talk(name: "料金の一覧", before: "基本プランは月1000円です。", head: "Aプランは月1200円で、", tail: "Bプランは月1500円です。"),
+        Talk(name: "月ごとの件数", before: "1月は1200件です。", head: "2月は1350件で、", tail: "3月は1480件です。"),
+        Talk(name: "できるとできない", before: "東京は参加できます。", head: "大阪は参加できます、", tail: "福岡は参加できません。"),
+        Talk(name: "英語の一覧", before: "The basic plan is ten dollars. ", head: "The standard plan is twelve dollars, ", tail: "the premium plan is fifteen dollars."),
+        Talk(name: "担当と日付", before: "設計は田中さんが5日までに。", head: "印刷は佐藤さんが8日までに、", tail: "会場は鈴木さんが9日までに。"),
+        Talk(name: "相づち", before: "はい、はい。", head: "はい、はい、", tail: "はい、それでお願いします。"),
+        Talk(name: "長い続き", before: "基本プランは月1000円です。", head: "Aプランは月1200円で、", tail: "Bプランは月1500円、Cプランは月1800円、Dプランは月2100円です。"),
+    ]
+
+    private static func letters(_ text: String) -> Int { DraftText.letterCount(text) }
+
+    private func context(_ recorded: [Utterance], _ heard: [CueHeard]) async throws -> [String] {
+        let stage = try await Stage()
+        stage.cues.begin(meeting: UUID(), kind: .online, recorded: { recorded })
+        await MeetingCuesTests.wait { stage.cues.preparation != .reading }
+        for heard in heard { stage.cues.hear(heard) }
+        stage.cues.ask("まとめて")
+        defer { stage.cues.end() }
+        return stage.cues.cues.last!.request.context.map(\.text)
+    }
+
+    /// 前だけが確定した
+    @Test(arguments: talks) func t1前が確定(_ talk: Talk) async throws {
+        let rate = 7.0, a = Double(Self.letters(talk.before)) / rate, h = Double(Self.letters(talk.head)) / rate, t = Double(Self.letters(talk.tail)) / rate, start = a + 0.8
+        let got = try await context([Utterance(id: 0, speaker: .me, start: 0, end: start + h, text: talk.before + talk.head)],
+                                    [CueHeard(speaker: .me, text: talk.before, start: 0, end: a), CueHeard(speaker: .me, text: talk.head + talk.tail, start: start, end: start + h + t)])
+        print("t1 \(talk.name): まだの所 \(String(format: "%.1f", t)) 秒 → \(got)")
+        #expect(got.dropFirst().joined().contains(talk.tail.prefix(6)), "\(talk.name): 「\(talk.tail)」が抜けた \(got)")
+    }
+
+    /// 後ろだけが確定した（前の区間は認識に失敗した）
+    @Test(arguments: talks) func t2後ろが確定(_ talk: Talk) async throws {
+        let rate = 7.0, h = Double(Self.letters(talk.before)) / rate, t = Double(Self.letters(talk.head)) / rate, a = Double(Self.letters(talk.tail)) / rate
+        // before・head が 1 つの発言、tail が次の発言。確定の文は head と tail
+        let got = try await context([Utterance(id: 0, speaker: .me, start: h, end: h + t + 0.8 + a, text: talk.head + talk.tail)],
+                                    [CueHeard(speaker: .me, text: talk.before + talk.head, start: 0, end: h + t), CueHeard(speaker: .me, text: talk.tail, start: h + t + 0.8, end: h + t + 0.8 + a)])
+        print("t2 \(talk.name): まだの所 \(String(format: "%.1f", h)) 秒 → \(got)")
+        #expect(got.joined().contains(talk.before.prefix(6)), "\(talk.name): 「\(talk.before)」が抜けた \(got)")
+    }
+
+    /// 項目を並べる話を作り、どれだけ抜けるかを数える。items は「まだの所」の項目の数
+    @Test(arguments: [1, 2, 3]) func t3一覧の割合(items: Int) async throws {
+        var g = Dice(state: UInt64(items) &* 31 &+ 7)
+        let names = ["東京", "大阪", "福岡", "札幌", "名古屋", "仙台", "広島", "京都", "神戸", "新潟"], units = ["件", "円", "人", "台"], verbs = ["は", "が", "だと", "の場合は"], ends = ["で", "です", "になります", "くらいです", ""]
+        var lost = 0, whole = 0, doubled = 0, total = 0, worst = 0.0
+        for _ in 0..<150 {
+            let unit = units.randomElement(using: &g)!, verb = verbs.randomElement(using: &g)!, end = ends.randomElement(using: &g)!, order = names.shuffled(using: &g)
+            func item(_ i: Int) -> String { "\(order[i])\(verb)\(Int.random(in: 11...99, using: &g) * 10)\(unit)\(end)、" }
+            let before = (0..<Int.random(in: 1...2, using: &g)).map(item).joined(), head = item(3), tail = (4..<4 + items).map(item).joined(), rate = 7.0
+            // 話す速さは、所によって 0.75〜1.35 倍に変わる
+            let a = Double(Self.letters(before)) / rate, h = Double(Self.letters(head)) / rate * .random(in: 0.75...1.35, using: &g), t = Double(Self.letters(tail)) / rate * .random(in: 0.75...1.35, using: &g), start = a + 0.8
+            let got = try await context([Utterance(id: 0, speaker: .me, start: 0, end: start + h, text: before + head)],
+                                        [CueHeard(speaker: .me, text: before, start: 0, end: a), CueHeard(speaker: .me, text: head + tail, start: start, end: start + h + t)])
+            let kept = Self.letters(got.dropFirst().joined()), missing = max(0, Self.letters(tail) - kept)
+            total += 1
+            if missing > 3 { lost += 1; worst = max(worst, Double(missing) / rate) }
+            if kept == 0 { whole += 1 }
+            if kept > Self.letters(tail) + 3 { doubled += 1 }
+        }
+        print("t3 まだの項目 \(items): \(total) 件中、抜け \(lost) 件（丸ごと \(whole) 件）、最大 \(String(format: "%.1f", worst)) 秒、重なり \(doubled) 件")
+        #expect(lost == 0)
+    }
+}
+
+private struct Dice: RandomNumberGenerator {
+    var state: UInt64
+    mutating func next() -> UInt64 {
+        state &+= 0x9E37_79B9_7F4A_7C15
+        var z = state
+        z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+        z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+        return z ^ (z >> 31)
+    }
+}

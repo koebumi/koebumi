@@ -1,0 +1,561 @@
+{
+  "draft" : {
+    "actions" : [
+      {
+        "notes" : [
+
+        ],
+        "owner" : "自分",
+        "sources" : [
+          36,
+          38
+        ],
+        "text" : "村井 バッジ"
+      },
+      {
+        "due" : "今週",
+        "notes" : [
+
+        ],
+        "owner" : "石川",
+        "sources" : [
+          70,
+          71,
+          195
+        ],
+        "text" : "ログイン 原因"
+      },
+      {
+        "due" : "このあと",
+        "notes" : [
+
+        ],
+        "owner" : "大谷",
+        "sources" : [
+          72,
+          73
+        ],
+        "text" : "端末 石川 情報"
+      },
+      {
+        "due" : "今日",
+        "notes" : [
+
+        ],
+        "owner" : "自分",
+        "sources" : [
+          74,
+          80,
+          81
+        ],
+        "text" : "営業 連絡"
+      },
+      {
+        "due" : "来週",
+        "notes" : [
+
+        ],
+        "owner" : "上野",
+        "sources" : [
+          105,
+          106
+        ],
+        "text" : "検索 ほかのアプリ"
+      },
+      {
+        "due" : "水曜",
+        "notes" : [
+
+        ],
+        "owner" : "上野",
+        "sources" : [
+          156,
+          157
+        ],
+        "text" : "退会 ボタン 直"
+      },
+      {
+        "notes" : [
+
+        ],
+        "owner" : "自分",
+        "sources" : [
+          167,
+          170
+        ],
+        "text" : "法務 確認"
+      }
+    ],
+    "decisions" : [
+      {
+        "notes" : [
+
+        ],
+        "sources" : [
+          12,
+          13,
+          14
+        ],
+        "text" : "ポイント 50"
+      },
+      {
+        "notes" : [
+
+        ],
+        "sources" : [
+          60,
+          61,
+          64
+        ],
+        "text" : "リリース 27"
+      },
+      {
+        "notes" : [
+
+        ],
+        "sources" : [
+          75,
+          76,
+          77
+        ],
+        "text" : "審査 20"
+      },
+      {
+        "notes" : [
+
+        ],
+        "sources" : [
+          98,
+          101,
+          102
+        ],
+        "text" : "検索 来週"
+      },
+      {
+        "notes" : [
+
+        ],
+        "sources" : [
+          121,
+          124,
+          125
+        ],
+        "text" : "アイコン なし"
+      },
+      {
+        "notes" : [
+
+        ],
+        "sources" : [
+          130,
+          132,
+          134
+        ],
+        "text" : "定例 水曜 11"
+      },
+      {
+        "notes" : [
+
+        ],
+        "sources" : [
+          150,
+          153,
+          154
+        ],
+        "text" : "退会 最初"
+      }
+    ],
+    "openQuestions" : [
+      {
+        "notes" : [
+
+        ],
+        "sources" : [
+          26,
+          28,
+          32
+        ],
+        "text" : "バッジ"
+      },
+      {
+        "notes" : [
+
+        ],
+        "sources" : [
+          98,
+          99,
+          100
+        ],
+        "text" : "検索"
+      },
+      {
+        "notes" : [
+
+        ],
+        "sources" : [
+          158,
+          160,
+          161
+        ],
+        "text" : "理由 減"
+      }
+    ],
+    "summary" : [
+      {
+        "notes" : [
+
+        ],
+        "sources" : [
+          64,
+          69,
+          195
+        ],
+        "text" : "リリース 27"
+      },
+      {
+        "notes" : [
+
+        ],
+        "sources" : [
+          49,
+          51,
+          53
+        ],
+        "text" : "ログイン"
+      }
+    ],
+    "title" : "会員アプリ定例",
+    "topics" : [
+      {
+        "heading" : "話題",
+        "points" : [
+          {
+            "notes" : [
+
+            ],
+            "sources" : [
+
+            ],
+            "text" : "ない番号の行"
+          }
+        ]
+      }
+    ]
+  },
+  "grade" : {
+    "actions" : {
+      "hit" : 7,
+      "of" : 7
+    },
+    "decisions" : {
+      "hit" : 7,
+      "of" : 7
+    },
+    "droppedRight" : {
+      "hit" : 0,
+      "of" : 0
+    },
+    "dues" : {
+      "hit" : 7,
+      "of" : 7
+    },
+    "duplicates" : 0,
+    "extraActions" : 0,
+    "extraDecisions" : 0,
+    "forbidden" : 0,
+    "mentioned" : {
+      "hit" : 2,
+      "of" : 2
+    },
+    "openQuestions" : {
+      "hit" : 3,
+      "of" : 3
+    },
+    "owners" : {
+      "hit" : 7,
+      "of" : 7
+    },
+    "problems" : [
+
+    ],
+    "sources" : {
+      "hit" : 52,
+      "of" : 52
+    },
+    "summary" : {
+      "hit" : 2,
+      "of" : 2
+    },
+    "supported" : {
+      "hit" : 19,
+      "of" : 19
+    }
+  },
+  "id" : "weekly",
+  "minutes" : {
+    "actions" : [
+      {
+        "fromNotes" : false,
+        "owner" : "自分",
+        "sources" : [
+          36,
+          38
+        ],
+        "task" : "村井 バッジ"
+      },
+      {
+        "due" : "今週",
+        "fromNotes" : false,
+        "owner" : "石川",
+        "sources" : [
+          70,
+          71,
+          195
+        ],
+        "task" : "ログイン 原因"
+      },
+      {
+        "due" : "このあと",
+        "fromNotes" : false,
+        "owner" : "大谷",
+        "sources" : [
+          72,
+          73
+        ],
+        "task" : "端末 石川 情報"
+      },
+      {
+        "due" : "今日",
+        "fromNotes" : false,
+        "owner" : "自分",
+        "sources" : [
+          74,
+          80,
+          81
+        ],
+        "task" : "営業 連絡"
+      },
+      {
+        "due" : "来週",
+        "fromNotes" : false,
+        "owner" : "上野",
+        "sources" : [
+          105,
+          106
+        ],
+        "task" : "検索 ほかのアプリ"
+      },
+      {
+        "due" : "水曜",
+        "fromNotes" : false,
+        "owner" : "上野",
+        "sources" : [
+          156,
+          157
+        ],
+        "task" : "退会 ボタン 直"
+      },
+      {
+        "fromNotes" : false,
+        "owner" : "自分",
+        "sources" : [
+          167,
+          170
+        ],
+        "task" : "法務 確認"
+      }
+    ],
+    "date" : "2026-12-24T15:32:57Z",
+    "decisions" : [
+      {
+        "fromNotes" : false,
+        "sources" : [
+          12,
+          13,
+          14
+        ],
+        "text" : "ポイント 50"
+      },
+      {
+        "fromNotes" : true,
+        "sources" : [
+          60,
+          61,
+          64
+        ],
+        "text" : "リリース 27"
+      },
+      {
+        "fromNotes" : false,
+        "sources" : [
+          75,
+          76,
+          77
+        ],
+        "text" : "審査 20"
+      },
+      {
+        "fromNotes" : false,
+        "sources" : [
+          98,
+          101,
+          102
+        ],
+        "text" : "検索 来週"
+      },
+      {
+        "fromNotes" : false,
+        "sources" : [
+          121,
+          124,
+          125
+        ],
+        "text" : "アイコン なし"
+      },
+      {
+        "fromNotes" : false,
+        "sources" : [
+          130,
+          132,
+          134
+        ],
+        "text" : "定例 水曜 11"
+      },
+      {
+        "fromNotes" : false,
+        "sources" : [
+          150,
+          153,
+          154
+        ],
+        "text" : "退会 最初"
+      }
+    ],
+    "engine" : "カスタム (fake)",
+    "isJoinedOnly" : false,
+    "openQuestions" : [
+      {
+        "fromNotes" : false,
+        "sources" : [
+          26,
+          28,
+          32
+        ],
+        "text" : "バッジ"
+      },
+      {
+        "fromNotes" : false,
+        "sources" : [
+          98,
+          99,
+          100
+        ],
+        "text" : "検索"
+      },
+      {
+        "fromNotes" : false,
+        "sources" : [
+          158,
+          160,
+          161
+        ],
+        "text" : "理由 減"
+      }
+    ],
+    "summary" : [
+      {
+        "fromNotes" : true,
+        "sources" : [
+          64,
+          69,
+          195
+        ],
+        "text" : "リリース 27"
+      },
+      {
+        "fromNotes" : false,
+        "sources" : [
+          49,
+          51,
+          53
+        ],
+        "text" : "ログイン"
+      }
+    ],
+    "title" : "会員アプリ定例",
+    "topics" : [
+      {
+        "heading" : "話題",
+        "points" : [
+          {
+            "fromNotes" : false,
+            "sources" : [
+
+            ],
+            "text" : "ない番号の行"
+          }
+        ]
+      },
+      {
+        "heading" : "自分のメモ",
+        "points" : [
+          {
+            "fromNotes" : true,
+            "sources" : [
+
+            ],
+            "text" : "リリース 1/27 に変更"
+          },
+          {
+            "fromNotes" : true,
+            "sources" : [
+
+            ],
+            "text" : "バッジの件、村井さんに聞く"
+          },
+          {
+            "fromNotes" : true,
+            "sources" : [
+
+            ],
+            "text" : "出張の精算を忘れずに"
+          }
+        ]
+      }
+    ]
+  },
+  "model" : "カスタム (fake)",
+  "parts" : 4,
+  "report" : {
+    "addedNotes" : [
+      "リリース 1/27 に変更",
+      "バッジの件、村井さんに聞く",
+      "出張の精算を忘れずに"
+    ],
+    "dropped" : [
+
+    ],
+    "droppedDues" : [
+
+    ],
+    "droppedOwners" : [
+
+    ],
+    "invalidSources" : 161,
+    "sources" : 317,
+    "unsupported" : [
+      "ない番号の行"
+    ]
+  },
+  "retries" : 1,
+  "seconds" : 0.4595240354537964,
+  "trial" : 1,
+  "usage" : {
+    "cacheWritten" : 0,
+    "cached" : 0,
+    "calls" : 6,
+    "input" : 7249,
+    "output" : 3333,
+    "reasoning" : 0
+  }
+}

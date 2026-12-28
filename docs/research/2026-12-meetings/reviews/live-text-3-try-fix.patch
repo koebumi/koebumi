@@ -1,0 +1,107 @@
+diff --git a/Sources/Koebumi/Meeting/MeetingDrafts.swift b/Sources/Koebumi/Meeting/MeetingDrafts.swift
+index 4c74b1b..ca80c17 100644
+--- a/Sources/Koebumi/Meeting/MeetingDrafts.swift
++++ b/Sources/Koebumi/Meeting/MeetingDrafts.swift
+@@ -200,7 +200,16 @@ enum DraftText {
+         // 別々の文 12,037 組で取り違えたのは 2 組（下限がなければ 58 組）。下限を 4 字にすると、本物の続きも見逃した
+         func score(_ j: Int) -> Double { Double(j) - Double(column[j]) / tolerance }
+         let best = (1...b.count).max { score($0) < score($1) }!
+-        return score(best) >= 2 ? best : nil
++        guard score(best) >= 2 else { return nil }
++        guard StreamDraftTrack.fix.contains("2") else { return best }
++        // 終わりの「違う字」は、確定の文の続きとみなさない
++        var d = [Array(0...b.count)]
++        for c in a { var r = [0]; for j in 1...b.count { r.append(min(d.last![j - 1] + (b[j - 1] == c ? 0 : 1), d.last![j] + 1, r[j - 1] + 1)) }; d.append(r) }
++        var i = a.count, j = best
++        while i > 0, j > 0, a[i - 1] != b[j - 1] {
++            if d[i][j] == d[i - 1][j] + 1 { i -= 1 } else if d[i][j] == d[i - 1][j - 1] + 1 { i -= 1; j -= 1 } else { j -= 1 }
++        }
++        return j > 0 ? j : nil
+     }
+ 
+     /// head と、text の先頭の 0 字から全部までとの、違う字の数。skipsHead なら、head の始まりの余りは数えない
+diff --git a/Sources/Koebumi/Meeting/MeetingLiveAudio.swift b/Sources/Koebumi/Meeting/MeetingLiveAudio.swift
+index 5397558..27200fc 100644
+--- a/Sources/Koebumi/Meeting/MeetingLiveAudio.swift
++++ b/Sources/Koebumi/Meeting/MeetingLiveAudio.swift
+@@ -94,6 +94,8 @@ struct LiveEchoGate {
+     /// 自分の声とみなした範囲
+     private var own: [Range<Int>] = []
+     private var position: Int
++    static let fix5 = (ProcessInfo.processInfo.environment["REVIEW_FIX"] ?? "").contains("5")
++    private var heard: [(at: Int, level: Float)] = []
+     /// 相手の声の見分け方。相手の仮の文が出るところでは、必ず閉じる
+     private var voice: LiveVoice
+ 
+@@ -111,6 +113,7 @@ struct LiveEchoGate {
+         var i = 0
+         while rest.count - i >= Self.frame {
+             let level = LiveVoice.level(rest[i..<i + Self.frame])
++            if Self.fix5 { heard.append((position, level)) }
+             if level > Self.faint { extend(&loud, position, by: tail) } else if level > threshold || voiced.contains(position) { extend(&quiet, position, by: tail) }
+             i += Self.frame
+             position += Self.frame
+@@ -126,7 +129,16 @@ struct LiveEchoGate {
+ 
+     /// start の位置から始まるマイクの音の、鳴っている間を 0 にする
+     mutating func close(_ microphone: inout [Float], at start: Int) {
+-        for i in stride(from: 0, to: microphone.count, by: Self.frame) where LiveVoice.level(microphone[i..<min(i + Self.frame, microphone.count)]) > Self.ownVoice {
++        let tail = self.tail, lead = self.lead, from = start - tail
++        heard.removeAll { $0.at < from }
++        let heard = self.heard
++        func line(_ at: Int) -> Float {
++            guard Self.fix5 else { return Self.ownVoice }
++            var top: Float = -120
++            for h in heard where h.at > at - tail && h.at < at + lead { top = max(top, h.level) }
++            return min(Self.ownVoice, max(-45, top + 15))
++        }
++        for i in stride(from: 0, to: microphone.count, by: Self.frame) where LiveVoice.level(microphone[i..<min(i + Self.frame, microphone.count)]) > line(start + i) {
+             extend(&own, start + i, by: Int(Self.hold * MeetingTimeline.rate))
+         }
+         let all = start..<start + microphone.count, original = microphone
+diff --git a/Sources/Koebumi/Meeting/StreamDraftTrack.swift b/Sources/Koebumi/Meeting/StreamDraftTrack.swift
+index 4b293d2..5582ed8 100644
+--- a/Sources/Koebumi/Meeting/StreamDraftTrack.swift
++++ b/Sources/Koebumi/Meeting/StreamDraftTrack.swift
+@@ -94,6 +94,8 @@ final class StreamDraftTrack {
+     private var confirmed: TimeInterval = 0
+     /// 確定した声のうち、最後の声の終わり
+     private var confirmedVoice: TimeInterval = 0
++    static let fix = ProcessInfo.processInfo.environment["REVIEW_FIX"] ?? ""
++    private var confirmedEdge: TimeInterval = 0
+     /// Apple が、もう書き直さないと決めた最後の位置
+     private var settled: TimeInterval = 0
+     /// 上限を超えて捨てた行の終わり。ここより前は、もう出さない
+@@ -299,7 +301,7 @@ final class StreamDraftTrack {
+     /// 確定の文の終わりを字の並びで探し、見つからないときだけ時刻で決める
+     private func unconfirmed() -> [TimedText] {
+         let words = pieces.flatMap(\.words), done = max(confirmed, dropped)
+-        guard let first = words.first, first.start < done else { return words.map { trimmed($0, after: done) } }
++        guard let first = words.first, first.start < (Self.fix.contains("1") && dropped <= confirmed ? min(done, confirmedEdge - Self.gap) : done) else { return words.map { trimmed($0, after: done) } }
+         let head = finals.filter { $0.position > first.start + DraftList.slack }.map(\.text).joined()
+         var left: [TimedText]
+         if var count = DraftText.reach(of: head, in: words.map(\.text).joined()) {
+@@ -325,11 +327,13 @@ final class StreamDraftTrack {
+ 
+     /// 時刻だけで決めた、done の後ろ
+     private func rest(of word: TimedText, after done: TimeInterval) -> TimedText? {
+-        let start = voiceStart(of: word.text, from: word.start, to: word.end), letters = DraftText.letterCount(word.text)
++        let covers = Self.fix.contains("4") && word.start < confirmedEdge - Self.gap
++        let start = covers ? word.start : voiceStart(of: word.text, from: word.start, to: word.end), letters = DraftText.letterCount(word.text)
+         guard start < done else { return trimmed(word, after: done) }
+         guard letters > Self.longWord else { return (start + word.end) / 2 < done ? nil : trimmed(word, after: done) }
++        if Self.fix.contains("3"), !voices.contains(where: { $0.upperBound > done && $0.lowerBound < word.end + Self.gap }) { return nil }
+         // 長い文は、後ろの声だけで話しきれるなら、全部が続き
+-        if voices.reduce(0, { $0 + max(0, min($1.upperBound, word.end) - max($1.lowerBound, done)) }) >= Double(letters) * Self.letter { return trimmed(word, after: done) }
++        if voices.reduce(0, { $0 + max(0, min($1.upperBound, word.end) - max($1.lowerBound, done)) }) >= Double(letters) * Self.letter, !(Self.fix.contains("4") && word.start < confirmedEdge - Self.gap) { return trimmed(word, after: done) }
+         return cut(TimedText(text: word.text, start: start, end: word.end), at: done).after.map { trimmed($0, after: done) }
+     }
+ 
+@@ -381,6 +385,7 @@ final class StreamDraftTrack {
+         guard position > confirmed else { return }
+         confirmed = position
+         confirmedVoice = voices.last { $0.upperBound < position }?.upperBound ?? confirmedVoice
++        confirmedEdge = voices.contains { $0.contains(position) } ? position : confirmedVoice
+         voices.removeAll { $0.upperBound < position }
+         finals.removeAll { position - $0.position > Self.memory }
+         if let text { finals.append((position, text)) }

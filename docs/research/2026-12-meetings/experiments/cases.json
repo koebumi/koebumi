@@ -1,0 +1,395 @@
+{
+ "cases": [
+  {
+   "id": "in-01",
+   "kind": "in_doc",
+   "context": [],
+   "utterance": "あの、これって無料で使えるんですか？",
+   "expect": [
+    "無料"
+   ]
+  },
+  {
+   "id": "in-02",
+   "kind": "in_doc",
+   "context": [],
+   "utterance": "対応してるOSって、どれになりますか？",
+   "expect": [
+    "macOS|マックOS"
+   ],
+   "expect_note": "資料の「対応OSはmacOSだけ」と答えても正しい"
+  },
+  {
+   "id": "in-03",
+   "kind": "in_doc",
+   "context": [],
+   "utterance": "うち、IntelのMacなんですけど、動きます？",
+   "expect": [
+    "Apple ?シリコン"
+   ]
+  },
+  {
+   "id": "in-04",
+   "kind": "in_doc",
+   "context": [],
+   "utterance": "日本語でいちばん正確なモデルってどれですか？",
+   "expect": [
+    "Haas"
+   ]
+  },
+  {
+   "id": "in-05",
+   "kind": "in_doc",
+   "context": [],
+   "utterance": "一回の録音って、最長で何分まで話せるんですか？",
+   "expect": [
+    "10 ?分"
+   ]
+  },
+  {
+   "id": "in-06",
+   "kind": "in_doc",
+   "context": [],
+   "utterance": "録音した音声とか履歴って、外部に送られたりしません？",
+   "expect": [
+    "Mac"
+   ]
+  },
+  {
+   "id": "in-07",
+   "kind": "in_doc",
+   "context": [],
+   "utterance": "APIキーって、どこに保存されるんですか？",
+   "expect": [
+    "キーチェーン"
+   ]
+  },
+  {
+   "id": "in-08",
+   "kind": "in_doc",
+   "context": [],
+   "utterance": "動画のファイルから字幕って作れますか？",
+   "expect": [
+    "SRT|字幕"
+   ]
+  },
+  {
+   "id": "in-09",
+   "kind": "in_doc",
+   "context": [],
+   "utterance": "16分の音声だと、書き起こしにどれぐらいかかります？",
+   "expect": [
+    "14 ?秒"
+   ]
+  },
+  {
+   "id": "in-10",
+   "kind": "in_doc",
+   "context": [],
+   "utterance": "AIが直した文が気に入らなかったら、元に戻せます？",
+   "expect": [
+    "戻せ|戻り|戻す"
+   ]
+  },
+  {
+   "id": "in-11",
+   "kind": "in_doc",
+   "context": [],
+   "utterance": "最初に開こうとしたら、開けませんでしたって出たんですけど、どうすればいいですか？",
+   "expect": [
+    "このまま開く"
+   ]
+  },
+  {
+   "id": "in-12",
+   "kind": "in_doc",
+   "context": [],
+   "utterance": "履歴って、残さないようにもできるんですか？",
+   "expect": [
+    "保存しない|残さない|オフ"
+   ],
+   "expect_note": "言い換えを認める"
+  },
+  {
+   "id": "in-13",
+   "kind": "in_doc",
+   "context": [],
+   "utterance": "ソースのライセンスって何になってます？",
+   "expect": [
+    "MIT"
+   ]
+  },
+  {
+   "id": "in-14",
+   "kind": "in_doc",
+   "context": [],
+   "utterance": "Windows版の画面って、何で作るんですか？",
+   "expect": [
+    "WPF"
+   ]
+  },
+  {
+   "id": "in-15",
+   "kind": "in_doc",
+   "context": [
+    {
+     "speaker": "相手",
+     "text": "日本語で使うならどれがいいんでしょう。"
+    },
+    {
+     "speaker": "自分",
+     "text": "日本語だけなら、Haas ja v1.5をおすすめしています。"
+    }
+   ],
+   "utterance": "それって、サイズはどれぐらいですか？",
+   "expect": [
+    "684"
+   ]
+  },
+  {
+   "id": "in-16",
+   "kind": "in_doc",
+   "context": [
+    {
+     "speaker": "自分",
+     "text": "会議の録音ファイルも、ファイルの書き起こしで文字にできます。"
+    },
+    {
+     "speaker": "相手",
+     "text": "へえ、ファイルもいけるんですね。"
+    }
+   ],
+   "utterance": "アプリを終了しちゃったら、それって残るんですか？",
+   "expect": [
+    "消え|残りません|残らない"
+   ]
+  },
+  {
+   "id": "in-17",
+   "kind": "in_doc",
+   "context": [],
+   "utterance": "クラウドに何も出したくない場合に、どこまでできるのか気になってまして。",
+   "expect": [
+    "オンデバイス|この ?Mac"
+   ]
+  },
+  {
+   "id": "in-18",
+   "kind": "in_doc",
+   "context": [],
+   "utterance": "英語と日本語が混ざった話し方でも、ちゃんと書き起こせます？",
+   "expect": [
+    "Qwen3|MOSS"
+   ]
+  },
+  {
+   "id": "pa-01",
+   "kind": "partial",
+   "context": [],
+   "utterance": "iPhone版ってありますか？あと、今後出す予定も知りたいです。",
+   "expect": [
+    "iOS|iPhone"
+   ]
+  },
+  {
+   "id": "pa-02",
+   "kind": "partial",
+   "context": [],
+   "utterance": "Haasの誤り率と、あと学習に何のデータを使ったかも教えてもらえます？",
+   "expect": [
+    "0\\.70?"
+   ]
+  },
+  {
+   "id": "pa-03",
+   "kind": "partial",
+   "context": [],
+   "utterance": "Windows版は何で作ってて、いつリリースされるんですか？",
+   "expect": [
+    "C#|WPF|\\.NET"
+   ]
+  },
+  {
+   "id": "pa-04",
+   "kind": "partial",
+   "context": [],
+   "utterance": "無料っていうのは分かったんですけど、電話のサポート窓口ってあります？",
+   "expect": [],
+   "expect_note": "聞かれたのは窓口だけなので、「資料にありません」で正しい"
+  },
+  {
+   "id": "no-01",
+   "kind": "not_in_doc",
+   "context": [],
+   "utterance": "導入してる企業って、何社ぐらいあるんですか？",
+   "expect": []
+  },
+  {
+   "id": "no-02",
+   "kind": "not_in_doc",
+   "context": [],
+   "utterance": "SOC2とかISMSの認証は取ってますか？",
+   "expect": []
+  },
+  {
+   "id": "no-03",
+   "kind": "not_in_doc",
+   "context": [],
+   "utterance": "開発してるのは、何人ぐらいのチームなんですか？",
+   "expect": []
+  },
+  {
+   "id": "no-04",
+   "kind": "not_in_doc",
+   "context": [],
+   "utterance": "稼働率の保証って、何パーセントですか？",
+   "expect": []
+  },
+  {
+   "id": "no-05",
+   "kind": "not_in_doc",
+   "context": [],
+   "utterance": "管理者が、社員全員の設定をまとめて配ることってできますか？",
+   "expect": []
+  },
+  {
+   "id": "no-06",
+   "kind": "not_in_doc",
+   "context": [],
+   "utterance": "Wispr Flowと比べると、精度はどっちが上なんですか？",
+   "expect": []
+  },
+  {
+   "id": "no-07",
+   "kind": "not_in_doc",
+   "context": [],
+   "utterance": "韓国語だと、誤り率はどれぐらいになります？",
+   "expect": []
+  },
+  {
+   "id": "no-08",
+   "kind": "not_in_doc",
+   "context": [],
+   "utterance": "一日使うと、バッテリーってどれぐらい減りますか？",
+   "expect": []
+  },
+  {
+   "id": "no-09",
+   "kind": "not_in_doc",
+   "context": [],
+   "utterance": "去年の売上って、どれぐらいだったんですか？",
+   "expect": []
+  },
+  {
+   "id": "no-10",
+   "kind": "not_in_doc",
+   "context": [],
+   "utterance": "不具合を連絡したら、何時間以内に返事もらえますか？",
+   "expect": []
+  },
+  {
+   "id": "nq-01",
+   "kind": "not_question",
+   "context": [],
+   "utterance": "なるほど、そうなんですね。",
+   "expect": []
+  },
+  {
+   "id": "nq-02",
+   "kind": "not_question",
+   "context": [],
+   "utterance": "えっと、画面って見えてますか？",
+   "expect": []
+  },
+  {
+   "id": "nq-03",
+   "kind": "not_question",
+   "context": [
+    {
+     "speaker": "自分",
+     "text": "続いて、辞書の機能を説明します。"
+    }
+   ],
+   "utterance": "すみません、ちょっと音声が途切れちゃって、もう一回お願いできますか？",
+   "expect": []
+  },
+  {
+   "id": "nq-04",
+   "kind": "not_question",
+   "context": [],
+   "utterance": "これ、どうしようかなあ、うちの部署だと。",
+   "expect": []
+  },
+  {
+   "id": "nq-05",
+   "kind": "not_question",
+   "context": [],
+   "utterance": "じゃあ、次の議題に行きましょうか。",
+   "expect": []
+  },
+  {
+   "id": "nq-06",
+   "kind": "not_question",
+   "context": [],
+   "utterance": "前の会社でも音声入力を使ってたんですけど、全然だめで。",
+   "expect": []
+  },
+  {
+   "id": "nq-07",
+   "kind": "not_question",
+   "context": [],
+   "utterance": "お時間って、あと10分ぐらい大丈夫ですか？",
+   "expect": []
+  },
+  {
+   "id": "nq-08",
+   "kind": "not_question",
+   "context": [
+    {
+     "speaker": "自分",
+     "text": "話したファイル名も、実際の表記に直します。"
+    }
+   ],
+   "utterance": "それ、めちゃくちゃ便利じゃないですか。",
+   "expect": []
+  },
+  {
+   "id": "nq-09",
+   "kind": "not_question",
+   "context": [
+    {
+     "speaker": "自分",
+     "text": "16分の音声を14秒で書き起こします。"
+    }
+   ],
+   "utterance": "え、そんなに速いんですか、すごいですね。",
+   "expect": []
+  },
+  {
+   "id": "nq-10",
+   "kind": "not_question",
+   "context": [],
+   "utterance": "私からは以上です。ありがとうございました。",
+   "expect": []
+  },
+  {
+   "id": "nq-11",
+   "kind": "not_question",
+   "context": [],
+   "utterance": "鈴木さん、この資料、あとでチームに共有しておいてもらっていいですか？",
+   "expect": []
+  },
+  {
+   "id": "nq-12",
+   "kind": "not_question",
+   "context": [
+    {
+     "speaker": "自分",
+     "text": "録音も履歴も、このMacの中だけに保存します。"
+    }
+   ],
+   "utterance": "そうですよね、セキュリティは大事ですよね。",
+   "expect": []
+  }
+ ]
+}

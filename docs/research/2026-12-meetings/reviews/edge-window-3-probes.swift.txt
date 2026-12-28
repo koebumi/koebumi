@@ -1,0 +1,366 @@
+import AppKit
+import Combine
+import SwiftUI
+import Testing
+@testable import Koebumi
+
+private struct Rand {
+    var s: UInt64
+    mutating func next() -> UInt64 { s ^= s << 13; s ^= s >> 7; s ^= s << 17; return s }
+    mutating func int(_ n: Int) -> Int { Int(next() % UInt64(n)) }
+    mutating func unit() -> Double { Double(next() % 10_000) / 10_000 }
+}
+
+/// レビューのための確かめ
+@MainActor
+@Suite(.serialized) struct ReviewProbeTests {
+    init() { TestHome.use() }
+    final class Log { var stops = 0; var opens = 0; var isFront = false }
+
+    private func make(_ bench: EdgeBench, _ log: Log, utterances: Int = 6) -> (MeetingIndicatorController, MeetingController) {
+        let meeting = Meeting(start: Date().addingTimeInterval(-60), kind: .online, stage: .recording)
+        let store = MeetingStore(preview: [(meeting, MeetingContent(utterances: EdgeDemo.utterances(utterances)))])
+        let controller = MeetingController(preview: .recording, meetingID: meeting.id, startedAt: meeting.start)
+        let indicator = MeetingIndicatorController(controller: controller, settings: SettingsStore(preview: AppSettings()), navigation: Navigation(), store: { store },
+                                                   dock: EdgeDock(bench.environment()), isPageInFront: { log.isFront }, stop: { log.stops += 1 }, open: { log.opens += 1 })
+        indicator.update()
+        return (indicator, controller)
+    }
+
+    /// 閉じた後につまみを動かし、また開くと、ウインドウが前の場所まで広がるか
+    @Test func staleRoom() async {
+        let bench = EdgeBench(), dock = bench.dock()
+        defer { dock.removeFromScreen() }
+        dock.show()
+        #expect(await dock.rest())
+        dock.setPinned(true)
+        #expect(await dock.rest())
+        dock.close()
+        #expect(await EdgeBench.wait { !dock.windowPanel.isVisible && !dock.isMoving })
+        // 反対の端へ
+        bench.pointer = CGPoint(x: dock.tabFrame.midX, y: dock.tabFrame.maxY - 20)
+        bench.drag(dock, to: CGPoint(x: EdgeBench.main.frame.minX + 60, y: bench.pointer.y - 200))
+        bench.land(dock)
+        var widest = 0.0, tallest = 0.0, frames = 0
+        while dock.isMoving, frames < 400 {
+            widest = max(widest, dock.windowPanel.frame.width); tallest = max(tallest, dock.windowPanel.frame.height)
+            frames += 1
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        print("REVIEW staleRoom widest=\(widest) tallest=\(tallest) goal=\(dock.windowFrame.size) side=\(dock.state.side)")
+        #expect(widest < 500)
+    }
+
+    /// 開け閉めの 1 コマの時間（画面の外）。中身は本物の会議の窓
+    @Test(arguments: [6, 1000]) func frameTimes(_ count: Int) async {
+        let bench = EdgeBench(), (indicator, _) = make(bench, Log(), utterances: count), dock = indicator.dock
+        defer { dock.removeFromScreen() }
+        indicator.answers.asking = .init(ask: { _ in true }, answerNow: {})
+        indicator.answers.answer = AnyView(Text("500 部の予定です。"))
+        #expect(await dock.rest())
+        var times: [Double] = [], opens: [Double] = []
+        dock.onFrame = { times.append($0 * 1000) }
+        for _ in 0..<8 {
+            let t = CACurrentMediaTime()
+            dock.setPinned(true)
+            opens.append((CACurrentMediaTime() - t) * 1000)
+            _ = await dock.rest()
+            dock.close()
+            _ = await EdgeBench.wait { !dock.windowPanel.isVisible && !dock.isMoving }
+        }
+        times.sort(); opens.sort()
+        func at(_ p: Double) -> String { String(format: "%.1f", times[min(times.count - 1, Int(Double(times.count) * p))]) }
+        print("REVIEW frames utterances=\(count) n=\(times.count) p50=\(at(0.5)) p95=\(at(0.95)) p99=\(at(0.99)) max=\(at(1)) over16.7=\(times.filter { $0 > 16.7 }.count) open(call) median=\(opens[opens.count / 2]) max=\(opens.last!)")
+    }
+
+    /// ばらばらの操作。毎回、形・場所・光を確かめる
+    @Test func fuzzDock() async {
+        for seed in (ProcessInfo.processInfo.environment["REVIEW_SEEDS"] ?? "1").split(separator: ",").compactMap({ UInt64($0) }) { await fuzz(seed) }
+    }
+
+    private func fuzz(_ seed: UInt64) async {
+        var counts: [String: Int] = [:]
+        defer { print("REVIEW fuzz seed=\(seed) \(counts.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: " "))") }
+        var r = Rand(s: seed &* 0x9E37_79B9_7F4A_7C15)
+        let bench = EdgeBench(), log = Log(), (indicator, controller) = make(bench, log), dock = indicator.dock
+        defer { dock.removeFromScreen() }
+        var trail: [String] = [], isThinking = false, isDown = false, failures = 0
+        func note(_ s: String) { trail.append(s); if trail.count > 14 { trail.removeFirst() } }
+        func check(_ ok: Bool, _ what: String) {
+            guard !ok, failures < 6 else { return }
+            failures += 1
+            print("REVIEW FAIL seed=\(seed) \(what) :: \(trail.joined(separator: " > "))")
+            Issue.record("\(what)")
+        }
+        func invariants() {
+            let pose = dock.tabMotion.pose(dock.state.side)
+            let nums = [pose.body.minX, pose.body.minY, pose.body.width, pose.body.height, pose.transform.a, pose.transform.d, dock.windowFrame.minX, dock.windowFrame.maxY, dock.windowPanel.frame.width]
+            check(nums.allSatisfy { $0.isFinite }, "形の数が有限")
+            if dock.isShown { check(dock.tabPanel.isVisible, "録音中はつまみが見える") }
+            if dock.isShown, !dock.hover.isDragging { check(bench.screens.contains { $0.visible.insetBy(dx: -1, dy: -1).contains(dock.tabFrame) }, "つまみが画面の中 \(dock.tabFrame)") }
+            if dock.state.shown != .closed, !dock.hover.isDragging { check(bench.screens.contains { $0.visible.insetBy(dx: -1, dy: -1).contains(dock.windowFrame) }, "窓が画面の中 \(dock.windowFrame)") }
+            check((dock.state.light.phase == .turning) == (dock.isShown && isThinking), "光と待ち \(dock.state.light.phase) think=\(isThinking) shown=\(dock.isShown)")
+            check(log.stops == 0, "止まっていない")
+            if dock.hover.isDragging { counts["つかみ中", default: 0] += 1 }
+            if dock.state.shown == .open { counts["全体", default: 0] += 1 }
+            if dock.state.shown == .peek { counts["答えだけ", default: 0] += 1 }
+            if !dock.isShown { counts["隠れ", default: 0] += 1 }
+            if dock.state.side == .left { counts["左", default: 0] += 1 }
+            if dock.windowPanel.isVisible { counts["最大幅"] = max(counts["最大幅"] ?? 0, Int(dock.windowPanel.frame.width)) }
+            if dock.windowPanel.isVisible, dock.windowPanel.frame.width > 520 || dock.windowPanel.frame.height > 620 { counts["前の範囲が残る", default: 0] += 1 }
+        }
+        for i in 0..<160 {
+            let op = isDown && r.int(2) == 0 ? 4 + r.int(2) : r.int(17), tab = CGPoint(x: dock.tabFrame.midX, y: dock.tabFrame.maxY - 20)
+            switch op {
+            case 0: note("乗せる"); bench.point(dock, at: tab, for: r.unit() * 0.3)
+            case 1: note("離れる"); bench.point(dock, at: CGPoint(x: -29280, y: -29500), for: r.unit())
+            case 2: if !isDown { note("押す"); bench.pointer = tab; dock.pressed(); dock.released() }
+            case 3: if !isDown { note("つかむ"); bench.pointer = tab; dock.pressed(); isDown = true }
+            case 4: if isDown { let s = bench.screens[r.int(bench.screens.count)].frame
+                note("動かす"); bench.pointer = CGPoint(x: s.minX + r.unit() * s.width, y: s.minY + r.unit() * s.height); dock.dragged() }
+            case 5: if isDown { note("離す"); dock.released(); isDown = false }
+            case 6: let on = r.int(2) == 0, arrived = r.int(2) == 0; note("考える\(on)\(arrived)"); isThinking = on; dock.think(on, arrived: arrived)
+            case 7: note("答え"); indicator.answers.answer = AnyView(Text(String(repeating: "答え。", count: 1 + r.int(200))).fixedSize(horizontal: false, vertical: true)); dock.peek(for: 1 + r.unit() * 8)
+            case 8: note("答えを消す"); indicator.answers.clear()
+            case 9: note("機能"); indicator.answers.asking = r.int(2) == 0 ? nil : .init(ask: { _ in true }, answerNow: {})
+            case 10: note("固定"); dock.setPinned(r.int(2) == 0)
+            case 11: note("閉じる"); dock.close()
+            case 12: note("記録の画面が前"); log.isFront = !log.isFront && r.int(3) == 0; indicator.update(); if log.isFront { isDown = false }
+            case 13: note("画面"); bench.screens = r.int(2) == 0 ? [EdgeBench.main] : [EdgeBench.main, EdgeBench.second]
+                NotificationCenter.default.post(name: NSApplication.didChangeScreenParametersNotification, object: nil)
+                try? await Task.sleep(for: .milliseconds(5))
+            case 14: note("動きを減らす"); bench.isMotionReduced = r.int(3) == 0
+            case 15: note("警告"); indicator.answers.notice = r.int(2) == 0 ? nil : AnyView(Text("失敗").padding(20))
+            default: note("時間"); bench.now += r.unit() * 3; dock.tick()
+            }
+            // 飛んでいる途中は、時刻を進める
+            bench.now += r.unit() * 0.1
+            invariants()
+            let wait = r.int(10)
+            if wait < 5 { try? await Task.sleep(for: .milliseconds(3 + r.int(25))) } else if wait == 9 { try? await Task.sleep(for: .milliseconds(180)) }
+            invariants()
+            if i % 40 == 39 {
+                // 落ち着かせる
+                if isDown { dock.released(); isDown = false }
+                note("落ち着く")
+                bench.now += 1
+                for _ in 0..<250 where dock.isMoving { bench.now += 0.02; try? await Task.sleep(for: .milliseconds(10)) }
+                try? await Task.sleep(for: .milliseconds(30))
+                for _ in 0..<150 where dock.isMoving { bench.now += 0.02; try? await Task.sleep(for: .milliseconds(10)) }
+                check(!dock.isMoving, "時計が止まる phase=\(dock.tabMotion.phase) shown=\(dock.state.shown) settled=\(dock.isWindowSettled)")
+                if dock.state.shown != .closed { check(abs(dock.windowPanel.frame.minX - dock.windowFrame.minX) <= 0.5 && abs(dock.windowPanel.frame.minY - dock.windowFrame.minY) <= 0.5 && dock.windowPanel.frame.size == dock.windowFrame.size, "ウインドウの大きさが形と合う \(dock.windowPanel.frame) \(dock.windowFrame)") } else { check(!dock.windowPanel.isVisible, "閉じた窓は見えない") }
+                invariants()
+            }
+        }
+        _ = controller
+    }
+
+    /// 資料にない答えの印と、途中の答えの印が、長い答えや警告の下で見えるか。画像を /tmp/rev3680 に書く
+    @Test(arguments: ["長い", "警告", "書いている途中"]) func theOutsideMarkIsVisible(_ kind: String) async throws {
+        let bench = EdgeBench(), meeting = Meeting(start: Date().addingTimeInterval(-60), kind: .online, stage: .recording)
+        bench.saved = EdgePosition(side: .right, height: 0.4, screen: "main")
+        let store = MeetingStore(preview: [(meeting, MeetingContent(utterances: EdgeDemo.utterances(6)))])
+        let controller = MeetingController(preview: .recording, meetingID: meeting.id, startedAt: meeting.start, warnings: kind == "警告" ? [.lowDisk] : [])
+        let indicator = MeetingIndicatorController(controller: controller, settings: SettingsStore(preview: AppSettings()), navigation: Navigation(), store: { store },
+                                                   dock: EdgeDock(bench.environment()), isPageInFront: { false }, stop: {}, open: {})
+        defer { indicator.dock.removeFromScreen() }
+        indicator.update()
+        let long = "消費税の控除を受けるために、登録番号の入った請求書を受け取って保存しておくことが必要になる制度です。\n- 2023 年 10 月から始まり、登録していない相手からの仕入れは、控除できる割合が段階的に下がります\n- 登録番号は T と 13 桁の数字で、国税庁のサイトで本物かどうかを確かめられます\n- 免税の事業者が登録すると、消費税を納める義務が生じます\n出典: 一般知識"
+        var cue = MeetingCue(id: 1, utterances: [1], question: "インボイス制度ってそもそも何でしたっけ", time: 700, request: CueRequest(kind: .automatic, context: [], utterance: "インボイス制度って"))
+        cue.state = kind == "書いている途中" ? .running : .finished
+        cue.outcome = CueOutcome(isQuestion: true, text: kind == "警告" ? "登録番号の入った請求書が要る制度です。\n- 登録番号は T と 13 桁の数字です\n- 2023 年 10 月に始まりました\n出典: 一般知識" : long, citations: [], firstLine: 1.2, completed: kind == "書いている途中" ? nil : 2.4)
+        let cues = SnapshotCues.cues(meeting, [cue])
+        indicator.connect(cues)
+        try await Task.sleep(for: .milliseconds(200))
+        for stage in ["peek", "open"] {
+            if stage == "open" { indicator.dock.setPinned(true) }
+            #expect(await indicator.dock.rest())
+            try await Task.sleep(for: .milliseconds(900))
+            let view = try #require(indicator.dock.windowPanel.contentView), rep = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+            view.cacheDisplay(in: view.bounds, to: rep)
+            try rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: "/tmp/rev3680/mark-\(["長い": "long", "警告": "warning", "書いている途中": "writing"][kind]!)-\(stage).png"))
+            print("REVIEW mark \(kind) \(stage) shown=\(indicator.dock.state.shown) window=\(indicator.dock.windowPanel.frame.size) basis=\(cue.outcome.basis)")
+        }
+    }
+
+    /// 質問・答え・失敗・取り消し・機能の切り替え・会議の終わりを乱数で並べ、光と「考えています」が、答えを待つ間だけ出るか
+    @Test func fuzzCues() async throws {
+        for seed in (ProcessInfo.processInfo.environment["REVIEW_SEEDS"] ?? "1").split(separator: ",").compactMap({ UInt64($0) }) {
+            var r = Rand(s: seed &* 0x9E37_79B9_7F4A_7C15), trail: [String] = [], bad = 0, turning = 0, checks = 0
+            let bench = EdgeBench(), log = Log(), stage = try await MeetingCuesTests.Stage(), (indicator, _) = make(bench, log), dock = indicator.dock, start = ContinuousClock.now
+            indicator.connect(stage.cues, now: { start + .seconds(bench.now) })
+            defer { dock.removeFromScreen() }
+            await stage.begin()
+            var answered: Set<Int> = [], time = 0.0
+            for i in 0..<70 {
+                let requests = stage.answers.requests.count, open = (0..<requests).filter { !answered.contains($0) }
+                switch r.int(11) {
+                case 0, 1: trail.append("発言"); time += 10; stage.say("月額はいくらですか\(i)", at: time)
+                case 2: trail.append("頼む"); stage.cues.ask("質問\(i)")
+                case 3, 4: if let k = open.randomElement() { trail.append("答え\(k)"); answered.insert(k); stage.answers.answer(k, .answered("1,200 円です\(k)。")) }
+                case 5: if let k = open.randomElement() { trail.append("失敗\(k)"); answered.insert(k); stage.answers.answer(k, .failed("通信が切れました", isQuestion: true)) }
+                case 6: trail.append("機能"); stage.cues.setOn(!stage.cues.isOn)
+                case 7: if r.int(3) == 0 { trail.append("終わりと始まり"); stage.cues.end(); try await Task.sleep(for: .milliseconds(20)); await stage.begin() }
+                case 8: trail.append("閉じる"); indicator.link?.glance.close()
+                case 9: trail.append("固定"); dock.setPinned(r.int(2) == 0)
+                default: trail.append("時間"); bench.now += r.unit() * 12; dock.tick(); indicator.link?.glance.refresh()
+                }
+                if trail.count > 14 { trail.removeFirst() }
+                try await Task.sleep(for: .milliseconds(50))
+                let cues = stage.cues!, waits = cues.isOn && cues.isActive && (cues.isCatchingUp || cues.shown.contains { $0.state != .finished && $0.answer == nil })
+                let isTurning = dock.state.light.phase == .turning, sends = indicator.answers.isSending
+                checks += 1; if isTurning { turning += 1 }
+                let truth = cues.isSending && cues.isOn
+                if isTurning != waits || (indicator.answers.asking != nil && sends != truth) || (!cues.isOn && sends) || (indicator.answers.waiting?.isThinking ?? false) != (waits && cues.isOn) {
+                    bad += 1
+                    if bad < 4 { print("REVIEW CUEFAIL seed=\(seed) turning=\(isTurning) waits=\(waits) sends=\(sends) truth=\(truth) :: \(trail.joined(separator: " > "))"); Issue.record("光か送信中が合わない") }
+                }
+                // 出ている答えと質問が、同じ札のものか
+                if let shown = indicator.link?.glance.shown, let same = cues.cues.first(where: { $0.id == shown.id }), same.question != shown.question || same.answer != shown.answer {
+                    print("REVIEW CUEFAIL answer mismatch"); Issue.record("答えと質問が合わない")
+                }
+            }
+            print("REVIEW cues seed=\(seed) checks=\(checks) turning=\(turning) requests=\(stage.answers.requests.count) bad=\(bad)")
+        }
+    }
+
+    /// 使い終えた部品が残らない
+    @Test func nothingIsKept() async throws {
+        weak var dock: EdgeDock?, indicator: MeetingIndicatorController?
+        do {
+            let bench = EdgeBench(), (made, _) = make(bench, Log())
+            (dock, indicator) = (made.dock, made)
+            made.dock.setPinned(true)
+            made.dock.think(true)
+            _ = await made.dock.rest()
+            made.dock.close()
+            _ = await EdgeBench.wait { !made.dock.windowPanel.isVisible && !made.dock.isMoving }
+            made.dock.hide()
+            _ = await EdgeBench.wait { !made.dock.tabPanel.isVisible }
+            made.dock.removeFromScreen()
+        }
+        for _ in 0..<50 where dock != nil { try await Task.sleep(for: .milliseconds(20)) }
+        print("REVIEW kept dock=\(dock != nil) indicator=\(indicator != nil)")
+    }
+
+    /// 落ち着いた後の CPU（1 コア比）
+    @Test func idleCPU() async throws {
+        let mode = ProcessInfo.processInfo.environment["REVIEW_MODE"] ?? "closed"
+        let bench = EdgeBench(), (indicator, _) = make(bench, Log(), utterances: 6), dock = indicator.dock
+        defer { dock.removeFromScreen() }
+        indicator.answers.asking = .init(ask: { _ in true }, answerNow: {})
+        if mode == "light" || mode == "thinking" { dock.think(true) }
+        if mode == "thinking" { indicator.answers.waiting = .init(question: "質問", text: "答えを考えています", isThinking: true) }
+        if mode == "open" || mode == "thinking" { dock.setPinned(true) }
+        #expect(await dock.rest())
+        try await Task.sleep(for: .seconds(1.5))
+        func cpu() -> Double { var u = rusage(); getrusage(RUSAGE_SELF, &u); return Double(u.ru_utime.tv_sec + u.ru_stime.tv_sec) + Double(u.ru_utime.tv_usec + u.ru_stime.tv_usec) / 1e6 }
+        let start = cpu()
+        try await Task.sleep(for: .seconds(15))
+        print("REVIEW cpu \(mode) \(String(format: "%.2f%%", (cpu() - start) / 15 * 100)) moving=\(dock.isMoving)")
+    }
+
+    /// 仮の文が出ずに確定した相手の発言に、緑の印が一瞬出るか
+    @Test func markWithoutDraft() async throws {
+        func veils(_ view: NSView) -> [NSView] { (String(describing: type(of: view)) == "Veil" ? [view] : []) + view.subviews.flatMap(veils) }
+        let row = TranscriptRow(utterance: Utterance(id: 9, speaker: .others, start: 1, end: 2, text: "来週の火曜です。"), showsSpeaker: true)
+        let host = NSHostingView(rootView: TranscriptItemView(place: TranscriptPlace(item: .row(row)), draft: "").frame(width: 360).environment(\.isCompactTranscript, true))
+        let window = NSWindow(contentRect: NSRect(x: -30000, y: -30000, width: 360, height: 100), styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.orderFrontRegardless()
+        defer { window.orderOut(nil) }
+        var seen: [String] = []
+        for _ in 0..<12 {
+            host.layoutSubtreeIfNeeded()
+            CATransaction.flush()
+            for veil in veils(host) { if let mark = veil.layer?.sublayers?.first(where: { $0.zPosition == 1 }) { seen.append(String(format: "%.2f", mark.presentation()?.opacity ?? -1) + (mark.isHidden ? "h" : "")) } }
+            try await Task.sleep(for: .milliseconds(30))
+        }
+        print("REVIEW mark-without-draft \(seen)")
+    }
+
+    /// メインスレッドが続けて動いた長さ（ms）。SwiftUI の並べ直しと描画も入る
+    private func busy(_ body: () async -> Void) async -> [Double] {
+        final class Box { var from = CACurrentMediaTime(); var spans: [Double] = [] }
+        let box = Box()
+        let observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.afterWaiting.rawValue | CFRunLoopActivity.beforeWaiting.rawValue, true, 10_000_000) { _, activity in
+            if activity == .afterWaiting { box.from = CACurrentMediaTime() } else { box.spans.append((CACurrentMediaTime() - box.from) * 1000) }
+        }
+        CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
+        await body()
+        CFRunLoopRemoveObserver(CFRunLoopGetMain(), observer, .commonModes)
+        return box.spans.sorted()
+    }
+
+    /// 開くときに、どこで時間を使うか
+    @Test func openCost() async {
+        for (name, count) in [("空の中身", -1), ("発言 0", 0), ("発言 6", 6), ("発言 1000", 1000), ("発言 6・質問の欄と答え", 6)] {
+            let bench = EdgeBench(), dock: EdgeDock, keep: Any
+            if count < 0 { dock = bench.dock(); dock.show(); keep = 0 } else {
+                let (indicator, _) = make(bench, Log(), utterances: count)
+                if name.contains("質問") { indicator.answers.asking = .init(ask: { _ in true }, answerNow: {}); indicator.answers.answer = AnyView(Text("500 部の予定です。")) }
+                (dock, keep) = (indicator.dock, indicator)
+            }
+            defer { dock.removeFromScreen() }
+            _ = await dock.rest()
+            var calls: [Double] = [], over = 0, longest = 0.0
+            for i in 0..<6 {
+                let spans = await busy {
+                    try? await Task.sleep(for: .milliseconds(20))
+                    let t = CACurrentMediaTime()
+                    dock.setPinned(true)
+                    if i > 0 { calls.append((CACurrentMediaTime() - t) * 1000) }
+                    _ = await dock.rest()
+                    dock.close()
+                    _ = await EdgeBench.wait { !dock.windowPanel.isVisible && !dock.isMoving }
+                }
+                if i > 0 { over += spans.filter { $0 > 16.7 }.count; longest = max(longest, spans.last ?? 0) }
+            }
+            calls.sort()
+            print("REVIEW openCost \(name): call median=\(String(format: "%.1f", calls[calls.count / 2])) max=\(String(format: "%.1f", calls.last!)) busy>16.7 per open-close=\(Double(over) / 5) longest=\(String(format: "%.1f", longest))")
+            _ = keep
+        }
+    }
+
+    /// 前の範囲が残ったウインドウで開くときの 1 コマ。残らないときと比べる
+    @Test func staleCost() async {
+        for stale in [false, true] {
+            let bench = EdgeBench(), (indicator, _) = make(bench, Log()), dock = indicator.dock
+            defer { dock.removeFromScreen() }
+            _ = await dock.rest()
+            var times: [Double] = [], area = 0.0
+            for i in 0..<6 {
+                dock.setPinned(true); _ = await dock.rest()
+                if stale { dock.close(); _ = await EdgeBench.wait { !dock.windowPanel.isVisible && !dock.isMoving } }
+                bench.pointer = CGPoint(x: dock.tabFrame.midX, y: dock.tabFrame.maxY - 20)
+                bench.drag(dock, to: CGPoint(x: i % 2 == 0 ? EdgeBench.main.frame.minX + 60 : EdgeBench.main.frame.maxX - 60, y: bench.pointer.y))
+                dock.onFrame = { times.append($0 * 1000); area = max(area, dock.windowPanel.frame.width) }
+                bench.land(dock)
+                _ = await dock.rest()
+                dock.onFrame = nil
+                dock.setPinned(false); dock.close(); _ = await EdgeBench.wait { !dock.windowPanel.isVisible && !dock.isMoving }
+                bench.pointer = CGPoint(x: -29280, y: -29500); dock.pointerMoved()
+                if !stale { dock.setPinned(true); _ = await dock.rest() }
+            }
+            times.sort()
+            print("REVIEW staleCost stale=\(stale) width=\(area) n=\(times.count) p50=\(String(format: "%.1f", times[times.count / 2])) p95=\(String(format: "%.1f", times[times.count * 95 / 100])) max=\(String(format: "%.1f", times.last!))")
+        }
+    }
+
+    /// 閉じる途中でつかむと、窓が手に付いてくるか
+    @Test func grabWhileClosing() async {
+        let bench = EdgeBench(), dock = bench.dock()
+        defer { dock.removeFromScreen() }
+        dock.show(); dock.setPinned(true); _ = await dock.rest()
+        bench.pointer = CGPoint(x: dock.tabFrame.midX, y: dock.tabFrame.maxY - 20)
+        dock.close()
+        try? await Task.sleep(for: .milliseconds(30))
+        dock.pressed(); bench.pointer.x -= 300; dock.dragged()
+        let visible = dock.windowPanel.isVisible
+        let began = CACurrentMediaTime()
+        _ = await EdgeBench.wait { !dock.windowPanel.isVisible }
+        print("REVIEW grabWhileClosing visibleAfterGrab=\(visible) for=\(Int((CACurrentMediaTime() - began) * 1000))ms")
+        dock.released(); bench.land(dock); _ = await dock.rest()
+    }
+}

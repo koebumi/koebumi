@@ -1,0 +1,254 @@
+import AppKit
+import Combine
+import SwiftUI
+import Testing
+@testable import Koebumi
+
+/// 2 回目のレビューの確かめ用。どれも「こうなってほしい」を書いてあるので、落ちたものが指摘になる
+@MainActor @Suite(.serialized) struct ZReview2Probe {
+    init() { TestHome.use() }
+    private typealias Stage = MeetingCuesTests.Stage
+    private static let away = CGPoint(x: -29280, y: -29900)
+
+    private func make(_ bench: EdgeBench, _ cues: MeetingCues) -> (MeetingIndicatorController, MeetingController) {
+        let meeting = Meeting(start: Date().addingTimeInterval(-60), kind: .online, stage: .recording)
+        let store = MeetingStore(preview: [(meeting, MeetingContent(utterances: EdgeDemo.utterances(3)))])
+        let controller = MeetingController(preview: .recording, meetingID: meeting.id, startedAt: meeting.start)
+        let indicator = MeetingIndicatorController(controller: controller, settings: SettingsStore(preview: AppSettings()), navigation: Navigation(), store: { store },
+                                                   dock: EdgeDock(bench.environment()), isPageInFront: { false }, stop: {}, open: {})
+        indicator.update()
+        let start = ContinuousClock.now
+        indicator.connect(cues, now: { start + .seconds(bench.now) })
+        bench.point(indicator.dock, at: Self.away)
+        return (indicator, controller)
+    }
+    private func settle() async { try? await Task.sleep(for: .milliseconds(80)) }
+    private func tab(_ dock: EdgeDock) -> CGPoint { CGPoint(x: dock.tabFrame.midX, y: dock.tabFrame.midY) }
+    private func partial(_ text: String) -> CueOutcome { CueOutcome(isQuestion: true, text: text, firstLine: 0.5) }
+
+    private func answer(_ stage: Stage, _ index: Int, _ text: String) async throws {
+        stage.say("質問 \(index) です", at: Double(index) * 10)
+        try await stage.sent(index + 1)
+        stage.answers.answer(index, .answered(text))
+        await MeetingCuesTests.wait { stage.cues.shown.count == index + 1 && stage.cues.shown[0].isComplete }
+        await settle()
+    }
+
+    /// 1: 答えが出て 1 秒後に、ポインタがつまみの上を 0.2 秒通る
+    @Test func p1_つまみの上を通っても残りの時間は出る() async throws {
+        let bench = EdgeBench(), stage = try await Stage(), (indicator, _) = make(bench, stage.cues), dock = indicator.dock
+        defer { dock.removeFromScreen() }
+        await stage.begin()
+        try await answer(stage, 0, "1,200 円です。")
+        #expect(dock.hover.stage == .peek)
+        bench.now += 1; dock.tick()
+        bench.point(dock, at: tab(dock), for: 0.2)
+        await settle()
+        #expect(dock.hover.stage == .open)
+        bench.point(dock, at: Self.away, for: 0.6)
+        await settle()
+        let left = try #require(indicator.link).glance.remaining
+        print("P1 stage=\(dock.hover.stage) CueGlance の残り=\(left)")
+        #expect(dock.hover.stage == .peek, "残り \(left) 秒なのに閉じた")
+    }
+
+    /// 2: 開いていた窓を押して閉じた直後に、次の答えが届く。画面には何も出ていない
+    @Test func p2_何も出ていなければ次の答えをすぐ出す() async throws {
+        let bench = EdgeBench(), stage = try await Stage(), (indicator, _) = make(bench, stage.cues), dock = indicator.dock
+        defer { dock.removeFromScreen() }
+        await stage.begin()
+        dock.setPinned(true)
+        let long = "1,200 円です。" + String(repeating: "長い説明です。", count: 15)
+        try await answer(stage, 0, long)
+        bench.now += 1; dock.tick()
+        dock.close()
+        await settle()
+        #expect(dock.hover.stage == .closed)
+        try await answer(stage, 1, "月末までです。")
+        let glance = try #require(indicator.link).glance
+        print("P2 stage=\(dock.hover.stage) shown=\(glance.shown?.answer?.headline.prefix(12) ?? "-") hasNext=\(glance.hasNext) 待つ秒数=\(glance.remaining)")
+        #expect(dock.hover.stage == .peek && glance.shown?.answer?.headline == "月末までです。")
+    }
+
+    /// 3: 1 行目だけ先に届き、10 秒後に残りが届く
+    @Test func p3_遅れて伸びた答えの後ろも出る() async throws {
+        let bench = EdgeBench(), stage = try await Stage(), (indicator, _) = make(bench, stage.cues), dock = indicator.dock
+        defer { dock.removeFromScreen() }
+        await stage.begin()
+        stage.say("月額はいくらですか", at: 0)
+        try await stage.sent(1)
+        stage.answers.progress(0, partial("1,200 円です。\n"))
+        #expect(await EdgeBench.wait { dock.hover.stage == .peek })
+        bench.now += 10; dock.tick()
+        await settle()
+        #expect(dock.hover.stage == .closed)
+        stage.answers.answer(0, .answered("1,200 円です。\n" + String(repeating: "ただし条件があります。", count: 8)))
+        await MeetingCuesTests.wait { stage.cues.shown.first?.isComplete == true }
+        await settle()
+        print("P3 stage=\(dock.hover.stage) 残り=\(try #require(indicator.link).glance.remaining)")
+        #expect(dock.hover.stage == .peek)
+    }
+
+    /// 4: 端の窓を開き、前の答えが出ているまま「直前の話に答える」か質問を送る。ポインタは窓の上
+    @Test func p4_自分で頼んだ答えは窓に出る() async throws {
+        let bench = EdgeBench(), stage = try await Stage(), (indicator, _) = make(bench, stage.cues), dock = indicator.dock
+        defer { dock.removeFromScreen() }
+        await stage.begin()
+        dock.setPinned(true)
+        try await answer(stage, 0, "1,200 円です。")
+        bench.point(dock, at: CGPoint(x: dock.windowPanel.frame.midX, y: dock.windowPanel.frame.midY))
+        bench.now += 60; dock.tick()
+        await settle()
+        #expect(indicator.answers.isPointerInside)
+        stage.cues.ask("解約はいつまでですか")
+        try await stage.sent(2)
+        stage.answers.answer(1, .answered("月末までです。"))
+        await MeetingCuesTests.wait { stage.cues.shown.first?.isComplete == true && stage.cues.shown.count == 2 }
+        await settle()
+        bench.now += 120; dock.tick()
+        await settle()
+        let glance = try #require(indicator.link).glance
+        print("P4 shown=\(glance.shown?.answer?.headline ?? "-") hasNext=\(glance.hasNext)")
+        #expect(glance.shown?.answer?.headline == "月末までです。")
+    }
+
+    /// 5a: 端の窓で失敗の案内を閉じたら、右の列の印を描き直すか
+    @Test func p5a_案内を閉じたことが列に伝わる() async throws {
+        let stage = try await Stage()
+        await stage.begin()
+        stage.cues.ask("月額は")
+        try await stage.sent(1)
+        stage.answers.answer(0, .failed("通信が切れました", isQuestion: true))
+        await MeetingCuesTests.wait { stage.cues.shown.first?.state == .finished }
+        #expect(stage.cues.needsAttention)
+        var count = 0
+        let watch = stage.cues.objectWillChange.sink { count += 1 }
+        stage.cues.desk.dismissed = stage.cues.shown.first?.id
+        await settle()
+        watch.cancel()
+        print("P5a needsAttention=\(stage.cues.needsAttention) 知らせ=\(count)")
+        #expect(!stage.cues.needsAttention && count > 0)
+    }
+
+    /// 5b: キーがなくて答えられなかった後に、キーを入れて「もう一度」
+    @Test func p5b_直したら印が消える() async throws {
+        let stage = try await Stage()
+        stage.key = nil
+        stage.cues.begin(meeting: UUID(), kind: .online)
+        stage.cues.ask("月額は")
+        await MeetingCuesTests.wait { stage.cues.preparation != .reading }
+        #expect(stage.cues.needsAttention)
+        stage.key = "sk-fake"
+        stage.cues.resume()
+        await MeetingCuesTests.wait { stage.cues.preparation == .ready }
+        print("P5b needsAttention=\(stage.cues.needsAttention) error=\(stage.cues.shown.first?.outcome.error ?? "-") canAsk=\(stage.cues.canAsk)")
+        #expect(!stage.cues.needsAttention)
+    }
+
+    private func said(_ text: String, _ speaker: Utterance.Speaker, _ start: Double, _ end: Double) -> Utterance { Utterance(id: 0, speaker: speaker, start: start, end: end, text: text) }
+
+    /// 6: 12 秒の発言の途中に、確定の文の区切りが入る。後ろの確定の文は、まだ届いていない
+    @Test(arguments: [7.0, 5.0]) func p6_発言の途中で区切れた確定の文(cut: Double) async throws {
+        let stage = try await Stage()
+        var recorded: [Utterance] = []
+        stage.cues.begin(meeting: UUID(), kind: .online, recorded: { recorded })
+        await MeetingCuesTests.wait { stage.cues.preparation != .reading }
+        let words = (0..<12).map { "語\($0)" }
+        stage.say(words.joined(separator: " "), .me, at: 0, for: 12)
+        recorded = [said(words.prefix(Int(cut)).joined(separator: " "), .me, 0, cut)]
+        stage.say("料金はいくらですか", at: 13)
+        let context = stage.cues.cues.last!.request.context.map(\.text).joined(separator: " ").split(separator: " ").map(String.init)
+        print("P6 cut=\(cut) 送った会話=\(context)")
+        #expect(Set(words).subtracting(context).isEmpty, "抜けた")
+        #expect(Set(context).count == context.count, "重なった")
+        stage.cues.end()
+    }
+
+    /// 7: 「はい」だけ聞いていて、その前後の相手の話は 1 つの確定の文に入っている
+    @Test func p7_聞いていない話が続いた確定の文() async throws {
+        let stage = try await Stage()
+        stage.cues.begin(meeting: UUID(), kind: .online, recorded: { [said("はい。それで上限はいくらですか", .others, 100, 112), said("ええと", .me, 113, 114)] })
+        await MeetingCuesTests.wait { stage.cues.preparation != .reading }
+        stage.say("はい", at: 100, for: 1)
+        stage.cues.answerNow()
+        let request = stage.cues.cues.last!.request
+        print("P7 質問=\(request.utterance) 会話=\(request.context.map(\.text))")
+        #expect((request.context.map(\.text) + [request.utterance]).contains { $0.contains("上限はいくらですか") })
+        stage.cues.end()
+    }
+
+    /// 9: 変換中の字がある欄と、もう 1 つの欄
+    @Test func p9_変換中も2つの欄で壊れない() async throws {
+        let stage = try await Stage()
+        await stage.begin()
+        let asking = MeetingWindowAnswers.Asking(stage.cues, note: nil)
+        func window(_ x: Double) -> NSWindow {
+            let window = NSWindow(contentRect: NSRect(x: -30000 + x, y: -30000, width: 380, height: 80), styleMask: .titled, backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.contentView = NSHostingView(rootView: MeetingAskBox(asking: asking).frame(width: 380, height: 80))
+            return window
+        }
+        func all(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(all) }
+        func field(_ window: NSWindow) -> EdgeFieldInput? { window.contentView.map(all)?.compactMap { $0 as? EdgeFieldInput }.first }
+        let a = window(0), b = window(500)
+        #expect(await EdgeBench.wait { field(a) != nil && field(b) != nil })
+        let input = try #require(field(a))
+        a.makeFirstResponder(input)
+        let editor = try #require(input.currentEditor() as? NSTextView)
+        let none = NSRange(location: NSNotFound, length: 0)
+        editor.insertText("料金は", replacementRange: none)
+        await settle()
+        for text in ["い", "いく", "いくら"] {
+            editor.setMarkedText(text, selectedRange: NSRange(location: text.count, length: 0), replacementRange: none)
+            await settle()
+            #expect(editor.hasMarkedText() && editor.string == "料金は" + text)
+        }
+        // 変換中に、答えが届いて描き直す
+        stage.say("質問です", at: 0)
+        await settle()
+        #expect(editor.hasMarkedText() && editor.string == "料金はいくら")
+        editor.insertText("幾ら", replacementRange: none)
+        await settle()
+        print("P9 a=\(editor.string) b=\(field(b)?.stringValue ?? "-") desk=\(stage.cues.desk.question)")
+        #expect(editor.string == "料金は幾ら" && stage.cues.desk.question == "料金は幾ら" && field(b)?.stringValue == "料金は幾ら")
+    }
+
+    /// 6 の続き: 既存のでたらめな並びと同じ決まりで、確定の文の区切りだけを、発言の端にそろえない。
+    /// 1 秒を 1 語として、送った会話に、抜けた語と 2 回入った語を数える
+    @Test func p10_区切りをそろえないでたらめな並び() async throws {
+        var g = SystemRandomNumberGenerator(), requests = 0, lost = 0, doubled = 0, worstLost = 0, worstDoubled = 0
+        for _ in 0..<6 {
+            let stage = try await Stage(automaticLimit: 1_000_000, totalLimit: 1_000_000)
+            var recorded: [Utterance] = []
+            stage.cues.begin(meeting: UUID(), kind: .online, recorded: { recorded })
+            await MeetingCuesTests.wait { stage.cues.preparation != .reading }
+            // 自分が 2〜12 秒ずつ話し、間は 0.6〜1.2 秒。確定の文は 10〜20 秒で区切り、終わりから 12 秒後に届く
+            var spans: [(start: Double, end: Double)] = [], clock = 0.0
+            while clock < 240 { let length = Double(Int.random(in: 2...12, using: &g)); spans.append((clock, clock + length)); clock += length + Double.random(in: 0.6...1.2, using: &g) }
+            func words(_ from: Double, _ to: Double) -> [Int] { (0..<Int(clock)).filter { w in let m = Double(w) + 0.5; return m >= from && m < to && spans.contains { m >= $0.start && m < $0.end } } }
+            var finals: [(at: Double, said: Utterance)] = [], from = 0.0
+            while from < clock {
+                let to = min(clock, from + Double.random(in: 10...20, using: &g)), inside = words(from, to)
+                if let a = inside.first, let b = inside.last { finals.append((to + 12, said(inside.map(String.init).joined(separator: " "), .me, Double(a), Double(b + 1)))) }
+                from = to
+            }
+            for span in spans {
+                recorded = finals.filter { $0.at <= span.end + 0.6 }.map(\.said)
+                stage.say(words(span.start, span.end).map(String.init).joined(separator: " "), .me, at: span.start, for: span.end - span.start)
+                stage.cues.ask("質問")
+                guard let request = stage.cues.cues.last?.request else { continue }
+                let sent = request.context.flatMap { $0.text.split(separator: " ").compactMap { Int($0) } }
+                guard let first = sent.min() else { continue }
+                let want = Set(words(Double(first), span.end)), missing = want.subtracting(sent).count, twice = sent.count - Set(sent).count
+                requests += 1
+                if missing > 0 { lost += 1 }; if twice > 0 { doubled += 1 }
+                (worstLost, worstDoubled) = (max(worstLost, missing), max(worstDoubled, twice))
+                for (i, call) in stage.answers.calls.value.enumerated() where call.reply != nil { stage.answers.answer(i, .none) }
+                try await Task.sleep(for: .milliseconds(3))
+            }
+            stage.cues.end()
+        }
+        print("P10 \(requests) 件中、抜け \(lost) 件（最大 \(worstLost) 秒）、重なり \(doubled) 件（最大 \(worstDoubled) 秒）")
+        #expect(lost == 0 && doubled == 0)
+    }
+}

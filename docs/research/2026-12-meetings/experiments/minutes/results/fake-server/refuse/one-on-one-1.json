@@ -1,0 +1,391 @@
+{
+  "draft" : {
+    "actions" : [
+      {
+        "due" : "16",
+        "notes" : [
+
+        ],
+        "owner" : "相手",
+        "sources" : [
+          9,
+          11,
+          12
+        ],
+        "text" : "計画"
+      },
+      {
+        "due" : "来週",
+        "notes" : [
+
+        ],
+        "owner" : "自分",
+        "sources" : [
+          20,
+          21
+        ],
+        "text" : "野口"
+      },
+      {
+        "due" : "今週",
+        "notes" : [
+
+        ],
+        "owner" : "相手",
+        "sources" : [
+          30,
+          31,
+          37
+        ],
+        "text" : "申請"
+      },
+      {
+        "due" : "2月",
+        "notes" : [
+
+        ],
+        "owner" : "相手",
+        "sources" : [
+          48,
+          49,
+          50
+        ],
+        "text" : "自己評価"
+      },
+      {
+        "notes" : [
+
+        ],
+        "owner" : "自分",
+        "sources" : [
+          46
+        ],
+        "text" : "面談 日程"
+      }
+    ],
+    "decisions" : [
+      {
+        "notes" : [
+
+        ],
+        "sources" : [
+          9,
+          10,
+          11
+        ],
+        "text" : "計画 16"
+      },
+      {
+        "notes" : [
+
+        ],
+        "sources" : [
+          35,
+          36,
+          37
+        ],
+        "text" : "簿記 3月"
+      }
+    ],
+    "openQuestions" : [
+      {
+        "notes" : [
+
+        ],
+        "sources" : [
+          15,
+          17,
+          18
+        ],
+        "text" : "教育係"
+      },
+      {
+        "notes" : [
+
+        ],
+        "sources" : [
+          39,
+          41,
+          42
+        ],
+        "text" : "請求"
+      }
+    ],
+    "summary" : [
+      {
+        "notes" : [
+
+        ],
+        "sources" : [
+          8,
+          9,
+          11
+        ],
+        "text" : "新人"
+      },
+      {
+        "notes" : [
+
+        ],
+        "sources" : [
+          24,
+          25,
+          26
+        ],
+        "text" : "簿記"
+      }
+    ],
+    "title" : "週次の 1 on 1",
+    "topics" : [
+      {
+        "heading" : "話題",
+        "points" : [
+          {
+            "notes" : [
+
+            ],
+            "sources" : [
+              99999
+            ],
+            "text" : "ない番号の行"
+          }
+        ]
+      }
+    ]
+  },
+  "grade" : {
+    "actions" : {
+      "hit" : 5,
+      "of" : 5
+    },
+    "decisions" : {
+      "hit" : 2,
+      "of" : 2
+    },
+    "droppedRight" : {
+      "hit" : 0,
+      "of" : 0
+    },
+    "dues" : {
+      "hit" : 5,
+      "of" : 5
+    },
+    "duplicates" : 0,
+    "extraActions" : 0,
+    "extraDecisions" : 0,
+    "forbidden" : 0,
+    "mentioned" : {
+      "hit" : 2,
+      "of" : 2
+    },
+    "openQuestions" : {
+      "hit" : 2,
+      "of" : 2
+    },
+    "owners" : {
+      "hit" : 5,
+      "of" : 5
+    },
+    "problems" : [
+
+    ],
+    "sources" : {
+      "hit" : 30,
+      "of" : 30
+    },
+    "summary" : {
+      "hit" : 2,
+      "of" : 2
+    },
+    "supported" : {
+      "hit" : 11,
+      "of" : 11
+    }
+  },
+  "id" : "one-on-one",
+  "minutes" : {
+    "actions" : [
+      {
+        "due" : "16",
+        "fromNotes" : false,
+        "owner" : "相手",
+        "sources" : [
+          9,
+          11,
+          12
+        ],
+        "task" : "計画"
+      },
+      {
+        "due" : "来週",
+        "fromNotes" : false,
+        "owner" : "自分",
+        "sources" : [
+          20,
+          21
+        ],
+        "task" : "野口"
+      },
+      {
+        "due" : "今週",
+        "fromNotes" : false,
+        "owner" : "相手",
+        "sources" : [
+          30,
+          31,
+          37
+        ],
+        "task" : "申請"
+      },
+      {
+        "due" : "2月",
+        "fromNotes" : false,
+        "owner" : "相手",
+        "sources" : [
+          48,
+          49,
+          50
+        ],
+        "task" : "自己評価"
+      },
+      {
+        "fromNotes" : false,
+        "owner" : "自分",
+        "sources" : [
+          46
+        ],
+        "task" : "面談 日程"
+      }
+    ],
+    "date" : "2026-12-24T15:32:57Z",
+    "decisions" : [
+      {
+        "fromNotes" : false,
+        "sources" : [
+          9,
+          10,
+          11
+        ],
+        "text" : "計画 16"
+      },
+      {
+        "fromNotes" : false,
+        "sources" : [
+          35,
+          36,
+          37
+        ],
+        "text" : "簿記 3月"
+      }
+    ],
+    "engine" : "カスタム (fake)",
+    "isJoinedOnly" : false,
+    "openQuestions" : [
+      {
+        "fromNotes" : false,
+        "sources" : [
+          15,
+          17,
+          18
+        ],
+        "text" : "教育係"
+      },
+      {
+        "fromNotes" : false,
+        "sources" : [
+          39,
+          41,
+          42
+        ],
+        "text" : "請求"
+      }
+    ],
+    "summary" : [
+      {
+        "fromNotes" : false,
+        "sources" : [
+          8,
+          9,
+          11
+        ],
+        "text" : "新人"
+      },
+      {
+        "fromNotes" : false,
+        "sources" : [
+          24,
+          25,
+          26
+        ],
+        "text" : "簿記"
+      }
+    ],
+    "title" : "週次の 1 on 1",
+    "topics" : [
+      {
+        "heading" : "話題",
+        "points" : [
+          {
+            "fromNotes" : false,
+            "sources" : [
+
+            ],
+            "text" : "ない番号の行"
+          }
+        ]
+      },
+      {
+        "heading" : "自分のメモ",
+        "points" : [
+          {
+            "fromNotes" : true,
+            "sources" : [
+
+            ],
+            "text" : "16 日 受け入れ計画を見る"
+          },
+          {
+            "fromNotes" : true,
+            "sources" : [
+
+            ],
+            "text" : "野口さんに相談"
+          }
+        ]
+      }
+    ]
+  },
+  "model" : "カスタム (fake)",
+  "parts" : 1,
+  "report" : {
+    "addedNotes" : [
+      "16 日 受け入れ計画を見る",
+      "野口さんに相談"
+    ],
+    "dropped" : [
+
+    ],
+    "droppedDues" : [
+
+    ],
+    "droppedOwners" : [
+
+    ],
+    "invalidSources" : 1,
+    "sources" : 31,
+    "unsupported" : [
+      "ない番号の行"
+    ]
+  },
+  "retries" : 1,
+  "seconds" : 0.14720702171325684,
+  "trial" : 1,
+  "usage" : {
+    "cacheWritten" : 0,
+    "cached" : 0,
+    "calls" : 2,
+    "input" : 2612,
+    "output" : 562,
+    "reasoning" : 0
+  }
+}

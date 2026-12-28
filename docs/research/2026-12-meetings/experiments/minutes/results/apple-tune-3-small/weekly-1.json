@@ -1,0 +1,254 @@
+{
+  "grade" : {
+    "actions" : {
+      "hit" : 2,
+      "of" : 7
+    },
+    "decisions" : {
+      "hit" : 1,
+      "of" : 7
+    },
+    "droppedRight" : {
+      "hit" : 0,
+      "of" : 0
+    },
+    "dues" : {
+      "hit" : 2,
+      "of" : 2
+    },
+    "duplicates" : 0,
+    "extraActions" : 0,
+    "extraDecisions" : 1,
+    "forbidden" : 0,
+    "mentioned" : {
+      "hit" : 2,
+      "of" : 2
+    },
+    "openQuestions" : {
+      "hit" : 1,
+      "of" : 3
+    },
+    "owners" : {
+      "hit" : 2,
+      "of" : 2
+    },
+    "problems" : [
+      "missed decision fifty",
+      "missed decision release (written elsewhere)",
+      "missed decision review",
+      "missed decision search-talk",
+      "missed decision icon",
+      "missed decision next",
+      "missed action badge-ask (written elsewhere)",
+      "missed action devices",
+      "missed action tell",
+      "missed action apps",
+      "missed action legal",
+      "missed open badge (written elsewhere)",
+      "missed open search (written elsewhere)",
+      "wrong sources login-cause: [195, 197] for ログインの調査結果がどのように反映されるか、今後の確認が必要です。",
+      "extra decision: ログインの件を石川さんが今週中に調査します。"
+    ],
+    "sources" : {
+      "hit" : 9,
+      "of" : 13
+    },
+    "summary" : {
+      "hit" : 2,
+      "of" : 2
+    },
+    "supported" : {
+      "hit" : 7,
+      "of" : 8
+    }
+  },
+  "id" : "weekly",
+  "minutes" : {
+    "actions" : [
+      {
+        "due" : "水曜まで",
+        "fromNotes" : false,
+        "owner" : "上野さん",
+        "sources" : [
+          156
+        ],
+        "task" : "上野さんに退会ボタンを設定の最初の画面に出すように依頼します。"
+      },
+      {
+        "due" : "今週中",
+        "fromNotes" : false,
+        "owner" : "石川さん",
+        "sources" : [
+          195
+        ],
+        "task" : "石川さんがログインの件を今週中に調査します。"
+      }
+    ],
+    "date" : "2026-12-24T14:18:00Z",
+    "decisions" : [
+      {
+        "fromNotes" : false,
+        "sources" : [
+          156
+        ],
+        "text" : "退会ボタンを設定の最初の画面に出すことを上野さんに依頼します。"
+      },
+      {
+        "fromNotes" : false,
+        "sources" : [
+          195
+        ],
+        "text" : "ログインの件を石川さんが今週中に調査します。"
+      }
+    ],
+    "engine" : "Apple オンデバイス",
+    "isJoinedOnly" : false,
+    "openQuestions" : [
+      {
+        "fromNotes" : false,
+        "sources" : [
+          160,
+          163
+        ],
+        "text" : "退会ボタンの数を減らすべきか、法務の承認を得る必要があります。"
+      },
+      {
+        "fromNotes" : false,
+        "sources" : [
+          147,
+          149
+        ],
+        "text" : "退会ボタンの設定方法を、画像内の文字サイズに合わせて調整する必要があります。"
+      },
+      {
+        "fromNotes" : false,
+        "sources" : [
+          190,
+          192
+        ],
+        "text" : "サーバー費用の増加が予算に与える影響を今後検討する必要があります。"
+      },
+      {
+        "fromNotes" : false,
+        "sources" : [
+          195,
+          197
+        ],
+        "text" : "ログインの調査結果がどのように反映されるか、今後の確認が必要です。"
+      }
+    ],
+    "summary" : [
+      {
+        "fromNotes" : false,
+        "sources" : [
+          69
+        ],
+        "text" : "リリースは一月二十七日に決定された。"
+      },
+      {
+        "fromNotes" : false,
+        "sources" : [
+          70,
+          156
+        ],
+        "text" : "退会ボタンの設定を上野さんに依頼し、石川さんがログインを調査します。"
+      },
+      {
+        "fromNotes" : false,
+        "sources" : [
+          53,
+          70
+        ],
+        "text" : "ログインの不具合はOSバージョンがバラバラで発生している。"
+      },
+      {
+        "fromNotes" : false,
+        "sources" : [
+          82,
+          84
+        ],
+        "text" : "アンケートの結果は四百十二件で、検索が使いにくいが不満の一位です。"
+      }
+    ],
+    "title" : "会議記録：リリーススケジュールとログイン不具合の調査",
+    "topics" : [
+      {
+        "heading" : "リリーススケジュール",
+        "points" : [
+          {
+            "fromNotes" : false,
+            "sources" : [
+              69
+            ],
+            "text" : "リリースは一月二十七日に決定された。"
+          },
+          {
+            "fromNotes" : false,
+            "sources" : [
+              134,
+              150
+            ],
+            "text" : "水曜の十一時から設定を入れます。"
+          }
+        ]
+      },
+      {
+        "heading" : "自分のメモ",
+        "points" : [
+          {
+            "fromNotes" : false,
+            "sources" : [
+
+            ],
+            "text" : "リリース 1/27 に変更"
+          },
+          {
+            "fromNotes" : false,
+            "sources" : [
+
+            ],
+            "text" : "バッジの件、村井さんに聞く"
+          },
+          {
+            "fromNotes" : false,
+            "sources" : [
+
+            ],
+            "text" : "出張の精算を忘れずに"
+          }
+        ]
+      }
+    ]
+  },
+  "model" : "Apple オンデバイス",
+  "parts" : 3,
+  "report" : {
+    "addedNotes" : [
+      "リリース 1/27 に変更",
+      "バッジの件、村井さんに聞く",
+      "出張の精算を忘れずに"
+    ],
+    "droppedDues" : [
+
+    ],
+    "droppedOwners" : [
+
+    ],
+    "invalidSources" : 0,
+    "sources" : 157,
+    "unsupported" : [
+
+    ]
+  },
+  "retries" : 1,
+  "seconds" : 551.0098670721054,
+  "trial" : 1,
+  "usage" : {
+    "cacheWritten" : 0,
+    "cached" : 0,
+    "calls" : 5,
+    "input" : 0,
+    "output" : 0,
+    "reasoning" : 0
+  }
+}

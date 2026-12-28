@@ -1,0 +1,19 @@
+// 既定の出力装置だけを入れた、非公開のまとめた装置に、無音を 12 秒流す
+import CoreAudio
+import Foundation
+let sys = AudioObjectID(kAudioObjectSystemObject)
+func addr(_ s: AudioObjectPropertySelector) -> AudioObjectPropertyAddress { .init(mSelector: s, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain) }
+var dev = AudioObjectID(0), size = UInt32(4), a = addr(kAudioHardwarePropertyDefaultOutputDevice)
+AudioObjectGetPropertyData(sys, &a, 0, nil, &size, &dev)
+var uid: Unmanaged<CFString>?; size = 8; a = addr(kAudioDevicePropertyDeviceUID)
+AudioObjectGetPropertyData(dev, &a, 0, nil, &size, &uid)
+let u = uid!.takeRetainedValue() as String
+let desc: [String: Any] = [kAudioAggregateDeviceNameKey: "agg-test", kAudioAggregateDeviceUIDKey: "agg-test-\(getpid())", kAudioAggregateDeviceIsPrivateKey: 1,
+  kAudioAggregateDeviceMainSubDeviceKey: u, kAudioAggregateDeviceSubDeviceListKey: [[kAudioSubDeviceUIDKey: u]]]
+var agg = AudioObjectID(0); print("create", AudioHardwareCreateAggregateDevice(desc as CFDictionary, &agg), agg, "default", dev)
+var proc: AudioDeviceIOProcID?
+print("ioproc", AudioDeviceCreateIOProcIDWithBlock(&proc, agg, nil) { _, _, _, out, _ in
+  for b in UnsafeMutableAudioBufferListPointer(out) { memset(b.mData, 0, Int(b.mDataByteSize)) } })
+print("start", AudioDeviceStart(agg, proc)); fflush(stdout)
+sleep(12)
+AudioDeviceStop(agg, proc); AudioDeviceDestroyIOProcID(agg, proc!); print("destroy", AudioHardwareDestroyAggregateDevice(agg))

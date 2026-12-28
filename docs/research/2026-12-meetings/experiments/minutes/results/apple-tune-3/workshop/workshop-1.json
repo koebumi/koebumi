@@ -1,0 +1,391 @@
+{
+  "grade" : {
+    "actions" : {
+      "hit" : 3,
+      "of" : 4
+    },
+    "decisions" : {
+      "hit" : 3,
+      "of" : 5
+    },
+    "droppedRight" : {
+      "hit" : 0,
+      "of" : 0
+    },
+    "dues" : {
+      "hit" : 3,
+      "of" : 3
+    },
+    "duplicates" : 0,
+    "extraActions" : 0,
+    "extraDecisions" : 0,
+    "forbidden" : 0,
+    "mentioned" : {
+      "hit" : 2,
+      "of" : 2
+    },
+    "openQuestions" : {
+      "hit" : 1,
+      "of" : 1
+    },
+    "owners" : {
+      "hit" : 2,
+      "of" : 3
+    },
+    "problems" : [
+      "missed decision clock (written elsewhere)",
+      "missed decision gather (written elsewhere)",
+      "missed action venue (written elsewhere)",
+      "wrong owner school: —, expected 藤井",
+      "wrong sources parts: [27] for 部品を頼む。",
+      "wrong sources next: [72] for 当日に十二時に集まって準備する。",
+      "missed summary clock (written elsewhere)"
+    ],
+    "sources" : {
+      "hit" : 12,
+      "of" : 15
+    },
+    "summary" : {
+      "hit" : 1,
+      "of" : 2
+    },
+    "supported" : {
+      "hit" : 11,
+      "of" : 13
+    }
+  },
+  "id" : "workshop",
+  "minutes" : {
+    "actions" : [
+      {
+        "due" : "二月の頭",
+        "fromNotes" : false,
+        "sources" : [
+          27
+        ],
+        "task" : "部品を頼む。"
+      },
+      {
+        "due" : "一月の二十三日",
+        "fromNotes" : false,
+        "owner" : "岸本さん",
+        "sources" : [
+          58
+        ],
+        "task" : "チラシを作成する。"
+      },
+      {
+        "fromNotes" : false,
+        "sources" : [
+          49
+        ],
+        "task" : "中学校の先生に知り合いがいるので、聞いてみます。"
+      },
+      {
+        "fromNotes" : false,
+        "sources" : [
+          72
+        ],
+        "task" : "当日に十二時に集まって準備する。"
+      }
+    ],
+    "date" : "2026-12-24T14:12:59Z",
+    "decisions" : [
+      {
+        "fromNotes" : false,
+        "sources" : [
+          15,
+          18
+        ],
+        "text" : "二十一日の土曜の午後一時半から。"
+      },
+      {
+        "fromNotes" : false,
+        "sources" : [
+          36
+        ],
+        "text" : "参加費、五百円のままで。補助を使いましょう。"
+      },
+      {
+        "fromNotes" : false,
+        "sources" : [
+          51
+        ],
+        "text" : "定員は、その返事を見てから決めましょうか。"
+      },
+      {
+        "fromNotes" : false,
+        "sources" : [
+          62
+        ],
+        "text" : "チラシは、一月の二十三日までに作って、みんなに送ります。"
+      }
+    ],
+    "engine" : "Apple オンデバイス",
+    "isJoinedOnly" : false,
+    "openQuestions" : [
+      {
+        "fromNotes" : false,
+        "sources" : [
+          51
+        ],
+        "text" : "定員は、その返事を見てから決めましょうか。"
+      },
+      {
+        "fromNotes" : false,
+        "sources" : [
+          63
+        ],
+        "text" : "どんぐりは、どうやって集めるんですか。"
+      },
+      {
+        "fromNotes" : false,
+        "sources" : [
+          48
+        ],
+        "text" : "中学校に聞いてみないと分からないですけど。"
+      },
+      {
+        "fromNotes" : false,
+        "sources" : [
+          75
+        ],
+        "text" : "チラシができたころに、もう一回、ですかね。"
+      }
+    ],
+    "summary" : [
+      {
+        "fromNotes" : false,
+        "sources" : [
+          0,
+          15
+        ],
+        "text" : "親子の工作教室の開催日が二十一日の土曜の午後一時半からに決定。"
+      },
+      {
+        "fromNotes" : false,
+        "sources" : [
+          36,
+          51
+        ],
+        "text" : "参加費は五百円で、補助を使い、定員は中学校の返答を見てから決定。"
+      },
+      {
+        "fromNotes" : false,
+        "sources" : [
+          49,
+          57
+        ],
+        "text" : "部品の依頼とチラシの作成が担当された。"
+      },
+      {
+        "fromNotes" : false,
+        "sources" : [
+          72
+        ],
+        "text" : "当日は十二時に準備、中学校への問い合わせが進行中。"
+      }
+    ],
+    "title" : "親子の工作教室の打ち合わせ",
+    "topics" : [
+      {
+        "heading" : "日時と会場",
+        "points" : [
+          {
+            "fromNotes" : false,
+            "sources" : [
+              15,
+              18
+            ],
+            "text" : "二十一日の土曜の午後一時半から。"
+          },
+          {
+            "fromNotes" : false,
+            "sources" : [
+              18
+            ],
+            "text" : "会場は、私が今日の帰りに押さえ直してきます。"
+          },
+          {
+            "fromNotes" : false,
+            "sources" : [
+              18
+            ],
+            "text" : "十四日はやめて、二十一日の午後にしましょう。"
+          },
+          {
+            "fromNotes" : false,
+            "sources" : [
+              51
+            ],
+            "text" : "定員は、その返事を見てから決めましょうか。"
+          }
+        ]
+      },
+      {
+        "heading" : "制作内容",
+        "points" : [
+          {
+            "fromNotes" : false,
+            "sources" : [
+              20,
+              38
+            ],
+            "text" : "作るものは時計でいいですか。"
+          },
+          {
+            "fromNotes" : false,
+            "sources" : [
+              53
+            ],
+            "text" : "部品は、いつまでに頼めばいいですか。"
+          },
+          {
+            "fromNotes" : false,
+            "sources" : [
+              59
+            ],
+            "text" : "チラシは、学校に配るなら、一月の終わりには欲しいですよね。"
+          },
+          {
+            "fromNotes" : false,
+            "sources" : [
+              63
+            ],
+            "text" : "どんぐりは、どうやって集めるんですか。"
+          }
+        ]
+      },
+      {
+        "heading" : "費用と補助",
+        "points" : [
+          {
+            "fromNotes" : false,
+            "sources" : [
+              36
+            ],
+            "text" : "参加費、五百円のままで。補助を使いましょう。"
+          },
+          {
+            "fromNotes" : false,
+            "sources" : [
+              31
+            ],
+            "text" : "部品が三百円で、あと、板とかボンドとかで、うーん、ぎりぎりかな。"
+          },
+          {
+            "fromNotes" : false,
+            "sources" : [
+              35
+            ],
+            "text" : "自治会の補助から出せますよ。まだ二万円残ってるので。"
+          },
+          {
+            "fromNotes" : false,
+            "sources" : [
+              62
+            ],
+            "text" : "チラシは、一月の二十三日までに作って、みんなに送ります。"
+          }
+        ]
+      },
+      {
+        "heading" : "定員と協力",
+        "points" : [
+          {
+            "fromNotes" : false,
+            "sources" : [
+              51
+            ],
+            "text" : "定員は、その返事を見てから決めましょうか。"
+          },
+          {
+            "fromNotes" : false,
+            "sources" : [
+              49
+            ],
+            "text" : "中学校の先生に知り合いがいるので、聞いてみますよ。"
+          },
+          {
+            "fromNotes" : false,
+            "sources" : [
+              72
+            ],
+            "text" : "当日は、十二時に集まって準備でいいですかね。"
+          },
+          {
+            "fromNotes" : false,
+            "sources" : [
+              74
+            ],
+            "text" : "次は、いつ集まりますか。"
+          }
+        ]
+      },
+      {
+        "heading" : "準備と連絡",
+        "points" : [
+          {
+            "fromNotes" : false,
+            "sources" : [
+              54
+            ],
+            "text" : "部品は、届くのに一週間くらいかかるので、二月の頭には頼みたいですね。"
+          },
+          {
+            "fromNotes" : false,
+            "sources" : [
+              59
+            ],
+            "text" : "チラシは、学校に配るなら、一月の終わりには欲しいですよね。"
+          },
+          {
+            "fromNotes" : false,
+            "sources" : [
+              61
+            ],
+            "text" : "岸本さん、お願いしていいですか。"
+          },
+          {
+            "fromNotes" : false,
+            "sources" : [
+              76
+            ],
+            "text" : "また、連絡します。"
+          }
+        ]
+      }
+    ]
+  },
+  "model" : "Apple オンデバイス",
+  "parts" : 1,
+  "report" : {
+    "addedNotes" : [
+
+    ],
+    "droppedDues" : [
+
+    ],
+    "droppedOwners" : [
+      "自分",
+      "自分",
+      "自分"
+    ],
+    "invalidSources" : 0,
+    "sources" : 72,
+    "unsupported" : [
+
+    ]
+  },
+  "retries" : 0,
+  "seconds" : 249.8556079864502,
+  "trial" : 1,
+  "usage" : {
+    "cacheWritten" : 0,
+    "cached" : 0,
+    "calls" : 1,
+    "input" : 0,
+    "output" : 0,
+    "reasoning" : 0
+  }
+}

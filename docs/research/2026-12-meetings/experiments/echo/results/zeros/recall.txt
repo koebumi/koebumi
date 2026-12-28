@@ -1,0 +1,5 @@
+      37
+0952f06 after: 5/16  chop every=100 zero=20: 6/18  chop every=100 zero=50: 0/18  chop every=400 zero=100 random: 5/18  gate: 12/36  none: 18/36
+e6b051a after: 12/16  chop every=100 zero=20: 12/18  chop every=100 zero=50: 0/18  chop every=400 zero=100 random: 8/18  gate: 13/36  none: 18/36
+new after: 16/16  chop every=100 zero=20: 16/18  chop every=100 zero=50: 1/18  chop every=400 zero=100 random: 15/18  gate: 27/36  none: 36/36
+bare after: 16/16  chop every=100 zero=20: 18/18  chop every=100 zero=50: 2/18  chop every=400 zero=100 random: 17/18  gate: 36/36  none: 36/36

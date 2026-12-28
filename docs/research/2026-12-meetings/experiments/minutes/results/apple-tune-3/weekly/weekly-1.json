@@ -1,0 +1,290 @@
+{
+  "grade" : {
+    "actions" : {
+      "hit" : 2,
+      "of" : 7
+    },
+    "decisions" : {
+      "hit" : 1,
+      "of" : 7
+    },
+    "droppedRight" : {
+      "hit" : 0,
+      "of" : 0
+    },
+    "dues" : {
+      "hit" : 1,
+      "of" : 2
+    },
+    "duplicates" : 0,
+    "extraActions" : 1,
+    "extraDecisions" : 0,
+    "forbidden" : 0,
+    "mentioned" : {
+      "hit" : 2,
+      "of" : 2
+    },
+    "openQuestions" : {
+      "hit" : 2,
+      "of" : 3
+    },
+    "owners" : {
+      "hit" : 1,
+      "of" : 2
+    },
+    "problems" : [
+      "missed decision fifty",
+      "missed decision review",
+      "missed decision search-talk",
+      "missed decision icon",
+      "missed decision next",
+      "missed decision unsubscribe (written elsewhere)",
+      "missed action badge-ask (written elsewhere)",
+      "wrong owner login: 自分, expected 石川",
+      "wrong due login: 今日中, expected 今週",
+      "missed action devices",
+      "missed action tell",
+      "missed action apps",
+      "missed action legal (written elsewhere)",
+      "missed open search (written elsewhere)",
+      "wrong sources login-cause: [70] for ログインの不具合の原因が特定された後の対応方法",
+      "extra action: 石川さんが今週中に調べる (石川, 今週)"
+    ],
+    "sources" : {
+      "hit" : 10,
+      "of" : 14
+    },
+    "summary" : {
+      "hit" : 2,
+      "of" : 2
+    },
+    "supported" : {
+      "hit" : 8,
+      "of" : 9
+    }
+  },
+  "id" : "weekly",
+  "minutes" : {
+    "actions" : [
+      {
+        "due" : "今日中",
+        "fromNotes" : false,
+        "owner" : "自分",
+        "sources" : [
+          70
+        ],
+        "task" : "ログインの不具合の原因を石川さんに調査依頼"
+      },
+      {
+        "due" : "今日中",
+        "fromNotes" : false,
+        "owner" : "自分",
+        "sources" : [
+          118
+        ],
+        "task" : "アンケート結果の分析と改善提案の記録"
+      },
+      {
+        "due" : "水曜",
+        "fromNotes" : false,
+        "owner" : "上野",
+        "sources" : [
+          156
+        ],
+        "task" : "退会のボタンを設定の最初の画面に出すっていうのは、27日のリリースに入れると"
+      },
+      {
+        "due" : "今週",
+        "fromNotes" : false,
+        "owner" : "石川",
+        "sources" : [
+          195
+        ],
+        "task" : "石川さんが今週中に調べる"
+      }
+    ],
+    "date" : "2026-12-24T14:16:45Z",
+    "decisions" : [
+      {
+        "fromNotes" : false,
+        "sources" : [
+          69
+        ],
+        "text" : "リリース日を1月27日に変更"
+      }
+    ],
+    "engine" : "Apple オンデバイス",
+    "isJoinedOnly" : false,
+    "openQuestions" : [
+      {
+        "fromNotes" : false,
+        "sources" : [
+          70
+        ],
+        "text" : "ログインの不具合の原因が特定された後の対応方法"
+      },
+      {
+        "fromNotes" : false,
+        "sources" : [
+          82
+        ],
+        "text" : "アンケート結果に基づく具体的な改善策の実施時期"
+      },
+      {
+        "fromNotes" : false,
+        "sources" : [
+          26,
+          35
+        ],
+        "text" : "バッジのデザインについて営業の意見をまとめる方法"
+      },
+      {
+        "fromNotes" : false,
+        "sources" : [
+          167
+        ],
+        "text" : "退会の理由の選択肢を減らすべきか、法務がそこまで言ってるかどうかも、ちょっと確認しないと分からないので、いったん保留で"
+      }
+    ],
+    "summary" : [
+      {
+        "fromNotes" : false,
+        "sources" : [
+          69,
+          70
+        ],
+        "text" : "リリース日を1月27日に変更し、ログインの不具合の原因を石川さんに調査依頼した"
+      },
+      {
+        "fromNotes" : false,
+        "sources" : [
+          82
+        ],
+        "text" : "アンケート結果から検索、起動、クーポンに関する不満が確認された"
+      },
+      {
+        "fromNotes" : false,
+        "sources" : [
+          156
+        ],
+        "text" : "退会のボタンを設定の最初の画面に出すのは27日のリリースに入れるとされた"
+      },
+      {
+        "fromNotes" : false,
+        "sources" : [
+          195
+        ],
+        "text" : "ログインの件は石川さんが今週中に調べることになった"
+      }
+    ],
+    "title" : "リリースとスケジュール変更の議事録",
+    "topics" : [
+      {
+        "heading" : "リリースとスケジュール変更",
+        "points" : [
+          {
+            "fromNotes" : false,
+            "sources" : [
+              69
+            ],
+            "text" : "リリース日を1月27日に変更"
+          }
+        ]
+      },
+      {
+        "heading" : "ログイン不具合と対応",
+        "points" : [
+          {
+            "fromNotes" : false,
+            "sources" : [
+              70
+            ],
+            "text" : "ログインの不具合の原因を石川さんに調査依頼"
+          }
+        ]
+      },
+      {
+        "heading" : "アンケート結果と改善提案",
+        "points" : [
+          {
+            "fromNotes" : false,
+            "sources" : [
+              82,
+              84
+            ],
+            "text" : "会員アンケートの結果、検索が使いにくい、起動が遅い、クーポンが見つけにくいという不満"
+          }
+        ]
+      },
+      {
+        "heading" : "退会ボタンと設定",
+        "points" : [
+          {
+            "fromNotes" : false,
+            "sources" : [
+              156
+            ],
+            "text" : "退会のボタンを設定の最初の画面に出すっていうのは、27日のリリースに入れると"
+          }
+        ]
+      },
+      {
+        "heading" : "自分のメモ",
+        "points" : [
+          {
+            "fromNotes" : false,
+            "sources" : [
+
+            ],
+            "text" : "リリース 1/27 に変更"
+          },
+          {
+            "fromNotes" : false,
+            "sources" : [
+
+            ],
+            "text" : "バッジの件、村井さんに聞く"
+          },
+          {
+            "fromNotes" : false,
+            "sources" : [
+
+            ],
+            "text" : "出張の精算を忘れずに"
+          }
+        ]
+      }
+    ]
+  },
+  "model" : "Apple オンデバイス",
+  "parts" : 2,
+  "report" : {
+    "addedNotes" : [
+      "リリース 1/27 に変更",
+      "バッジの件、村井さんに聞く",
+      "出張の精算を忘れずに"
+    ],
+    "droppedDues" : [
+
+    ],
+    "droppedOwners" : [
+
+    ],
+    "invalidSources" : 58,
+    "sources" : 136,
+    "unsupported" : [
+
+    ]
+  },
+  "retries" : 0,
+  "seconds" : 475.7204110622406,
+  "trial" : 1,
+  "usage" : {
+    "cacheWritten" : 0,
+    "cached" : 0,
+    "calls" : 3,
+    "input" : 0,
+    "output" : 0,
+    "reasoning" : 0
+  }
+}

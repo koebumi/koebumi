@@ -1,0 +1,37 @@
+import Foundation
+import Testing
+@testable import Koebumi
+
+/// 確定の文の区切り（AudioSectioner）が、聞いた発言（SpeechEndpointer）の途中に入ることがあるか。本物の部品に、計算で作った声を渡して数える
+@Suite struct ZReview2Sections {
+    @Test(arguments: [20.0, 10.0]) func p12_区切りは発言の途中に入るか(maxDuration: Double) {
+        var g = SystemRandomNumberGenerator(), samples: [Float] = []
+        func noise(_ s: Double, _ level: Float) { samples += (0..<Int(s * 16000)).map { _ in Float.random(in: -level...level, using: &g) } }
+        // 10 分。語は 0.15〜0.35 秒で大きさが変わり、文の中の息継ぎは 0.25〜0.45 秒、発言の間は 0.6〜1.2 秒
+        while samples.count < 600 * 16000 {
+            for phrase in 0..<Int.random(in: 1...5, using: &g) {
+                if phrase > 0 { noise(.random(in: 0.25...0.45, using: &g), 0.0005) }
+                for _ in 0..<Int.random(in: 4...10, using: &g) { noise(.random(in: 0.15...0.35, using: &g), .random(in: 0.03...0.2, using: &g)) }
+            }
+            noise(.random(in: 0.6...1.2, using: &g), 0.0005)
+        }
+        var sectioner = AudioSectioner(maxDuration: maxDuration)
+        let endpointer = SpeechEndpointer(gate: LevelGate())
+        var sections: [AudioSection] = [], heard: [SpokenSegment] = []
+        for start in stride(from: 0, to: samples.count, by: 16000) {
+            let part = Array(samples[start..<min(samples.count, start + 16000)])
+            sections += sectioner.append(part)
+            heard += endpointer.append(part)
+        }
+        let cuts = sections.dropFirst().map { Double($0.voice.lowerBound) / 16000 }
+        var inside: [Double] = [], lost: [Double] = [], doubled: [Double] = []
+        for cut in cuts {
+            guard let turn = heard.first(where: { $0.start + 0.3 < cut && cut < $0.voiceEnd - 0.3 }) else { continue }
+            let before = cut - turn.start, after = turn.voiceEnd - cut
+            inside.append(cut)
+            if before >= after { lost.append(after) } else { doubled.append(before) }
+        }
+        print("P12 上限 \(Int(maxDuration)) 秒: 区切り \(cuts.count) 回中、発言の途中 \(inside.count) 回。後ろが抜ける \(lost.count) 回（平均 \(lost.reduce(0, +) / Double(max(1, lost.count))) 秒・最大 \(lost.max() ?? 0) 秒）、前が重なる \(doubled.count) 回（最大 \(doubled.max() ?? 0) 秒）、発言 \(heard.count)")
+        #expect(inside.isEmpty)
+    }
+}

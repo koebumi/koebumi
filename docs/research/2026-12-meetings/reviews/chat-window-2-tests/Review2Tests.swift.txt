@@ -1,0 +1,519 @@
+import AppKit
+import SwiftUI
+import Testing
+@testable import Koebumi
+
+// 2 回目のレビューの再現テスト。落ちたら値を見る
+@MainActor final class R2Rig {
+    let bench = EdgeBench(), store: MeetingStore, meeting: Meeting, controller: MeetingController, indicator: MeetingIndicatorController
+    var stage: MeetingCuesTests.Stage?
+    var next: Int
+    var cues: [MeetingCue] = []
+    var dock: EdgeDock { indicator.dock }
+    var answers: MeetingWindowAnswers { indicator.answers }
+
+    /// real なら、質問に答える部品を本物でつなぐ
+    init(_ count: Int = 59, real: Bool = false, height: Double = 0.6, visible: CGFloat = 800, warnings: [MeetingController.Warning] = []) async throws {
+        bench.screens = [EdgeScreen(id: "main", frame: EdgeBench.main.frame, visible: CGRect(x: -30000, y: -29930, width: 1440, height: visible))]
+        bench.saved = EdgePosition(side: .right, height: height, screen: "main")
+        bench.pointer = CGPoint(x: -29280, y: -29900)
+        meeting = Meeting(start: Date().addingTimeInterval(-60), kind: .online, stage: .recording)
+        next = count
+        store = MeetingStore(preview: [(meeting, MeetingContent(utterances: (0..<count).map(Self.utterance)))])
+        let store = store
+        controller = MeetingController(preview: .recording, meetingID: meeting.id, startedAt: meeting.start, warnings: warnings)
+        indicator = MeetingIndicatorController(controller: controller, settings: SettingsStore(preview: AppSettings()), navigation: Navigation(), store: { store },
+                                               dock: EdgeDock(bench.environment()), isPageInFront: { false }, stop: {}, open: {})
+        indicator.update()
+        if real {
+            let stage = try await MeetingCuesTests.Stage(), start = ContinuousClock.now
+            self.stage = stage
+            indicator.connect(stage.cues, now: { [bench] in start + .seconds(bench.now) })
+            await stage.begin()
+        } else {
+            answers.asking = .init(ask: { _ in true }, answerNow: {})
+        }
+    }
+
+    static func utterance(_ id: Int) -> Utterance {
+        Utterance(id: id, speaker: id % 3 == 2 ? .me : .others, start: Double(id) * 10, end: Double(id) * 10 + 5, text: "\(id) " + String(repeating: "会場の準備の話をしています。", count: 1 + (id * 7) % 6))
+    }
+    func open() async throws { dock.setPinned(true); _ = await dock.rest(); try await settle() }
+    func close() async throws {
+        dock.setPinned(false)
+        bench.point(dock, at: CGPoint(x: -29280, y: -29900), for: 0.6)
+        _ = await EdgeBench.wait { self.dock.state.shown != .open }
+        _ = await dock.rest()
+    }
+    func pass(_ seconds: Double) async throws {
+        bench.now += seconds
+        dock.tick()
+        indicator.link?.glance.refresh()
+        indicator.link?.update()
+        try await Task.sleep(for: .milliseconds(80))
+    }
+    /// row 番目の発言が質問。何件目かを返す
+    func ask(_ index: Int, row: Int) async throws {
+        stage!.say("質問 \(index) はいくらですか", at: Double(row) * 10 + 2)
+        try await stage!.sent(index + 1)
+        stage!.answers.progress(index, CueOutcome(isQuestion: true))
+        try await Task.sleep(for: .milliseconds(80))
+    }
+    func reply(_ index: Int, _ text: String) { stage!.answers.answer(index, CueOutcome(isQuestion: true, text: text, firstLine: 0.5, completed: 1)) }
+
+    func show(_ id: Int, after row: Int, _ text: String?, done: Bool = true) {
+        let cue = MeetingCue(id: id, utterances: [], question: "質問", place: Double(row) * 10 + 5, request: CueRequest(context: [], utterance: "質問"), state: text == nil || !done ? .running : .finished,
+                             outcome: text.map { CueOutcome(isQuestion: true, text: $0, firstLine: 0.5, completed: done ? 1 : nil) } ?? CueOutcome(isQuestion: true))
+        cues = (cues.filter { $0.id != id } + [cue]).sorted { $0.id < $1.id }
+        answers.show(cues, unchecked: nil)
+    }
+    func settle(_ seconds: Double = 0.5) async throws {
+        try await Task.sleep(for: .seconds(seconds))
+        var last = offset, still = 0
+        for _ in 0..<60 where still < 4 {
+            try await Task.sleep(for: .milliseconds(50))
+            still = abs(offset - last) < 0.01 ? still + 1 : 0
+            last = offset
+        }
+    }
+    func say(_ count: Int = 1) { for _ in 0..<count { store.append(Self.utterance(next), to: meeting.id); next += 1 } }
+
+    var scrolls: [NSScrollView] { dock.windowPanel.contentView!.r2All.compactMap { $0 as? NSScrollView } }
+    var chat: NSScrollView? { scrolls.filter { $0.superview?.enclosingScrollView == nil }.max { ($0.documentView?.frame.height ?? 0) < ($1.documentView?.frame.height ?? 0) } }
+    var offset: CGFloat { chat?.contentView.bounds.minY ?? 0 }
+    var height: CGFloat { chat?.documentView?.frame.height ?? 0 }
+    var space: CGFloat {
+        guard let chat, let document = chat.documentView else { return .nan }
+        return offset + chat.contentView.bounds.height - (document.frame.height - ChatFollow.reserve)
+    }
+    /// 答えごとの上下の端（画面の座標、上から順）
+    var bubbles: [ClosedRange<CGFloat>] {
+        let isOpen = dock.state.shown == .open
+        let boxes = scrolls.filter { !isOpen || $0.superview?.enclosingScrollView != nil }.map { dock.windowPanel.convertToScreen($0.convert($0.bounds, to: nil)) }.filter { $0.height > 1 }.sorted { $0.maxY > $1.maxY }
+        var groups: [ClosedRange<CGFloat>] = []
+        for box in boxes {
+            if let last = groups.last, last.lowerBound - box.maxY < 12 { groups[groups.count - 1] = min(last.lowerBound, box.minY)...last.upperBound } else { groups.append(box.minY...box.maxY) }
+        }
+        let inset = ChatMetrics.answerInset.height
+        return groups.map { $0.lowerBound - inset...$0.upperBound + inset }
+    }
+    var window: CGRect { dock.windowFrame }
+    /// 窓の上の端から、答えの上と下の端まで
+    var inWindow: [ClosedRange<CGFloat>] { let top = dock.windowPanel.frame.maxY; return bubbles.map { top - $0.upperBound...top - $0.lowerBound } }
+    func isSeen(_ b: ClosedRange<CGFloat>?) -> Bool { b.map { $0.lowerBound >= 9 && $0.upperBound <= window.height - 13 } ?? false }
+    func isWhole(_ b: ClosedRange<CGFloat>?) -> Bool { b.map { $0.upperBound <= window.maxY - 9 && $0.lowerBound >= window.minY + 13 } ?? false }
+    /// 画面に出したコマごとの値
+    func frames<T>(_ seconds: Double, _ read: @escaping @MainActor () -> T) async throws -> [T] {
+        var all: [T] = []
+        try await eachFrame(for: seconds) { all.append(read()) }
+        return all
+    }
+    /// 画面の外にある窓では、ホイールが効かない。画面には出さないまま、置き場所だけを画面の中へ移す
+    func wheel(_ dy: Int32, phase: Int64? = nil) {
+        let panel = dock.windowPanel
+        if panel.isVisible { panel.orderOut(nil) }
+        if panel.frame.minX < -20000 { panel.setFrameOrigin(.zero) }
+        guard let chat, let event = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: dy, wheel2: 0, wheel3: 0) else { return }
+        if let phase { event.setIntegerValueField(.scrollWheelEventScrollPhase, value: phase); event.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1) }
+        chat.scrollWheel(with: NSEvent(cgEvent: event)!)
+    }
+    func shot(_ name: String) {
+        let view = dock.windowPanel.contentView!
+        guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
+        view.cacheDisplay(in: view.bounds, to: rep)
+        try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: "/private/tmp/koebumi-review-chat-2/\(name).png"))
+    }
+}
+private extension NSView { var r2All: [NSView] { [self] + subviews.flatMap(\.r2All) } }
+private let short = "500 部の予定です。", mid = "500 部の予定です。\n- 去年は 300 部でした\n- 印刷に 5 日かかります"
+private let long = "ブースと担当の割り振りは終わり、残りは印刷と電源の確認、それに会場への搬入の手配です。\n- パンフレットは月曜までに原稿をまとめ、火曜に印刷所へ送ります。届くのは金曜の午後です\n- 電源の数は、これから会場に確かめます。デモ機 2 台とモニター 1 台で、少なくとも 4 口要ります\n- 搬入は前日の 15 時から 18 時です。車は 1 台だけ入れます\n資料にないこと: 搬入の車を誰が出すか"
+private func spread(_ v: [CGFloat]) -> CGFloat { (v.max() ?? 0) - (v.min() ?? 0) }
+private func turns(_ v: [CGFloat]) -> Int {
+    let s = zip(v, v.dropFirst()).map { $1 - $0 }.filter { abs($0) > 3 }
+    return zip(s, s.dropFirst()).count { $0.sign != $1.sign }
+}
+
+@MainActor @Suite(.serialized) struct R2LateTests {
+    init() { TestHome.use() }
+
+    /// 本物の部品で、離れた答えを見せ、読む時間の後に戻り、次の発言について行く
+    @Test(arguments: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 25, 50]) func realLate(distance: Int) async throws {
+        let rig = try await R2Rig(real: true)
+        defer { rig.dock.removeFromScreen() }
+        try await rig.open()
+        try await rig.ask(0, row: 58 - distance)
+        rig.reply(0, mid)
+        let offsets = try await rig.frames(1.2) { rig.space }
+        try await rig.settle()
+        let bubble = rig.bubbles.first
+        #expect(rig.isWhole(bubble), "distance \(distance): 答えの全体が見えない \(String(describing: bubble)) \(rig.window)")
+        #expect(turns(offsets) == 0, "往復 \(offsets)")
+        // 読んでいる間に発言が 3 件来る
+        rig.say(3)
+        let still = try await rig.frames(0.6) { rig.bubbles.first?.upperBound ?? -1 }
+        #expect(spread(still) < 0.6, "読んでいる間に動く \(Set(still))")
+        try await rig.pass(21)
+        try await rig.settle(0.8)
+        #expect(abs(rig.space - ChatFollow.rest) < 1, "最新へ戻らない \(rig.space)")
+        rig.say()
+        try await rig.settle(0.6)
+        #expect(abs(rig.space - ChatFollow.rest) < 1, "ついて行かない \(rig.space)")
+    }
+}
+
+@MainActor @Suite(.serialized) struct R2PairTests {
+    init() { TestHome.use() }
+
+    /// 遅れた答えが続けて 2 つ届く。gap は 2 つの間の秒数
+    @Test(arguments: [0.0, 0.03, 0.12, 0.5, 1.5], [[50, 53], [40, 56], [54, 55], [57, 58]]) func pair(gap: Double, rows: [Int]) async throws {
+        for order in [[0, 1], [1, 0]] {
+            let rig = try await R2Rig(real: true), name = "gap \(gap) rows \(rows) order \(order)"
+            defer { rig.dock.removeFromScreen() }
+            try await rig.open()
+            for i in 0..<2 { try await rig.ask(i, row: rows[i]) }
+            rig.reply(order[0], order[0] == 0 ? short : mid)
+            try await Task.sleep(for: .seconds(gap))
+            rig.reply(order[1], order[1] == 0 ? short : mid)
+            try await rig.settle(1)
+            var seen: [String] = []
+            for step in 0..<3 {
+                let reading = rig.answers.reading.flatMap { id in rig.answers.chat.firstIndex { $0.id == id } }
+                if let reading {
+                    // 高さで見分ける
+                    let goal: (CGFloat) -> Bool = reading == 0 ? { $0 < 60 } : { $0 > 60 }
+                    let bubble = rig.bubbles.first { goal($0.upperBound - $0.lowerBound) }
+                    #expect(rig.isWhole(bubble), "\(name) step \(step): 答え \(reading) が見えない \(rig.bubbles) \(rig.window)")
+                    let still = try await rig.frames(0.25) { rig.offset }
+                    #expect(spread(still) < 0.6, "\(name): 止まらない")
+                    seen.append("\(reading)")
+                } else {
+                    #expect(abs(rig.space - ChatFollow.rest) < 1, "\(name) step \(step): 最新へ戻らない \(rig.space)")
+                    seen.append("-")
+                }
+                try await rig.pass(21)
+                try await rig.settle(0.7)
+            }
+            rig.say()
+            try await rig.settle(0.6)
+            #expect(rig.answers.reading == nil && abs(rig.space - ChatFollow.rest) < 1, "\(name): ついて行かない \(rig.space)")
+            print("PAIR \(name) seen=\(seen)")
+        }
+    }
+
+    /// 1 つ目を読んでいる途中で、2 つ目が届いても、1 つ目は動かない
+    @Test(arguments: [[50, 53], [40, 56], [54, 55], [55, 58]]) func secondDoesNotMoveFirst(rows: [Int]) async throws {
+        for order in [[0, 1], [1, 0]] {
+            let rig = try await R2Rig(real: true)
+            defer { rig.dock.removeFromScreen() }
+            try await rig.open()
+            for i in 0..<2 { try await rig.ask(i, row: rows[i]) }
+            rig.reply(order[0], order[0] == 0 ? short : mid)
+            try await rig.settle(1)
+            let pick: @MainActor () -> CGFloat = { rig.bubbles.first { order[0] == 0 ? $0.upperBound - $0.lowerBound < 60 : $0.upperBound - $0.lowerBound > 60 }?.upperBound ?? -1 }
+            let before = pick()
+            rig.reply(order[1], order[1] == 0 ? short : mid)
+            let tops = try await rig.frames(0.8) { pick() }
+            #expect(tops.allSatisfy { abs($0 - before) < 0.6 }, "\(rows) \(order): \(before) \(Set(tops))")
+        }
+    }
+}
+
+@MainActor @Suite(.serialized) struct R2WindowTests {
+    init() { TestHome.use() }
+
+    /// 読んでいる途中で閉じて、また開く。quick は、閉じ切る前に開き直す
+    @Test(arguments: [0, 2, 5, 9], [false, true]) func closeAndReopen(distance: Int, quick: Bool) async throws {
+        let rig = try await R2Rig(real: true)
+        defer { rig.dock.removeFromScreen() }
+        try await rig.open()
+        try await rig.ask(0, row: 58 - distance)
+        rig.reply(0, mid)
+        try await rig.settle(1)
+        try await rig.pass(2)
+        if quick {
+            rig.dock.setPinned(false)
+            rig.bench.point(rig.dock, at: CGPoint(x: -29280, y: -29900), for: 0.6)
+            try await Task.sleep(for: .milliseconds(60))
+        } else {
+            try await rig.close()
+            #expect(rig.dock.state.shown == .peek, "残りの時間は、答えだけの窓で出す")
+            try await Task.sleep(for: .milliseconds(300))
+        }
+        let before = rig.bubbles.first?.upperBound
+        rig.dock.setPinned(true)
+        let tops = try await rig.frames(0.9) { rig.bubbles.first?.upperBound ?? -1 }
+        try await rig.settle()
+        #expect(rig.dock.state.shown == .open && rig.answers.reading != nil)
+        if !quick { #expect(tops.allSatisfy { abs($0 - before!) < 0.6 }, "\(before!) \(Set(tops))") }
+        #expect(rig.isWhole(rig.bubbles.first), "\(rig.bubbles) \(rig.window)")
+        try await rig.pass(21)
+        try await rig.settle(0.8)
+        #expect(abs(rig.space - ChatFollow.rest) < 1, "\(rig.space)")
+        // もう一度閉じて開く。読み終えたので最新
+        try await rig.close()
+        #expect(rig.dock.state.shown == .closed)
+        rig.dock.setPinned(true)
+        let spaces = try await rig.frames(0.6) { rig.space }
+        #expect(spaces.allSatisfy { abs($0 - ChatFollow.rest) < 1 }, "開いた初めから最新 \(Set(spaces))")
+    }
+
+    /// 書いている途中の答えが伸びる。離れた答えでも、行ったり来たりしない
+    @Test(arguments: [0, 3, 4, 6, 9], [true, false]) func growing(distance: Int, isOpen: Bool) async throws {
+        let rig = try await R2Rig(), row = 58 - distance
+        defer { rig.dock.removeFromScreen() }
+        if isOpen { try await rig.open() }
+        rig.show(1, after: row, nil)
+        if isOpen { try await Task.sleep(for: .milliseconds(200)) }
+        let parts = stride(from: 12, through: long.count, by: 24).map { String(long.prefix($0)) } + [long]
+        rig.show(1, after: row, parts[0], done: false)
+        if !isOpen { rig.answers.answer = rig.answers.cards[1]; rig.answers.peek(60); _ = await rig.dock.rest() }
+        rig.answers.reading = 1
+        if !isOpen { rig.dock.setPinned(true) }
+        var offsets: [CGFloat] = [], tops: [CGFloat] = [], holds = 0
+        let watch = Task { @MainActor in try await eachFrame(for: 0.09 * Double(parts.count) + 0.6) { offsets.append(rig.space); if let b = rig.bubbles.first { tops.append(b.upperBound); if b.upperBound > rig.window.maxY + 1 || b.lowerBound < rig.window.minY { holds += 1 } } } }
+        for (i, part) in parts.enumerated() { try await Task.sleep(for: .milliseconds(90)); rig.show(1, after: row, part, done: i == parts.count - 1) }
+        try await watch.value
+        try await rig.settle()
+        // 上へだけ動く
+        let steps = zip(tops, tops.dropFirst()).map { $1 - $0 }
+        #expect(!steps.contains { $0 < -1 } || distance > 0 && isOpen, "下へ戻る \(steps.filter { abs($0) > 1 })")
+        #expect(turns(offsets) == 0, "行き来する \(turns(offsets))")
+        #expect(rig.isWhole(rig.bubbles.first), "\(rig.bubbles) \(rig.window)")
+        rig.answers.reading = nil
+        try await rig.settle(0.8)
+        #expect(abs(rig.space - ChatFollow.rest) < 1, "\(rig.space)")
+    }
+
+    /// 知らせが出る・消える。画面の上での字の場所を、コマごとに見る
+    @Test(arguments: ["answer", "far", "latest", "back"], [800.0, 300]) func notice(place: String, visible: Double) async throws {
+        let rig = try await R2Rig(visible: visible)
+        defer { rig.dock.removeFromScreen() }
+        try await rig.open()
+        rig.show(1, after: place == "far" ? 52 : 57, mid)
+        if place == "answer" || place == "far" { rig.answers.reading = 1 }
+        try await rig.settle(0.8)
+        if place == "back" { for _ in 0..<6 { rig.wheel(30); try await Task.sleep(for: .milliseconds(16)) }; try await rig.settle(0.5) }
+        let before = rig.bubbles.last?.upperBound ?? -1, b0 = rig.space
+        rig.answers.notice = .init(text: "3 件が順番を待っています")
+        let on = try await rig.frames(0.5) { rig.bubbles.last?.upperBound ?? -1 }
+        rig.answers.notice = nil
+        let off = try await rig.frames(0.5) { rig.bubbles.last?.upperBound ?? -1 }
+        #expect((on + off).allSatisfy { abs($0 - before) < 0.6 }, "\(place) \(visible) before=\(before) on=\(Set(on)) off=\(Set(off)) space \(b0)→\(rig.space) window \(rig.window)")
+    }
+
+    /// 答えだけの窓から開く。端と低い画面で、字がどれだけ動くか
+    @Test(arguments: [800.0, 420, 340, 260, 230]) func edges(visible: Double) async throws {
+        for height in [0.0, 0.05, 0.16, 0.5, 0.9, 1] {
+            for (n, text) in [("short", short), ("mid", mid), ("long", long)] {
+                for warns in [false, true] {
+                    let rig = try await R2Rig(height: height, visible: visible, warnings: warns ? [.lowDisk] : [])
+                    defer { rig.dock.removeFromScreen() }
+                    rig.show(1, after: 56, text)
+                    rig.answers.answer = rig.answers.cards[1]
+                    rig.answers.peek(30)
+                    _ = await rig.dock.rest()
+                    try await Task.sleep(for: .milliseconds(60))
+                    let before = rig.bubbles.first?.upperBound ?? -1, peek = rig.window
+                    rig.answers.reading = 1
+                    rig.dock.setPinned(true)
+                    let tops = try await rig.frames(0.5) { rig.bubbles.first?.upperBound ?? -1 }
+                    let most = tops.map { abs($0 - before) }.max() ?? -1, end = (tops.last ?? 0) - before
+                    print("EDGE visible=\(visible) h=\(height) \(n) warns=\(warns) most=\(most) end=\(end)")
+                    #expect(peek.minY >= -29930 && peek.maxY <= -29930 + visible)
+                    if spread(tops) > 1 { Issue.record("開く間に動く visible=\(visible) h=\(height) \(n) warns=\(warns) \(Set(tops)) before \(before)") }
+                }
+            }
+        }
+    }
+}
+
+@MainActor @Suite(.serialized) struct R2WheelTests {
+    init() { TestHome.use() }
+
+    /// 本物のホイールのできごとで動かしている最中に、答えが届く
+    @Test(arguments: [false, true], [1, 6]) func scrollingWhileAnswerArrives(phased: Bool, distance: Int) async throws {
+        let rig = try await R2Rig()
+        defer { rig.dock.removeFromScreen() }
+        try await rig.open()
+        rig.show(1, after: 58 - distance, nil)
+        try await rig.settle(0.3)
+        var places = [(rig.offset, rig.height)]
+        for i in 0..<40 {
+            rig.wheel(12, phase: phased ? (i == 0 ? 1 : i == 39 ? 4 : 2) : nil)
+            if i == 20 { rig.show(1, after: 58 - distance, mid); rig.answers.reading = 1 }
+            try await Task.sleep(for: .milliseconds(16))
+            places.append((rig.offset, rig.height))
+        }
+        let steps = zip(places, places.dropFirst()).filter { $0.1 == $1.1 }.map { Int($1.0 - $0.0) }
+        try await rig.settle(0.6)
+        let end = rig.offset, tall = rig.height
+        print("WHEEL phased=\(phased) distance=\(distance) steps=\(steps) after=\(Int(end - places.last!.0))")
+        #expect(steps.allSatisfy { $0 <= 0 && $0 >= -40 } && abs(end - places.last!.0) < 14, "引き戻す \(steps)")
+        rig.say(2)
+        try await rig.settle(0.5)
+        #expect(abs(rig.offset - end) < 1 || rig.height - tall != 0 && abs(rig.offset - end) < 1, "読み返している間は動かさない \(rig.offset - end)")
+        rig.answers.reading = nil
+        try await rig.settle(0.5)
+        #expect(abs(rig.offset - end) < 1)
+    }
+
+    /// 答えを読んでいる間にホイールで動かしたら、任せる。最新まで戻れば、また追う
+    @Test(arguments: [0, 6]) func wheelWhileReading(distance: Int) async throws {
+        let rig = try await R2Rig()
+        defer { rig.dock.removeFromScreen() }
+        try await rig.open()
+        rig.show(1, after: 58 - distance, mid)
+        rig.answers.reading = 1
+        try await rig.settle(0.8)
+        let first = rig.inWindow.first?.lowerBound ?? -1
+        for _ in 0..<8 { rig.wheel(10); try await Task.sleep(for: .milliseconds(16)) }
+        try await rig.settle(0.5)
+        let up = rig.inWindow.first?.lowerBound ?? -1
+        #expect(abs(up - first - 80) < 2, "動かした分だけ動く \(first) \(up)")
+        rig.say(2)
+        try await rig.settle(0.5)
+        #expect(abs((rig.inWindow.first?.lowerBound ?? -1) - up) < 1, "勝手に動く")
+        for _ in 0..<60 { rig.wheel(-60); try await Task.sleep(for: .milliseconds(12)) }
+        try await rig.settle(0.5)
+        rig.say()
+        try await rig.settle(0.8)
+        #expect(abs(rig.space - ChatFollow.rest) < 1, "最新まで戻したら、また追う \(rig.space)")
+    }
+
+    /// いちばん下で小さくホイールを回した直後に答えが届く
+    @Test(arguments: [0, 40, 100, 250], [2, 6]) func wheelAtTheBottomThenAnswer(ms: Int, distance: Int) async throws {
+        let rig = try await R2Rig()
+        defer { rig.dock.removeFromScreen() }
+        try await rig.open()
+        rig.show(1, after: 58 - distance, nil)
+        try await rig.settle(0.3)
+        for i in 0..<4 { rig.wheel(i < 2 ? 4 : -4); try await Task.sleep(for: .milliseconds(16)) }
+        try await Task.sleep(for: .milliseconds(ms))
+        rig.show(1, after: 58 - distance, mid)
+        rig.answers.reading = 1
+        try await rig.settle(1)
+        #expect(rig.isSeen(rig.inWindow.first), "回した \(ms)ms 後: 答えが見えない \(rig.inWindow) space \(rig.space)")
+        rig.answers.reading = nil
+        try await rig.settle(0.8)
+        #expect(abs(rig.space - ChatFollow.rest) < 1, "回した \(ms)ms 後: 戻らない \(rig.space)")
+    }
+}
+
+@MainActor @Suite(.serialized) struct R3Tests {
+    init() { TestHome.use() }
+
+    /// 答えだけの窓から、いちばん下の答えを開く。読み終えた後の下の空きと、下へ動かしたときの空白
+    @Test(arguments: ["short", "long"], [true, false]) func afterPeek(size: String, isPeek: Bool) async throws {
+        let rig = try await R2Rig()
+        defer { rig.dock.removeFromScreen() }
+        rig.show(1, after: 58, size == "short" ? short : long)
+        if isPeek { rig.answers.answer = rig.answers.cards[1]; rig.answers.peek(30); _ = await rig.dock.rest() }
+        rig.answers.reading = 1
+        try await rig.open()
+        let reading = rig.inWindow.first
+        rig.answers.reading = nil
+        try await rig.settle(0.8)
+        let latest = rig.inWindow.first
+        rig.say()
+        try await rig.settle(0.8)
+        let next = rig.inWindow.first
+        rig.shot("after-\(size)-\(isPeek)-next")
+        for _ in 0..<40 { rig.wheel(-30); try await Task.sleep(for: .milliseconds(12)) }
+        try await rig.settle(0.5)
+        rig.shot("after-\(size)-\(isPeek)-bottom")
+        print("AFTER \(size) peek=\(isPeek) reading=\(reading!) latest=\(latest!) next=\(String(describing: next)) scrolled=\(rig.inWindow) window=\(rig.window.height) space=\(rig.space)")
+    }
+
+    /// 読み終えた後に閉じて、また開く。初めのコマ
+    @Test(arguments: [0, 2], [true, false]) func reopenFrames(distance: Int, hasAnswer: Bool) async throws {
+        let rig = try await R2Rig()
+        defer { rig.dock.removeFromScreen() }
+        if hasAnswer { rig.show(1, after: 58 - distance, mid) }
+        for i in 0..<3 {
+            rig.dock.setPinned(true)
+            let start = CACurrentMediaTime()
+            let all = try await rig.frames(0.5) { (Int((CACurrentMediaTime() - start) * 1000), rig.space, rig.dock.windowPanel.isVisible, rig.dock.windowPanel.alphaValue) }
+            print("REOPEN distance=\(distance) answer=\(hasAnswer) #\(i) \(all.prefix(6).map { "\($0.0)ms \($0.1) \($0.2) \($0.3)" })")
+            try await rig.close()
+            try await Task.sleep(for: .milliseconds(200))
+        }
+    }
+
+    /// 遠い答えを読んでいる間に、知らせが出る・消える
+    @Test(arguments: [1, 2, 3, 4, 6, 9]) func noticeWhileReading(distance: Int) async throws {
+        let rig = try await R2Rig()
+        defer { rig.dock.removeFromScreen() }
+        try await rig.open()
+        rig.show(1, after: 58 - distance, mid)
+        rig.answers.reading = 1
+        try await rig.settle(1)
+        var tops = [rig.inWindow.first!.lowerBound]
+        rig.shot("notice-\(distance)-0")
+        for i in 0..<4 {
+            rig.answers.notice = i % 2 == 0 ? .init(text: "3 件が順番を待っています") : nil
+            try await rig.settle(0.5)
+            tops.append(rig.inWindow.first!.lowerBound)
+            if i < 2 { rig.shot("notice-\(distance)-\(i + 1)") }
+        }
+        print("NOTICE distance=\(distance) tops=\(tops)")
+    }
+}
+
+@MainActor @Suite(.serialized) struct R2MiscTests {
+    init() { TestHome.use() }
+
+    /// 長い会議で開くときに、画面が止まる時間
+    @Test(arguments: [60, 1000, 4000], [false, true]) func openingTime(count: Int, hasAnswer: Bool) async throws {
+        let rig = try await R2Rig(count)
+        defer { rig.dock.removeFromScreen() }
+        for id in 1...30 { rig.show(id, after: count - 1 - (31 - id) * (count / 60), mid) }
+        for i in 0..<3 {
+            if hasAnswer { rig.answers.reading = 30 }
+            let start = CACurrentMediaTime()
+            rig.dock.setPinned(true)
+            let sync = CACurrentMediaTime() - start
+            var worst = 0.0, last = CACurrentMediaTime()
+            while last - start < 0.6 { try await Task.sleep(for: .milliseconds(1)); let now = CACurrentMediaTime(); worst = max(worst, now - last); last = now }
+            print("OPEN count=\(count) answer=\(hasAnswer) #\(i) sync=\(Int(sync * 1000))ms worst=\(Int(worst * 1000))ms")
+            try await rig.settle(0.2)
+            rig.answers.reading = nil
+            try await rig.close()
+            try await Task.sleep(for: .milliseconds(200))
+        }
+    }
+
+    /// 載せる・離すを速く繰り返し、押して書き始め、消す
+    @Test(arguments: [0, 5], [800.0, 260]) func pointerFlicker(distance: Int, visible: Double) async throws {
+        let rig = try await R2Rig(visible: visible)
+        defer { rig.dock.removeFromScreen() }
+        try await rig.open()
+        rig.show(1, after: 58 - distance, mid)
+        rig.answers.reading = 1
+        try await rig.settle(0.8)
+        let before = rig.bubbles.first?.upperBound ?? -1
+        var tops: [CGFloat] = []
+        let watch = Task { @MainActor in try await eachFrame(for: 1.6) { tops.append(rig.bubbles.first?.upperBound ?? -1) } }
+        for i in 0..<12 {
+            rig.bench.point(rig.dock, at: i % 2 == 0 ? CGPoint(x: rig.window.midX, y: rig.window.maxY - 3) : CGPoint(x: -29280, y: -29900))
+            try await Task.sleep(for: .milliseconds(110))
+        }
+        try await watch.value
+        #expect(tops.allSatisfy { abs($0 - before) < 0.6 }, "\(before) \(Set(tops))")
+    }
+
+    /// 頼んだ答えに譲られた、一度も見せていない相手の質問への答え
+    @Test func neverShownOlder() async throws {
+        let rig = try await R2Rig(real: true)
+        defer { rig.dock.removeFromScreen() }
+        try await rig.open()
+        try await rig.ask(0, row: 55); try await rig.ask(1, row: 57)
+        rig.reply(0, "一つ目です。"); try await rig.settle(0.5)
+        rig.reply(1, "二つ目です。"); try await rig.settle(0.5)
+        rig.stage!.cues.ask("三つ目")
+        try await rig.stage!.sent(3)
+        rig.reply(2, "三つ目です。"); try await rig.settle(0.6)
+        var seen: [Int?] = []
+        for _ in 0..<4 { seen.append(rig.answers.reading.flatMap { id in rig.answers.chat.firstIndex { $0.id == id } }); try await rig.pass(21); try await rig.settle(0.4) }
+        print("NEVERSHOWN \(seen)")
+    }
+}

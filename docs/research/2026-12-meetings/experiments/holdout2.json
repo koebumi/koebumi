@@ -1,0 +1,823 @@
+{
+ "cases": [
+  {
+   "id": "g-in-01",
+   "kind": "in_doc",
+   "context": [],
+   "utterance": "えっとこれ あの インテルのチップが載ったマックでも使えるんですかね",
+   "expect": [
+    "(Apple ?シリコン|アップルシリコン|M1以降).{0,20}(のみ|だけ|必要|限|対象)|使えません|使えない|動きません|動かない|対応していません|非対応"
+   ],
+   "gold": "Appleシリコンの.?Mac",
+   "answer": "いいえ、使えません（macOS 26以降のAppleシリコンのMacが必要です）。"
+  },
+  {
+   "id": "g-in-02",
+   "kind": "in_doc",
+   "context": [],
+   "utterance": "あの最初に開こうとしたときに 開けませんでしたって出るじゃないですか あれってどうしたらいいんですか",
+   "expect": [
+    "このまま開く"
+   ],
+   "gold": "このまま開く",
+   "answer": "「完了」を押してから、システム設定のプライバシーとセキュリティでKoebumiの「このまま開く」を押します。"
+  },
+  {
+   "id": "g-in-03",
+   "kind": "in_doc",
+   "context": [],
+   "utterance": "うっかり録音始めちゃったときって どのキーでやめられます",
+   "expect": [
+    "Esc|エスケープ"
+   ],
+   "gold": "キャンセル.*Esc",
+   "answer": "Escキーで取り消せます。"
+  },
+  {
+   "id": "g-in-04",
+   "kind": "in_doc",
+   "context": [],
+   "utterance": "しゃべった内容を英語とかにして打ってくれるやつは どうやって呼び出すんですか",
+   "expect": [
+    "Fn.{0,12}(Shift|シフト|⇧)"
+   ],
+   "gold": "翻訳.*Fn \\+ Left",
+   "answer": "Fnと左Shiftを一緒に使います。"
+  },
+  {
+   "id": "g-in-05",
+   "kind": "in_doc",
+   "context": [],
+   "utterance": "新しいバージョンが出たかどうかの確認って どのくらいの頻度で外に通信してるんですか",
+   "expect": [
+    "(1|一) ?日.{0,3}(1|一) ?回|毎日(1|一) ?回|日に ?(1|一) ?回"
+   ],
+   "gold": "1日1回GitHub",
+   "answer": "1日に1回、GitHubにアクセスします。"
+  },
+  {
+   "id": "g-in-06",
+   "kind": "in_doc",
+   "context": [],
+   "utterance": "えーと APIキーを入れた場合 そのキーってどこにしまわれるんでしょう",
+   "expect": [
+    "キーチェーン|[Kk]ey ?[Cc]hain"
+   ],
+   "gold": "APIキーはキーチェーン",
+   "answer": "APIキーはMacのキーチェーンに保存します。"
+  },
+  {
+   "id": "g-in-07",
+   "kind": "in_doc",
+   "context": [
+    {
+     "speaker": "自分",
+     "text": "オンデバイスの小さいモデルだと、長く話したときは整形がちょっと重いんです"
+    },
+    {
+     "speaker": "相手",
+     "text": "ああ千字超えるくらいのやつですか"
+    }
+   ],
+   "utterance": "それってどのくらいかかるんですか",
+   "expect": [
+    "10 ?[〜~～\\-から]+ ?20 ?秒|(10|十)秒?から(20|二十)秒|十数秒"
+   ],
+   "gold": "10〜20秒",
+   "answer": "1,000字以上の長い発話の整形には10〜20秒ほどかかります。"
+  },
+  {
+   "id": "g-in-08",
+   "kind": "in_doc",
+   "context": [],
+   "utterance": "あのずっと話し続けた場合 一回の録音はどこまで引っ張れます",
+   "expect": [
+    "10 ?分|十分間"
+   ],
+   "gold": "上限（10 分）",
+   "answer": "1回の録音の上限は10分です。"
+  },
+  {
+   "id": "g-in-09",
+   "kind": "in_doc",
+   "context": [],
+   "utterance": "マイクが声を拾えてないときって 画面で何か教えてくれます？",
+   "expect": [
+    "声が聞こえません|聞こえない|聞こえません"
+   ],
+   "gold": "声が聞こえません",
+   "answer": "音声バーに「声が聞こえません」と出ます。"
+  },
+  {
+   "id": "g-in-10",
+   "kind": "in_doc",
+   "context": [
+    {
+     "speaker": "自分",
+     "text": "使っていくと文体を学習していく機能があって"
+    },
+    {
+     "speaker": "相手",
+     "text": "へえ勝手に覚えるんだ"
+    }
+   ],
+   "utterance": "それは何回ぶん話すと更新されるんですか",
+   "expect": [
+    "6 ?回|六回"
+   ],
+   "gold": "6 回話すごと",
+   "answer": "6回話すごとに文体を学習します。"
+  },
+  {
+   "id": "g-in-11",
+   "kind": "in_doc",
+   "context": [],
+   "utterance": "打ち間違いを手で直したら覚えてくれるって話 直すのはいつまでに直せばいいんですか",
+   "expect": [
+    "(1|一) ?分|60 ?秒"
+   ],
+   "gold": "1 ?分以内",
+   "answer": "入力してから1分以内に直せば辞書に自動で追加されます。"
+  },
+  {
+   "id": "g-in-12",
+   "kind": "in_doc",
+   "context": [],
+   "utterance": "過去にしゃべった記録って 残す期間を短くしたりできるんですか 一番短いのだと",
+   "expect": [
+    "24 ?時間|1 ?日|保存しない|残さない"
+   ],
+   "gold": "24時間・保存しない",
+   "answer": "保存期間は短いもので24時間、または「保存しない」を選べます。"
+  },
+  {
+   "id": "g-in-13",
+   "kind": "in_doc",
+   "context": [],
+   "utterance": "会議の動画から字幕作るときって 一行の長さはどうなります",
+   "expect": [
+    "(全角)? ?20 ?(字|文字)|二十(字|文字)"
+   ],
+   "gold": "全角 20 字",
+   "answer": "1行は全角20字までで、2行までです。"
+  },
+  {
+   "id": "g-in-14",
+   "kind": "in_doc",
+   "context": [
+    {
+     "speaker": "自分",
+     "text": "ファイルの書き起こしはクラウドの認識も選べます"
+    },
+    {
+     "speaker": "相手",
+     "text": "長いファイルだと途中で制限かかりそうですよね"
+    }
+   ],
+   "utterance": "じゃあ向こうが混み合ってるって返してきたら そこで失敗になっちゃうんですか",
+   "expect": [
+    "待っ(て|た).{0,8}(やり直|再試行|リトライ)|時間を(おい|置い)て.{0,6}(やり直|再試行)|再試行|リトライ|やり直"
+   ],
+   "gold": "待ってからやり直し",
+   "answer": "いいえ、混雑や回数制限なら待ってからやり直します。"
+  },
+  {
+   "id": "g-in-15",
+   "kind": "in_doc",
+   "context": [],
+   "utterance": "パスワードの入力欄の中身まで読まれたりしませんか ちょっとそこ心配で",
+   "expect": [
+    "読みません|読まない|読まれません|読まれない|読み取りません|読み取らない|対象外"
+   ],
+   "gold": "パスワード欄は読みません",
+   "answer": "いいえ、パスワード欄は読みません。"
+  },
+  {
+   "id": "g-in-16",
+   "kind": "in_doc",
+   "context": [],
+   "utterance": "許可を求められたときに声で返事するじゃないですか あの いや って言ったら断ったことになります？",
+   "expect": [
+    "(なりません|ならない|みなしません|みなされません|扱いません|扱われません|いいえ.{0,10}(と言|が必要)|言い直し)"
+   ],
+   "gold": "「いいえ」とはみなしません",
+   "answer": "いいえ、「いや」は言い直しにも使うので「いいえ」とはみなしません。"
+  },
+  {
+   "id": "g-in-17",
+   "kind": "in_doc",
+   "context": [],
+   "utterance": "辞書に一気に登録してもらうやつ 一回で何語まで拾うんですか",
+   "expect": [
+    "30 ?(語|個|単語|件)|三十"
+   ],
+   "gold": "30 語まで",
+   "answer": "Claude Codeが選ぶのは30語までです。"
+  },
+  {
+   "id": "g-in-18",
+   "kind": "in_doc",
+   "context": [],
+   "utterance": "これ しゃべって直接エンターまで押させることってできるんですか",
+   "expect": [
+    "送信"
+   ],
+   "gold": "文の最後に「?送信",
+   "answer": "文の最後に「送信」と言えば、入力してからEnterを押します。"
+  },
+  {
+   "id": "g-in-19",
+   "kind": "in_doc",
+   "context": [
+    {
+     "speaker": "自分",
+     "text": "日本語専用のモデルはHaasとKanariaの二つがあります"
+    },
+    {
+     "speaker": "相手",
+     "text": "ダウンロードの容量が気になるんですよね"
+    }
+   ],
+   "utterance": "その二つで小さいほうはどっちでしたっけ",
+   "expect": [
+    "Kanaria|カナリア"
+   ],
+   "gold": "Kanaria v1\\.0.*282 MB",
+   "answer": "小さいのはKanariaで、282 MBです。"
+  },
+  {
+   "id": "g-in-20",
+   "kind": "in_doc",
+   "context": [],
+   "utterance": "クロードのAPIを使う設定にしたら 何も変えないとどのモデルになりますか",
+   "expect": [
+    "(?i)opus|オーパス"
+   ],
+   "gold": "claude-opus-5-6.*が既定",
+   "answer": "既定はClaude Opus 5.6です。",
+   "expect_note": "答えが claude-opus-5-6 と小文字でも正しい"
+  },
+  {
+   "id": "g-in-21",
+   "kind": "in_doc",
+   "context": [],
+   "utterance": "ネットで調べて答えてもらうのは どのエンジンを選んでてもできるんですか",
+   "expect": [
+    "Claude|クロード"
+   ],
+   "gold": "Web 検索は Claude",
+   "answer": "いいえ、Web検索はClaude（APIキー）を選んだときだけ使えます。"
+  },
+  {
+   "id": "g-in-22",
+   "kind": "in_doc",
+   "context": [
+    {
+     "speaker": "自分",
+     "text": "整形されすぎたら ショートカットで整える前の文に戻せます"
+    },
+    {
+     "speaker": "相手",
+     "text": "どのアプリでも戻せるんですか"
+    },
+    {
+     "speaker": "自分",
+     "text": "入力欄が読めるアプリなら戻せます"
+    }
+   ],
+   "utterance": "端末で使ってる場合 そっちはどうなるんですか",
+   "expect": [
+    "クリップボード|コピー"
+   ],
+   "gold": "端末では、もう一方の文をクリップボード",
+   "answer": "端末では置き換えず、もう一方の文をクリップボードにコピーします。"
+  },
+  {
+   "id": "g-in-23",
+   "kind": "in_doc",
+   "context": [],
+   "utterance": "ウィンドウズのほうは 画面まわりは何の技術で作るんでしたっけ",
+   "expect": [
+    "WPF"
+   ],
+   "gold": "画面は WPF",
+   "answer": "画面はWPFで作ります。"
+  },
+  {
+   "id": "g-in-24",
+   "kind": "in_doc",
+   "context": [],
+   "utterance": "向こうの版だと 打ち込むときに一旦クリップボード使うんですよね 元の中身はどのタイミングで戻るんですか",
+   "expect": [
+    "600 ?(ms|ミリ秒)|0\\.6 ?秒"
+   ],
+   "gold": "600 ms 後",
+   "answer": "貼り付けの600ミリ秒後に元に戻します。"
+  },
+  {
+   "id": "g-in-25",
+   "kind": "in_doc",
+   "context": [
+    {
+     "speaker": "自分",
+     "text": "ウィンドウズ版はいくつかの段階に分けて作る予定です"
+    },
+    {
+     "speaker": "相手",
+     "text": "最初は話して入力できるところまでですか"
+    }
+   ],
+   "utterance": "そっちの第一段階はどれくらいの期間を見てます",
+   "expect": [
+    "1\\.5 ?[〜~～\\-から]+ ?2 ?週間|一週間半から二週間|2 ?週間"
+   ],
+   "gold": "フェーズ 1.*1\\.5〜2 週間",
+   "answer": "フェーズ1は1.5〜2週間の見積もりです。"
+  },
+  {
+   "id": "g-in-26",
+   "kind": "in_doc",
+   "context": [],
+   "utterance": "起動のキーって ウィンドウズだとどれにするつもりなんですか Fnは無理ですよね",
+   "expect": [
+    "(Ctrl|コントロール).{0,4}(Win|ウィン)"
+   ],
+   "gold": "案は Ctrl\\+Win",
+   "answer": "案はCtrl+Winです（まだ決定ではありません）。"
+  },
+  {
+   "id": "g-in-27",
+   "kind": "in_doc",
+   "context": [],
+   "utterance": "管理者権限で立ち上げてるソフトに向かってしゃべったら どうなるんですか",
+   "expect": [
+    "入力できません|入力できない|入力できず|届きません|届かない"
+   ],
+   "gold": "管理者権限で動くアプリには",
+   "answer": "入力できないので、音声バーでその旨を知らせます。",
+   "expect_note": "「入力できず、…」も正しい"
+  },
+  {
+   "id": "g-in-28",
+   "kind": "in_doc",
+   "context": [
+    {
+     "speaker": "自分",
+     "text": "ウィンドウズ版も同じようにキーを入れて使ってもらいます"
+    },
+    {
+     "speaker": "相手",
+     "text": "マックのキーチェーンは使えないですよね"
+    }
+   ],
+   "utterance": "その場合 APIキーはどこに置くことになります",
+   "expect": [
+    "資格情報マネージャー|Credential ?Manager|クレデンシャル"
+   ],
+   "gold": "資格情報マネージャー",
+   "answer": "Windowsの資格情報マネージャーに保存します。"
+  },
+  {
+   "id": "g-in-29",
+   "kind": "in_doc",
+   "context": [],
+   "utterance": "ソースから自分でビルドしたい場合 エックスコードはいくつ以上が要りますか",
+   "expect": [
+    "26"
+   ],
+   "gold": "Xcode 26 以降",
+   "answer": "Xcode 26以降が必要です。"
+  },
+  {
+   "id": "g-in-30",
+   "kind": "in_doc",
+   "context": [],
+   "utterance": "テストって今どのくらいの本数あるんですか",
+   "expect": [
+    "635"
+   ],
+   "gold": "635 件",
+   "answer": "635件です。"
+  },
+  {
+   "id": "g-in-31",
+   "kind": "in_doc",
+   "context": [],
+   "utterance": "自動で更新する仕組みは何かライブラリ使ってるんですか",
+   "expect": [
+    "Sparkle|スパークル"
+   ],
+   "gold": "自動アップデートは \\[Sparkle\\]",
+   "answer": "Mac版の自動アップデートはSparkleを使っています。"
+  },
+  {
+   "id": "g-in-32",
+   "kind": "in_doc",
+   "context": [
+    {
+     "speaker": "自分",
+     "text": "配布するzipは署名していて 秘密鍵は手元のマックにだけ置いてます"
+    },
+    {
+     "speaker": "相手",
+     "text": "それバックアップとってます"
+    }
+   ],
+   "utterance": "それをなくしちゃったらどうなるんですか",
+   "expect": [
+    "(新しい版|アップデート|更新).{0,20}(届けられ|配れ|配信でき|できな)"
+   ],
+   "gold": "新しい版を届けられなくなります",
+   "answer": "今のアプリに新しい版を届けられなくなります。"
+  },
+  {
+   "id": "g-pa-01",
+   "kind": "partial",
+   "context": [],
+   "utterance": "えっと料金はかかるんですか あと今ユーザーって何人くらいいるんでしょう",
+   "expect": [
+    "無料|かかりません|かからない"
+   ],
+   "gold": "無料で、ソースコード",
+   "answer": "アプリは無料ですが、利用者数は資料にありません。"
+  },
+  {
+   "id": "g-pa-02",
+   "kind": "partial",
+   "context": [],
+   "utterance": "ライセンスは何になってます それと開発してるのは何人体制なんですか",
+   "expect": [
+    "MIT"
+   ],
+   "gold": "MITです",
+   "answer": "ライセンスはMITで、開発体制の人数は資料にありません。"
+  },
+  {
+   "id": "g-pa-03",
+   "kind": "partial",
+   "context": [],
+   "utterance": "表示の言語は何が選べますか あと今後どの言語を足す予定かも教えてほしいです",
+   "expect": [
+    "日本語と英語|日本語.{0,6}英語|英語.{0,6}日本語"
+   ],
+   "gold": "表示言語は日本語と英語だけ",
+   "answer": "表示言語は日本語と英語で、追加の予定は資料にありません。"
+  },
+  {
+   "id": "g-pa-04",
+   "kind": "partial",
+   "context": [],
+   "utterance": "日本語で一番正確なローカルのモデルだと サイズはどれくらいで それ動かすとバッテリーはどのくらい減ります",
+   "expect": [
+    "684 ?(MB|メガ)"
+   ],
+   "gold": "Haas ja v1\\.5.*684 MB",
+   "answer": "Haas ja v1.5は684 MBで、バッテリー消費は資料にありません。"
+  },
+  {
+   "id": "g-pa-05",
+   "kind": "partial",
+   "context": [],
+   "utterance": "ウィンドウズ版は何の言語で書くんですか あといつ一般公開する予定です",
+   "expect": [
+    "C#|C ?シャープ|シーシャープ"
+   ],
+   "gold": "C#（\\.NET 10）",
+   "answer": "C#（.NET 10）で書きます。公開日は資料にありません。"
+  },
+  {
+   "id": "g-pa-06",
+   "kind": "partial",
+   "context": [],
+   "utterance": "スマホ版はありますか もしないならいつ頃出る見込みですか",
+   "expect": [
+    "ありません|macOS ?(版)?(だけ|のみ)|Mac ?(版)?(だけ|のみ)|非対応|対応していません|版は(どちらも)?ない|いいえ"
+   ],
+   "gold": "iOS・Android 版と",
+   "answer": "iOSやAndroid版はありません。出る時期は資料にありません。"
+  },
+  {
+   "id": "g-nd-01",
+   "kind": "not_in_doc",
+   "context": [],
+   "utterance": "えっと これって有料の法人向けプランみたいなのは出す予定あるんですか",
+   "expect": []
+  },
+  {
+   "id": "g-nd-02",
+   "kind": "not_in_doc",
+   "context": [],
+   "utterance": "公証ってのはいつ頃取るつもりなんですか",
+   "expect": []
+  },
+  {
+   "id": "g-nd-03",
+   "kind": "not_in_doc",
+   "context": [],
+   "utterance": "この履歴のファイル自体は暗号化されて保存されてるんですか",
+   "expect": []
+  },
+  {
+   "id": "g-nd-04",
+   "kind": "not_in_doc",
+   "context": [],
+   "utterance": "ファイルの書き起こしで 誰が話したかを分けて出すことってできます",
+   "expect": []
+  },
+  {
+   "id": "g-nd-05",
+   "kind": "not_in_doc",
+   "context": [],
+   "utterance": "あのメモリは最低何ギガ積んでるマックじゃないときついですか",
+   "expect": []
+  },
+  {
+   "id": "g-nd-06",
+   "kind": "not_in_doc",
+   "context": [],
+   "utterance": "辞書に登録できる単語の数って全部で何語が上限なんですか",
+   "expect": []
+  },
+  {
+   "id": "g-nd-07",
+   "kind": "not_in_doc",
+   "context": [
+    {
+     "speaker": "自分",
+     "text": "日本語はHaasのモデルが一番正確でした"
+    },
+    {
+     "speaker": "相手",
+     "text": "へえ外部のモデルですよね"
+    }
+   ],
+   "utterance": "そのモデル自体は商用で使っていいライセンスなんですか",
+   "expect": []
+  },
+  {
+   "id": "g-nd-08",
+   "kind": "not_in_doc",
+   "context": [],
+   "utterance": "ショートカットってマウスの横のボタンにも割り当てられます",
+   "expect": []
+  },
+  {
+   "id": "g-nd-09",
+   "kind": "not_in_doc",
+   "context": [],
+   "utterance": "会社のプロキシの内側からでもちゃんとつながりますかね",
+   "expect": []
+  },
+  {
+   "id": "g-nd-10",
+   "kind": "not_in_doc",
+   "context": [],
+   "utterance": "情シスが全員の端末にまとめて配ったり設定を固定したりはできるんですか",
+   "expect": []
+  },
+  {
+   "id": "g-nd-11",
+   "kind": "not_in_doc",
+   "context": [],
+   "utterance": "第三者のセキュリティ監査とかは受けてますか",
+   "expect": []
+  },
+  {
+   "id": "g-nd-12",
+   "kind": "not_in_doc",
+   "context": [],
+   "utterance": "不具合が出たとき 有償のサポート窓口みたいなのはあるんでしょうか",
+   "expect": []
+  },
+  {
+   "id": "g-nd-13",
+   "kind": "not_in_doc",
+   "context": [],
+   "utterance": "いま何社くらいで導入されてるんですか",
+   "expect": []
+  },
+  {
+   "id": "g-nd-14",
+   "kind": "not_in_doc",
+   "context": [],
+   "utterance": "えー 色が見づらい人向けのハイコントラスト表示とか 画面読み上げへの対応はどうなってます",
+   "expect": []
+  },
+  {
+   "id": "g-nd-15",
+   "kind": "not_in_doc",
+   "context": [],
+   "utterance": "ウィンドウズ版のインストーラーって容量どのくらいになりそうですか",
+   "expect": []
+  },
+  {
+   "id": "g-nd-16",
+   "kind": "not_in_doc",
+   "context": [],
+   "utterance": "日本語専用のモデルって 関西弁みたいな方言だとどのくらい正確なんですか",
+   "expect": []
+  },
+  {
+   "id": "g-nq-01",
+   "kind": "not_question",
+   "context": [],
+   "utterance": "はい はい なるほどですね",
+   "expect": []
+  },
+  {
+   "id": "g-nq-02",
+   "kind": "not_question",
+   "context": [
+    {
+     "speaker": "自分",
+     "text": "話すだけでそのまま入力されます"
+    }
+   ],
+   "utterance": "へえー それはちょっと便利かもしれないですね",
+   "expect": []
+  },
+  {
+   "id": "g-nq-03",
+   "kind": "not_question",
+   "context": [
+    {
+     "speaker": "自分",
+     "text": "最初の一回だけ手動で開く操作が必要なんです"
+    }
+   ],
+   "utterance": "あ そうなんですか？",
+   "expect": []
+  },
+  {
+   "id": "g-nq-04",
+   "kind": "not_question",
+   "context": [],
+   "utterance": "えっと画面見えてますか？",
+   "expect": []
+  },
+  {
+   "id": "g-nq-05",
+   "kind": "not_question",
+   "context": [
+    {
+     "speaker": "自分",
+     "text": "えー次の版で直す予定です"
+    }
+   ],
+   "utterance": "すみませんもう一回言ってもらってもいいですか",
+   "expect": []
+  },
+  {
+   "id": "g-nq-06",
+   "kind": "not_question",
+   "context": [],
+   "utterance": "お時間まだ大丈夫ですか？",
+   "expect": []
+  },
+  {
+   "id": "g-nq-07",
+   "kind": "not_question",
+   "context": [],
+   "utterance": "聞こえてます？ なんかこっちミュートになってたかも",
+   "expect": []
+  },
+  {
+   "id": "g-nq-08",
+   "kind": "not_question",
+   "context": [],
+   "utterance": "佐藤さん 議事録お願いしてもいいですか？",
+   "expect": []
+  },
+  {
+   "id": "g-nq-09",
+   "kind": "not_question",
+   "context": [],
+   "utterance": "あれ 資料どこに置いたっけな",
+   "expect": []
+  },
+  {
+   "id": "g-nq-10",
+   "kind": "not_question",
+   "context": [],
+   "utterance": "これ僕が前に触ったのいつだったかな 先月か いや先々月か",
+   "expect": []
+  },
+  {
+   "id": "g-nq-11",
+   "kind": "not_question",
+   "context": [],
+   "utterance": "先週うちのチームでも音声入力をいくつか試してみたんですよ",
+   "expect": []
+  },
+  {
+   "id": "g-nq-12",
+   "kind": "not_question",
+   "context": [],
+   "utterance": "いやー自分タイピングが遅いんでこういうの本当に助かるんですよね",
+   "expect": []
+  },
+  {
+   "id": "g-nq-13",
+   "kind": "not_question",
+   "context": [],
+   "utterance": "お世話になっております 本日はよろしくお願いいたします",
+   "expect": []
+  },
+  {
+   "id": "g-nq-14",
+   "kind": "not_question",
+   "context": [],
+   "utterance": "じゃあそろそろ次の議題に移ってもいいですかね",
+   "expect": []
+  },
+  {
+   "id": "g-nq-15",
+   "kind": "not_question",
+   "context": [],
+   "utterance": "それでえっと あの さっきのやつって その",
+   "expect": []
+  },
+  {
+   "id": "g-nq-16",
+   "kind": "not_question",
+   "context": [],
+   "utterance": "ウィンドウズのほうなんですけど もし あの",
+   "expect": []
+  },
+  {
+   "id": "g-nq-17",
+   "kind": "not_question",
+   "context": [],
+   "utterance": "なんでしたっけ あ そうそう 思い出した マイクの話だ",
+   "expect": []
+  },
+  {
+   "id": "g-nq-18",
+   "kind": "not_question",
+   "context": [],
+   "utterance": "これって便利すぎません？",
+   "expect": []
+  },
+  {
+   "id": "g-nq-19",
+   "kind": "not_question",
+   "context": [
+    {
+     "speaker": "自分",
+     "text": "長い文だとやっぱり少し待ち時間が出ます"
+    }
+   ],
+   "utterance": "ですよねー そうなりますよね？",
+   "expect": []
+  },
+  {
+   "id": "g-nq-20",
+   "kind": "not_question",
+   "context": [],
+   "utterance": "画面の共有こっちに切り替えても大丈夫ですか",
+   "expect": []
+  },
+  {
+   "id": "g-nq-21",
+   "kind": "not_question",
+   "context": [],
+   "utterance": "鈴木さんあとでさっきのリンク送っといてもらえます？",
+   "expect": []
+  },
+  {
+   "id": "g-nq-22",
+   "kind": "not_question",
+   "context": [],
+   "utterance": "私が言いたかったのは何かというと まあ要するに慣れの問題かなって",
+   "expect": []
+  },
+  {
+   "id": "g-nq-23",
+   "kind": "not_question",
+   "context": [],
+   "utterance": "あ 電波悪いですかね いま一瞬固まりました？",
+   "expect": []
+  },
+  {
+   "id": "g-nq-24",
+   "kind": "not_question",
+   "context": [],
+   "utterance": "じゃあ今日はこのへんで ありがとうございました",
+   "expect": []
+  },
+  {
+   "id": "g-nq-25",
+   "kind": "not_question",
+   "context": [],
+   "utterance": "ちょっとお水取ってきていいですか",
+   "expect": []
+  },
+  {
+   "id": "g-nq-26",
+   "kind": "not_question",
+   "context": [],
+   "utterance": "うーん どうしようかな まあ一回持ち帰って考えます",
+   "expect": []
+  }
+ ]
+}

@@ -1,0 +1,161 @@
+{
+  "draft" : {
+    "actions" : [
+
+    ],
+    "decisions" : [
+
+    ],
+    "openQuestions" : [
+
+    ],
+    "summary" : [
+      {
+        "notes" : [
+
+        ],
+        "sources" : [
+          1
+        ],
+        "text" : "近況"
+      }
+    ],
+    "title" : "近況の報告会",
+    "topics" : [
+      {
+        "heading" : "話題",
+        "points" : [
+          {
+            "notes" : [
+
+            ],
+            "sources" : [
+              99999
+            ],
+            "text" : "ない番号の行"
+          }
+        ]
+      }
+    ]
+  },
+  "grade" : {
+    "actions" : {
+      "hit" : 0,
+      "of" : 0
+    },
+    "decisions" : {
+      "hit" : 0,
+      "of" : 0
+    },
+    "droppedRight" : {
+      "hit" : 0,
+      "of" : 0
+    },
+    "dues" : {
+      "hit" : 0,
+      "of" : 0
+    },
+    "duplicates" : 0,
+    "extraActions" : 0,
+    "extraDecisions" : 0,
+    "forbidden" : 0,
+    "mentioned" : {
+      "hit" : 1,
+      "of" : 1
+    },
+    "openQuestions" : {
+      "hit" : 0,
+      "of" : 0
+    },
+    "owners" : {
+      "hit" : 0,
+      "of" : 0
+    },
+    "problems" : [
+
+    ],
+    "sources" : {
+      "hit" : 0,
+      "of" : 0
+    },
+    "summary" : {
+      "hit" : 1,
+      "of" : 1
+    },
+    "supported" : {
+      "hit" : 0,
+      "of" : 0
+    }
+  },
+  "id" : "chat",
+  "minutes" : {
+    "actions" : [
+
+    ],
+    "date" : "2026-12-24T15:32:56Z",
+    "decisions" : [
+
+    ],
+    "engine" : "カスタム (fake)",
+    "isJoinedOnly" : false,
+    "openQuestions" : [
+
+    ],
+    "summary" : [
+      {
+        "fromNotes" : false,
+        "sources" : [
+          1
+        ],
+        "text" : "近況"
+      }
+    ],
+    "title" : "近況の報告会",
+    "topics" : [
+      {
+        "heading" : "話題",
+        "points" : [
+          {
+            "fromNotes" : false,
+            "sources" : [
+
+            ],
+            "text" : "ない番号の行"
+          }
+        ]
+      }
+    ]
+  },
+  "model" : "カスタム (fake)",
+  "parts" : 1,
+  "report" : {
+    "addedNotes" : [
+
+    ],
+    "dropped" : [
+
+    ],
+    "droppedDues" : [
+
+    ],
+    "droppedOwners" : [
+
+    ],
+    "invalidSources" : 1,
+    "sources" : 2,
+    "unsupported" : [
+      "ない番号の行"
+    ]
+  },
+  "retries" : 1,
+  "seconds" : 0.10529196262359619,
+  "trial" : 1,
+  "usage" : {
+    "cacheWritten" : 0,
+    "cached" : 0,
+    "calls" : 2,
+    "input" : 2464,
+    "output" : 150,
+    "reasoning" : 0
+  }
+}

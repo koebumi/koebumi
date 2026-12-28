@@ -1,0 +1,22 @@
+import CoreAudio
+import Foundation
+let sys = AudioObjectID(kAudioObjectSystemObject)
+func ids(_ o: AudioObjectID, _ s: AudioObjectPropertySelector, _ sc: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal) -> (OSStatus, [AudioObjectID]) {
+  var a = AudioObjectPropertyAddress(mSelector: s, mScope: sc, mElement: kAudioObjectPropertyElementMain), n = UInt32(0)
+  let e = AudioObjectGetPropertyDataSize(o, &a, 0, nil, &n); guard e == noErr else { return (e, []) }
+  var v = [AudioObjectID](repeating: 0, count: Int(n) / 4); let e2 = AudioObjectGetPropertyData(o, &a, 0, nil, &n, &v); return (e2, Array(v.prefix(Int(n) / 4)))
+}
+func u32(_ o: AudioObjectID, _ s: AudioObjectPropertySelector) -> String {
+  var a = AudioObjectPropertyAddress(mSelector: s, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain), n = UInt32(4), v = UInt32(0)
+  let e = AudioObjectGetPropertyData(o, &a, 0, nil, &n, &v); return e == noErr ? "\(v)" : "error \(e)"
+}
+func fourcc(_ s: String) -> String { UInt32(s).map { v in String([24,16,8,0].map { Character(UnicodeScalar(UInt8((v >> $0) & 255))) }) } ?? s }
+let target = CommandLine.arguments[1]
+for p in ids(sys, kAudioHardwarePropertyProcessObjectList).1 where u32(p, kAudioProcessPropertyPID) == target {
+  print("running output", u32(p, kAudioProcessPropertyIsRunningOutput))
+  let d = ids(p, kAudioProcessPropertyDevices, kAudioObjectPropertyScopeOutput); print("devices", d)
+  for x in d.1 {
+    print(" device", x, "transport", fourcc(u32(x, kAudioDevicePropertyTransportType)), "class", fourcc(u32(x, kAudioObjectPropertyClass)))
+    print("  active sub", ids(x, kAudioAggregateDevicePropertyActiveSubDeviceList))
+  }
+}

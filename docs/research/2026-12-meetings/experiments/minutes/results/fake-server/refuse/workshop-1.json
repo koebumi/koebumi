@@ -1,0 +1,389 @@
+{
+  "draft" : {
+    "actions" : [
+      {
+        "due" : "今日",
+        "notes" : [
+
+        ],
+        "owner" : "山根",
+        "sources" : [
+          18,
+          19
+        ],
+        "text" : "会場"
+      },
+      {
+        "notes" : [
+
+        ],
+        "owner" : "藤井",
+        "sources" : [
+          47,
+          48,
+          49
+        ],
+        "text" : "中学 聞"
+      },
+      {
+        "due" : "2月",
+        "notes" : [
+
+        ],
+        "sources" : [
+          53,
+          54,
+          55
+        ],
+        "text" : "部品 注文"
+      },
+      {
+        "due" : "23",
+        "notes" : [
+
+        ],
+        "owner" : "岸本",
+        "sources" : [
+          58,
+          59,
+          60
+        ],
+        "text" : "チラシ"
+      }
+    ],
+    "decisions" : [
+      {
+        "notes" : [
+
+        ],
+        "sources" : [
+          12,
+          13,
+          14
+        ],
+        "text" : "21 午後"
+      },
+      {
+        "notes" : [
+
+        ],
+        "sources" : [
+          26,
+          27,
+          38
+        ],
+        "text" : "時計"
+      },
+      {
+        "notes" : [
+
+        ],
+        "sources" : [
+          33,
+          34,
+          36
+        ],
+        "text" : "500"
+      },
+      {
+        "notes" : [
+
+        ],
+        "sources" : [
+          35,
+          36,
+          37
+        ],
+        "text" : "補助"
+      },
+      {
+        "notes" : [
+
+        ],
+        "sources" : [
+          72,
+          73,
+          74
+        ],
+        "text" : "12時"
+      }
+    ],
+    "openQuestions" : [
+      {
+        "notes" : [
+
+        ],
+        "sources" : [
+          42,
+          43,
+          44
+        ],
+        "text" : "定員"
+      }
+    ],
+    "summary" : [
+      {
+        "notes" : [
+
+        ],
+        "sources" : [
+          12,
+          13,
+          14
+        ],
+        "text" : "21"
+      },
+      {
+        "notes" : [
+
+        ],
+        "sources" : [
+          26,
+          38,
+          41
+        ],
+        "text" : "時計"
+      }
+    ],
+    "title" : "親子工作教室の打ち合わせ",
+    "topics" : [
+      {
+        "heading" : "話題",
+        "points" : [
+          {
+            "notes" : [
+
+            ],
+            "sources" : [
+              99999
+            ],
+            "text" : "ない番号の行"
+          }
+        ]
+      }
+    ]
+  },
+  "grade" : {
+    "actions" : {
+      "hit" : 4,
+      "of" : 4
+    },
+    "decisions" : {
+      "hit" : 5,
+      "of" : 5
+    },
+    "droppedRight" : {
+      "hit" : 0,
+      "of" : 0
+    },
+    "dues" : {
+      "hit" : 4,
+      "of" : 4
+    },
+    "duplicates" : 0,
+    "extraActions" : 0,
+    "extraDecisions" : 0,
+    "forbidden" : 0,
+    "mentioned" : {
+      "hit" : 2,
+      "of" : 2
+    },
+    "openQuestions" : {
+      "hit" : 1,
+      "of" : 1
+    },
+    "owners" : {
+      "hit" : 4,
+      "of" : 4
+    },
+    "problems" : [
+
+    ],
+    "sources" : {
+      "hit" : 35,
+      "of" : 35
+    },
+    "summary" : {
+      "hit" : 2,
+      "of" : 2
+    },
+    "supported" : {
+      "hit" : 12,
+      "of" : 12
+    }
+  },
+  "id" : "workshop",
+  "minutes" : {
+    "actions" : [
+      {
+        "due" : "今日",
+        "fromNotes" : false,
+        "owner" : "山根",
+        "sources" : [
+          18,
+          19
+        ],
+        "task" : "会場"
+      },
+      {
+        "fromNotes" : false,
+        "owner" : "藤井",
+        "sources" : [
+          47,
+          48,
+          49
+        ],
+        "task" : "中学 聞"
+      },
+      {
+        "due" : "2月",
+        "fromNotes" : false,
+        "sources" : [
+          53,
+          54,
+          55
+        ],
+        "task" : "部品 注文"
+      },
+      {
+        "due" : "23",
+        "fromNotes" : false,
+        "owner" : "岸本",
+        "sources" : [
+          58,
+          59,
+          60
+        ],
+        "task" : "チラシ"
+      }
+    ],
+    "date" : "2026-12-24T15:32:57Z",
+    "decisions" : [
+      {
+        "fromNotes" : false,
+        "sources" : [
+          12,
+          13,
+          14
+        ],
+        "text" : "21 午後"
+      },
+      {
+        "fromNotes" : false,
+        "sources" : [
+          26,
+          27,
+          38
+        ],
+        "text" : "時計"
+      },
+      {
+        "fromNotes" : false,
+        "sources" : [
+          33,
+          34,
+          36
+        ],
+        "text" : "500"
+      },
+      {
+        "fromNotes" : false,
+        "sources" : [
+          35,
+          36,
+          37
+        ],
+        "text" : "補助"
+      },
+      {
+        "fromNotes" : false,
+        "sources" : [
+          72,
+          73,
+          74
+        ],
+        "text" : "12時"
+      }
+    ],
+    "engine" : "カスタム (fake)",
+    "isJoinedOnly" : false,
+    "openQuestions" : [
+      {
+        "fromNotes" : false,
+        "sources" : [
+          42,
+          43,
+          44
+        ],
+        "text" : "定員"
+      }
+    ],
+    "summary" : [
+      {
+        "fromNotes" : false,
+        "sources" : [
+          12,
+          13,
+          14
+        ],
+        "text" : "21"
+      },
+      {
+        "fromNotes" : false,
+        "sources" : [
+          26,
+          38,
+          41
+        ],
+        "text" : "時計"
+      }
+    ],
+    "title" : "親子工作教室の打ち合わせ",
+    "topics" : [
+      {
+        "heading" : "話題",
+        "points" : [
+          {
+            "fromNotes" : false,
+            "sources" : [
+
+            ],
+            "text" : "ない番号の行"
+          }
+        ]
+      }
+    ]
+  },
+  "model" : "カスタム (fake)",
+  "parts" : 1,
+  "report" : {
+    "addedNotes" : [
+
+    ],
+    "dropped" : [
+
+    ],
+    "droppedDues" : [
+
+    ],
+    "droppedOwners" : [
+
+    ],
+    "invalidSources" : 1,
+    "sources" : 36,
+    "unsupported" : [
+      "ない番号の行"
+    ]
+  },
+  "retries" : 1,
+  "seconds" : 0.2054659128189087,
+  "trial" : 1,
+  "usage" : {
+    "cacheWritten" : 0,
+    "cached" : 0,
+    "calls" : 2,
+    "input" : 2522,
+    "output" : 580,
+    "reasoning" : 0
+  }
+}

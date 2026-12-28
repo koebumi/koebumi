@@ -1,0 +1,78 @@
+import Foundation
+import Testing
+@testable import Koebumi
+
+/// 2 回目のレビューの確かめ用。認識が返ってこないとき
+@MainActor @Suite(.serialized) struct ZReview2Listener {
+    private static let rate = AudioFileReader.sampleRate
+    private final class Gate: VoiceGate { func isVoice(_ chunk: [Float]) -> Bool { chunk.contains { abs($0) > 0.0005 } } }
+    private func silence(_ s: Double) -> [Float] { [Float](repeating: 0.0001, count: Int(s * Double(Self.rate))) }
+    private func voice(_ s: Double) -> [Float] { (0..<Int(s * Double(Self.rate))).map { $0 % 2 == 0 ? 0.1 : -0.1 } }
+
+    @MainActor private final class Bench {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("zreview2-\(UUID().uuidString)")
+        let me: MeetingTrackWriter, others: MeetingTrackWriter, turn = SectionTurn(), isHeld = Locked(true), running = Locked((now: 0, most: 0, all: 0))
+        init() throws {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            me = try MeetingTrackWriter(folder.appendingPathComponent("me.caf"))
+            others = try MeetingTrackWriter(folder.appendingPathComponent("others.caf"))
+        }
+        deinit { try? FileManager.default.removeItem(at: folder) }
+        func feed(_ mine: [Float], _ theirs: [Float]) throws {
+            try others.append(theirs, at: Double(others.track.count) / Double(AudioFileReader.sampleRate))
+            try me.append(mine, at: Double(me.track.count) / Double(AudioFileReader.sampleRate))
+        }
+        func listen(_ onHeard: @escaping (CueHeard) -> Void, _ onProblem: @escaping (String?) -> Void) throws -> CueListener {
+            var settings = AppSettings()
+            settings.sttProvider = .local
+            let isHeld = isHeld, running = running
+            return try CueListener(microphone: me.track, system: others.track, dependencies: .init(cues: { fatalError() }, engine: { _ in .local(.haas15, languages: ["ja-JP"], removesFillers: false) }, transcriber: { _, _ in
+                FileTranscriber(recognize: { _ in
+                    running.withLock { $0 = ($0.now + 1, max($0.most, $0.now + 1), $0.all + 1) }
+                    defer { running.withLock { $0.now -= 1 } }
+                    while isHeld.value { try? await Task.sleep(for: .milliseconds(2)) }
+                    return .text("発言")
+                })
+            }, makeGate: { Gate() }, tick: .milliseconds(2), recognizesWithin: 0.2), settings: { settings }, turn: turn, isDictating: { false },
+                                   now: { [unowned self] in Double(me.track.count) / Double(AudioFileReader.sampleRate) }, onHeard: onHeard, onProblem: onProblem)
+        }
+    }
+
+    /// 8: 返ってこない認識が残ったまま、オフとオンを繰り返す
+    @Test func p8_オフとオンを繰り返しても認識を重ねない() async throws {
+        let bench = try Bench(), stage = try await MeetingCuesTests.Stage()
+        stage.cues.begin(meeting: UUID(), kind: .online, listen: { try bench.listen($0, $1) })
+        await MeetingCuesTests.wait { stage.cues.preparation == .ready }
+        for count in 1...3 {
+            try bench.feed(silence(2), voice(1) + silence(1))
+            await MeetingCuesTests.wait(5) { bench.running.value.all == count }
+            stage.cues.setOn(false)
+            await MeetingCuesTests.wait(5) { !bench.turn.isBusy }
+            stage.cues.setOn(true)
+            await MeetingCuesTests.wait { stage.cues.preparation == .ready }
+        }
+        print("P8 同時に動いた認識=\(bench.running.value.most)")
+        #expect(bench.running.value.most == 1)
+        bench.isHeld.value = false
+        stage.cues.end()
+    }
+
+    /// 11: 時間切れの後で認識が返った。その後、だれも話さない
+    @Test func p11_遅れて返ったら聞き取れない印を消す() async throws {
+        let bench = try Bench(), stage = try await MeetingCuesTests.Stage()
+        stage.cues.begin(meeting: UUID(), kind: .online, listen: { try bench.listen($0, $1) })
+        await MeetingCuesTests.wait { stage.cues.preparation == .ready }
+        try bench.feed(silence(2), voice(1) + silence(1))
+        await MeetingCuesTests.wait(10) { stage.cues.hearingProblem != nil }
+        #expect(stage.cues.hearingProblem != nil)
+        bench.isHeld.value = false
+        await MeetingCuesTests.wait(5) { bench.running.value.now == 0 }
+        try await Task.sleep(for: .milliseconds(300))
+        print("P11 hearingProblem=\(stage.cues.hearingProblem ?? "-") needsAttention=\(stage.cues.needsAttention)")
+        #expect(stage.cues.hearingProblem == nil)
+        try bench.feed(silence(2), voice(1) + silence(1))
+        await MeetingCuesTests.wait(5) { stage.cues.hearingProblem == nil }
+        print("P11 次の発言の後=\(stage.cues.hearingProblem ?? "-")")
+        stage.cues.end()
+    }
+}

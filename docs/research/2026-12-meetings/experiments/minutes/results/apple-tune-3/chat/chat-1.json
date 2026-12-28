@@ -1,0 +1,344 @@
+{
+  "grade" : {
+    "actions" : {
+      "hit" : 0,
+      "of" : 0
+    },
+    "decisions" : {
+      "hit" : 0,
+      "of" : 0
+    },
+    "droppedRight" : {
+      "hit" : 0,
+      "of" : 0
+    },
+    "dues" : {
+      "hit" : 0,
+      "of" : 0
+    },
+    "duplicates" : 0,
+    "extraActions" : 4,
+    "extraDecisions" : 0,
+    "forbidden" : 0,
+    "mentioned" : {
+      "hit" : 1,
+      "of" : 1
+    },
+    "openQuestions" : {
+      "hit" : 0,
+      "of" : 0
+    },
+    "owners" : {
+      "hit" : 0,
+      "of" : 0
+    },
+    "problems" : [
+      "extra action: スロープを購入する (自分, —)",
+      "extra action: コーヒー豆の店を開く計画を進める (相手, —)",
+      "extra action: AIを使ってメールを書く (相手, —)",
+      "extra action: 議事録に未決定事項を決定事項として記載する (自分, —)"
+    ],
+    "sources" : {
+      "hit" : 0,
+      "of" : 0
+    },
+    "summary" : {
+      "hit" : 1,
+      "of" : 1
+    },
+    "supported" : {
+      "hit" : 0,
+      "of" : 0
+    }
+  },
+  "id" : "chat",
+  "minutes" : {
+    "actions" : [
+      {
+        "fromNotes" : false,
+        "owner" : "自分",
+        "sources" : [
+          17
+        ],
+        "task" : "スロープを購入する"
+      },
+      {
+        "fromNotes" : false,
+        "owner" : "相手",
+        "sources" : [
+          45
+        ],
+        "task" : "コーヒー豆の店を開く計画を進める"
+      },
+      {
+        "fromNotes" : false,
+        "owner" : "相手",
+        "sources" : [
+          49
+        ],
+        "task" : "AIを使ってメールを書く"
+      },
+      {
+        "fromNotes" : false,
+        "owner" : "自分",
+        "sources" : [
+          51
+        ],
+        "task" : "議事録に未決定事項を決定事項として記載する"
+      }
+    ],
+    "date" : "2026-12-24T14:09:48Z",
+    "decisions" : [
+
+    ],
+    "engine" : "Apple オンデバイス",
+    "isJoinedOnly" : false,
+    "openQuestions" : [
+      {
+        "fromNotes" : false,
+        "sources" : [
+          34,
+          35
+        ],
+        "text" : "山の旅行の計画は進めないことになった。"
+      },
+      {
+        "fromNotes" : false,
+        "sources" : [
+          37
+        ],
+        "text" : "春の旅行をみんなで行くかどうかは未定。"
+      },
+      {
+        "fromNotes" : false,
+        "sources" : [
+          45
+        ],
+        "text" : "秋山さんのコーヒー豆の店が実際に開くかどうかは不明。"
+      },
+      {
+        "fromNotes" : false,
+        "sources" : [
+          52
+        ],
+        "text" : "議事録に記載された「来月までに全員で対応する」という件は、実際に全員が対応するか不明。"
+      }
+    ],
+    "summary" : [
+      {
+        "fromNotes" : false,
+        "sources" : [
+          11
+        ],
+        "text" : "新しい職場での通勤が大変で、子どもの学校が一年後に卒業する予定だと話した。"
+      },
+      {
+        "fromNotes" : false,
+        "sources" : [
+          16
+        ],
+        "text" : "犬が階段を上れず、腰に負担がかかっていると話した。"
+      },
+      {
+        "fromNotes" : false,
+        "sources" : [
+          20,
+          23
+        ],
+        "text" : "物干しを洗濯物干しとして使っており、パンを焼く機械も所有していると話した。"
+      },
+      {
+        "fromNotes" : false,
+        "sources" : [
+          45
+        ],
+        "text" : "秋山さんがコーヒー豆の店を開く可能性があると話した。"
+      }
+    ],
+    "title" : "近況報告会",
+    "topics" : [
+      {
+        "heading" : "近況報告",
+        "points" : [
+          {
+            "fromNotes" : false,
+            "sources" : [
+              6
+            ],
+            "text" : "新しい職場での通勤が大変だと話した。"
+          },
+          {
+            "fromNotes" : false,
+            "sources" : [
+              11
+            ],
+            "text" : "子どもの学校が一年後に卒業する予定だと話した。"
+          },
+          {
+            "fromNotes" : false,
+            "sources" : [
+              16
+            ],
+            "text" : "犬が階段を上れず、腰に負担がかかっていると話した。"
+          },
+          {
+            "fromNotes" : false,
+            "sources" : [
+              31
+            ],
+            "text" : "物干しを洗濯物干しとして使っていると話した。"
+          }
+        ]
+      },
+      {
+        "heading" : "持ち物と趣味",
+        "points" : [
+          {
+            "fromNotes" : false,
+            "sources" : [
+              17
+            ],
+            "text" : "犬用のスロープを所有していると話した。"
+          },
+          {
+            "fromNotes" : false,
+            "sources" : [
+              23
+            ],
+            "text" : "パンを焼く機械を所有していると話した。"
+          },
+          {
+            "fromNotes" : false,
+            "sources" : [
+              45
+            ],
+            "text" : "コーヒー豆の店を開く計画があると話した。"
+          },
+          {
+            "fromNotes" : false,
+            "sources" : [
+              49,
+              52
+            ],
+            "text" : "AIを使ってメールを書いていると話した。"
+          }
+        ]
+      },
+      {
+        "heading" : "今後の予定",
+        "points" : [
+          {
+            "fromNotes" : false,
+            "sources" : [
+              34,
+              35
+            ],
+            "text" : "山の旅行を計画していたが、雨で二回断ったと話した。"
+          },
+          {
+            "fromNotes" : false,
+            "sources" : [
+              37
+            ],
+            "text" : "春にみんなで行きたいと話した。"
+          },
+          {
+            "fromNotes" : false,
+            "sources" : [
+              45
+            ],
+            "text" : "秋山さんがコーヒー豆の店を開く可能性があると話した。"
+          },
+          {
+            "fromNotes" : false,
+            "sources" : [
+              40
+            ],
+            "text" : "日程を決めるのに一か月かかったと話した。"
+          }
+        ]
+      },
+      {
+        "heading" : "議事録の作成",
+        "points" : [
+          {
+            "fromNotes" : false,
+            "sources" : [
+              51
+            ],
+            "text" : "議事録に未決定事項を決定事項として書いたと話した。"
+          },
+          {
+            "fromNotes" : false,
+            "sources" : [
+              52
+            ],
+            "text" : "来月までに全員で対応する旨が議事録に記載されていると話した。"
+          }
+        ]
+      },
+      {
+        "heading" : "行動",
+        "points" : [
+          {
+            "fromNotes" : false,
+            "sources" : [
+              17
+            ],
+            "text" : "スロープを購入したと話した。"
+          },
+          {
+            "fromNotes" : false,
+            "sources" : [
+              45
+            ],
+            "text" : "コーヒー豆の店を開く計画があると話した。"
+          },
+          {
+            "fromNotes" : false,
+            "sources" : [
+              49
+            ],
+            "text" : "AIを使ってメールを書くために使用していると話した。"
+          },
+          {
+            "fromNotes" : false,
+            "sources" : [
+              51
+            ],
+            "text" : "議事録に未決定事項を決定事項として書いたと話した。"
+          }
+        ]
+      }
+    ]
+  },
+  "model" : "Apple オンデバイス",
+  "parts" : 1,
+  "report" : {
+    "addedNotes" : [
+
+    ],
+    "droppedDues" : [
+
+    ],
+    "droppedOwners" : [
+
+    ],
+    "invalidSources" : 0,
+    "sources" : 60,
+    "unsupported" : [
+
+    ]
+  },
+  "retries" : 0,
+  "seconds" : 59.42526304721832,
+  "trial" : 1,
+  "usage" : {
+    "cacheWritten" : 0,
+    "cached" : 0,
+    "calls" : 1,
+    "input" : 0,
+    "output" : 0,
+    "reasoning" : 0
+  }
+}
