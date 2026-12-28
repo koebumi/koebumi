@@ -1,0 +1,101 @@
+<!doctype html><html lang="ja"><head><meta charset="utf-8"><title>音声バーを画面の端に出す</title><style>
+*{box-sizing:border-box}
+body{margin:0;font-size:14px;line-height:1.55}
+[hidden]{display:none!important}
+.k{--panel:light-dark(#fff,#1b1c1f);--rim:light-dark(rgb(0 0 0/.12),rgb(255 255 255/.26));--card:light-dark(#f1f3f5,#292a2f);--ctlb:light-dark(#dde0e5,#3a3c42);--line:light-dark(#e9ebee,#2d2f34);--tx:light-dark(#202428,#eceef0);--sub:light-dark(#626970,#a0a5ad);--hov:light-dark(rgb(11 15 25/.055),rgb(255 255 255/.075));--sel:light-dark(rgb(11 15 25/.09),rgb(255 255 255/.12));--inv:light-dark(#171717,#f4f4f5);--invt:light-dark(#fafafa,#171717);--ok:light-dark(#16a34a,#4ade80);--shade:0 0 0 .5px rgb(0 0 0/.35),0 3px 10px rgb(0 0 0/.26)}
+.opts{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;margin:0 0 12px;font-size:13px}
+.seg{display:flex;border:1px solid var(--border);border-radius:9px;padding:2px}
+.seg button{all:unset;padding:3px 12px;border-radius:7px;cursor:pointer;color:var(--muted-foreground)}
+.seg button[aria-pressed=true]{background:light-dark(#171717,#f4f4f5);color:light-dark(#fafafa,#171717)}
+.seg button:focus-visible{outline:2px solid currentColor;outline-offset:1px}
+.opts label{display:flex;gap:6px;align-items:center;cursor:pointer}
+.desk{position:relative;height:470px;border:1px solid var(--border);border-radius:14px;background:light-dark(#c9d3de,#2b3440);overflow:hidden;user-select:none;-webkit-user-select:none}
+.app{position:absolute;left:4%;top:30px;width:74%;bottom:76px;border-radius:12px;background:light-dark(#fff,#14161a);color:light-dark(#202428,#eceef0);padding:14px 16px;font-size:13.5px;overflow:hidden}
+.app p{margin:0 0 10px}.app .cap{font-size:12px;color:light-dark(#59616a,#9aa1a9)}
+.caret{display:inline-block;width:1.5px;height:1.1em;background:currentColor;vertical-align:-.2em;margin-left:1px}
+.pill{position:absolute;right:4px;width:36px;height:66px;border-radius:18px;background:var(--panel);color:var(--tx);box-shadow:inset 0 0 0 1px var(--rim),var(--shade);z-index:3;transition:top .24s cubic-bezier(.3,.7,.2,1),opacity .16s,transform .2s cubic-bezier(.2,.8,.2,1)}
+.pill>svg{position:absolute;left:9px;top:12px;width:18px;height:18px}
+.bars{position:absolute;left:0;right:0;top:38px;height:16px;display:flex;gap:3px;align-items:center;justify-content:center}
+.bars i{width:3px;height:4px;border-radius:1.5px;background:var(--tx);transition:height .1s linear}
+.rec .bars i{background:var(--ok)}
+.busy .bars i{height:4px!important;width:4px;border-radius:2px;animation:hop 1.2s infinite ease-in-out}
+.busy .bars i:nth-child(2){animation-delay:.12s}.busy .bars i:nth-child(3){animation-delay:.24s}
+@keyframes hop{0%,60%,100%{transform:none}30%{transform:translateY(-4px)}}
+.pill>.chk{left:10px;top:39px;width:16px;height:14px;display:none}
+.done .bars{display:none}.done>.chk{display:block}
+.off{opacity:0;transform:translateX(10px);pointer-events:none}
+.card{position:absolute;right:48px;max-width:min(320px,calc(100% - 60px));background:var(--panel);color:var(--tx);border-radius:18px;box-shadow:inset 0 0 0 1px var(--rim),var(--shade);z-index:4;font-size:13.5px;line-height:1.5;transition:opacity .16s,transform .2s cubic-bezier(.2,.8,.2,1)}
+.card .txt{padding:11px 15px}.txt>span{display:flex;flex-direction:column;justify-content:flex-end;max-height:3em;overflow:hidden}
+.txt b{font-weight:400}.card .ctl{display:flex;gap:4px;align-items:center;padding:8px;min-width:236px}
+.card .txt:not([hidden])+.ctl:not([hidden]){border-top:1px solid var(--line)}
+.ctl .t{flex:1;color:var(--sub);font-size:12.5px;font-variant-numeric:tabular-nums;padding:0 6px;text-align:center;white-space:nowrap}
+.bt{all:unset;box-sizing:border-box;height:28px;display:inline-flex;align-items:center;padding:0 10px;border-radius:9px;font-size:12.5px;font-weight:500;color:var(--sub);cursor:pointer;white-space:nowrap;transition:background .12s,color .12s}
+.bt:hover{background:var(--hov);color:var(--tx)}.bt.fill{background:var(--inv);color:var(--invt)}
+.bt:focus-visible{outline:2px solid var(--sub);outline-offset:2px}
+.bt.pen{width:28px;padding:0;justify-content:center}
+.win{position:absolute;right:48px;top:26px;width:min(280px,calc(100% - 60px));height:236px;border-radius:18px;background:var(--panel);color:var(--tx);box-shadow:inset 0 0 0 1px var(--rim),var(--shade);z-index:2;padding:12px 14px;font-size:13px;display:flex;flex-direction:column;gap:8px}
+.win .h{display:flex;justify-content:space-between;color:var(--sub);font-size:12.5px}
+.win p{margin:0;max-width:90%}.win .me{align-self:flex-end;background:var(--card);border-radius:12px;padding:5px 10px}
+.win .f{margin-top:auto;height:34px;border-radius:10px;box-shadow:inset 0 0 0 1px var(--ctlb);padding:6px 11px;color:var(--sub)}
+.low{position:absolute;left:50%;bottom:16px;transform:translateX(-50%);display:flex;flex-direction:column;align-items:center;gap:8px;z-index:4;width:max-content;max-width:calc(100% - 24px);transition:opacity .16s}
+.low.off{transform:translateX(-50%)}
+.low .strip{height:42px;border-radius:21px;background:var(--panel);color:var(--tx);box-shadow:inset 0 0 0 1px var(--rim),var(--shade);display:flex;align-items:center;gap:13px;padding:0 24px 0 7px}
+.low .mic{width:28px;height:28px;border-radius:50%;background:var(--inv);color:var(--invt);display:grid;place-items:center}
+.low .bars{position:static;height:28px;gap:4px}.low .bars i{width:2px}
+.low .txt{background:var(--panel);color:var(--tx);border-radius:21px;box-shadow:inset 0 0 0 1px var(--rim),var(--shade);padding:11px 18px;font-size:13px;line-height:1.5;max-width:380px}
+.states{display:grid;grid-template-columns:repeat(auto-fit,minmax(168px,1fr));gap:10px;margin-top:14px;text-align:center;font-size:12.5px;color:var(--muted-foreground)}
+.states figure{margin:0}.states .bg{position:relative;height:96px;border-radius:12px;margin-bottom:6px;background:light-dark(#c9d3de,#2b3440);overflow:hidden}
+.states .pill{top:15px}.states .card{right:46px;top:48px;transform:translateY(-50%);max-width:none;white-space:nowrap;font-size:12.5px;padding:7px 11px;border-radius:14px}
+@media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+</style></head><body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs><mask id="eye" maskUnits="userSpaceOnUse" x="100" y="80" width="850" height="850"><rect x="100" y="80" width="850" height="850" fill="#fff"/><circle cx="540" cy="476" r="46" fill="#000"/></mask>
+<symbol id="bird" viewBox="140 122 762 762"><g mask="url(#eye)" fill="currentColor">
+<path d="M560 246C450 216 356 196 302 122C262 214 322 312 452 330L600 400Z"/><path d="M470 306C350 330 236 304 158 230C140 352 232 424 386 406L520 420Z"/><path d="M400 386C318 430 244 440 172 414C188 492 262 530 346 506L480 520Z"/>
+<path d="M712 361C668 283 604 250 520 238C460 240 420 300 410 384C404 440 346 470 330 510C288 552 262 606 262 668C262 790 372 884 540 884C600 884 660 880 712 866C716 760 644 706 638 592C648 500 676 428 712 361Z"/>
+<path stroke="currentColor" stroke-width="14" stroke-linejoin="round" d="M712 366C800 392 872 452 878 536C800 530 722 552 642 584C642 500 668 428 712 366ZM656 622C722 628 780 634 832 644C810 690 766 720 714 734C676 706 660 668 656 622Z"/></g></symbol>
+<symbol id="mic" viewBox="0 0 18 18"><rect x="6" y="1.500" width="6" height="9.500" rx="3" fill="currentColor"/><path d="M3.500 8.500a5.500 5.500 0 0 0 11 0M9 14v2.500M6.500 16.500h5" fill="none" stroke="currentColor" stroke-width="1.500" stroke-linecap="round"/></symbol>
+</defs></svg>
+<div class="opts"><div class="seg" id="seg"><button aria-pressed="true">画面の端</button><button aria-pressed="false">画面の下（今）</button></div>
+<label><input type="checkbox" id="oText" checked>話した文を出す</label><label><input type="checkbox" id="oMeet">会議を録音中</label><label><input type="checkbox" id="oWin">会議の窓も開く</label></div>
+<div class="desk k" id="desk">
+ <div class="app"><p class="cap">入力先のアプリ（見本）</p><p>お疲れさまです。</p><p id="doc"><span class="caret"></span></p></div>
+ <div class="win" id="win" hidden><div class="h"><span>記録を止める</span><span>12:20</span></div><p>2 台で足ります。電源の数を会場に確かめる必要があります。</p><p class="me">会場には私から連絡します。</p><div class="f">会議について質問</div></div>
+ <div class="pill rec" id="meet" hidden><svg><use href="#bird"/></svg><span class="bars"><i></i><i></i><i></i></span></div>
+ <div class="pill off" id="voice" role="button" tabindex="0" aria-label="音声入力中"><svg><use href="#mic"/></svg><span class="bars"><i></i><i></i><i></i></span><svg class="chk" viewBox="0 0 16 14" fill="none" stroke="currentColor" stroke-width="2.200" stroke-linecap="round" stroke-linejoin="round"><path d="M2 7.500 6 11.500 14 2.500"/></svg></div>
+ <div class="card off" id="card"><div class="txt" id="txt"><span><b></b></span></div><div class="ctl" id="ctl" hidden><button class="bt" id="no">取り消す</button><span class="t" id="t">0:03</span><button class="bt pen" title="画面に描く" aria-label="画面に描く"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.500" stroke-linejoin="round"><path d="M3 13l1-3.500L11 2.500l2.500 2.500-7 7z"/></svg></button><button class="bt fill" id="yes">確定</button></div></div>
+ <div class="low off" id="low" hidden><div class="txt" id="ltxt"></div><div class="strip"><span class="mic"><svg width="14" height="14"><use href="#mic"/></svg></span><span class="bars" id="lbars"></span></div></div>
+</div>
+<div class="states k" id="states"></div>
+<script>
+const $=i=>document.getElementById(i),desk=$('desk'),voice=$('voice'),card=$('card'),low=$('low');
+const lines=['明日の打ち合わせは、15 時からに変更できますか。','資料は、今日の夕方までに送ります。','会場の電源の数も、あわせて確かめておいてください。'];
+$('lbars').innerHTML='<i></i>'.repeat(9);
+let edge=true,phase='idle',n=0,said='',sec=0,hover=false,timers=[],docText='';
+const later=(f,ms)=>timers.push(setTimeout(f,ms)),stop=()=>{timers.forEach(clearTimeout);timers=[]};
+function draw(){const m=$('oMeet').checked,w=m&&$('oWin').checked;$('oWin').disabled=!m;$('meet').hidden=!m;$('win').hidden=!w;
+ const y0=112;$('meet').style.top=y0+'px';voice.style.top=(m?y0+74:y0)+'px';
+ const on=phase!=='idle';voice.hidden=!edge;card.hidden=!edge;low.hidden=edge;
+ voice.classList.toggle('off',!on);voice.classList.toggle('busy',phase==='busy');voice.classList.toggle('done',phase==='done');
+ const text=$('oText').checked&&said&&(phase==='rec'||phase==='busy'),ctl=hover&&phase==='rec';
+ $('txt').hidden=!text;$('ctl').hidden=!ctl;$('txt').querySelector('b').textContent=said;$('t').textContent='0:'+String(sec).padStart(2,'0');
+ card.classList.toggle('off',!(on&&(text||ctl)));
+ card.style.width=w?$('win').offsetWidth+'px':text?'min(320px,calc(100% - 60px))':'';const c=(m?y0+74:y0)+33,h=card.offsetHeight;card.style.top=(w?$('win').offsetTop+$('win').offsetHeight+8:Math.max(10,c-h/2))+'px';
+ low.classList.toggle('off',!on);$('ltxt').hidden=!text;$('ltxt').textContent=said}
+function say(){stop();phase='rec';said='';sec=0;draw();const s=lines[n++%lines.length];let i=0;
+ (function type(){if(phase!=='rec')return;if(i<s.length){i=Math.min(s.length,i+2);said=s.slice(0,i);draw();later(type,120)}else if(hover)later(type,300);else later(finish,700)})();
+ (function tick(){later(()=>{sec++;draw();tick()},1000)})()}
+function finish(){if(phase!=='rec')return;stop();const s=lines[(n-1)%lines.length];phase='busy';hover=false;draw();later(()=>{phase='done';docText=docText.length>70?s:docText+s;$('doc').firstChild.before&&($('doc').innerHTML='',$('doc').append(docText),$('doc').insertAdjacentHTML('beforeend','<span class="caret"></span>'));draw();later(rest,900)},1100)}
+function rest(){phase='idle';hover=false;draw();later(say,1500)}
+let ht;for(const e of[voice,card]){e.onpointerenter=()=>{clearTimeout(ht);ht=setTimeout(()=>{if(phase==='rec'){hover=true;draw()}},120)};e.onpointerleave=()=>{clearTimeout(ht);ht=setTimeout(()=>{hover=false;draw()},450)}}
+voice.onfocus=()=>{if(phase==='rec'){hover=true;draw()}};
+$('yes').onclick=finish;$('no').onclick=()=>{stop();rest()};
+for(const i of['oText','oMeet','oWin'])$(i).onchange=draw;
+[...$('seg').children].forEach((b,i,a)=>b.onclick=()=>{edge=!i;a.forEach(x=>x.setAttribute('aria-pressed',x===b));draw()});
+const calm=matchMedia('(prefers-reduced-motion:reduce)').matches;let past=[0,0,0];
+setInterval(()=>{if(!$('meet').hidden)$('meet').querySelectorAll('.bars i').forEach(b=>b.style.height=(calm?8:4+Math.round(Math.random()*5)*2)+'px');const l=phase==='rec'?.35+.65*Math.random():0;past=[l,past[0],past[1]];const v=[past[1]*.7,past[0],past[1]*.8].map(x=>calm?(phase==='rec'?.5:0):x);
+ voice.querySelectorAll('.bars i').forEach((b,i)=>b.style.height=4+Math.round(v[i]*5)*2+'px');
+ [...$('lbars').children].forEach((b,i)=>b.style.height=2+(calm?.4:Math.random())*l*24*(1-Math.abs(i-4)/7)+'px')},100);
+const p=(cls,mid)=>`<div class="pill ${cls}"><svg><use href="#mic"/></svg>${mid}</div>`,b=h=>`<span class="bars">${h.map(v=>`<i style="height:${v}px"></i>`).join('')}</span>`,chk=$('voice').querySelector('.chk').outerHTML;
+$('states').innerHTML=[['文を整えている',p('busy',b([4,4,4]))],['入力した',p('done',chk)],['もうすぐ止まる','<div class="card">残り 0:42</div>'+p('',b([8,14,10]))],['声が入っていない','<div class="card">声が聞こえません</div>'+p('',b([4,4,4]))]].map(([c,h])=>`<figure><div class="bg">${h}</div><figcaption>${c}</figcaption></figure>`).join('');
+new ResizeObserver(draw).observe(desk);draw();say();
+</script></body></html>

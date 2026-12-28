@@ -1,0 +1,76 @@
+<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>会議の窓 5</title><style>
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0;font:14px/1.6 -apple-system,"Hiragino Sans",sans-serif;color:var(--foreground)}
+p{margin:0}button{font:inherit;color:inherit;background:none;border:0;padding:0;text-align:inherit;cursor:pointer}
+:focus-visible{outline:2px solid var(--ring);outline-offset:2px}
+.cmp{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin-bottom:36px}
+figure{margin:0;min-width:0}figcaption{font-weight:600;margin-bottom:8px}
+.stage{position:relative;border-radius:12px;overflow:hidden;background:linear-gradient(135deg,#5f8fee,#9a79e6 48%,#f09dab)}
+.in{position:relative;width:446px;height:342px}.in img{display:block;width:446px;height:342px}
+.tabs{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px}
+.tabs button{padding:6px 12px;border-radius:8px;border:1px solid var(--border);color:var(--muted-foreground);line-height:1.5}
+.tabs button[aria-pressed=true]{color:var(--foreground);background:var(--secondary);border-color:var(--muted-foreground);font-weight:600}
+#cap{margin-top:12px;min-height:3.2em;text-wrap:pretty}
+#live{height:352px}#live.still *{transition:none}
+/* 窓 */
+.k{--p:light-dark(#fff,#1b1c1f);--t:light-dark(#1d2125,#f0f1f3);--y:light-dark(#2b3036,#dcdfe3);--m:light-dark(#626970,#a0a5ad);--c:light-dark(rgb(0 0 0/.1),#3b3d43);--h:light-dark(#f1f2f4,#2a2b30);--w:light-dark(#a35200,#ffb454);--g:light-dark(#16a34a,#4ade80)}
+.pill{position:absolute;right:4px;top:56px;width:36px;height:80px;border-radius:18px;background:var(--p);color:var(--t);box-shadow:0 0 0 1px var(--c),0 3px 10px rgb(0 0 0/.22);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px}
+.pill svg{width:20px;height:20px}.bars{display:flex;gap:3px;align-items:center;height:14px}.bars i{width:3px;border-radius:2px;background:var(--g);height:10px}.bars i:nth-child(2){height:14px}
+.card{position:absolute;right:48px;top:44px;width:min(360px,calc(100% - 58px));background:var(--p);color:var(--t);border-radius:18px;box-shadow:0 0 0 1px var(--c),0 10px 28px rgb(0 0 0/.24);transform-origin:100% 40px;transition:opacity .16s,transform .3s cubic-bezier(.2,.9,.25,1),visibility .16s}
+.card.off{opacity:0;visibility:hidden;transform:scale(.94) translateX(10px)}
+.ph{word-break:keep-all;overflow-wrap:anywhere}
+.ans{padding:18px 20px}.ans .a{font-size:19px;font-weight:600;line-height:1.5}
+.no{margin-top:8px;color:var(--w);font-size:13.5px;line-height:1.5}
+.more{display:grid;grid-template-rows:0fr;transition:grid-template-rows .24s cubic-bezier(.2,.9,.25,1)}.more>div{overflow:hidden;min-height:0;visibility:hidden}
+.ans.on .more{grid-template-rows:1fr}.ans.on .more>div{visibility:visible}
+.more p{color:var(--y);padding-top:12px}.ft{display:flex;gap:12px;align-items:center;color:var(--m);font-size:12.5px;margin-top:12px}.ft span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ft button{color:var(--t);font-weight:500;font-size:13px;padding:4px 10px;border-radius:7px}.ft button:hover,.dots:hover,.menu button:hover{background:var(--h)}
+.log{height:228px;padding:0 20px 6px;overflow:hidden;display:flex;flex-direction:column;justify-content:flex-end;gap:12px;color:var(--t);font-size:14.5px;line-height:1.55;mask-image:linear-gradient(transparent,#000 56px)}
+.log>*{flex:none}.log .me{color:var(--m)}.log .r{display:flex;gap:8px;font-weight:600}.log .r svg{width:15px;height:15px;flex:none;margin-top:4px}
+.bot{display:flex;align-items:center;gap:6px;padding:8px 10px 10px}
+.bot input{flex:1;min-width:0;font:inherit;font-size:14px;color:var(--t);background:var(--h);border:0;border-radius:10px;height:36px;padding:0 12px;outline:0;caret-color:var(--g)}.bot input::placeholder{color:var(--m);opacity:1}
+.dots{width:32px;height:36px;border-radius:9px;display:grid;place-items:center;color:var(--m)}.dots svg{width:16px;height:16px}
+.sug{display:flex;justify-content:space-between;align-items:center;width:calc(100% - 20px);margin:8px 10px 0;padding:7px 12px;border-radius:9px;font-weight:500;box-shadow:inset 0 0 0 1px var(--c)}.sug:hover{background:var(--h)}.sug span{color:var(--m);font-weight:400;font-size:12.5px}
+.menu{position:absolute;right:10px;bottom:52px;width:226px;padding:5px;border-radius:12px;background:var(--p);box-shadow:0 0 0 1px var(--c),0 8px 24px rgb(0 0 0/.28)}.menu button{display:flex;justify-content:space-between;width:100%;padding:7px 10px;border-radius:7px;font-size:13.5px}.menu span{color:var(--m);font-variant-numeric:tabular-nums}
+@media(max-width:560px){.cmp{grid-template-columns:minmax(0,1fr)}}
+@media(prefers-reduced-motion:reduce){.card,.more{transition:none}}
+</style></head><body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs><mask id="eye" maskUnits="userSpaceOnUse" x="100" y="80" width="850" height="850"><rect x="100" y="80" width="850" height="850" fill="#fff"/><ellipse id="lid" cx="540" cy="476" rx="46" ry="46" fill="#000"/></mask>
+<symbol id="pin" viewBox="0 0 16 16"><path d="M5.6 1.800h4.800M6.400 1.800v4.400L4.200 8.600v1h7.600v-1L9.600 6.200V1.800M8 9.600v4.800" fill="none" stroke="currentColor" stroke-width="1.300" stroke-linecap="round" stroke-linejoin="round"/></symbol><symbol id="open" viewBox="0 0 16 16"><path d="M9 2.500H4.500a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h7a2 2 0 0 0 2-2V7M10.500 2.500h3v3M13.300 2.700 7.500 8.500" fill="none" stroke="currentColor" stroke-width="1.300" stroke-linecap="round" stroke-linejoin="round"/></symbol><symbol id="x" viewBox="0 0 16 16"><path d="m4 4 8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.400" stroke-linecap="round"/></symbol><symbol id="doc" viewBox="0 0 16 16"><path d="M4 2.300h5l3 3v8.400H4zM9 2.300v3h3M6 8.300h4M6 10.800h4" fill="none" stroke="currentColor" stroke-width="1.200" stroke-linejoin="round" stroke-linecap="round"/></symbol><symbol id="talk" viewBox="0 0 16 16"><path d="M2.500 4.500a2 2 0 0 1 2-2h7a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2H7.500l-3 2.700v-2.700a2 2 0 0 1-2-2z" fill="none" stroke="currentColor" stroke-width="1.200" stroke-linejoin="round"/></symbol><symbol id="up" viewBox="0 0 16 16"><path d="M8 13V3.500M4 7.200l4-4 4 4" fill="none" stroke="currentColor" stroke-width="1.800" stroke-linecap="round" stroke-linejoin="round"/></symbol><symbol id="bird" viewBox="140 122 762 762"><g mask="url(#eye)" fill="currentColor">
+<path d="M560 246C450 216 356 196 302 122C262 214 322 312 452 330L600 400Z"/><path d="M470 306C350 330 236 304 158 230C140 352 232 424 386 406L520 420Z"/><path d="M400 386C318 430 244 440 172 414C188 492 262 530 346 506L480 520Z"/>
+<path d="M712 361C668 283 604 250 520 238C460 240 420 300 410 384C404 440 346 470 330 510C288 552 262 606 262 668C262 790 372 884 540 884C600 884 660 880 712 866C716 760 644 706 638 592C648 500 676 428 712 361Z"/>
+<path stroke="currentColor" stroke-width="14" stroke-linejoin="round" d="M712 366C800 392 872 452 878 536C800 530 722 552 642 584C642 500 668 428 712 366ZM656 622C722 628 780 634 832 644C810 690 766 720 714 734C676 706 660 668 656 622Z"/></g></symbol></defs></svg>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><symbol id="e5" viewBox="0 0 16 16"><path d="M3 8h.01M8 8h.01M13 8h.01" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></symbol></svg>
+<div class="cmp">
+<figure><figcaption>今</figcaption><div class="stage"><div class="in fit"><picture><source media="(prefers-color-scheme: dark)" srcset="edge-window-4/dark/meeting-edge-open-long.png"><img src="edge-window-4/ja/meeting-edge-open-long.png" alt="今の窓。答え、質問、会話、ボタンが同時に並ぶ"></picture></div></div></figure>
+<figure><figcaption>新しい形（同じ答え）</figcaption><div class="stage"><div class="in fit k"><div class="card ans"><p class="a ph" data-p="ブースと|担当の|割り振りは|終わり、|残りは|印刷と|電源の|確認、|それに|会場への|搬入の|手配です。"></p><p class="no">資料にないこと: 搬入の車を誰が出すか</p></div><div class="pill"><svg><use href="#bird"/></svg><div class="bars"><i></i><i></i><i></i></div></div></div></div></figure>
+</div>
+<div class="tabs" id="tabs"></div>
+<div class="stage k still" id="live">
+<div class="card ans off" id="ans"><p class="a ph" id="a"></p><p class="no" id="no"></p><div class="more"><div><p class="ph" id="pt"></p><div class="ft"><span id="src"></span><button id="cl">閉じる</button></div></div></div></div>
+<div class="card off" id="conv"><div class="log" id="log"></div><button class="sug" id="sug" hidden>直前の話に答える<span>return</span></button><div class="bot"><input id="q" placeholder="質問する" aria-label="質問する"><button class="dots" id="dots" aria-label="メニュー"><svg><use href="#e5"/></svg></button></div>
+<div class="menu" id="menu" hidden><button id="stop">記録を止める<span>12:34</span></button><button>議事録の画面を開く</button><button>開いたままにする</button></div></div>
+<button class="pill" id="pill" aria-label="会議を録音中。乗せると会話が開く"><svg><use href="#bird"/></svg><div class="bars"><i></i><i></i><i></i></div></button>
+</div>
+<p id="cap"></p>
+<script>
+const $=i=>document.getElementById(i),ph=(n,s)=>n.innerHTML=s.split('|').join('<wbr>');
+document.querySelectorAll('[data-p]').forEach(n=>ph(n,n.dataset.p));
+const fit=()=>document.querySelectorAll('.fit').forEach(n=>{n.style.zoom=n.parentElement.clientWidth/446});fit();addEventListener('resize',fit);
+const A={s:{a:'500 部の|予定です。',pt:'去年は 300 部で、|昼に|足りなくなりました。',src:'準備メモ.pdf　2 ページ'},o:{a:'消費税の|控除に、|登録番号の|入った|請求書が|要る|制度です。',no:'資料にない答え。言う前に確かめてください',pt:'「インボイス制度って|そもそも|何でしたっけ」への|答え',src:'一般的な知識'}};
+const BIRD='<svg aria-hidden="true"><use href="#bird"/></svg>';
+const L=[['','2 台で足ります。ただ、電源の数を会場に確かめる必要があります。'],['me','会場には私から連絡します。'],['','ありがとうございます。パンフレットって何部刷る予定でしたっけ。'],['r','500 部の予定です。'],['','じゃあ、来週の月曜までに一度まとめましょう。']];
+$('log').innerHTML=L.map(([c,t])=>c=='r'?'<div class="r">'+BIRD+'<span>'+t+'</span></div>':'<p class="'+c+'">'+t+'</p>').join('');
+const S=[['ふだん','つまみだけです。緑の棒が動いていれば、録れています。'],['答えが来る','口に出す答えだけを出します。読み終わるころ（8〜20 秒）に自分で消えます。'],['答えに乗せる','乗せたときだけ、補足と出典が下に出ます。答えの字は動きません。'],['資料にない答え','口に出す前に知らないと困る注意は、いつも出します。'],['つまみに乗せる','会話が開きます。前の答えは、質問のすぐ下に残ります。'],['質問する','欄を押すと「直前の話に答える」が出ます。文字を打てば、自分の質問を送れます。'],['止める','「…」の中から止めます。録音した時間も、ここで見られます。']];
+let at=1;
+function go(i,cap=S[i][1]){at=i;[...$('tabs').children].forEach((b,j)=>b.setAttribute('aria-pressed',j==i));
+ const an=i>=1&&i<=3,d=A[i==3?'o':'s'];if(an){ph($('a'),d.a);ph($('pt'),d.pt);$('no').textContent=d.no||'';$('no').hidden=!d.no;$('src').textContent=d.src}
+ $('ans').classList.toggle('off',!an);$('ans').classList.toggle('on',i==2);$('conv').classList.toggle('off',i<4);$('sug').hidden=i!=5||!!$('q').value;$('menu').hidden=i!=6;$('log').style.height=i==5?'182px':'';$('cap').textContent=cap}
+S.forEach(([n],i)=>{const b=document.createElement('button');b.textContent=n;b.onclick=()=>{$('q').value='';go(i)};$('tabs').append(b)});
+$('pill').onmouseenter=$('pill').onclick=()=>{if(at<4)go(4)};
+$('ans').onmouseenter=()=>{if(at==1)go(2);else if(at==3)$('ans').classList.add('on')};$('ans').onmouseleave=()=>{if(at==2)go(1);else if(at==3)$('ans').classList.remove('on')};
+$('cl').onclick=()=>go(0);$('conv').onmouseleave=()=>{if(at==4)go(0)};
+$('q').onfocus=()=>go(5);$('q').oninput=()=>{$('sug').hidden=!!$('q').value};$('q').onkeydown=e=>{if(e.key=='Enter'&&!e.isComposing){$('q').value='';$('q').blur();go(1)}if(e.key=='Escape'){$('q').value='';$('q').blur();go(0)}};
+$('sug').onclick=()=>go(1);$('dots').onclick=()=>go(at==6?4:6);$('stop').onclick=()=>go(0,'記録を止めました。このあと、つまみも画面から消えます。');
+go(4);setTimeout(()=>$('live').classList.remove('still'),300);
+</script></body></html>

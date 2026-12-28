@@ -1,0 +1,55 @@
+<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><style>
+/* 数は edge-window-mock-4.html の案 1 と同じ。ここは、そこにない状態の見本 */
+*{box-sizing:border-box}body{margin:0;font:13.5px/1.6 -apple-system,"Hiragino Sans",sans-serif;color:var(--foreground)}
+.g{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:30px 24px;align-items:start}@media(max-width:600px){.g{grid-template-columns:minmax(0,1fr)}}
+figure{margin:0;max-width:360px;width:100%;justify-self:center}figcaption{font-weight:600;font-size:14px;margin-bottom:10px}figcaption span{display:block;font-weight:400;font-size:12px;color:var(--muted-foreground)}
+.w{--p:light-dark(#fff,#1b1c1f);--z:light-dark(#f4f5f7,#26272b);--t:light-dark(#202428,#eceef0);--y:light-dark(#2b3036,#dcdfe3);--m:light-dark(#626970,#a0a5ad);--c:light-dark(#d3d7dd,#45474e);--l:light-dark(#e6e8ec,#2f3136);--r:light-dark(#d92d20,#f87171);--g:light-dark(rgb(22 163 74/.16),rgb(74 222 128/.2));--w:light-dark(#c2690a,#f5a524);
+position:relative;height:300px;background:var(--p);color:var(--t);border-radius:18px;overflow:hidden;display:flex;flex-direction:column;box-shadow:0 0 0 1px var(--c),0 8px 24px rgb(0 0 0/.16)}
+.w.peek{height:auto}
+.h{height:44px;flex:none;display:flex;align-items:center;gap:12px;padding:0 14px;font-size:12.5px;color:var(--m);white-space:nowrap;font-variant-numeric:tabular-nums}.h b,.lk{color:var(--t);font-weight:500}.h b.s{display:flex;align-items:center;gap:7px}.h b.s:before{content:"";width:9px;height:9px;border-radius:2px;background:currentColor}.h u{flex:1}
+svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.3;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.rec{width:7px;height:7px;border-radius:50%;background:var(--r);margin-right:-5px}
+p{margin:0}.q{font-size:12px;color:var(--m);display:flex;gap:8px;align-items:center}.q span{flex:1;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.log{flex:1;min-height:0;overflow:hidden;display:flex;flex-direction:column;justify-content:flex-end;padding:0 14px 12px;gap:9px;color:var(--y);mask-image:linear-gradient(transparent,#000 44px)}.log>*{flex:none}.me{color:var(--m)}mark{background:var(--g);color:inherit;border-radius:4px}
+.big{flex:1;padding:8px 14px 0;min-height:0;display:flex;flex-direction:column}.big .q{flex:none}.sc{min-height:0;overflow:hidden}.sc.cut{mask-image:linear-gradient(#000 calc(100% - 22px),transparent)}
+.a{font-size:21px;font-weight:600;line-height:1.4;margin:6px 0}.n{font-size:14px;color:var(--y)}.n+.n{margin-top:4px}
+.src{flex:none;font-size:12px;color:var(--m);display:flex;gap:5px;align-items:center;margin-top:7px;line-height:16px}.src svg{width:13px;height:13px}
+.al{flex:none;display:flex;gap:8px;font-size:12.5px;line-height:19px;color:var(--y)}.al:before{content:"!";flex:none;width:15px;height:15px;margin-top:2px;border-radius:50%;background:var(--w);color:#fff;font:700 11px/15px -apple-system;text-align:center}
+.note{flex:none;padding:0 14px 11px;border-bottom:1px solid var(--l)}.bt{display:flex;gap:6px;margin:8px 0 0 23px}.bt i,.cf i{font-style:normal;font-size:12.5px;font-weight:500;height:28px;border-radius:9px;display:flex;align-items:center;padding:0 11px;color:var(--t)}.o{box-shadow:inset 0 0 0 1px var(--c)}.pr{background:var(--t);color:var(--p)!important}
+.last{flex:none;padding:7px 14px 11px;color:var(--m);font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;direction:rtl;text-align:left}.last bdi{direction:ltr}
+.one{height:48px;flex:none;border-top:1px solid var(--l);display:flex;align-items:center;gap:8px;padding:0 14px;color:var(--m)}.one span{flex:1}.one b{color:var(--t);font-weight:500;font-size:13px}.one .ty{color:var(--t)}.one .ty:after{content:"";display:inline-block;width:1.5px;height:15px;background:#3b82f6;vertical-align:-2px;margin-left:1px}.up{width:26px;height:26px;border-radius:8px;background:var(--t);color:var(--p);display:grid;place-items:center;margin-right:-4px}
+.dt{display:inline-flex;gap:3.5px;margin-left:8px}.dt:before,.dt:after,.dt i{content:"";width:5px;height:5px;border-radius:50%;background:var(--m)}.dt i{transform:translateY(-3px)}
+.th{font-size:14px;color:var(--y);margin-top:6px;display:flex;align-items:center}
+.dim>.log,.dim>.one,.dim>.big,.dim>.last{opacity:.4}.cf{gap:4px;padding:0 14px 0 8px}.cf div{line-height:1.3;font-size:11.5px;text-align:right}.cf div strong{display:block;font-size:13px;font-weight:600;color:var(--t)}
+.pill{position:absolute;bottom:59px;left:50%;transform:translateX(-50%);background:var(--t);color:var(--p);font-size:12.5px;font-weight:500;height:30px;padding:0 13px;border-radius:15px;display:flex;align-items:center;white-space:nowrap}
+.nx{flex:none;height:38px;border-top:1px solid var(--l);display:flex;align-items:center;padding:0 14px;font-size:12px;color:var(--m);margin-top:12px}.nx span{flex:1}
+.menu{position:absolute;right:10px;top:38px;width:262px;background:light-dark(#f6f6f7,#2c2d31);border-radius:10px;box-shadow:0 0 0 1px var(--c),0 8px 24px rgb(0 0 0/.28);padding:5px;font-size:13px;color:var(--t);line-height:1.45}.menu p{padding:3px 9px}.menu hr{border:0;border-top:1px solid var(--c);margin:4px 9px}.menu small{display:block;padding:3px 9px;font-size:11.5px;color:var(--m)}
+.mt{flex:1;display:grid;place-content:center;text-align:center;font-size:12.5px;color:var(--m)}.mt strong{font-size:13.5px;font-weight:500;color:var(--t)}
+</style></head><body><svg style="display:none"><symbol id="x" viewBox="0 0 16 16"><path d="m4 4 8 8M12 4l-8 8"/></symbol><symbol id="d" viewBox="0 0 16 16"><path d="M4 2.300h5l3 3v8.400H4zM9 2.300v3h3"/></symbol><symbol id="e" viewBox="0 0 16 16"><path d="M3.500 8h.01M8 8h.01M12.500 8h.01" stroke-width="2.200"/></symbol><symbol id="u" viewBox="0 0 16 16"><path d="M8 13V3.500M3.800 7.500 8 3.300l4.200 4.200" stroke-width="2"/></symbol></svg>
+<div class="g" id="g"></div>
+<script>
+const I=n=>`<svg><use href="#${n}"/></svg>`,dots='<span class="dt"><i></i></span>',
+H=(s='',t='12:56')=>`<div class="h"><i class="rec"></i>${t}${s}<u></u><b class="s">止める</b>${I('e')}</div>`,
+F='<div class="one"><span>質問する</span><b>直前の話に答える</b></div>',Q='パンフレットって何部刷る予定でしたっけ',
+q=s=>`<div class="q"><span>${s}</span>${I('x')}</div>`,L=(...r)=>`<div class="log">${r.join('')}</div>`,last=s=>`<p class="last"><bdi>${s}</bdi></p>`,
+r1='<p>2 台で足ります。ただ、電源の数を会場に確かめる必要があります。</p>',r2='<p class="me">会場には私から連絡します。</p>',r3='<p>いいと思います。午前は佐藤と田村、午後はまだ決められないので、持ち帰らせてください。</p>',
+A=`<div class="sc"><p class="a">500 部の予定です。</p><p class="n">去年は 300 部で、昼に足りなくなりました</p></div>`,N='そうしたら、来週の月曜までに一度まとめて、';
+const S=[
+['質問が出て、答えを考えている','会話のまま。質問に薄い緑の印、見出しに文',H(`<span>答えを考えています${dots}</span>`)+L(r1,r2,`<p>ありがとうございます。<mark>${Q}</mark></p>`)+F],
+['自分で質問して、考えている','すぐ答えの面に替わる',H()+`<div class="big">${q('去年の来場者は何人？').replace(I('x'),'')}<p class="th">答えを考えています${dots}</p></div>`+last(N)+F],
+['答えにマウスを乗せた','出典が下に 1 行増える。上の字は動かない',H()+`<div class="big">${q(Q)}${A}<p class="src">${I('d')}準備メモ.pdf　2 ページ</p></div>`+last(N)+F],
+['次の答えがある','読んでいる答えは替えない',H('<span class="lk">次の答えを見る</span>')+`<div class="big">${q(Q)}${A}</div>`+last('で、当日の受付は何時からでしたっけ')+F],
+['長い答え・資料にない答え','本文だけが中で動く。注意はいつも見える',H()+`<div class="big">${q('雨のときの搬入ってどうするんでしたっけ')}<div class="sc cut"><p class="a">屋根のある東側の搬入口を使い、30 分早く始めるのが一般的です。</p><p class="n">・台車とビニールの覆いを先に用意します</p><p class="n">・会場に、東側を使えるかの確認が必要です</p><p class="n">・終わりの時刻は変えません</p></div><p class="al" style="margin-top:8px">資料にない答えです。確かめてから話してください</p></div>`+last(N)+F],
+['読み返しているときに答えが出た','会話のまま。見出しから答えへ',H('<span class="lk">答えを見る</span>')+`<div class="log" style="justify-content:flex-start;padding-top:14px">${r3}<p class="me">わかりました。デモ機は 2 台でよいですか。</p>${r1}${r2}</div><span class="pill">新しい発言 2 件　↓</span>`+F],
+['資料にない質問（相手の質問）','会話のまま。5 秒で消える',H('<span>資料にありません</span>')+L(r1,r2,'<p>なるほど。駐車場って何台分ありますか。</p>')+F],
+['答えられなかった','会話を隠さず、上に出す',H()+`<div class="note"><div class="q"><span>${Q}</span></div><p class="al" style="margin-top:4px">答えられませんでした。OpenAI につながりません。</p><div class="bt"><i class="o">送り直す</i><i>閉じる</i></div></div>`+L(r1,r2,`<p>${N}</p>`)+F],
+['録音の警告と答え','警告はどちらの面でも上',H()+`<div class="note"><p class="al">マイクの音が入っていません。ミュートになっていないか確かめてください。</p></div><div class="big">${q(Q)}${A}</div>`+last(N)+F],
+['止める確認','1 回目に押した所には、文だけがある',`<div class="h cf"><i class="pr">続ける</i><i class="o">止める</i><u></u><div><strong>記録を止めますか？</strong>止めると、続きは録れません</div></div>`+L(r3,'<p class="me">わかりました。デモ機は 2 台でよいですか。</p>',r1,r2)+F,'dim'],
+['質問を打っている','ボタンが送るボタンに替わる',H()+L(r3,'<p class="me">わかりました。デモ機は 2 台でよいですか。</p>',r1,r2)+`<div class="one"><span class="ty">去年の来場者は何人</span><i class="up">${I('u')}</i></div>`],
+['「…」を押した','',H()+L(r3,'<p class="me">わかりました。デモ機は 2 台でよいですか。</p>',r1,r2)+F+'<div class="menu"><p>議事録の画面を開く</p><p>前の答えを見る</p><p>開いたままにする</p><hr><small>相手の発言の文字を OpenAI に送って、質問に答えています。</small><small>音は送りません。</small></div>'],
+['始まったばかり','',H('','0:04')+'<div class="mt"><strong>声を待っています</strong>話した言葉がここに出ます。<br>質問が出ると、答えに替わります。</div>'+F],
+['質問に答える機能がオフ','欄を出さず、会話だけ',H()+L('<p class="me">午前は 2 人、午後は 3 人でどうでしょう。</p>',r3,'<p class="me">わかりました。デモ機は 2 台でよいですか。</p>',r1,r2)],
+['答えだけの窓','窓を開いていないとき。開いても字は動かない',`<div class="big" style="flex:none;padding-bottom:14px">${q(Q)}${A}</div>`,'peek'],
+['答えだけの窓で、次の答えがある','',`<div class="big" style="flex:none">${q(Q)}${A}</div><div class="nx"><span>次の答えがあります</span><b class="lk">見る</b></div>`,'peek']];
+g.innerHTML=S.map(([t,s,b,c=''])=>`<figure><figcaption>${t}<span>${s||'&nbsp;'}</span></figcaption><div class="w ${c}">${b}</div></figure>`).join('');
+</script></body></html>

@@ -1,0 +1,43 @@
+<!doctype html><html lang="ja"><meta charset="utf-8"><style>
+body{font-size:13px;line-height:1.55}
+.wrap{display:grid;gap:26px}
+h3{font-size:14px;margin:0 0 3px;font-weight:600}.cap{margin:0 0 10px;color:var(--muted-foreground)}
+.app{background:var(--card);color:var(--card-foreground);border:1px solid var(--border);border-radius:var(--radius);padding:20px}
+.t{font-size:20px;font-weight:600;margin:0 0 12px}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.b{border:1px solid var(--border);border-radius:8px;padding:6px 12px;font-weight:600;white-space:nowrap;background:var(--secondary);color:var(--secondary-foreground)}
+.b.p{background:var(--foreground);color:var(--background);border-color:transparent}
+.line{padding:5px 14px;color:var(--muted-foreground)}
+.prep{display:flex;align-items:center;gap:4px 10px;margin:14px 0 6px;padding:10px 14px;border-radius:10px;background:var(--secondary);color:var(--secondary-foreground)}
+.prep .g{flex:1;display:flex;flex-wrap:wrap;gap:0 12px}.prep b{font-weight:600}.sub{color:var(--muted-foreground)}
+.go{font-weight:600;white-space:nowrap}
+.warn{color:var(--warning-foreground,var(--warning))}
+.states .prep{margin:0 0 8px}
+.set{border-radius:10px;background:var(--secondary);color:var(--secondary-foreground)}
+.set>div{display:flex;gap:12px;justify-content:space-between;align-items:center;padding:10px 14px}.set>div+div{border-top:1px solid var(--border)}
+.lab{margin:14px 0 6px;color:var(--muted-foreground);font-weight:600}
+.sw{width:32px;height:19px;border-radius:10px;background:var(--muted-foreground);opacity:.45;position:relative;flex:none}.sw:after{content:"";position:absolute;top:2px;left:2px;width:15px;height:15px;border-radius:50%;background:var(--background)}
+.sw.on{background:var(--foreground);opacity:1}.sw.on:after{left:15px}
+.two{display:grid;grid-template-columns:130px 1fr;gap:18px}.side{display:grid;gap:2px;align-content:start}.side span{padding:5px 10px;border-radius:7px;color:var(--muted-foreground)}.side .on{background:var(--secondary);color:var(--foreground);font-weight:600}
+.sheet{max-width:470px;margin:auto}
+@media(max-width:560px){.two{grid-template-columns:1fr}.side{display:flex;flex-wrap:wrap}}
+</style><div class="wrap">
+<section><h3>1. 議事録の画面</h3><p class="cap">記録を始めるボタンの下に、準備の 1 行を足します。</p>
+<div class="app"><p class="t">議事録</p><div class="row"><span class="b p">オンライン会議を記録</span><span class="b">対面の会議を記録</span></div>
+<div class="prep"><span class="g"><b>質問への答え</b><span class="sub">オフ</span></span><span class="go">準備する ›</span></div>
+<div class="line">音声は、この Mac の中で文字にします。外には送りません。</div><div class="line">録音を始める前に、参加者に伝えて同意を取ってください。</div></div></section>
+<section><h3>その 1 行は、準備の具合で変わります</h3><p class="cap">答えられない理由があるときは、会議の前に分かります。</p><div class="states">
+<div class="prep"><span class="g"><b>質問への答え</b><span class="sub">オン・資料 2 件</span></span><span class="go">変える ›</span></div>
+<div class="prep"><span class="g"><b>質問への答え</b><span class="warn">資料がないので、まだ答えられません</span></span><span class="go">準備する ›</span></div>
+<div class="prep"><span class="g"><b>質問への答え</b><span class="warn">OpenAI の API キーがありません</span></span><span class="go">準備する ›</span></div></div></section>
+<section><h3>2. 「準備する」を押すと出る画面</h3><p class="cap">何を送るかを読んでから、オンにして資料を足せます。</p>
+<div class="app sheet"><p class="t" style="font-size:16px">質問への答え</p><div class="set"><div><span><b>会議で出た質問に答える</b><br><span class="sub">相手が質問すると、資料と会話から答えを探して画面に出します。</span></span><span class="sw on"></span></div>
+<div><span class="sub">送るもの：相手の発言、直近の会話、資料の文字を OpenAI に送ります。音は送りません。</span></div></div>
+<p class="lab">答えに使う資料</p><div class="set"><div><span>展示会の準備メモ.md</span><span class="sub">外す</span></div><div><span class="b">＋ 資料を足す</span></div></div>
+<div class="row" style="justify-content:flex-end;margin-top:14px"><span class="b p">完了</span></div></div></section>
+<section><h3>3. 設定の「会議」</h3><p class="cap">「AI エンジン」と「プライバシー」に分かれていた 4 つを、会議の進む順に並べます。</p>
+<div class="app two"><div class="side"><span>一般</span><span>ショートカット</span><span>オーディオ</span><span>言語</span><span>AI エンジン</span><span class="on">会議</span><span>プライバシー</span></div>
+<div><p class="t">会議</p><p class="lab" style="margin-top:0">始まりと終わり</p><div class="set"><div><span>会議の始まりと終わりを知らせる</span><span class="sw on"></span></div></div>
+<p class="lab">会議中の質問への答え</p><div class="set"><div><span>会議で出た質問に答える</span><span class="sw"></span></div><div><span>答えに使う資料</span><span class="sub">0 件</span></div><div><span>資料にないことは、一般的な知識で答える</span><span class="sw"></span></div><div><span>つまみの横に、最新の答えを出す</span><span class="sw on"></span></div></div>
+<p class="lab">会議の後</p><div class="set"><div><span>議事録を書く AI</span><span class="sub">OpenAI</span></div><div><span>会議の録音を残す</span><span class="sw on"></span></div></div></div></div></section>
+</div></html>

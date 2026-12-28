@@ -1,0 +1,114 @@
+<!doctype html><html lang="ja"><head><meta charset="utf-8"><title>質問への答えの仕上げ</title><style>
+*{box-sizing:border-box}
+body{margin:0;font-size:14px;line-height:1.55}
+[hidden]{display:none!important}
+.k{--panel:light-dark(#fff,#1b1c1f);--rim:light-dark(#e3e5e9,#2a2c31);--card:light-dark(#f4f5f7,#25262a);--ctl:light-dark(#fff,#232428);--ctlb:light-dark(#dde0e5,#3a3c42);--line:light-dark(#e9ebee,#2d2f34);--tx:light-dark(#202428,#eceef0);--sub:light-dark(#626970,#a0a5ad);--trk:light-dark(#eef0f3,#141518);--thumb:light-dark(#fff,#303237);--hov:light-dark(rgb(11 15 25/.055),rgb(255 255 255/.075));--inv:light-dark(#171717,#f4f4f5);--invt:light-dark(#fafafa,#171717);--warn:light-dark(#a35200,#fbbf24)}
+.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,330px),1fr));gap:22px 20px;align-items:start}
+.cap{display:flex;align-items:center;gap:8px;min-height:32px;margin:0 0 8px;font-size:13px;font-weight:600;flex-wrap:wrap}
+.cap .sp{flex:1}
+.page{border:1px solid var(--rim);border-radius:14px;background:var(--panel);color:var(--tx);overflow:hidden}
+.col{height:520px;padding:14px;display:flex;flex-direction:column;gap:10px}
+.seg{display:inline-flex;background:var(--trk);border-radius:9px;padding:3px;align-self:flex-start;color:var(--tx)}
+.seg button{all:unset;padding:3px 11px;border-radius:7px;font-size:12.5px;font-weight:400;color:var(--sub);cursor:pointer;white-space:nowrap;display:flex;align-items:center;gap:6px}
+.seg button[aria-pressed=true]{background:var(--thumb);color:var(--tx);font-weight:500;box-shadow:0 1px 2px rgb(0 0 0/.14)}
+.seg .dot{width:6px;height:6px;border-radius:3px;background:var(--tx)}
+.row{display:flex;align-items:center;gap:9px;height:28px;font-size:12.5px;color:var(--sub)}
+.row .st{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sw{all:unset;flex:none;width:32px;height:19px;border-radius:10px;background:var(--ctlb);position:relative;cursor:pointer;transition:background .15s}
+.sw:after{content:"";position:absolute;left:2px;top:2px;width:15px;height:15px;border-radius:8px;background:#fff;transition:transform .15s,background .15s}
+.sw[aria-checked=true]{background:var(--inv)}.sw[aria-checked=true]:after{transform:translateX(13px);background:var(--invt)}
+.txt{all:unset;font-size:12.5px;color:var(--sub);cursor:pointer;border-radius:7px;padding:3px 7px;margin-right:-7px;white-space:nowrap}
+.txt:hover{background:var(--hov);color:var(--tx)}
+.b{all:unset;box-sizing:border-box;height:30px;padding:0 13px;border-radius:9px;font-size:13px;font-weight:500;cursor:pointer;display:inline-flex;align-items:center;gap:6px;box-shadow:inset 0 0 0 1px var(--ctlb);background:var(--ctl);white-space:nowrap}
+.b.p{background:var(--inv);color:var(--invt);box-shadow:none}
+button:focus-visible{outline:2px solid var(--sub);outline-offset:1px}
+.list{flex:1;min-height:0;overflow-y:auto;scrollbar-width:none;display:flex;flex-direction:column}
+.c{padding:11px 12px;position:relative;border-radius:12px}
+.c+.c{margin-top:2px}
+.c:first-child{background:var(--card);margin-bottom:6px}
+.c .q{display:flex;gap:10px;font-size:12px;color:var(--sub)}
+.c .q span:first-child{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.c .q time{font-variant-numeric:tabular-nums}
+.c .a{font-size:14px;font-weight:500;margin:2px 0 0;line-height:1.5;text-wrap:pretty}
+.c:first-child .a{font-size:15.5px;font-weight:600;margin-top:3px}
+.c ul{margin:3px 0 0;padding:0 0 0 15px;font-size:13px}
+.c .s{all:unset;display:inline-flex;align-items:center;gap:5px;font-size:12px;color:var(--sub);margin-top:5px;cursor:pointer;border-radius:5px}
+.c .s:hover{color:var(--tx)}
+.c .s svg{transition:transform .15s}.c .s[aria-expanded=true] svg{transform:rotate(180deg)}
+.c .w{display:flex;align-items:center;gap:6px;font-size:12px;margin-top:5px;color:var(--warn);font-weight:500}
+.c blockquote{margin:7px 0 1px;padding:0 0 0 10px;border-left:2px solid var(--ctlb);font-size:12.5px;color:var(--sub)}
+.c .ic{position:absolute;right:7px;bottom:7px;opacity:0}
+.c:hover .ic,.c .ic:focus-visible{opacity:1}
+.ic{all:unset;box-sizing:border-box;width:24px;height:24px;display:grid;place-items:center;border-radius:7px;cursor:pointer;color:var(--sub);background:var(--ctl);box-shadow:inset 0 0 0 1px var(--ctlb);transition:opacity .12s}
+.wait{font-size:12.5px;color:var(--sub);margin-top:3px}
+.box{display:flex;align-items:center;height:36px;border-radius:10px;background:var(--ctl);box-shadow:inset 0 0 0 1px var(--ctlb);padding:0 4px 0 11px;gap:6px}
+.box:focus-within{box-shadow:inset 0 0 0 1.5px var(--sub)}
+.box input{all:unset;flex:1;min-width:0;font-size:13.5px;color:var(--tx)}
+.box input::placeholder{color:var(--sub)}
+.box .bt{all:unset;height:28px;line-height:28px;padding:0 9px;border-radius:7px;font-size:12.5px;color:var(--tx);cursor:pointer;white-space:nowrap;background:var(--hov)}
+.box .send{all:unset;width:28px;height:28px;border-radius:8px;background:var(--inv);color:var(--invt);display:grid;place-items:center;cursor:pointer}
+.intro{flex:1;display:flex;flex-direction:column;gap:12px;padding:6px 2px 0;overflow-y:auto}
+.intro h3{margin:0;font-size:15.5px;font-weight:600;line-height:1.45;text-wrap:balance}
+dl{margin:0;display:grid;grid-template-columns:auto 1fr;gap:7px 14px;font-size:13px;line-height:1.5}
+dt{color:var(--sub);white-space:nowrap}dd{margin:0;text-wrap:pretty}
+.memo{flex:1;border-radius:10px;box-shadow:inset 0 0 0 1px var(--ctlb);padding:10px 12px;font-size:13.5px;white-space:pre-line}
+.arr{all:unset;box-sizing:border-box;display:flex;align-items:center;gap:8px;height:34px;padding:0 11px;border-radius:9px;background:var(--card);font-size:12.5px;cursor:pointer}
+.arr b{font-weight:500;white-space:nowrap}.arr span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--sub)}
+.set{padding:4px 16px}
+.it{padding:13px 0;border-top:1px solid var(--line);display:flex;gap:14px;align-items:flex-start}
+.it:first-child{border:0}
+.it>div{flex:1;min-width:0}
+.it h4{margin:0;font-size:13.5px;font-weight:500}
+.it p{margin:2px 0 0;font-size:12.5px;color:var(--sub);text-wrap:pretty}
+.it:has(dl){flex-wrap:wrap;row-gap:10px}.it dl{flex:0 0 100%;font-size:12.5px;gap:5px 14px}
+.doc{display:flex;gap:9px;align-items:center;font-size:13px;height:30px}
+.doc span:nth-child(2){flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.doc em{font-style:normal;font-size:12px;color:var(--sub);font-variant-numeric:tabular-nums}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style></head><body><div class="cols">
+<section><div class="cap">録音中の画面の、右の列<span class="sp"></span><span class="seg k" role="group" aria-label="見本の切り替え"><button data-v="off" aria-pressed="true">はじめて</button><button data-v="on" aria-pressed="false">使用中</button></span></div>
+<div class="page k col">
+ <span class="seg" role="group" aria-label="右の列"><button id="tm" aria-pressed="false">メモ</button><button id="ta" aria-pressed="true">質問への答え<i class="dot" id="dot" hidden></i></button></span>
+ <button class="arr" id="arr" hidden><b>新しい答え</b><span id="arrt"></span><svg width="8" height="12" viewBox="0 0 8 12" fill="none" stroke="currentColor" stroke-width="1.600" stroke-linecap="round" stroke-linejoin="round"><path d="M2 2l4 4-4 4"/></svg></button>
+ <div class="memo" id="memo" hidden>- 去年はパンフレットが昼で足りなくなった
+- 電源のことを会場に聞く</div>
+ <div class="row" id="row"><button class="sw" id="sw" role="switch" aria-checked="true" aria-label="質問に答える"></button><span class="st" id="st"></span><button class="txt" id="docs">資料 3 件</button></div>
+ <div class="intro" id="intro"><h3>相手の質問に、資料と会話から答えを出します</h3>
+  <dl class="facts"></dl>
+  <div><button class="b p" id="turn">オンにする</button></div></div>
+ <div class="list" id="list"></div>
+ <form class="box" id="ask"><input id="in" aria-label="会議について質問" placeholder="会議について質問" autocomplete="off"><button type="button" class="bt" id="now">直前の話に答える</button><button class="send" id="send" aria-label="質問を送る" hidden><svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.700" stroke-linecap="round" stroke-linejoin="round"><path d="M7 11.500v-9M3 6.300l4-4 4 4"/></svg></button></form>
+</div></section>
+<section><div class="cap">設定</div>
+<div class="page k set">
+ <div class="it"><div><h4>会議で出た質問に答える</h4><p>相手が質問すると、資料と会話から答えを探して画面に出します。</p></div><button class="sw" role="switch" aria-checked="true" aria-label="会議で出た質問に答える"></button><dl class="facts"></dl></div>
+ <div class="it"><div><h4>答えに使う資料</h4>
+  <div style="margin:6px 0 9px"><div class="doc"><svg width="13" height="14" viewBox="0 0 13 14" fill="none" stroke="var(--sub)" stroke-width="1.200" stroke-linejoin="round"><path d="M2 1.500h5.500L11 5v7.500H2zM7.500 1.500V5H11"/></svg><span>準備メモ.pdf</span><em>約 2,700 字</em></div><div class="doc"><svg width="13" height="14" viewBox="0 0 13 14" fill="none" stroke="var(--sub)" stroke-width="1.200" stroke-linejoin="round"><path d="M2 1.500h5.500L11 5v7.500H2zM7.500 1.500V5H11"/></svg><span>展示会の計画.pptx</span><em>約 9,500 字</em></div></div>
+  <button class="b">資料を足す</button></div></div>
+ <div class="it"><div><h4>資料にないことは、一般的な知識で答える</h4><p>「資料にない答え」の印を付けます。答えの正しさは、まだ測っていません。</p></div><button class="sw" role="switch" aria-checked="false" aria-label="一般的な知識で答える"></button></div>
+ <div class="it"><div><h4>つまみの横に、最新の答えを出す</h4><p>窓を閉じている間に答えが届くと、8〜20 秒だけ出します。</p></div><button class="sw" role="switch" aria-checked="true" aria-label="つまみの横に最新の答えを出す"></button></div>
+</div></section>
+</div><script>
+const $=i=>document.getElementById(i);
+const F=[['送るもの','相手の発言、直近の会話、資料の文字を OpenAI に送ります。音は送りません。'],['送るとき','最初の声が聞こえたときと、相手が話し終わるたび。対面の会議では、頼んだときだけ。'],['料金','1 時間で約 $0.10。1 回の会議で $1 に達すると、自動で答えるのを止めます。'],['画面の共有','答えが相手に見えることがあります。']];
+document.querySelectorAll('.facts').forEach(d=>d.innerHTML=F.map(([a,b])=>`<dt>${a}</dt><dd>${b}</dd>`).join(''));
+const A={inv:{q:'そういえばインボイス制度ってそもそも何でしたっけ',t:'12:35',a:'消費税の控除に、登録番号の入った請求書が要る制度です。',w:1},pam:{q:'えっとパンフレットって何部刷る予定でしたっけ',t:'12:27',a:'500 部の予定です。',l:['去年は 300 部で、昼に足りなくなりました'],s:'準備メモ.pdf　2 ページ',b:'パンフレットは 500 部を印刷する。去年は 300 部で、昼に足りなくなったため。'},booth:{q:'ブースの場所はもう決まってますか',t:'11:42',a:'入り口から近い A の 12 に決まりました。',s:'この会議で前に話したことから'},pow:{q:'電源の数を会場に確かめる必要があります',t:'12:58',a:'電源は 4 口まで、1 口 1,500 W です。',s:'展示会の計画.pptx　7 枚目',b:'ブースごとの電源は 4 口まで。1 口あたり 1,500 W。'},no:{t:'12:58',a:'資料にありません。'}};
+let on=false,tab='a',items=[],timer;
+function card(k){const e=document.createElement('div');e.className='c';e.innerHTML=`<div class="q"><span></span><time></time></div>`;e.querySelector('span').textContent='「'+k.q+'」';e.querySelector('time').textContent=k.t;return e}
+function fill(e,k){const p=document.createElement('p');p.className='a';p.textContent=k.a;e.append(p);
+ if(k.l){const u=document.createElement('ul');k.l.forEach(x=>{const i=document.createElement('li');i.textContent=x;u.append(i)});e.append(u)}
+ if(k.w)e.insertAdjacentHTML('beforeend','<div class="w"><svg width="13" height="13" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.400" stroke-linecap="round"><circle cx="7" cy="7" r="5.500"/><path d="M7 4.200v3.300M7 9.700v.1"/></svg>資料にない答え。言う前に確かめてください</div>');
+ if(k.s){const s=document.createElement('button');s.className='s';s.textContent=k.s;e.append(s);if(k.b){s.insertAdjacentHTML('beforeend','<svg width="9" height="9" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.600" stroke-linecap="round" stroke-linejoin="round"><path d="M2.500 4.500 6 8l3.500-3.500"/></svg>');s.setAttribute('aria-expanded','false');s.onclick=()=>{const o=e.querySelector('blockquote');if(o)o.remove();else{const b=document.createElement('blockquote');b.textContent=k.b;s.after(b)}s.setAttribute('aria-expanded',!o)}}else s.style.cursor='default'}
+ const c=document.createElement('button');c.className='ic';c.setAttribute('aria-label','答えをコピー');const i='<svg width="13" height="13" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.300" stroke-linejoin="round"><rect x="4.500" y="4.500" width="7.500" height="7.500" rx="1.600"/><path d="M9.500 4.500V3.600A1.600 1.600 0 0 0 7.900 2H3.600A1.600 1.600 0 0 0 2 3.600v4.300a1.600 1.600 0 0 0 1.600 1.600h.9"/></svg>';c.innerHTML=i;c.onclick=()=>{c.innerHTML='<svg width="13" height="13" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.700" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7.500 6 10.300 11.300 4"/></svg>';setTimeout(()=>c.innerHTML=i,1200)};e.append(c)}
+function draw(){const has=$('list').childElementCount>0,ans=tab==='a';$('tm').setAttribute('aria-pressed',!ans);$('ta').setAttribute('aria-pressed',ans);$('memo').hidden=ans;$('row').hidden=!ans||(!on&&!has);$('intro').hidden=!ans||on||has;$('list').hidden=!ans||(!on&&!has);$('ask').hidden=!ans||!on;$('sw').setAttribute('aria-checked',on);$('st').textContent=on?'相手の質問を待っています':'オフです。発言を送っていません';if(ans){$('dot').hidden=$('arr').hidden=true}}
+function put(k,slow){const e=card(k);$('list').prepend(e);$('list').scrollTop=0;const w=document.createElement('div');w.className='wait';w.textContent='答えを考えています…';if(slow){e.append(w);setTimeout(()=>{w.remove();fill(e,k);if(tab==='m'){$('dot').hidden=$('arr').hidden=false;$('arrt').textContent=k.a}},slow)}else fill(e,k)}
+function view(v){clearTimeout(timer);document.querySelectorAll('[data-v]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.v===v));$('list').textContent='';on=v==='on';tab='a';if(on)[A.booth,A.pam,A.inv].forEach(k=>put(k));draw()}
+document.querySelectorAll('[data-v]').forEach(b=>b.onclick=()=>view(b.dataset.v));
+$('turn').onclick=()=>{on=true;draw()};$('sw').onclick=()=>{on=!on;draw()};
+$('tm').onclick=()=>{tab='m';draw();if(on)timer=setTimeout(()=>put(A.pow,900),1200)};$('ta').onclick=$('arr').onclick=()=>{tab='a';draw()};
+$('in').oninput=()=>{const t=$('in').value.trim()!=='';$('now').hidden=t;$('send').hidden=!t};
+$('ask').onsubmit=e=>{e.preventDefault();const v=$('in').value.trim();if(!v)return;$('in').value='';$('in').oninput();const k=/電源/.test(v)?A.pow:/パンフ|何部/.test(v)?A.pam:/場所|ブース/.test(v)?A.booth:A.no;put({...k,q:v,t:'12:58'},900)};
+$('now').onclick=()=>put(A.pow,900);
+document.querySelectorAll('.set .sw').forEach(s=>s.onclick=()=>s.setAttribute('aria-checked',s.getAttribute('aria-checked')!=='true'));
+view(/#on/.test(location.hash)?'on':'off');
+</script></body></html>
