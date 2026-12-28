@@ -59,6 +59,8 @@ If you speak in Finder (the desktop) with no text field focused, the result is c
 | Style learning | Every six dictations, learns your formality and phrasing habits. What you said is never stored |
 | Translate and Ask | Types a translation of what you said. Also rewrites selected text and answers questions |
 | File transcription | Transcribes audio and video files, and saves the result as text or subtitles (SRT) |
+| Meeting notes | Records and transcribes a meeting as it happens. When it ends, the AI you chose writes up the key points, decisions and action items. Online meetings keep your words and the other side's apart. Koebumi also notices when a meeting starts and ends |
+| Answers during meetings | When the other side asks a question in an online meeting, looks for the answer in your documents and the conversation, and shows it on screen. Needs an OpenAI API key and is off by default |
 | History and stats | Search and reprocess your history, and play or download recordings. Also tracks words spoken and time saved |
 | Voice bar | Shows what you are saying and the elapsed time while you record. Point at it to get cancel and confirm buttons |
 | ⌘K search | Finds screens, settings, actions, history and dictionary words in one window |
@@ -78,6 +80,8 @@ Choose them in Settings > AI engines. Without an API key, Koebumi works with App
 
 - History, recordings, your dictionary and learned style are stored only on your Mac. API keys are stored in the Keychain
 - If you choose a cloud engine or a subscription engine, the recording or the transcript is sent to the service you chose. A follow-up question in Ask also sends the earlier questions and answers, but only to the service that gave those answers. If reprocessing would send them to another service, Koebumi asks first
+- Meeting recordings are deleted once they are transcribed (you can keep them in Settings > Meeting settings). To write the minutes, Koebumi sends the transcript (including what others said), your notes and your dictionary words to the AI you chose for minutes. Nothing is sent until you choose one
+- If you turn on answers during meetings, what the other side says, the recent conversation and the text of your documents are sent to OpenAI. Audio is not sent
 - Screen context (the text around your cursor and names or terms shown on screen) is used only when cleanup runs on your Mac by default. Koebumi does not store what it reads
 - The screen is captured only when you draw a line with the pen. Images are only pasted into the app you are typing in. Koebumi never sends them to an AI or saves them to History or a file. If an image can't be pasted, it is left in the clipboard
 - Koebumi checks GitHub for a new version once a day. You can turn this off in Settings > General
@@ -87,6 +91,7 @@ Choose them in Settings > AI engines. Without an API key, Koebumi works with App
 - Apple's on-device model is small, so complex self-corrections, translation and rewriting with Ask are weaker than with Claude and similar models. Cleaning up a long dictation (over 1,000 characters) takes about 10 to 20 seconds
 - Subscription engines share the usage limits of Claude Code and Codex. Koebumi never touches your login tokens; it only launches the Claude Code or Codex installed on this Mac. It does not use the mechanisms the companies provide for third-party apps (such as OpenAI's Sign in with ChatGPT), so changes to Anthropic's or OpenAI's terms or policies may stop it from working or lead to extra charges
 - File transcripts are not added to History and are lost when you quit Koebumi unless you save them. Subtitle times are estimates and can be off by a few seconds where music is playing
+- Tell everyone and get their consent before you record a meeting. Transcripts do not show participants' names, and in-person meetings do not separate speakers. If you listen through speakers, the other side's voice can get mixed into yours. Others may see the meeting window when you share your screen
 - The interface is available in Japanese and English only
 - Screen context works only in apps that expose their text through the Accessibility API
 

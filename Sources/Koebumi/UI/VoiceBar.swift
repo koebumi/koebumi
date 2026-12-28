@@ -3,7 +3,7 @@ import Combine
 import SwiftUI
 
 /// フォーカスを奪わないフローティングパネル。入力先アプリのカーソルを保ったままボタンを押せる。
-final class FloatingPanel: NSPanel {
+class FloatingPanel: NSPanel {
     init() {
         super.init(contentRect: .zero, styleMask: [.nonactivatingPanel, .borderless], backing: .buffered, defer: true)
         isFloatingPanel = true
@@ -81,18 +81,21 @@ enum ScreenPlacement {
         return NSRect(origin: NSPoint(x: visible.midX - size.width / 2, y: visible.minY + bottomOffset), size: size)
     }
 
-    /// フェードしてから隠す。消えている途中でまた出すことになったら（shouldShow が true なら）隠さない。
+    /// フェードしてから隠し、隠し終えたら hidden を呼ぶ。消えている途中でまた出すことになったら（shouldShow が true なら）隠さない。
     /// alphaValue だけでは見分けられない。録音の開始でメインスレッドが止まると、フェードが 0 まで進んだ後で show が出す動きを始め、
     /// その後に完了が呼ばれる。そこで隠すと、alphaValue は 1 に戻るのにパネルは隠れたままになり、録音の間ずっとバーが出なかった。
     @MainActor
-    static func hide(_ panel: NSPanel, duration: TimeInterval = Motion.fade.duration, unless shouldShow: @escaping @MainActor () -> Bool) {
+    static func hide(_ panel: NSPanel, duration: TimeInterval = Motion.fade.duration, unless shouldShow: @escaping @MainActor () -> Bool,
+                     then hidden: @escaping @MainActor () -> Void = {}) {
         guard panel.isVisible else { return }
         NSAnimationContext.runAnimationGroup({ context in
             context.duration = duration
             panel.animator().alphaValue = 0
         }, completionHandler: {
             MainActor.assumeIsolated {
-                if panel.alphaValue == 0, !shouldShow() { panel.orderOut(nil) }
+                guard panel.alphaValue == 0, !shouldShow() else { return }
+                panel.orderOut(nil)
+                hidden()
             }
         })
     }

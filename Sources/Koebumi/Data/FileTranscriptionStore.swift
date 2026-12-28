@@ -228,20 +228,25 @@ final class FileTranscriptionStore: ObservableObject {
     }
 
     func obstacle(_ settings: AppSettings, models: LocalModelStore) -> Obstacle? {
+        Self.obstacle(settings, language: language(settings), models: models, hasKey: dependencies.hasKey)
+    }
+
+    /// 会議の書き起こし（MeetingTranscription）でも使う
+    static func obstacle(_ settings: AppSettings, language: String, models: LocalModelStore, hasKey: (STTProvider) -> Bool) -> Obstacle? {
         switch settings.sttProvider {
         case .apple: return nil
         case .local:
             let model = settings.localSpeechModel
             if case .downloading = models.state(model) { return .downloading(model.title) }
             guard models.state(model) == .ready else { return .notDownloaded(model.title) }
-            if let language = model.unsupportedLanguage(in: settings.sttLanguages(current: language(settings))) {
+            if let language = model.unsupportedLanguage(in: settings.sttLanguages(current: language)) {
                 return .unsupportedLanguage(engine: model.title, language: Languages.name(language))
             }
             return nil
         // 自分で立てたサーバーは、キーが要らないことがある
         case .custom: return nil
         case .openai, .groq, .elevenLabs:
-            return dependencies.hasKey(settings.sttProvider) ? nil : .missingKey(settings.sttProvider.title)
+            return hasKey(settings.sttProvider) ? nil : .missingKey(settings.sttProvider.title)
         }
     }
 

@@ -173,6 +173,11 @@ final class DictationController: ObservableObject {
     lazy var startRecorder: (String?) throws -> Void = { [recorder] in try recorder.start(deviceUID: $0) }
     lazy var stopRecorder: () -> RecordedAudio = { [recorder] in recorder.stop() }
     var selectedText = TextInserter.selectedText
+    /// 会議の録音に、音声入力のマイクを使い始めたこと（true）と終えたこと（false）を伝える。その間の声は、会議には無音として入る
+    var microphoneUse: (Bool) -> Void = { MeetingController.shared.setDictating($0) }
+    var isMeetingRunning = { MeetingController.shared.phase != .idle }
+    var muteOutput = AudioDevices.muteOutput
+    var restoreOutput = AudioDevices.restoreOutput
     lazy var makeTranscriber: (String) -> Transcriber = { [settingsStore] in TranscriberFactory.make(settings: settingsStore.settings, language: $0) }
     var makeAppleTranscriber: (String) -> Transcriber = { AppleTranscriber(locale: $0) }
     /// 選んだこの Mac のモデルがないときに、取り直して知らせる。アプリの起動時に入れる（nil なら、モデルがなければ失敗として伝える）
@@ -313,9 +318,12 @@ final class DictationController: ObservableObject {
         // 開始の音は録音より先に鳴らす。Bluetooth のマイクで録ると、イヤホンが通話用の接続に切り替わる間は音を出せず、
         // 録音の後に鳴らすと 1.7 秒ほど遅れたり、鳴らなかったりした
         Sounds.start()
+        // マイクを開く間に話し始めた声も、会議に入れない
+        microphoneUse(true)
         do {
             try startRecorder(settings.microphoneUID)
         } catch {
+            microphoneUse(false)
             showMessage(error.localizedDescription, isError: true)
             return
         }
@@ -335,17 +343,29 @@ final class DictationController: ObservableObject {
         startEngines(newMode)
     }
 
-    /// 録音を始めた直後に、ほかの音を止め、認識と整形の準備をする
-    private func prepareEngines(for newMode: Mode) {
-        if settings.muteWhileDictating {
+    /// 話している間、ほかの音を消す（設定がオンのとき）
+    func muteOthers() {
+        // 会議の録音中に消すと、相手の声が聞こえなくなる
+        if settings.muteWhileDictating, !isMeetingRunning() {
             muteTask = Task {
                 // 開始の音が鳴り終わってからミュートする（途中で消すと、上がる 2 音目が聞こえない）
                 try? await Task.sleep(for: .seconds(Sounds.startLength + 0.05))
                 // 待っている間にこの録音が終わっていたら消さない。Fn を素早く押すと、次の録音の開始の音を途中で消していた
-                guard !Task.isCancelled, phase == .recording, muteToken == nil else { return }
-                muteToken = AudioDevices.muteOutput()
+                guard !Task.isCancelled, phase == .recording, muteToken == nil, !isMeetingRunning() else { return }
+                muteToken = muteOutput()
+                // 話している間に会議を始めたら、相手の声が聞こえるように戻す
+                while muteToken != nil {
+                    try? await Task.sleep(for: .milliseconds(200))
+                    guard !Task.isCancelled else { return }
+                    if isMeetingRunning() { unmute() }
+                }
             }
         }
+    }
+
+    /// 録音を始めた直後に、ほかの音を止め、認識と整形の準備をする
+    private func prepareEngines(for newMode: Mode) {
+        muteOthers()
         missingModel = missingModels?.missingModel()
         startSession(language: settings.currentDictationLanguage)
         if settings.sttProvider == .local, missingModel == nil {
@@ -582,13 +602,17 @@ final class DictationController: ObservableObject {
         tick?.invalidate()
         tick = nil
         let audio = stopRecorder()
+        microphoneUse(false)
         muteTask?.cancel()
         muteTask = nil
-        if let token = muteToken {
-            AudioDevices.restoreOutput(token)
-            muteToken = nil
-        }
+        unmute()
         return audio
+    }
+
+    private func unmute() {
+        guard let token = muteToken else { return }
+        restoreOutput(token)
+        muteToken = nil
     }
 
     private func discardSession() {

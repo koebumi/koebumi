@@ -22,7 +22,7 @@ struct ClaudeEngine: LLMEngine {
     var destination: AskDestination { AskDestination(service: "claude", url: Self.endpoint.absoluteString) }
 
     /// ANTHROPIC_BASE_URL で接続先を変えられる（公式 SDK と同じ環境変数。テストやプロキシ用）
-    private static var endpoint: URL {
+    static var endpoint: URL {
         let base = ProcessInfo.processInfo.environment["ANTHROPIC_BASE_URL"] ?? "https://api.anthropic.com"
         return URL(string: base.trimmingCharacters(in: CharacterSet(charactersIn: "/")) + "/v1/messages")!
     }
@@ -110,7 +110,7 @@ struct ClaudeEngine: LLMEngine {
     }
 
     /// 長さの上限で切れた応答か
-    private static func isCut(_ response: [String: Any]) -> Bool {
+    static func isCut(_ response: [String: Any]) -> Bool {
         ["max_tokens", "model_context_window_exceeded"].contains(response["stop_reason"] as? String)
     }
 
@@ -165,25 +165,25 @@ struct ClaudeEngine: LLMEngine {
     }
 
     /// 決めた形（strict のツール・JSON スキーマ）に合わない応答は、stop_reason が schema_enforcement_failed になる（HTTP は 200）。
-    /// 中身は使えないので捨てて、1 回だけ送り直す。
+    /// 中身は使えないので捨てて、1 回だけ送り直す。retriesBadSchema を false にすると、送り直さずにその応答を返す（送り直しを自分で数える議事録のため）。
     /// written は、続きを頼むときの、止まる前に書いてあった文（onAnswer には、これとつないで渡す）
-    private func send(system: String, messages: [[String: Any]], outputConfig: [String: Any], tools: [[String: Any]] = [],
-                      container: String? = nil, written: String = "", onAnswer: AskProgress? = nil) async throws -> [String: Any] {
+    func send(system: String, messages: [[String: Any]], outputConfig: [String: Any], tools: [[String: Any]] = [], maxTokens: Int = 16000,
+              container: String? = nil, written: String = "", retriesBadSchema: Bool = true, onAnswer: AskProgress? = nil) async throws -> [String: Any] {
         for _ in 0..<2 {
-            let response = try await sendOnce(system: system, messages: messages, outputConfig: outputConfig, tools: tools,
+            let response = try await sendOnce(system: system, messages: messages, outputConfig: outputConfig, tools: tools, maxTokens: maxTokens,
                                               container: container, written: written, onAnswer: onAnswer)
-            if response["stop_reason"] as? String != "schema_enforcement_failed" { return response }
+            if response["stop_reason"] as? String != "schema_enforcement_failed" || !retriesBadSchema { return response }
             onAnswer? { ClaudeStream.shown(written) }
         }
         throw LLMError.badResponse
     }
 
-    private func sendOnce(system: String, messages: [[String: Any]], outputConfig: [String: Any], tools: [[String: Any]],
+    private func sendOnce(system: String, messages: [[String: Any]], outputConfig: [String: Any], tools: [[String: Any]], maxTokens: Int,
                           container: String?, written: String, onAnswer: AskProgress?) async throws -> [String: Any] {
         guard !apiKey.isEmpty else { throw LLMError.missingKey("Anthropic") }
         var body: [String: Any] = [
             "model": model,
-            "max_tokens": 16000,
+            "max_tokens": maxTokens,
             "system": [["type": "text", "text": system, "cache_control": ["type": "ephemeral"]]],
             "messages": messages,
             "output_config": outputConfig,
@@ -234,7 +234,7 @@ struct ClaudeEngine: LLMEngine {
         return message.withLock { $0.response }
     }
 
-    private static func text(of response: [String: Any], trimmed: Bool = true) -> String {
+    static func text(of response: [String: Any], trimmed: Bool = true) -> String {
         let content = response["content"] as? [[String: Any]] ?? []
         let text = content.compactMap { $0["type"] as? String == "text" ? $0["text"] as? String : nil }.joined()
         return trimmed ? text.trimmingCharacters(in: .whitespacesAndNewlines) : text

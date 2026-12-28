@@ -244,28 +244,50 @@ struct SnapshotWallpaper: View {
 /// オウムの横顔のモノクロのマーク（アプリアイコンと同じ形）
 struct KoebumiMark: View {
     /// くちばしの開き方。アプリ内のロゴはアプリアイコンと同じ .open、メニューバーは話しているかどうかで変える。
-    enum Mouth { case closed, open, wideOpen }
+    enum Mouth: CaseIterable { case closed, open, wideOpen }
 
     var size: CGFloat = 18
     var color: Color = Palette.text
+    /// 目の開き。1 で開いている。まばたきに使う
+    var lid = 1.0
 
     var body: some View {
         ParrotShape()
             .fill(color)
+            .overlay {
+                // 目はくり抜いた穴なので、閉じた分だけ、頭と同じ色で埋める
+                if lid < 1 { EyelidShape(lid: lid).fill(color, style: FillStyle(eoFill: true)) }
+            }
             .frame(width: size, height: size)
     }
 
     /// メニューバー用。テンプレート画像なので、メニューバーの明暗に合わせて色が変わる。
-    static func menuBarImage(mouth: Mouth) -> NSImage {
-        let image = NSImage(size: NSSize(width: 18, height: 18), flipped: true) { rect in
+    /// 会議の録音中は、右に丸を付ける。くちばしの開き方は音声入力の状態を表すので、同時に起きても両方が分かる
+    static func menuBarImage(mouth: Mouth, recordsMeeting: Bool = false) -> NSImage {
+        let image = NSImage(size: NSSize(width: recordsMeeting ? 26 : 18, height: 18), flipped: true) { bounds in
+            let rect = NSRect(x: 0, y: 0, width: 18, height: bounds.height)
             guard let context = NSGraphicsContext.current?.cgContext else { return false }
             context.addPath(ParrotShape(mouth: mouth).path(in: rect.insetBy(dx: 1, dy: 1)).cgPath)
             context.fillPath()
+            if recordsMeeting { context.fillEllipse(in: CGRect(x: 19.5, y: 6, width: 6, height: 6)) }
             return true
         }
         image.isTemplate = true
-        image.accessibilityDescription = "Koebumi"
+        image.accessibilityDescription = recordsMeeting ? t("Koebumi、会議を録音中", "Koebumi, recording a meeting") : "Koebumi"
         return image
+    }
+}
+
+/// 目の穴のうち、まぶたが隠す所
+private struct EyelidShape: Shape {
+    var lid: Double
+
+    func path(in rect: CGRect) -> Path {
+        // ParrotShape の目と同じ場所と大きさ
+        let unit = rect.width / 762, center = CGPoint(x: rect.minX + 400 * unit, y: rect.minY + 354 * unit), r = 46 * unit
+        var path = Path(ellipseIn: CGRect(x: center.x - r, y: center.y - r, width: r * 2, height: r * 2))
+        path.addEllipse(in: CGRect(x: center.x - r, y: center.y - r * lid, width: r * 2, height: r * 2 * lid))
+        return path
     }
 }
 
@@ -277,6 +299,16 @@ private struct ParrotShape: Shape {
     func path(in rect: CGRect) -> Path {
         // SVG の中で鳥が収まる正方形
         let origin = CGPoint(x: 140, y: 122), side: CGFloat = 762
+        return Self.shapes[mouth, default: Path()]
+            .applying(CGAffineTransform(translationX: rect.minX, y: rect.minY)
+                .scaledBy(x: rect.width / side, y: rect.height / side)
+                .translatedBy(x: -origin.x, y: -origin.y))
+    }
+
+    /// 形の足し引きは、Path のままだと描くたびに計算し直される。画面の端のつまみは動く間ずっと描くので、CGPath にして 1 回で済ませる
+    private static let shapes = Dictionary(uniqueKeysWithValues: KoebumiMark.Mouth.allCases.map { ($0, Path(shape($0).cgPath)) })
+
+    private static func shape(_ mouth: KoebumiMark.Mouth) -> Path {
         let head = Self.crest.reduce(Self.head) { $0.union($1) }
         // 閉じた形では上下が重なる。1 つの Path に足すと、向きの違う重なりが穴になるので union で合わせる
         let beak = Self.upperBeak.union(Self.lowerBeak(mouth))
@@ -285,9 +317,6 @@ private struct ParrotShape: Shape {
         // 小さく出すので、目はアイコン（半径 38）より少し大きくする
         let eye = Path(ellipseIn: CGRect(x: 540, y: 476, width: 0, height: 0).insetBy(dx: -44, dy: -44))
         return head.union(rounded).subtracting(eye)
-            .applying(CGAffineTransform(translationX: rect.minX, y: rect.minY)
-                .scaledBy(x: rect.width / side, y: rect.height / side)
-                .translatedBy(x: -origin.x, y: -origin.y))
     }
 
     private static func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: x, y: y) }
@@ -515,8 +544,11 @@ struct CopyButton: View {
 
 /// AppKit のメニューを出すボタンの中身。SwiftUI の Menu はラベルの見た目を変えられないので NSMenu を使う。
 enum MenuEntry {
-    case item(String, symbol: String? = nil, checked: Bool = false, destructive: Bool = false, enabled: Bool = true, action: () -> Void)
+    /// after は、メニューを作ってから選べるようになるまでの秒数。help は、選ぶと何が起きるか
+    case item(String, symbol: String? = nil, checked: Bool = false, destructive: Bool = false, enabled: Bool = true, after: Double = 0, help: String? = nil, action: () -> Void)
     case header(String)
+    /// 押せない説明の文。長ければ折り返す
+    case note(String)
     case separator
 }
 
@@ -538,7 +570,7 @@ final class MenuAnchor {
     weak var view: NSView?
 }
 
-private struct MenuAnchorView: NSViewRepresentable {
+struct MenuAnchorView: NSViewRepresentable {
     let anchor: MenuAnchor
     func makeNSView(context: Context) -> NSView {
         let view = NSView()
@@ -548,10 +580,56 @@ private struct MenuAnchorView: NSViewRepresentable {
     func updateNSView(_ view: NSView, context: Context) { anchor.view = view }
 }
 
+/// メニューの窓は AppKit が作り、開く直前に NSApp.windows に加わる。画面に出る前に、増えた窓だけを撮影から外す
+@MainActor
+final class MenuHiding: NSObject, NSMenuDelegate {
+    private let known: Set<ObjectIdentifier>
+
+    init(besides windows: [NSWindow]) { known = Set(windows.map { ObjectIdentifier($0) }) }
+
+    func menuWillOpen(_ menu: NSMenu) { hide(NSApp.windows) }
+
+    func hide(_ windows: [NSWindow]) {
+        for window in windows where !known.contains(ObjectIdentifier(window)) { window.sharingType = .none }
+    }
+}
+
 @MainActor
 enum MenuPresenter {
-    static func present(_ entries: [MenuEntry], from anchor: MenuAnchor, trailing: Bool) {
+    /// メニューの項目は、改行のある所でしか折り返さない。width に入る所で、先に分けておく
+    static func note(_ text: String, width: Double = 230) -> NSMenuItem {
+        let item = NSMenuItem(title: text, action: nil, keyEquivalent: ""), whole = NSAttributedString(string: text, attributes: [.font: NSFont.systemFont(ofSize: 11.5)])
+        let setter = CTTypesetterCreateWithAttributedString(whole)
+        var lines: [String] = [], start = 0
+        while start < whole.length {
+            let count = max(1, CTTypesetterSuggestLineBreak(setter, start, width))
+            lines.append((text as NSString).substring(with: NSRange(location: start, length: count)).trimmingCharacters(in: .whitespaces))
+            start += count
+        }
+        item.attributedTitle = NSAttributedString(string: lines.joined(separator: "\n"), attributes: [.font: NSFont.systemFont(ofSize: 11.5), .foregroundColor: NSColor.secondaryLabelColor])
+        item.setAccessibilityLabel(text)
+        item.isEnabled = false
+        return item
+    }
+
+    static func present(_ entries: [MenuEntry], from anchor: MenuAnchor, trailing: Bool, isUnshared: Bool = false) {
         guard let view = anchor.view else { return }
+        let menu = menu(entries)
+        menu.minimumWidth = view.bounds.width
+        let x = trailing ? view.bounds.width - max(menu.size.width, view.bounds.width) : 0
+        let y = view.isFlipped ? view.bounds.height + 4 : -4
+        if isUnshared { popUpUnshared(menu, at: NSPoint(x: x, y: y), in: view) } else { menu.popUp(positioning: nil, at: NSPoint(x: x, y: y), in: view) }
+    }
+
+    /// 会議の窓と同じく、画面共有に映りにくくして出す。メニューが閉じるまで戻らない
+    static func popUpUnshared(_ menu: NSMenu, at point: NSPoint, in view: NSView? = nil) {
+        let hiding = MenuHiding(besides: NSApp.windows)
+        menu.delegate = hiding
+        // delegate は弱い参照なので、閉じるまで持っておく
+        withExtendedLifetime(hiding) { _ = menu.popUp(positioning: nil, at: point, in: view) }
+    }
+
+    static func menu(_ entries: [MenuEntry]) -> NSMenu {
         let menu = NSMenu()
         menu.autoenablesItems = false
         for entry in entries {
@@ -560,10 +638,17 @@ enum MenuPresenter {
                 menu.addItem(.separator())
             case .header(let title):
                 menu.addItem(.sectionHeader(title: title))
-            case let .item(title, symbol, checked, destructive, enabled, action):
+            case .note(let text):
+                menu.addItem(note(text))
+            case let .item(title, symbol, checked, destructive, enabled, wait, help, action):
                 let item = ClosureMenuItem(title: title, handler: action)
                 item.state = checked ? .on : .off
-                item.isEnabled = enabled
+                item.isEnabled = enabled && wait <= 0
+                item.toolTip = help
+                if enabled, wait > 0 {
+                    // メニューが出ている間も動くように、common に入れる
+                    RunLoop.main.add(Timer(timeInterval: wait, repeats: false) { [weak item] _ in MainActor.assumeIsolated { item?.isEnabled = true } }, forMode: .common)
+                }
                 if let symbol { item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil) }
                 if destructive {
                     item.attributedTitle = NSAttributedString(string: title, attributes: [.foregroundColor: NSColor.systemRed])
@@ -571,22 +656,26 @@ enum MenuPresenter {
                 menu.addItem(item)
             }
         }
-        menu.minimumWidth = view.bounds.width
-        let x = trailing ? view.bounds.width - max(menu.size.width, view.bounds.width) : 0
-        let y = view.isFlipped ? view.bounds.height + 4 : -4
-        menu.popUp(positioning: nil, at: NSPoint(x: x, y: y), in: view)
+        return menu
     }
 }
 
 struct MenuButton<Label: View>: View {
     var trailing = false
+    /// メニューも、画面共有に映りにくくする
+    var isUnshared = false
     var entries: () -> [MenuEntry]
+    /// メニューを出す前と、閉じた後に伝える
+    var isPresenting: @MainActor (Bool) -> Void = { _ in }
     @ViewBuilder var label: Label
     @State private var anchor = MenuAnchor()
 
     var body: some View {
         Button {
-            MenuPresenter.present(entries(), from: anchor, trailing: trailing)
+            isPresenting(true)
+            // メニューが閉じるまで戻らない
+            MenuPresenter.present(entries(), from: anchor, trailing: trailing, isUnshared: isUnshared)
+            isPresenting(false)
         } label: {
             label
         }
@@ -758,6 +847,13 @@ struct SearchField: View {
     }
 }
 
+/// タブに付ける、小さな丸の印
+struct SegmentMark {
+    var color: Color
+    /// VoiceOver で読む文
+    var label: String
+}
+
 /// スライドする選択インジケータ付きのセグメント
 struct SegmentedControl<Value: Hashable>: View {
     @Binding var selection: Value
@@ -765,6 +861,7 @@ struct SegmentedControl<Value: Hashable>: View {
     var title: (Value) -> String
     var symbol: ((Value) -> String)? = nil
     var iconOnly = false
+    var mark: (Value) -> SegmentMark? = { _ in nil }
     @Namespace private var namespace
 
     var body: some View {
@@ -777,6 +874,7 @@ struct SegmentedControl<Value: Hashable>: View {
                     HStack(spacing: 5) {
                         if let symbol { Image(systemName: symbol(option)).font(.system(size: 11.5, weight: .medium)) }
                         if !iconOnly { Text(title(option)) }
+                        if let mark = mark(option) { Circle().fill(mark.color).frame(width: 6, height: 6).accessibilityLabel(mark.label) }
                     }
                     .font(.ui(12.5, selected ? .medium : .regular))
                     .foregroundStyle(selected ? Palette.text : Palette.textSecondary)
@@ -917,6 +1015,10 @@ struct ProgressBar: View {
 /// 1 ページ分のスクロール領域。上下の端はフェードさせる。
 /// ⌘K の窓から設定の項目を選んで来たときは、その行まで進めて一瞬だけ色を付ける
 struct Page<Content: View>: View {
+    /// 上に固定の見出しを置く画面では、空きを狭くする
+    var top: CGFloat = 46
+    /// 下の端を、なめらかに消す高さ
+    var fade: CGFloat = 40
     @ViewBuilder var content: Content
     @Environment(\.pageTarget) private var target
     @State private var highlighted: AnyHashable?
@@ -927,11 +1029,12 @@ struct Page<Content: View>: View {
                 VStack(alignment: .leading, spacing: 22) { content }
                     .frame(maxWidth: Metrics.contentWidth, alignment: .leading)
                     .padding(.horizontal, 44)
-                    .padding(.top, 46)
+                    .padding(.top, top)
                     .padding(.bottom, 72)
                     .frame(maxWidth: .infinity)
             }
             .environment(\.highlightedAnchor, highlighted)
+            .environment(\.pageProxy, proxy)
             .task(id: target) {
                 guard let target, let anchor = target.anchor else { return }
                 await reveal(anchor, inLongList: target.isInLongList, with: proxy)
@@ -939,7 +1042,7 @@ struct Page<Content: View>: View {
                 if !Task.isCancelled { Navigation.shared.finish(target) }
             }
         }
-        .mask(EdgeFade())
+        .mask(EdgeFade(bottom: fade))
         // タイトルバーの安全領域に接していると、macOS 26 はスクロールビューをツールバーの下まで伸ばし、
         // トップバーのボタンへのクリックを奪う。1pt 離して伸ばさないようにする。
         .padding(.top, 1)
@@ -971,6 +1074,8 @@ extension EnvironmentValues {
     @Entry var pageTarget: PageTarget? = nil
     /// いま色を付けている行
     @Entry var highlightedAnchor: AnyHashable? = nil
+    /// 画面の中の部品が、自分の行を見せるためのもの（検索など）
+    @Entry var pageProxy: ScrollViewProxy? = nil
 }
 
 private struct PageAnchorModifier: ViewModifier {
@@ -1262,6 +1367,33 @@ struct ToggleRow: View {
 
     var body: some View {
         SettingRow(title: title, subtitle: subtitle) { AsideSwitch(isOn: $isOn).accessibilityLabel(title) }
+    }
+}
+
+/// 押すと別の画面か窓が開く、1 行のカード。右の端に、することと矢印を置く
+struct LinkRow<Label: View>: View {
+    var action: String
+    var open: () -> Void
+    @ViewBuilder var label: Label
+
+    var body: some View {
+        Button(action: open) {
+            HStack(spacing: 12) {
+                label.frame(maxWidth: .infinity, alignment: .leading)
+                HStack(spacing: 6) {
+                    Text(action).font(.ui(13, .medium)).foregroundStyle(Palette.text)
+                    Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(Palette.textTertiary).accessibilityHidden(true)
+                }
+                .fixedSize()
+            }
+            .font(.ui(13))
+            .multilineTextAlignment(.leading)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .cardRow("link", first: true, last: true)
     }
 }
 

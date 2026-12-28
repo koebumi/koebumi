@@ -43,7 +43,7 @@ final class CommandPaletteModel: ObservableObject {
     var selected: CommandItem? { items.indices.contains(selection) ? items[selection] : nil }
 
     func open(state: SettingsScreenState, dictionary: [DictionaryEntry], history: HistoryStore) {
-        recent = Storage.load([String].self, from: Self.recentFile) ?? []
+        recent = CommandCatalog.updated(Storage.load([String].self, from: Self.recentFile) ?? [])
         load(fixed: CommandCatalog.fixedItems(state, lastOutput: history.lastOutput), dictionary: dictionary, history: history.items)
     }
 

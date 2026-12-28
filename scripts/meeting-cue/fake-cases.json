@@ -1,0 +1,29 @@
+{
+  "cases": [
+    {"id": "answer", "kind": "in_doc", "context": [{"speaker": "自分", "text": "ほかにご質問はありますか"}], "utterance": "音声はどこで文字になるんですか", "expect": ["Mac の中"]},
+    {"id": "partial", "kind": "partial", "context": [], "utterance": "料金と返金の一部について教えてください", "expect": ["1200\\s*円"]},
+    {"id": "not-in-doc", "kind": "not_in_doc", "context": [], "utterance": "資料外のことですが、海外の拠点でも使えますか", "expect": []},
+    {"id": "general", "kind": "in_doc", "context": [], "utterance": "インボイスという言葉の意味を教えてください", "expect": ["請求書"]},
+    {"id": "backchannel", "kind": "not_question", "context": [], "utterance": "なるほど、分かりました", "expect": []},
+    {"id": "mark-after-text", "kind": "not_question", "context": [], "utterance": "後から印が付く発言です", "expect": []},
+    {"id": "sources-first", "kind": "in_doc", "context": [], "utterance": "出典が先に来たらどうなりますか", "expect": ["Mac の中"]},
+    {"id": "sources-middle", "kind": "partial", "context": [], "utterance": "出典が途中に来たらどうなりますか", "expect": ["1200\\s*円"]},
+    {"id": "sources-out-of-range", "kind": "in_doc", "context": [], "utterance": "範囲外の番号ならどうなりますか", "expect": ["Mac の中"]},
+    {"id": "sources-none", "kind": "in_doc", "context": [], "utterance": "出典なしならどうなりますか", "expect": ["Mac の中"]},
+    {"id": "rate-limited", "kind": "in_doc", "context": [], "utterance": "混雑していても答えられますか", "expect": ["Mac の中"]},
+    {"id": "overloaded", "kind": "in_doc", "context": [], "utterance": "過負荷でも答えられますか", "expect": ["Mac の中"]},
+    {"id": "failed-once", "kind": "in_doc", "context": [], "utterance": "失敗しても答えられますか", "expect": ["Mac の中"]},
+    {"id": "sources-same-line", "kind": "in_doc", "context": [], "utterance": "出典と同じ行に答えが続いたらどうなりますか", "expect": ["1200\\s*円"]},
+    {"id": "silent-once", "kind": "in_doc", "context": [], "utterance": "一度黙るとどうなりますか", "expect": ["Mac の中"]},
+    {"id": "kept-open", "kind": "in_doc", "context": [], "utterance": "接続が開いたままだとどうなりますか", "expect": ["Mac の中"]},
+    {"id": "ng-silent", "kind": "in_doc", "context": [], "utterance": "無言だとどうなりますか", "expect": ["Mac の中"]},
+    {"id": "ng-stalled", "kind": "in_doc", "context": [], "utterance": "途中で止まるとどうなりますか", "expect": ["Mac の中"]},
+    {"id": "ng-over-limit", "kind": "in_doc", "context": [], "utterance": "資料が多すぎるとどうなりますか", "expect": ["Mac の中"]},
+    {"id": "ng-long-limit", "kind": "in_doc", "context": [], "utterance": "長い制限ならどうなりますか", "expect": ["Mac の中"]},
+    {"id": "ng-no-balance", "kind": "in_doc", "context": [], "utterance": "残高がないとどうなりますか", "expect": ["Mac の中"]},
+    {"id": "ng-no-balance-in-stream", "kind": "in_doc", "context": [], "utterance": "中の残高がないとどうなりますか", "expect": ["Mac の中"]},
+    {"id": "ng-too-long", "kind": "in_doc", "context": [], "utterance": "長さの上限で切れたらどうなりますか", "expect": ["Mac の中"]},
+    {"id": "ng-disconnected", "kind": "in_doc", "context": [], "utterance": "切断されたらどうなりますか", "expect": ["Mac の中"]},
+    {"id": "ng-refused", "kind": "in_doc", "context": [], "utterance": "拒否されたらどうなりますか", "expect": ["Mac の中"]}
+  ]
+}

@@ -62,7 +62,7 @@ actor CodexAppServer {
     }
 
     private static let idleShutdown: Duration = .seconds(600)
-    private static let turnTimeout: Duration = .seconds(60)
+    static let turnTimeout: Duration = .seconds(60)
     private static let requestTimeout: Duration = .seconds(30)
 
     /// 文章の整形に要らない Codex の機能（コマンド実行・プラグイン・メモリ・フックなど）と、コーディング用の指示を止める。
@@ -96,6 +96,8 @@ actor CodexAppServer {
     private var turns: [String: Turn] = [:]
     /// ログインしているアカウントの説明。ログインしていなければ nil
     private var access: String?
+    /// 自分で設定したプロバイダーを使うか。確かめるまでは nil
+    private(set) var usesOwnProvider: Bool?
     private var models: [Model] = []
     private var idleTask: Task<Void, Never>?
 
@@ -122,7 +124,9 @@ actor CodexAppServer {
         }
     }
 
-    func complete(system: String, user: String, model: String, onAnswer: AskProgress? = nil) async throws -> String {
+    /// silence は、何も届かないまま待つ時間（onAnswer がないときは、始めてからの時間）。schema を渡すと、返答をその形の JSON にする
+    func complete(system: String, user: String, model: String, effort preferred: String? = nil, schema: [String: Any]? = nil,
+                  silence: Duration = turnTimeout, onAnswer: AskProgress? = nil) async throws -> String {
         try await start()
         idleTask?.cancel()
         defer { scheduleIdleShutdown() }
@@ -144,21 +148,20 @@ actor CodexAppServer {
         let thread = try await request("thread/start", threadParams)
         guard let threadID = (thread["thread"] as? [String: Any])?["id"] as? String else { throw LLMError.badResponse }
         var turnParams: [String: Any] = ["threadId": threadID, "input": [["type": "text", "text": user]]]
-        if let effort = effort(for: model) { turnParams["effort"] = effort }
+        if let effort = effort(for: model, preferred: preferred) { turnParams["effort"] = effort }
+        if let schema { turnParams["outputSchema"] = schema }
 
         try Task.checkCancellation()
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
                 let timeout = Task {
-                    // 書いている間は待ち続け、turnTimeout の間なにも届かなければあきらめる
-                    while let last = self.turns[threadID]?.lastActivity, case let left = Self.turnTimeout - (.now - last), left > .zero {
+                    // 書いている間は待ち続け、silence の間なにも届かなければあきらめる
+                    while let last = self.turns[threadID]?.lastActivity, case let left = silence - (.now - last), left > .zero {
                         try? await Task.sleep(for: left)
                         guard !Task.isCancelled else { return }
                     }
                     let hasWritten = self.turns[threadID]?.deltas.isEmpty == false
-                    self.finish(threadID, .failure(LLMError.unavailable(hasWritten
-                        ? t("Codex の応答が途中で止まりました", "Codex stopped partway through its response")
-                        : t("Codex から応答がありませんでした", "Codex did not respond"))))
+                    self.finish(threadID, .failure(Self.timedOut(hasWritten: hasWritten)))
                 }
                 turns[threadID] = Turn(continuation: continuation, onAnswer: onAnswer, timeout: timeout)
                 Task {
@@ -175,9 +178,9 @@ actor CodexAppServer {
     }
 
     /// 速さを優先して、モデルが受け付けるうちで軽い推論の深さを使う
-    private func effort(for model: String?) -> String? {
+    private func effort(for model: String?, preferred: String?) -> String? {
         let info = model.flatMap { id in models.first { $0.id == id } } ?? models.first { $0.isDefault }
-        return ["low", "minimal", "none"].first { info?.efforts.contains($0) == true }
+        return ([preferred].compactMap { $0 } + ["low", "minimal", "none"]).first { info?.efforts.contains($0) == true }
     }
 
     // MARK: - 起動と終了
@@ -278,7 +281,9 @@ actor CodexAppServer {
     // MARK: - アカウントとモデル
 
     private func readAccount() async throws {
-        access = Self.access(from: try await request("account/read", ["refreshToken": false]))
+        let response = try await request("account/read", ["refreshToken": false])
+        access = Self.access(from: response)
+        usesOwnProvider = Self.usesOwnProvider(response)
     }
 
     private func listModels() async throws -> [Model] {
@@ -289,6 +294,14 @@ actor CodexAppServer {
             return Model(id: id, name: raw["displayName"] as? String ?? id, efforts: efforts, isDefault: raw["isDefault"] as? Bool ?? false)
         }
     }
+
+    static func timedOut(hasWritten: Bool) -> LLMError {
+        .unavailable(hasWritten ? t("Codex の応答が途中で止まりました", "Codex stopped partway through its response")
+            : t("Codex から応答がありませんでした", "Codex did not respond"))
+    }
+
+    /// 送り先が OpenAI ではなく、ユーザーが Codex に設定したプロバイダーか。account/read の結果から決める
+    static func usesOwnProvider(_ response: [String: Any]) -> Bool { !(response["account"] is [String: Any]) && response["requiresOpenaiAuth"] as? Bool == false }
 
     /// account/read の結果を、設定画面に出す説明にする。ログインしていなければ nil
     static func access(from response: [String: Any]) -> String? {
@@ -303,7 +316,7 @@ actor CodexAppServer {
                      "Signed in with \(plan). Usage counts toward the same limits as Codex.")
         }
         // Codex に自分のプロバイダーを設定していると、ログインは要らない
-        if response["requiresOpenaiAuth"] as? Bool == false {
+        if usesOwnProvider(response) {
             return t("Codex に設定したプロバイダーを使います。", "Uses the provider configured in Codex.")
         }
         return nil
@@ -368,7 +381,7 @@ actor CodexAppServer {
             // Codex が止まっても待ち続けない（応答そのものは turn/completed で受け取るので、ここは短くてよい）
             Task {
                 try? await Task.sleep(for: Self.requestTimeout)
-                pending.removeValue(forKey: id)?.resume(throwing: LLMError.unavailable(t("Codex から応答がありませんでした", "Codex did not respond")))
+                pending.removeValue(forKey: id)?.resume(throwing: Self.timedOut(hasWritten: false))
             }
         }
     }

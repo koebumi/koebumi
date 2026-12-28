@@ -86,6 +86,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
     <key>LSApplicationCategoryType</key><string>public.app-category.productivity</string>
     <key>NSHighResolutionCapable</key><true/>
     <key>NSMicrophoneUsageDescription</key><string>話した声を文字に起こすためにマイクを使います。</string>
+    <key>NSAudioCaptureUsageDescription</key><string>会議の相手の声を文字に起こすために、この Mac で鳴っている音を録音します。 / Records the audio playing on this Mac to transcribe the other people in your meetings.</string>
     <key>NSSpeechRecognitionUsageDescription</key><string>話した声をこの Mac の上で文字に起こすために使います。</string>
     <key>NSHumanReadableCopyright</key><string>Koebumi</string>
     <key>SUFeedURL</key><string>$FEED_URL</string>

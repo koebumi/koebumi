@@ -14,7 +14,12 @@ enum Snapshot {
         if args.contains("--en") { L10n.current = .en }
         let width = args.firstIndex(of: "--width").flatMap { $0 + 1 < args.count ? Double(args[$0 + 1]) : nil } ?? 1100
 
+        // `--share 0/3` なら、描く画面を 3 つに分けた 1 つ目だけを書き出す。同時に流して早く終える
+        let share = args.firstIndex(of: "--share").flatMap { $0 + 1 < args.count ? args[$0 + 1].split(separator: "/").compactMap { Int($0) } : nil } ?? [0, 1]
+        var drawn = 0
         func render<V: View>(_ view: V, _ name: String, size: NSSize, titled: Bool = false) async {
+            drawn += 1
+            guard drawn % share[1] == share[0] else { return }
             let hosting = NSHostingView(rootView: view.environment(\.isSnapshot, true))
             hosting.frame = NSRect(origin: .zero, size: size)
             let window = NSWindow(contentRect: hosting.frame, styleMask: titled ? [.titled, .fullSizeContentView] : [.borderless], backing: .buffered, defer: false)
@@ -353,11 +358,12 @@ enum Snapshot {
 
         /// メインの画面を、見本の履歴・辞書・統計で描く（本物の履歴は使わない）
         func renderMain(_ name: String, history: HistoryStore? = nil, stats other: StatsStore? = nil, palette: CommandPaletteModel? = nil, hoversChart: Bool = false,
-                        settings: AppSettings? = nil, files: FilesPreview? = nil) async {
+                        settings: AppSettings? = nil, files: FilesPreview? = nil, meetings: MeetingsPreview? = nil,
+                        cues: MeetingCues? = nil, cuePreview: CuePreview? = nil, size: NSSize? = nil) async {
             Navigation.shared.showOnboarding = false
             Navigation.shared.showPalette = palette != nil
             let view = MainView()
-                .environmentObject(settings.map(SettingsStore.init(preview:)) ?? SettingsStore.shared)
+                .environmentObject(settings.map(SnapshotCues.store) ?? SettingsStore.shared)
                 .environmentObject(history ?? samples)
                 .environmentObject(words)
                 .environmentObject(PersonalizationStore.shared)
@@ -366,8 +372,12 @@ enum Snapshot {
                 .environmentObject(controller)
                 .environment(\.palettePreview, palette)
                 .environment(\.filesPreview, files ?? FilesPreview(store: FileTranscriptionStore(preview: .empty), models: LocalModelStore(preview: [:])))
+                .environment(\.meetingsPreview, meetings ?? MeetingsPreview(store: MeetingStore(preview: []), controller: MeetingController(preview: .idle),
+                                                                             minutes: MinutesCoordinator(preview: [:])))
                 .environment(\.snapshotHoversChart, hoversChart)
-            await render(view, name, size: mainSize, titled: true)
+                .environment(\.meetingCues, cues)
+                .environment(\.cuePreview, cuePreview)
+            await render(view, name, size: size ?? mainSize, titled: true)
             Navigation.shared.showPalette = false
         }
 
@@ -419,6 +429,470 @@ enum Snapshot {
             }
         }
 
+        /// 議事録の各状態
+        func renderMeetings() async {
+            typealias Samples = SnapshotSamples.Meetings
+            var ready = AppSettings(), cloud = AppSettings()
+            ready.minutesProvider = .claude
+            SpeechEngineChoice.cloud(.openai).apply(to: &cloud)
+            cloud.minutesProvider = .claude
+            let undecided = AppSettings()
+            let content = Samples.content(minutes: true), plain = Samples.content(minutes: false)
+            let started = Date().addingTimeInterval(-754)
+
+            /// 会議を 1 つ開いた画面
+            func open(_ name: String, _ meeting: Meeting, _ content: MeetingContent, settings: AppSettings? = nil, controller: MeetingController? = nil,
+                      state: MinutesCoordinator.State? = nil, tab: MeetingTab = .minutes, line: String? = nil, unread: Int? = nil, search: String? = nil, hovered: Int? = nil, choosingEngine: Bool = false, size: NSSize? = nil) async {
+                Navigation.shared.open(meeting: meeting.id)
+                await renderMain(name, settings: settings ?? ready, meetings: MeetingsPreview(
+                    store: MeetingStore(preview: [(meeting, content)]), controller: controller ?? MeetingController(preview: .idle),
+                    minutes: MinutesCoordinator(preview: state.map { [meeting.id: $0] } ?? [:]), tab: tab, openedLine: line, unread: unread, search: search, hoveredUtterance: hovered, choosingEngine: choosingEngine), size: size)
+            }
+            func recorder(_ meeting: Meeting, since: Date = started, _ warnings: [MeetingController.Warning] = []) -> MeetingController {
+                let controller = MeetingController(preview: .recording, meetingID: meeting.id, startedAt: since, warnings: warnings)
+                controller.levels.me = 0.18
+                controller.levels.others = 0.62
+                return controller
+            }
+
+            Navigation.shared.go(.meetings)
+            await renderMain("meetings-empty-cloud", settings: cloud)
+            await renderMain("meetings-start-failed", meetings: MeetingsPreview(
+                store: MeetingStore(preview: []), controller: MeetingController(preview: .idle, startError: t("マイクが許可されていません。", "The microphone isn’t allowed.")),
+                minutes: MinutesCoordinator(preview: [:])))
+            await renderMain("meetings-starting", meetings: MeetingsPreview(
+                store: MeetingStore(preview: Samples.list), controller: MeetingController(preview: .starting, opening: [Samples.list[0].0.id]), minutes: MinutesCoordinator(preview: [:])))
+            await renderMain("meetings-empty-starting", meetings: MeetingsPreview(
+                store: MeetingStore(preview: []), controller: MeetingController(preview: .starting), minutes: MinutesCoordinator(preview: [:])))
+            let list = MeetingStore(preview: Samples.list)
+            let states: [UUID: MinutesCoordinator.State] = [Samples.list[2].0.id: .writing, Samples.list[3].0.id: .failed(Samples.failure)]
+            await renderMain("meetings-list", settings: cloud, meetings: MeetingsPreview(store: list, controller: MeetingController(preview: .idle), minutes: MinutesCoordinator(preview: states)))
+            await renderMain("meetings-list-recording", settings: ready, meetings: MeetingsPreview(
+                store: list, controller: recorder(Samples.list[0].0), minutes: MinutesCoordinator(preview: states)))
+
+            let live = Samples.meeting(stage: .recording)
+            await open("meeting-recording", live, plain, controller: recorder(live))
+            await open("meeting-recording-waiting", live, MeetingContent(), controller: recorder(live, since: Date().addingTimeInterval(-4)))
+            await open("meeting-recording-warnings", live, plain, controller: recorder(live, [.noSystemAudio, .transcription(Samples.failure)]))
+            await open("meeting-recording-disk", live, plain, controller: recorder(live, since: Date().addingTimeInterval(-4210), [.noMicrophone, .lowDisk]))
+            await open("meeting-recording-reading-back", live, plain, controller: recorder(live), unread: 2)
+            await open("meeting-recording-reading-back-none", live, plain, controller: recorder(live), unread: 0)
+            var room = live
+            room.kind = .inPerson
+            await open("meeting-recording-room", room, Samples.inRoom(plain), controller: recorder(room))
+            // 話している途中の文
+            for (name, spans) in Samples.drafts(after: plain.utterances.last?.end ?? 0) {
+                let controller = recorder(live)
+                for (speaker, spans) in spans { controller.drafts.show(spans, for: speaker) }
+                await open("meeting-recording-draft-\(name)", live, plain, controller: controller)
+            }
+            let first = recorder(live, since: Date().addingTimeInterval(-4))
+            first.drafts.show([DraftSpan(id: 1, start: 1, end: 4, text: t("おはようございます。では、", "Good morning, so"))], for: .others)
+            await open("meeting-recording-draft-first", live, MeetingContent(), controller: first)
+
+            await open("meeting-transcribing", Samples.meeting(stage: .transcribing), plain)
+            await open("meeting-transcribing-text", Samples.meeting(stage: .transcribing), plain, tab: .transcript)
+            var stopped = Samples.meeting(stage: .transcribing)
+            stopped.problem = Samples.failure
+            await open("meeting-stopped", stopped, plain, settings: undecided)
+            await open("meeting-stopped-ready", stopped, plain, state: .failed(Samples.failure))
+            // 録音のファイルがなくなって、続きを書き起こせない会議
+            stopped.stage = .finished
+            stopped.hasAudio = false
+            await open("meeting-stopped-empty", stopped, MeetingContent(), settings: undecided)
+            let done = Samples.meeting(stage: .finished)
+            await open("meeting-minutes", done, content)
+            // 議事録を作った後に、メモを書き足した会議
+            var changed = content, joined = content
+            changed.minutes?.material = MeetingContent(utterances: content.utterances).material
+            joined.minutes?.isJoinedOnly = true
+            await open("meeting-outdated", done, changed)
+            await open("meeting-joined-only", done, joined)
+            // 担当か期限を、会議の文で確かめられなかった議事録
+            var unconfirmed = content
+            unconfirmed.minutes?.actions = Samples.unconfirmed
+            await open("meeting-unconfirmed", done, unconfirmed)
+            var holes = done
+            holes.missed = [.init(speaker: .others, start: 52, end: 60), .init(speaker: .me, start: 1203, end: 1233), .init(speaker: .others, start: 1310, end: 1340), .init(speaker: .others, start: 2000, end: 2030)]
+            await open("meeting-missed", holes, content)
+            await open("meeting-missed-again", holes, content, controller: MeetingController(preview: .idle, missedProblems: [holes.id: t("Whisper large-v3 turbo をまだダウンロードしていません。ダウンロードするか、ほかのエンジンを選んでください。", "Whisper large-v3 turbo isn’t downloaded yet. Download it or choose another engine.")]))
+            await open("meeting-missed-retrying", holes, changed, controller: MeetingController(preview: .idle, retryingMissed: [holes.id]))
+            await open("meeting-preparing", live, MeetingContent(), controller: MeetingController(preview: .starting, opening: [live.id]))
+            await open("meeting-missed-text", holes, content, tab: .transcript)
+            await open("meeting-missed-all", holes, MeetingContent())
+            await open("meeting-notes-empty", done, MeetingContent(utterances: content.utterances, minutes: content.minutes), tab: .notes)
+            await open("meeting-sources", done, content, line: "actions-0")
+            await open("meeting-transcript", done, content, tab: .transcript)
+            await open("meeting-transcript-hover", done, content, tab: .transcript, hovered: content.utterances.dropFirst().first?.id)
+            await open("meeting-transcript-search", done, content, tab: .transcript, search: t("パンフレット", "brochure"))
+            // ウインドウのいちばん小さい大きさ
+            await open("meeting-transcript-narrow", done, content, tab: .transcript, size: NSSize(width: 900, height: 600))
+            await open("meeting-transcript-search-narrow", done, content, tab: .transcript, search: t("パンフレット", "brochure"), size: NSSize(width: 900, height: 600))
+            await open("meeting-transcript-search-none", done, content, tab: .transcript, search: t("見つからない語", "nothing like this"))
+            var inPerson = done
+            inPerson.kind = .inPerson
+            await open("meeting-transcript-room", inPerson, Samples.inRoom(content), tab: .transcript)
+            await open("meeting-notes", done, content, tab: .notes)
+            await open("meeting-writing", done, plain, state: .writing)
+            await open("meeting-rewriting", done, content, state: .writing)
+            await open("meeting-choose-ai", done, plain, settings: undecided)
+            var off = AppSettings()
+            off.minutesProvider = LLMProvider.none
+            await open("meeting-minutes-off", done, plain, settings: off)
+            var chosen = AppSettings()
+            chosen.minutesProvider = .openAICompatible
+            await open("meeting-choose-ai-openai", done, plain, settings: chosen, choosingEngine: true)
+            await open("meeting-not-written", done, plain)
+            await open("meeting-failed", done, plain, state: .failed(Samples.failure))
+            await open("meeting-no-speech", done, MeetingContent(), settings: undecided)
+
+            // 自分で止めていないのに、録音が止まったとき
+            let cut = Samples.meeting(stage: .transcribing), reason = t("Mac がスリープしたので録音を止めました。ここまでの録音は残っています。", "Recording stopped because the Mac went to sleep. What was recorded so far is kept.")
+            for (name, id) in [("meeting-cut-off", cut.id), ("meetings-cut-off", nil)] as [(String, UUID?)] {
+                if let id { Navigation.shared.open(meeting: id) } else { Navigation.shared.go(.meetings) }
+                let controller = MeetingController(preview: .idle)
+                controller.stopReason = reason
+                await renderMain(name, settings: ready, meetings: MeetingsPreview(
+                    store: MeetingStore(preview: [(cut, plain)]), controller: controller, minutes: MinutesCoordinator(preview: [:])))
+            }
+            // ほかの画面にいる間の、サイドバーの印
+            Navigation.shared.go(.home)
+            await renderMain("meeting-recording-elsewhere", meetings: MeetingsPreview(
+                store: MeetingStore(preview: [(live, plain)]), controller: recorder(live), minutes: MinutesCoordinator(preview: [:])))
+            Navigation.shared.go(.meetingSettings, to: .setting(t("議事録を書く AI", "AI for meeting minutes")))
+            await renderMain("meeting-engine-settings", settings: ready)
+            await renderMain("meeting-engine-settings-undecided", settings: undecided)
+            var compat = AppSettings()
+            compat.minutesProvider = .openAICompatible
+            await renderMain("meeting-engine-settings-openai", settings: compat)
+            var server = compat
+            server.minutesCompatService = .custom
+            await renderMain("meeting-engine-settings-custom", settings: server)
+            var codex = AppSettings()
+            codex.minutesProvider = .codex
+            await renderMain("meeting-engine-settings-codex", settings: codex)
+
+            // 会議の検知。設定と、始まり・終わりの知らせ
+            let detection = t("会議の始まりと終わりを知らせる", "Tell me when meetings start and end")
+            var silenced = ready
+            silenced.silencedMeetingApps = ["com.apple.FaceTime": "FaceTime", "com.example.unknown": ""]
+            var undetected = silenced
+            undetected.detectMeetings = false
+            for (name, settings) in [("meeting-detection-settings", ready), ("meeting-detection-settings-silenced", silenced), ("meeting-detection-settings-off", undetected)] {
+                Navigation.shared.go(.meetingSettings, to: .setting(detection))
+                await renderMain(name, settings: settings)
+            }
+            await renderNotices()
+
+            await renderEdge()
+            Navigation.shared.go(.meetings)
+        }
+
+        /// 会議の始まりと終わりの知らせ
+        func renderNotices() async {
+            let zoom = MeetingApp(id: "us.zoom.xos", name: "Zoom")
+            let notices: [(String, MeetingApp?, Bool)] = [
+                ("meeting-notice-started", zoom, false),
+                ("meeting-notice-started-long", MeetingApp(id: "com.example.long", name: "Example Conference for Enterprise (Beta)"), false),
+                ("meeting-notice-started-unknown", MeetingApp(id: "com.example.unknown"), false),
+                ("meeting-notice-started-hover", zoom, true),
+                ("meeting-notice-ending", nil, false),
+            ]
+            let size = NSSize(width: 440, height: 120)
+            for (name, app, hovers) in notices {
+                // 終わりの知らせは、写すまでの 0.9 秒を足して、残り 43 秒で写す
+                let notice = app.map { MeetingDetector.Notice.started($0) } ?? .ending(Date().addingTimeInterval(43.5))
+                await render(MeetingNoticeView(notice: notice, settings: SettingsStore(preview: AppSettings()), previewsHover: hovers)
+                    .frame(width: size.width, height: size.height).background(SnapshotWallpaper()), name, size: size)
+            }
+        }
+
+        /// 録音を始める前の準備。議事録の画面の行と、準備の画面と、設定の「会議」
+        func renderPrepare() async {
+            typealias Samples = SnapshotCues
+            let list = SnapshotSamples.Meetings.list, none = Samples.noMaterials
+            func openAI(_ settings: inout AppSettings) { (settings.minutesProvider, settings.minutesCompatService) = (.openAICompatible, .openai) }
+            let overflowing = Samples.many(tokens: CueMaterials.limit / 10)
+            let states: [(String, MeetingCues)] = [
+                ("off", Samples.beforeRecording(isOn: false)), ("ready", Samples.beforeRecording()), ("no-materials", Samples.beforeRecording(materials: none)), ("no-key", Samples.beforeRecording(key: nil)),
+                ("general", Samples.beforeRecording(isGeneral: true, materials: none)), ("reading", Samples.beforeRecording(materials: Samples.unread)),
+                ("unreadable", Samples.beforeRecording(materials: Samples.unreadable)), ("too-many", Samples.beforeRecording(materials: overflowing)),
+            ]
+            func screen(_ name: String, _ cues: MeetingCues, isEmpty: Bool, _ controller: MeetingController? = nil, settings: AppSettings? = nil, size: NSSize? = nil) async {
+                let controller = controller ?? MeetingController(preview: .idle)
+                await renderMain(name, settings: settings ?? cues.settings.settings, meetings: MeetingsPreview(store: MeetingStore(preview: isEmpty ? [] : list), controller: controller, minutes: MinutesCoordinator(preview: [:])), cues: cues, size: size)
+            }
+            Navigation.shared.go(.meetings)
+            for (i, (name, cues)) in states.enumerated() {
+                await screen("prepare-list-" + name, cues, isEmpty: false)
+                if i < 4 { await screen("prepare-empty-" + name, cues, isEmpty: true) }
+            }
+            // ウインドウのいちばん小さい大きさ
+            let narrow = NSSize(width: 900, height: 600)
+            await screen("prepare-narrow-no-key", states[3].1, isEmpty: false, size: narrow)
+            await screen("prepare-narrow-empty-no-key", states[3].1, isEmpty: true, size: narrow)
+            await screen("prepare-narrow-ready", states[1].1, isEmpty: false, size: narrow)
+            // 準備中は出したまま。録音中は出さない。議事録の AI の案内とは、縦に並ぶ
+            await screen("prepare-starting", states[1].1, isEmpty: false, MeetingController(preview: .starting))
+            await screen("prepare-recording", states[1].1, isEmpty: false, MeetingController(preview: .recording, meetingID: list[0].0.id, startedAt: Date().addingTimeInterval(-754)))
+            await screen("prepare-list-undecided", states[0].1, isEmpty: false, settings: AppSettings())
+            await screen("prepare-empty-undecided", states[0].1, isEmpty: true, settings: AppSettings())
+
+            for (name, cues) in states + [("many", Samples.beforeRecording(materials: Samples.many())), ("no-minutes-key", Samples.beforeRecording(key: nil, change: openAI))] {
+                let sheet = MeetingPrepareSheet(outlook: CueOutlook(cues))
+                await render(sheet, "prepare-sheet-" + name, size: NSHostingView(rootView: sheet.environment(\.isSnapshot, true)).fittingSize)
+            }
+
+            let ready = states[1].1
+            for (name, row) in [("top", nil), ("cues", t("会議で出た質問に答える", "Answer questions asked in meetings")), ("bottom", t("会議の録音を残す", "Keep meeting recordings"))] as [(String, String?)] {
+                Navigation.shared.go(.meetingSettings, to: row.map { .setting($0) })
+                await renderMain("prepare-settings-" + name, settings: ready.settings.settings, cues: ready)
+            }
+            // 「会議」へ移る行
+            for page in [SidebarItem.engines, .privacy] {
+                Navigation.shared.go(page)
+                await renderMain("prepare-link-\(page.rawValue)", settings: ready.settings.settings, cues: ready, size: NSSize(width: width, height: page == .engines ? 2300 : 1100))
+            }
+            Navigation.shared.go(.meetings)
+        }
+
+        /// 録音中のつまみと窓、メニューバーの印
+        func renderEdge() async {
+            typealias Samples = SnapshotSamples.Meetings
+            let plain = Samples.content(minutes: false), started = Date().addingTimeInterval(-754), live = Samples.meeting(stage: .recording)
+            var room = live
+            room.kind = .inPerson
+            let reason = t("Mac がスリープしたので録音を止めました。ここまでの録音は残っています。", "Recording stopped because the Mac went to sleep. What was recorded so far is kept.")
+            func recorder(_ meeting: Meeting, since: Date = started, _ warnings: [MeetingController.Warning] = []) -> MeetingController {
+                let controller = MeetingController(preview: .recording, meetingID: meeting.id, startedAt: since, warnings: warnings)
+                controller.levels.me = 0.18
+                controller.levels.others = 0.62
+                return controller
+            }
+            /// つまみの下に敷く地
+            enum Ground { case wallpaper, white, black }
+            /// 窓に載せているところ、欄を押したところ
+            enum Pointer { case away, over, typing }
+            typealias Cues = SnapshotCues
+            func edge(_ name: String, _ shown: EdgeHover.Stage, _ controller: MeetingController, content: MeetingContent? = nil, side: EdgeSide = .right, reason: String? = nil,
+                      cues: MeetingCues? = nil, question: String = "", then later: MeetingCue? = nil, isPinned: Bool = false, guides: Bool = false, touch: EdgeDock.State.Touch = .none,
+                      ground: Ground = .wallpaper, unread: Int? = nil, pointer: Pointer = .away, hovers: Bool = false, speaks: Bool = false, opensNotice: Bool = false,
+                      height: CGFloat = .infinity, isRoom: Bool = false) async {
+                let model = MeetingWindowModel(), answers = MeetingWindowAnswers()
+                model.start = controller.startedAt ?? started
+                if let reason { model.stop(because: reason) }
+                model.isGuiding = guides
+                cues?.desk.question = question
+                let link = cues.map { MeetingCueLink($0, to: answers) {} }
+                link?.glance.window = shown
+                if let later { link?.glance.receive([Cues.brochures, later]) }
+                link?.update()
+                let state = EdgeDock.State(side: side, shown: shown, isPinned: isPinned, isExpanded: shown == .open || touch != .none, touch: touch, room: height, isOverWindow: pointer != .away, isTyping: pointer == .typing)
+                let store = MeetingStore(preview: [(isRoom ? room : live, content ?? Cues.talk(plain, cues?.cues ?? []))])
+                let tab = EdgeTab(state: state) { MeetingTabContent(controller: controller, model: model, answers: answers) }, isCentered = guides || reason != nil
+                let window = EdgeWindow { MeetingWindowView(controller: controller, model: model, answers: answers, store: { store }) }
+                // 答えだけの窓は、会話の窓を開いたときと同じ所に、答えの字が来る
+                let lift = shown == .peek && !guides && height == .infinity ? ChatFollow.below - ChatPeek.inset(isLow: false) - (answers.hasNext ? ChatPeek.next : 0) : 0
+                let scene = HStack(alignment: isCentered ? .center : .bottom, spacing: EdgePlacement.gap) {
+                    if side == .right, shown != .closed { window.padding(.bottom, lift) }
+                    tab.padding(.bottom, isCentered || shown == .closed ? 0 : EdgePlacement.drop)
+                    if side == .left, shown != .closed { window.padding(.bottom, lift) }
+                }
+                .environmentObject(state)
+                .environment(\.hoversAnswer, hovers)
+                .environment(\.chatSpeaks, speaks)
+                .environment(\.opensChatNotice, opensNotice)
+                .environment(\.meetingsPreview, unread.map { MeetingsPreview(store: store, controller: controller, minutes: MinutesCoordinator(preview: [:]), unread: $0) })
+                let size = NSSize(width: shown == .closed ? 100 : 376, height: shown == .open && reason == nil || shown == .peek && !guides ? 374 : 150)
+                await render(scene.padding(.vertical, 14).padding(.horizontal, EdgePlacement.edge).frame(width: size.width, height: size.height, alignment: side == .right ? .bottomTrailing : .bottomLeading)
+                    .background {
+                        switch ground {
+                        case .wallpaper: SnapshotWallpaper()
+                        case .white: Color.white
+                        case .black: Color.black
+                        }
+                    }, "meeting-edge-\(name)", size: size)
+                withExtendedLifetime(link) {}
+            }
+            func quiet(_ meeting: Meeting) -> MeetingController {
+                let controller = recorder(meeting)
+                (controller.levels.me, controller.levels.others) = (0.1, 0)
+                return controller
+            }
+            let idle = Cues.cues(live), brochures = Cues.cues(live, [Cues.brochures])
+            let drafting = recorder(live)
+            for (speaker, spans) in Samples.drafts(after: 900)[1].1 { drafting.drafts.show(spans, for: speaker) }
+            for (ground, suffix) in [(Ground.wallpaper, ""), (.white, "-on-white"), (.black, "-on-black")] {
+                await edge("closed" + suffix, .closed, quiet(live), ground: ground)
+                await edge("closed-voice" + suffix, .closed, recorder(live), ground: ground)
+                await edge("closed-hover" + suffix, .closed, recorder(live), touch: .over, ground: ground)
+                await edge("closed-warning" + suffix, .closed, recorder(live, [.noSystemAudio]), ground: ground)
+            }
+            await edge("closed-pressed", .closed, recorder(live), touch: .pressed)
+            await edge("closed-left", .closed, recorder(live), side: .left)
+            await edge("closed-notice", .closed, recorder(live), cues: Cues.cues(live, preparation: .noKey(.shared)))
+            await edge("guide", .peek, quiet(live), guides: true)
+            await edge("guide-left", .peek, quiet(live), side: .left, guides: true)
+            await edge("stopped", .open, MeetingController(preview: .idle), reason: reason)
+
+            // 会話
+            let written = t("ブースの場所はどこでしたか", "Where is our booth?")
+            await edge("open", .open, recorder(live), cues: idle)
+            await edge("open-draft", .open, drafting, cues: idle)
+            await edge("open-speaking", .open, recorder(live), cues: idle, speaks: true)
+            await edge("open-left", .open, drafting, side: .left, cues: brochures)
+            await edge("open-hover", .open, recorder(live), cues: idle, isPinned: true, pointer: .over)
+            await edge("open-typing", .open, recorder(live), cues: idle, pointer: .typing)
+            await edge("open-question", .open, recorder(live), cues: idle, question: written, pointer: .typing)
+            await edge("open-back", .open, recorder(live), cues: idle, unread: 2)
+            await edge("open-back-hover", .open, recorder(live), cues: idle, unread: 12, pointer: .over)
+            await edge("open-back-question", .open, recorder(live), cues: idle, question: written, unread: 12, pointer: .typing)
+            await edge("open-off", .open, recorder(live))
+            await edge("open-off-hover", .open, recorder(live), pointer: .over)
+            await edge("open-room", .open, recorder(room), content: Samples.inRoom(plain), cues: Cues.cues(room), isRoom: true)
+            await edge("open-room-answer", .open, recorder(room), content: Samples.inRoom(plain), cues: Cues.cues(room, [Cues.brochures]), isRoom: true)
+            await edge("open-waiting", .open, quiet(live), content: MeetingContent(), cues: idle)
+            await edge("open-waiting-hover", .open, quiet(live), content: MeetingContent(), cues: idle, pointer: .over)
+            await edge("open-waiting-room", .open, quiet(room), content: MeetingContent(), cues: Cues.cues(room), isRoom: true)
+            await edge("open-waiting-off", .open, quiet(live), content: MeetingContent())
+
+            // 会話の中の答え
+            for (name, list) in [("answer", [Cues.brochures]), ("long", [Cues.long]), ("lacking", [Cues.lacking]), ("thinking", [Cues.booth, Cues.pending]), ("writing", [Cues.writing]), ("cut-off", [Cues.cutOff]), ("stopped", [Cues.stopped]),
+                                 ("outside", [Cues.invoice]), ("outside-long", [Cues.taxes]), ("missing", [Cues.missing]), ("failed", [Cues.failed]), ("two", [Cues.booth, Cues.brochures]),
+                                 ("asking", [Cues.brochures, Cues.asking]), ("asked", [Cues.askedAnswer]), ("asked-missing", [Cues.askedMissing]), ("asking-long", [Cues.askingLong]), ("word", [Cues.word])] {
+                await edge("open-" + name, .open, recorder(live), cues: Cues.cues(live, list))
+            }
+            await edge("open-answer-hover", .open, recorder(live), cues: brochures, pointer: .over, hovers: true)
+            await edge("open-long-hover", .open, recorder(live), cues: Cues.cues(live, [Cues.long]), pointer: .over, hovers: true)
+            // 質問の後に会話が進んでから、答えが届いた
+            for count in [1, 4, 9] { await edge("open-late-\(count)", .open, recorder(live), content: Cues.later(plain, [Cues.brochures], count), cues: Cues.cues(live, [Cues.brochures])) }
+            await edge("open-late-long", .open, recorder(live), content: Cues.later(plain, [Cues.long], 6), cues: Cues.cues(live, [Cues.long]))
+            await edge("open-late-hover", .open, recorder(live), content: Cues.later(plain, [Cues.brochures], 4), cues: Cues.cues(live, [Cues.brochures]), pointer: .over)
+            await edge("open-back-answer", .open, recorder(live), cues: Cues.cues(live, [Cues.booth, Cues.brochures]), unread: 2)
+            await edge("open-unchecked", .open, recorder(live), cues: Cues.cues(live, [Cues.uncheckedCue], failure: Cues.unchecked))
+            await edge("open-reading", .open, recorder(live), cues: Cues.cues(live, preparation: .reading))
+            await edge("open-catching-up", .open, recorder(live), cues: Cues.cues(live, isCatchingUp: true), pointer: .typing)
+
+            // 知らせ
+            await edge("open-warning", .open, recorder(live, [.noSystemAudio]), cues: idle)
+            await edge("open-warning-whole", .open, recorder(live, [.noSystemAudio]), cues: idle, opensNotice: true)
+            await edge("open-warning-answer", .open, recorder(live, [.noSystemAudio]), cues: Cues.cues(live, [Cues.long]))
+            for (name, cues) in [("no-key", Cues.cues(live, preparation: .noKey(.shared))), ("no-materials", Cues.cues(live, materials: Cues.noMaterials, preparation: .noMaterials)),
+                                 ("budget", Cues.cues(live, [Cues.booth], pause: Cues.budget)), ("deaf", Cues.cues(live, hearingProblem: Cues.deaf)), ("full", Cues.cues(live, Cues.asked))] {
+                await edge("open-" + name, .open, recorder(live), cues: cues)
+                await edge("open-\(name)-whole", .open, recorder(live, name == "budget" ? [.noMicrophone] : []), cues: cues, opensNotice: true)
+            }
+            // 低い画面。答えが長くても、警告が重なっても、確かめてほしい印は見える
+            await edge("open-low", .open, drafting, cues: brochures, height: 210)
+            await edge("open-low-hover", .open, drafting, cues: brochures, pointer: .over, height: 210)
+            await edge("open-low-plain", .open, recorder(live), cues: Cues.cues(live, [Cues.long]), height: 210)
+            await edge("open-low-plain-hover", .open, recorder(live), cues: Cues.cues(live, [Cues.long]), pointer: .over, height: 210)
+            for (name, cue) in [("long", Cues.long), ("outside", Cues.taxes), ("writing", Cues.taxesWriting)] {
+                let cues = Cues.cues(live, [cue], pause: Cues.budget)
+                await edge("open-low-" + name, .open, recorder(live, [.noMicrophone]), cues: cues, height: 210)
+                await edge("open-low-\(name)-hover", .open, recorder(live, [.noMicrophone]), cues: cues, pointer: .over, height: 210)
+            }
+
+            // 窓を閉じている間の答え
+            for (name, cue) in [("answer", Cues.brochures), ("answer-long", Cues.long), ("answer-lacking", Cues.lacking), ("answer-outside", Cues.invoice), ("answer-outside-long", Cues.taxes), ("answer-writing", Cues.writing), ("answer-stopped", Cues.stopped),
+                                ("answer-missing", Cues.missing), ("answer-conversation", Cues.booth)] {
+                await edge(name, .peek, recorder(live), cues: Cues.cues(live, [cue]))
+            }
+            await edge("answer-left", .peek, recorder(live), side: .left, cues: brochures)
+            await edge("answer-hover", .peek, recorder(live), cues: brochures, hovers: true)
+            await edge("answer-low", .peek, recorder(live, [.noSystemAudio]), cues: Cues.cues(live, [Cues.taxes]), height: 150)
+            // 読んでいる間に、次の答えが届いた
+            await edge("answer-next", .peek, recorder(live), cues: Cues.cues(live, [Cues.brochures]), then: Cues.invoice)
+            let icons = HStack(spacing: 24) {
+                ForEach([false, true], id: \.self) { records in
+                    Image(nsImage: KoebumiMark.menuBarImage(mouth: .closed, recordsMeeting: records))
+                    Image(nsImage: KoebumiMark.menuBarImage(mouth: .wideOpen, recordsMeeting: records))
+                }
+            }
+            await render(icons.foregroundStyle(Palette.text).frame(width: 240, height: 40).background(Palette.panel), "meeting-menubar", size: NSSize(width: 240, height: 40))
+            Navigation.shared.go(.meetings)
+        }
+
+        /// 会議で出た質問への答え
+        func renderCues() async {
+            typealias Samples = SnapshotCues
+            let live = SnapshotSamples.Meetings.meeting(stage: .recording), content = SnapshotSamples.Meetings.content(minutes: false)
+            var room = live
+            room.kind = .inPerson
+            let controller = MeetingController(preview: .recording, meetingID: live.id, startedAt: Date().addingTimeInterval(-754))
+            let answers = CuePreview(tab: .answers)
+            let states: [(String, Meeting, MeetingCues, CuePreview)] = [
+                ("cue-first", live, Samples.cues(live, isOn: false), answers),
+                ("cue-first-notes", live, Samples.cues(live, isOn: false), CuePreview()),
+                ("cue-waiting", live, Samples.cues(live), answers),
+                ("cue-answers", live, Samples.cues(live, Samples.answers), answers),
+                ("cue-quote", live, Samples.cues(live, [Samples.booth, Samples.brochures]), CuePreview(tab: .answers, opensQuote: true)),
+                ("cue-thinking", live, Samples.cues(live, [Samples.brochures, Samples.writing, Samples.thinking]), answers),
+                ("cue-failed", live, Samples.cues(live, [Samples.missing, Samples.cutOff, Samples.failed]), answers),
+                ("cue-unchecked", live, Samples.cues(live, [Samples.booth], failure: Samples.unchecked), answers),
+                ("cue-no-key", live, Samples.cues(live, preparation: .noKey(.shared)), answers),
+                ("cue-paused", live, Samples.cues(live, [Samples.booth], pause: Samples.unpaid), answers),
+                ("cue-budget", live, Samples.cues(live, [Samples.booth], pause: Samples.budget), answers),
+                ("cue-no-materials", live, Samples.cues(live, materials: Samples.noMaterials, preparation: .noMaterials), answers),
+                ("cue-unreadable", live, Samples.cues(live, [Samples.booth], materials: Samples.unreadable, preparation: .noMaterials), answers),
+                ("cue-general-only", live, Samples.cues(live, isGeneral: true, materials: Samples.noMaterials), answers),
+                ("cue-asked", live, Samples.cues(live, Samples.asked), answers),
+                ("cue-catching-up", live, Samples.cues(live, [Samples.booth], isCatchingUp: true), answers),
+                ("cue-deaf", live, Samples.cues(live, [Samples.booth], hearingProblem: Samples.deaf), answers),
+                ("cue-room", room, Samples.cues(room), answers),
+                ("cue-off", live, Samples.cues(live, Samples.answers, isOn: false), answers),
+                ("cue-notes", live, Samples.cues(live, Samples.answers), CuePreview(tab: .notes)),
+                ("cue-notes-stopped", live, Samples.cues(live, [Samples.booth], pause: Samples.budget), CuePreview(tab: .notes)),
+                ("cue-first-measuring", live, Samples.cues(live, isOn: false, materials: Samples.unread), answers),
+            ]
+            for (name, meeting, cues, preview) in states {
+                Navigation.shared.open(meeting: meeting.id)
+                await renderMain(name, meetings: MeetingsPreview(store: MeetingStore(preview: [(meeting, content)]), controller: controller, minutes: MinutesCoordinator(preview: [:])),
+                                 cues: cues, cuePreview: preview)
+            }
+            // 列の、いちばん狭い幅と広い幅
+            for width in [210.0, 380] {
+                for (name, list, isOn, pause, preview) in [("first", [], false, nil, answers), ("waiting", [], true, nil, answers), ("answers", Samples.answers, true, nil, answers),
+                                                           ("budget", Samples.answers, true, Samples.budget, answers), ("notes", Samples.answers, true, nil, CuePreview(tab: .notes))]
+                    as [(String, [MeetingCue], Bool, MeetingCues.Pause?, CuePreview)] {
+                    let column = MeetingSideColumn(meeting: live.id) { Color.clear }
+                        .environment(\.meetingCues, Samples.cues(live, list, isOn: isOn, pause: pause)).environment(\.cuePreview, preview).environmentObject(Navigation.shared)
+                    await render(column.frame(width: width).padding(.vertical, 16).padding(.trailing, 20).background(Palette.panel), "cue-\(Int(width))-\(name)", size: NSSize(width: width + 20, height: 620))
+                }
+            }
+            // 終わった会議
+            var ended = live
+            ended.stage = .finished
+            Navigation.shared.open(meeting: ended.id)
+            await renderMain("cue-ended", meetings: MeetingsPreview(store: MeetingStore(preview: [(ended, SnapshotSamples.Meetings.content(minutes: true))]), controller: MeetingController(preview: .idle), minutes: MinutesCoordinator(preview: [:])),
+                             cues: Samples.cues(live, Samples.answers, isActive: false))
+            let top = t("会議で出た質問に答える", "Answer questions asked in meetings"), bottom = t("つまみの横に、最新の答えを出す", "Show the latest answer beside the edge tab")
+            for (name, materials, row) in [("cue-settings", Samples.materials(), top), ("cue-settings-more", Samples.materials(), bottom), ("cue-settings-empty", Samples.noMaterials, top)] {
+                Navigation.shared.go(.meetingSettings, to: .setting(row))
+                await renderMain(name, settings: Samples.settings(isOn: true), cues: Samples.cues(live, materials: materials))
+            }
+            await render(CueMaterialsSheet(materials: Samples.materials(), isGeneral: false).background(Palette.panel), "cue-materials", size: NSSize(width: 480, height: 420))
+            await render(MeetingCueReviewSheet(cues: Samples.cues(live, Samples.answers, isActive: false)).background(Palette.panel), "cue-review", size: NSSize(width: 520, height: 600))
+            Navigation.shared.go(.home)
+        }
+        if only == "prepare" {
+            await renderPrepare()
+            return 0
+        }
+        if only == "notice" {
+            await renderNotices()
+            return 0
+        }
+        if only == "cues" {
+            await renderCues()
+            return 0
+        }
+        // 端のつまみと窓だけと、その動きの途中の形
+        if only == "edge" || only == "motion" {
+            if only == "edge" { await renderEdge() } else { await EdgeMotionSnapshot.run { await render($0, $1, size: $2) } }
+            return 0
+        }
+
         for item in SidebarItem.allCases where only == nil || only == item.rawValue {
             Navigation.shared.go(item)
             await renderMain(item.rawValue)
@@ -445,6 +919,9 @@ enum Snapshot {
                 let many = SnapshotSamples.manyItems(3000)
                 Navigation.shared.go(.history, to: .history(many[1500].id))
                 await renderMain("history-target", history: HistoryStore(preview: many))
+            case .meetings:
+                await renderMeetings()
+                await renderPrepare()
             case .files:
                 await renderFiles()
             case .engines:
@@ -587,7 +1064,7 @@ private struct HoverPreview<Content: View>: View {
 
 /// 画面に入れる見本。名前や中身はすべて架空
 @MainActor
-private enum SnapshotSamples {
+enum SnapshotSamples {
     private struct Row {
         var minutes: Double
         var mode: Mode
@@ -641,6 +1118,95 @@ private enum SnapshotSamples {
                            "Sato will finish the brochure draft this week. Printing takes five days, so please review it by Friday.")),
         ]
         return rows.map { TranscribedSection(start: $0, end: $1, text: $2, words: timed ? [TimedText(text: $2, start: $0, end: $1)] : []) }
+    }
+
+    /// 会議の見本。会社も人も話も架空
+    @MainActor enum Meetings {
+        static let failure = t("サービスにつながりませんでした。インターネットの接続を確かめてください。", "Could not connect to the service. Check your internet connection.")
+
+        static func meeting(stage: Meeting.Stage) -> Meeting {
+            Meeting(title: stage == .recording ? "" : t("展示会の準備と受付の分担", "Exhibition prep and reception shifts"),
+                    start: Date().addingTimeInterval(stage == .recording ? -754 : -86400), duration: stage == .recording ? 0 : 2530, kind: .online, stage: stage)
+        }
+
+        static let list: [(Meeting, MeetingContent)] = {
+            func row(_ ja: String, _ en: String, hours: Double, minutes: Double, _ kind: Meeting.Kind = .online, _ stage: Meeting.Stage = .finished, problem: String? = nil) -> (Meeting, MeetingContent) {
+                (Meeting(title: t(ja, en), start: Date().addingTimeInterval(-hours * 3600), duration: minutes * 60, kind: kind, stage: stage, problem: problem), MeetingContent())
+            }
+            return [
+                row("", "", hours: 0.21, minutes: 0, .online, .recording),
+                row("採用面接のふりかえり", "Interview debrief", hours: 3, minutes: 25, .inPerson, .transcribing),
+                row("展示会の準備と受付の分担", "Exhibition prep and reception shifts", hours: 26, minutes: 42),
+                row("サポート体制の見直し", "Reviewing how we staff support", hours: 50, minutes: 65),
+                row("新しいパンフレットの構成と、写真を撮る日の候補についての相談（2 回目）", "Second discussion on the new brochure layout and possible dates for the photo shoot", hours: 75, minutes: 31, problem: failure),
+                row("週の初めの確認", "Monday check-in", hours: 120, minutes: 12, .inPerson),
+                row("", "", hours: 9500, minutes: 120),
+            ]
+        }()
+
+        private static let talk: [(Utterance.Speaker, TimeInterval, String, String)] = [
+            (.others, 3, "それでは始めます。今日は、来月の展示会の準備と、当日の受付の分担を決めたいです。", "Let's get started. Today I'd like to settle the prep for next month's exhibition and who covers reception."),
+            (.me, 14, "お願いします。資料は先ほど共有しました。", "Sounds good. I've just shared the slides."),
+            (.others, 21, "ありがとうございます。まずブースの場所ですが、入り口から近い A の 12 に決まりました。", "Thanks. First, our booth is confirmed: A-12, close to the entrance."),
+            (.others, 34, "去年より人が多く来ると思うので、パンフレットは 500 部に増やしたいです。", "I expect more visitors than last year, so I'd like to print 500 brochures."),
+            (.me, 47, "500 部で進めましょう。印刷には 5 日かかるので、原稿は来週の金曜までに欲しいです。", "Let's go with 500. Printing takes five days, so I need the draft by next Friday."),
+            (.others, 61, "では、佐藤が原稿をまとめます。", "Then Sato will put the draft together."),
+            (.me, 68, "受付は、午前と午後で 2 人ずつにしませんか。", "For reception, how about two people each for the morning and the afternoon?"),
+            (.others, 79, "いいと思います。午前は佐藤と田村、午後はまだ決められないので、持ち帰らせてください。", "Good idea. Sato and Tamura can take the morning. I can't decide the afternoon yet, so let me get back to you."),
+            (.me, 95, "わかりました。デモ機は 2 台でよいですか。", "Understood. Are two demo units enough?"),
+            (.others, 103, "2 台で足ります。ただ、電源の数を会場に確かめる必要があります。", "Two is enough, but we need to ask the venue how many outlets we get."),
+            (.me, 114, "会場には私から連絡します。", "I'll contact the venue."),
+        ]
+
+        static func content(minutes: Bool) -> MeetingContent {
+            var content = MeetingContent(utterances: talk.enumerated().map { i, row in
+                Utterance(id: i, speaker: row.0, start: row.1, end: row.1 + 8, text: t(row.2, row.3))
+            }, notes: t("- 去年はパンフレットが昼で足りなくなった\n- 電源のことを会場に聞く", "- Last year we ran out of brochures by noon\n- Ask the venue about outlets"))
+            if minutes {
+                content.minutes = Minutes(
+                    title: t("展示会の準備と受付の分担", "Exhibition prep and reception shifts"),
+                    summary: [.init(text: t("展示会のブースは A の 12 に決まり、パンフレットを去年より多い 500 部にする。", "The booth is A-12, and we will print 500 brochures, more than last year."), sources: [2, 3, 4]),
+                              .init(text: t("去年はパンフレットが昼で足りなくなった。", "Last year the brochures ran out by noon."), fromNotes: true),
+                              // 根拠を示せなかった行
+                              .init(text: t("会場の下見は、展示会の前の週に行く。", "Someone visits the venue the week before."))],
+                    decisions: [.init(text: t("パンフレットは 500 部印刷する。", "Print 500 brochures."), sources: [3, 4]),
+                                .init(text: t("受付は午前と午後で 2 人ずつにし、午前は佐藤と田村が担当する。", "Two people cover reception in each half of the day. Sato and Tamura take the morning."), sources: [6, 7])],
+                    actions: [.init(task: t("パンフレットの原稿をまとめる", "Put the brochure draft together"), owner: t("佐藤", "Sato"), due: t("来週の金曜", "next Friday"), sources: [4, 5]),
+                              .init(task: t("電源の数を会場に確かめる", "Ask the venue about the number of outlets"), owner: t("自分", "Me"), sources: [9, 10])],
+                    openQuestions: [.init(text: t("午後の受付を誰が担当するか。", "Who covers reception in the afternoon."), sources: [7])],
+                    topics: [.init(heading: t("ブースとパンフレット", "Booth and brochures"),
+                                   points: [.init(text: t("ブースは入り口に近く、去年より多くの人が来る見込み。", "The booth is near the entrance, so more visitors are expected than last year."), sources: [2, 3]),
+                                            .init(text: t("印刷に 5 日かかる。", "Printing takes five days."), sources: [4])]),
+                             .init(heading: t("デモ機", "Demo units"),
+                                   points: [.init(text: t("デモ機は 2 台で足りる。電源の数はまだ分からない。", "Two demo units are enough. The number of outlets isn't known yet."), sources: [8, 9])])],
+                    engine: "Claude Opus", date: Date().addingTimeInterval(-83000))
+            }
+            return content
+        }
+
+        static var unconfirmed: [Minutes.Action] {
+            [.init(task: t("パンフレットの原稿をまとめる", "Put the brochure draft together"), owner: t("佐藤", "Sato"), due: t("来週の木曜", "next Thursday"), sources: [4, 5], isDueUnconfirmed: true),
+             .init(task: t("電源の数を会場に確かめる", "Ask the venue about the number of outlets"), owner: t("自分、会場の担当者", "Me, the venue's contact"), sources: [9, 10], isOwnerUnconfirmed: true),
+             .init(task: t("午後の受付の担当を決めて連絡する", "Decide who covers reception in the afternoon"), owner: t("田村、佐藤、展示会の運営を手伝う営業部の担当者", "Tamura, Sato and someone from Sales who helps to run the exhibition"),
+                   due: t("展示会の 2 週間前の定例まで", "the regular meeting two weeks before the exhibition"), sources: [7], isOwnerUnconfirmed: true, isDueUnconfirmed: true)]
+        }
+
+        /// 録音中の、話している途中の文。相手だけ、自分と相手の両方、長く話し続けた文
+        static func drafts(after end: TimeInterval) -> [(String, [Utterance.Speaker: [DraftSpan]])] {
+            let others = DraftSpan(id: 1, start: end + 2, end: end + 6, text: t("そうしたら、来週の月曜までに一度まとめて、", "Then I’ll put it together by next Monday and"))
+            let me = DraftSpan(id: 2, start: end + 5, end: end + 7, text: t("はい、それでお願いし", "Yes, that works for"))
+            let long = DraftSpan(id: 3, start: end + 2, end: end + 21, text: t(
+                "先に全体の流れをお話しすると、まず今月中に試作を終えて、社内の何人かに使ってもらいます。そこで出た意見をもとに、来月の前半で直すところを決めて、後半に直します。そのうえで、直したものをもう一度同じ人たちに見てもらって、問題がなければ公開の準備に",
+                "Let me start with the overall plan. We finish the prototype this month and ask a few people here to try it. Based on what they say, we decide what to fix in the first half of next month and fix it in the second half. Then the same people look at it again, and if it holds up we get ready to"))
+            return [("others", [.others: [others]]), ("both", [.others: [others], .me: [me]]), ("long", [.others: [long]])]
+        }
+
+        /// 対面の会議では、誰の声かを分けられない
+        static func inRoom(_ content: MeetingContent) -> MeetingContent {
+            var content = content
+            content.utterances = content.utterances.map { var u = $0; u.speaker = .room; return u }
+            return content
+        }
     }
 
     static func manyItems(_ count: Int) -> [HistoryItem] {

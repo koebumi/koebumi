@@ -46,6 +46,8 @@ struct FileTranscriber: Sendable {
     var pause: @Sendable (TimeInterval) async throws -> Void = { try await Task.sleep(for: .seconds($0)) }
     /// pause で待ち始めたとき（true）と、待ち終えたとき（false）に呼ばれる
     var onPause: @Sendable (Bool) async -> Void = { _ in }
+    /// 認識に失敗して止まる区間。エラーを投げる前に呼ばれる
+    var onFailure: @Sendable (AudioSection) async -> Void = { _ in }
 
     /// これより小さい音しかない区間は、認識に渡す前に大きくする（ピーク）
     private static let quietPeak: Float = 0.05
@@ -100,20 +102,34 @@ struct FileTranscriber: Sendable {
     /// 続きの音声を読む。読み終わるまでスレッドを止めるので、並行処理用のスレッドは使わない（いくつも同時に止めると、AVFoundation も進めなくなる）
     static func read(_ source: any AudioSource, on queue: DispatchQueue) async throws -> [Float]? {
         let source = UncheckedBox(source)
-        return try await withCheckedThrowingContinuation { continuation in
-            queue.async {
-                // 読んだ音声の元のバッファは、読むたびに手放す
-                continuation.resume(with: Result { try autoreleasepool { try source.value.next() } })
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                queue.async {
+                    // 読んだ音声の元のバッファは、読むたびに手放す
+                    continuation.resume(with: Result { try autoreleasepool { try source.value.next() } })
+                }
             }
+        } onCancel: {
+            // 録音中のファイルは、続きが書かれるまで待っている
+            source.value.cancel()
         }
     }
 
     private func transcribe(_ section: AudioSection, _ onAdvance: (TimeInterval, TranscribedSection?) async -> Void) async throws {
+        let transcribed: TranscribedSection?
+        do { transcribed = try await transcribe(section) } catch {
+            await onFailure(section)
+            throw error
+        }
+        await onAdvance(Self.seconds(section.resume), transcribed)
+    }
+
+    /// 1 区間だけを書き起こす。何も聞き取れなければ nil
+    func transcribe(_ section: AudioSection) async throws -> TranscribedSection? {
         var audio = RecordedAudio(samples: section.samples)
         // 声だけ小さい録音は、認識する前に無音とみなされないように持ち上げる
         if audio.peak < Self.quietPeak { audio = audio.normalized() }
-        let recognized = try await recognizeWaitingForService(audio)
-        await onAdvance(Self.seconds(section.resume), Self.section(section, recognized, aliases: aliases))
+        return Self.section(section, try await recognizeWaitingForService(audio), aliases: aliases)
     }
 
     /// 順番を待って認識する。サービスの回数制限や混雑を受けたら、待ってから同じ音声でやり直す

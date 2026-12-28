@@ -65,6 +65,12 @@ protocol AudioSource: AnyObject {
     var position: Int { get }
     /// 続きの音声。終わりまで読んだら nil
     func next() throws -> [Float]?
+    /// next が続きを待っていたら、CancellationError を投げて抜けさせる。別のスレッドから呼ばれる。待つことのない元では何もしない
+    func cancel()
+}
+
+extension AudioSource {
+    func cancel() {}
 }
 
 /// 音声・動画ファイルの音声を、16 kHz モノラルにしながら少しずつ読む。長いファイルでも全部はメモリに載せない

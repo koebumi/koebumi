@@ -14,8 +14,8 @@ enum SidebarSection: String, CaseIterable, Identifiable {
 }
 
 enum SidebarItem: String, CaseIterable, Identifiable {
-    case home, history, files, dictionary, style
-    case general, shortcuts, audio, language, engines, privacy
+    case home, history, meetings, files, dictionary, style
+    case general, shortcuts, audio, language, engines, meetingSettings, privacy
     var id: String { rawValue }
 
     /// メニューバーの「設定…」で開くページ
@@ -23,7 +23,7 @@ enum SidebarItem: String, CaseIterable, Identifiable {
 
     var section: SidebarSection {
         switch self {
-        case .home, .history, .files, .dictionary, .style: return .workspace
+        case .home, .history, .meetings, .files, .dictionary, .style: return .workspace
         default: return .settings
         }
     }
@@ -32,6 +32,7 @@ enum SidebarItem: String, CaseIterable, Identifiable {
         switch self {
         case .home: return t("ホーム", "Home")
         case .history: return t("履歴", "History")
+        case .meetings: return t("議事録", "Meetings")
         case .files: return t("ファイルの書き起こし", "Transcribe a file")
         case .dictionary: return t("辞書", "Dictionary")
         case .style: return t("スタイル", "Style")
@@ -40,6 +41,8 @@ enum SidebarItem: String, CaseIterable, Identifiable {
         case .audio: return t("オーディオ", "Audio")
         case .language: return t("言語", "Languages")
         case .engines: return t("AI エンジン", "AI engines")
+        // 「議事録」のページ（英語は Meetings）と見分けが付くように、英語では Settings を付ける
+        case .meetingSettings: return t("会議", "Meeting settings")
         case .privacy: return t("プライバシー", "Privacy")
         }
     }
@@ -48,6 +51,7 @@ enum SidebarItem: String, CaseIterable, Identifiable {
         switch self {
         case .home: return "house"
         case .history: return "clock.arrow.circlepath"
+        case .meetings: return "list.bullet.clipboard"
         case .files: return "waveform"
         case .dictionary: return "character.book.closed"
         case .style: return "wand.and.stars"
@@ -56,6 +60,7 @@ enum SidebarItem: String, CaseIterable, Identifiable {
         case .audio: return "mic"
         case .language: return "globe"
         case .engines: return "cube"
+        case .meetingSettings: return "bubble.left"
         case .privacy: return "lock"
         }
     }
@@ -65,6 +70,7 @@ enum SidebarItem: String, CaseIterable, Identifiable {
         switch self {
         case .home: return ["統計", "使い方", "stats", "usage"]
         case .history: return ["過去", "コピー", "再処理", "recent", "copy", "retry"]
+        case .meetings: return ["会議", "ミーティング", "録音", "議事録", "打ち合わせ", "Zoom", "Meet", "Teams", "meeting", "minutes", "notes", "record"]
         case .files: return ["音声", "動画", "字幕", "録音", "会議", "文字起こし", "SRT", "mp3", "mp4", "audio", "video", "subtitles", "captions", "transcript"]
         case .dictionary: return ["単語", "用語", "CSV", "スキル", "Claude Code", "word", "vocabulary", "skill"]
         case .style: return ["トーン", "パーソナライズ", "文体", "アプリ", "tone", "personalization", "app"]
@@ -74,6 +80,7 @@ enum SidebarItem: String, CaseIterable, Identifiable {
         case .language: return ["翻訳", "話す言語", "translation", "translate"]
         case .engines: return ["AI", "API", "キー", "Claude", "OpenAI", "Groq", "Gemini", "Ollama", "モデル", "音声認識", "model", "key", "speech",
                                "サブスク", "ChatGPT", "Codex", "Claude Code", "subscription"]
+        case .meetingSettings: return ["ミーティング", "議事録", "検知", "質問", "資料", "録音", "Zoom", "Meet", "Teams", "meeting", "minutes", "answers", "documents"]
         case .privacy: return ["データ", "保存", "削除", "音声", "data", "retention", "delete"]
         }
     }
@@ -86,6 +93,8 @@ struct PageTarget: Hashable {
         case setting(String)
         case history(UUID)
         case word(UUID)
+        /// 会議の書き起こしの 1 発言。Utterance.id で探す
+        case utterance(Int)
         case newWord, importWords, report
     }
 
@@ -97,7 +106,7 @@ struct PageTarget: Hashable {
     /// 数の多い一覧の行か。見えている分だけを並べるので、進め方が変わる
     var isInLongList: Bool {
         switch place {
-        case .history, .word: return true
+        case .history, .word, .utterance: return true
         default: return false
         }
     }
@@ -107,6 +116,7 @@ struct PageTarget: Hashable {
         switch place {
         case .setting(let title): return AnyHashable(title)
         case .history(let id), .word(let id): return AnyHashable(id)
+        case .utterance(let id): return AnyHashable(id)
         case .newWord, .importWords, .report: return nil
         }
     }
@@ -123,12 +133,21 @@ final class Navigation: ObservableObject {
     /// ⌘K の窓を開いた回数。前に開いた窓の後始末が、いまの窓を閉じないように見分ける
     private(set) var paletteOpening = 0
     @Published private(set) var target: PageTarget?
+    /// 議事録の画面で開いている会議。nil なら一覧
+    @Published private(set) var meeting: UUID?
 
-    /// 画面を移る。同じ画面を選んだときも、⌘K の窓は閉じる
+    /// 会議を開く
+    func open(meeting id: UUID) {
+        go(.meetings)
+        withMotion(.page) { meeting = id }
+    }
+
+    /// 画面を移る。議事録では、いつも一覧を出す。同じ画面を選んだときも、⌘K の窓は閉じる
     func go(_ item: SidebarItem, to place: PageTarget.Place? = nil) {
         withMotion(.page) {
             showPalette = false
             selection = item
+            meeting = nil
             target = place.map { PageTarget(page: item, place: $0) }
         }
     }
@@ -330,6 +349,7 @@ private struct FilesMark: View {
 
 private struct Sidebar: View {
     @Environment(\.filesPreview) private var filesPreview
+    @Environment(\.meetingsPreview) private var meetingsPreview
     @EnvironmentObject var navigation: Navigation
     @EnvironmentObject var settingsStore: SettingsStore
     @EnvironmentObject var status: SystemStatus
@@ -357,6 +377,10 @@ private struct Sidebar: View {
                                        selected: navigation.selection == item, namespace: namespace) {
                                 navigation.go(item)
                             } trailing: {
+                                if item == .meetings {
+                                    MeetingsMark(store: meetingsPreview?.store ?? .shared, controller: meetingsPreview?.controller ?? .shared,
+                                                 minutes: meetingsPreview?.minutes ?? .shared)
+                                }
                                 if item == .files { FilesMark(store: filesPreview?.store ?? .shared) }
                             }
                         }
@@ -605,6 +629,7 @@ private struct ContentPanel: View {
         switch navigation.selection {
         case .home: HomeView()
         case .history: HistoryView()
+        case .meetings: MeetingsView()
         case .files: FilesView()
         case .dictionary: DictionaryView()
         case .style: StyleView()
@@ -613,6 +638,7 @@ private struct ContentPanel: View {
         case .audio: AudioSettingsPage()
         case .language: LanguageSettingsPage()
         case .engines: EngineSettingsPage()
+        case .meetingSettings: MeetingSettingsPage()
         case .privacy: PrivacySettingsPage()
         }
     }
