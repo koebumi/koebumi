@@ -38,7 +38,7 @@ Step 3 is needed only the first time, because the app is not notarized by Apple 
 | Ask anything | `Fn + Space` | Select text and say something like "make it more polite" to rewrite it. Questions are answered in a card, and requests like "cat videos on YouTube" open the page. Use the same shortcut while the card is open to ask a follow-up |
 | Paste last result | `Left ⌥ + Left ⌘ + V` | Types the previous result at the cursor again, when you release all keys |
 | Revert AI cleanup | `Left ⌥ + Left ⌘ + Z` | Replaces the text you just dictated with the version before AI cleanup. Press again to restore the AI version |
-| Draw on screen | `Fn + P` | While dictating, takes out or puts away a pen. What you circle is pasted as an image after your words |
+| Draw on screen | `Fn + S` | While dictating, takes out or puts away a pen. What you circle is pasted as an image after your words |
 | Cancel | `Esc` | Stops recording or processing, and closes the answer card. While the pen is out, erases the lines or puts the pen away |
 
 While holding Fn, add Shift or Space to switch to Translate or Ask without stopping the recording. You can change shortcuts in Settings and assign several shortcuts to one action.

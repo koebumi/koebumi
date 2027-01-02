@@ -36,8 +36,8 @@ struct HotkeyResult: Equatable {
 ///   （Fn → Fn + Shift で翻訳、Fn → Fn + Space で Ask）。
 /// - ディクテーションのキーを長押しして離すとプッシュトゥトーク、短く押すとハンズフリー（もう一度押して確定）。
 /// - 録音中の押下は離した時点で判定する（Fn + Shift の途中で Fn だけが一致して確定しないように）。
-/// - ペンのショートカットは押した瞬間に効き、録音を続ける。Fn + P のように録音のキーを含んでいても、
-///   Fn を押し続けて話しているなら離したときに確定し、ハンズフリーで押したのなら確定しない。
+/// - ペンのショートカットは押した瞬間に効く。Fn を長押しして話している途中で S を押した場合も、
+///   キーを離すとハンズフリーで録音が続く。もう一度 Fn を押して確定する。
 /// - 最後の結果の貼り付けと、AI の整形の取り消しは、キーをすべて離してから行う（押したままの修飾キーが ⌘V に混ざらないように）。
 final class HotkeyEngine {
     var bindings: [(Mode, Shortcut)] = []
@@ -59,8 +59,10 @@ final class HotkeyEngine {
         var maxMatch: Mode?
         var maxMatchHasKey = false
         var hadForeignKey = false
-        /// ペンの出し入れに使った
+        /// ペンのショートカットを受け取った（翻訳・Ask 中の飲み込みを含む）
         var usedPen = false
+        /// この押下で実際にペンを出し入れした（ディクテーション中だけ）
+        var toggledPen = false
         /// キーを離したときに行う、録音以外の操作（貼り付け・取り消し）
         var action: HotkeyCommand?
     }
@@ -146,8 +148,8 @@ final class HotkeyEngine {
             return result
         }
 
-        // ショートカット以外のキー
-        guard var g = gesture else { return HotkeyResult() }
+        // ショートカット以外のキー（ペンを出し入れした後の押下では誤操作とみなさない）
+        guard var g = gesture, !g.toggledPen else { return HotkeyResult() }
         var commands: [HotkeyCommand] = []
         if g.startedRecording, case .recording = state, !g.hadForeignKey {
             commands.append(.abort)
@@ -182,6 +184,7 @@ final class HotkeyEngine {
         case .recording(let current):
             if g.startedRecording, m != current {
                 g.mode = m
+                if m != .dictate { g.toggledPen = false }
                 return HotkeyResult(commands: [.switchMode(m)])
             }
             return HotkeyResult()
@@ -215,6 +218,7 @@ final class HotkeyEngine {
               penBindings.contains(where: { $0.mods == mods && $0.keyCode == key && !$0.isEmpty }) else { return nil }
         var g = gesture ?? Gesture(start: now())
         g.usedPen = true
+        if mode == .dictate { g.toggledPen = true }
         gesture = g
         return HotkeyResult(commands: mode == .dictate ? [.togglePen] : [])
     }
@@ -226,6 +230,9 @@ final class HotkeyEngine {
         if let action = g.action { return [action] }
         guard case .recording(let current) = state else { return [] }
 
+        // ペンを出し入れした押下では、押していた時間にかかわらずハンズフリーで録音を続ける
+        if g.toggledPen { return [] }
+
         if g.startedRecording {
             // 長押しして離した → プッシュトゥトークとして確定
             let held = now().timeIntervalSince(g.start)
@@ -233,8 +240,9 @@ final class HotkeyEngine {
             return held >= threshold ? [.finish] : []
         }
 
-        // Fn + P の Fn を、録音を確定する Fn とみなさない
+        // Fn + S の Fn を、録音を確定する Fn とみなさない
         if g.usedPen { return [] }
+
         guard let m = g.maxMatch else { return [] }
         if m == .dictate || m == current { return [.finish] }
         return [.switchMode(m)]
